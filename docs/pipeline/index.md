@@ -960,17 +960,17 @@ or PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped
 to what's drawn on it.
 
 Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-in first: each replaces the images whose alt text title is 'calkit:'
-and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+in first: each replaces the images whose alt text title links to it,
+e.g., 'calkit:figures/rates.png?kind=figure', keeping their place and
 size, or, if there are none, is added to the first slide with that
 title.
 
 Its text boxes and tables can show values and tables from its inputs
-too, tagged with what they show: a text box whose alt text title is,
-e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
-with the same path, key, and format as '\ckvalue' in LaTeX, and a
-table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
-that CSV's cells.
+too, linked the same way: a text box whose alt text title is, e.g.,
+'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'
+shows that value, with the settings of the 'ckvalue' shortcode, and a
+table whose alt text title is, e.g.,
+'calkit:results/cases.csv?kind=table' shows that CSV's cells.
 
 | Kind-specific parameter | Type                           | Required | Default    | Description                                                                                                                               |
 | ----------------------- | ------------------------------ | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1236,13 +1236,17 @@ or the app a system environment requires, PowerPoint or LibreOffice.
 `_system` takes whichever is installed, so it can export differently
 from machine to machine.
 
+The figures, values, and tables the file's shapes are linked to, e.g.,
+with 'calkit:figures/rates.png?kind=figure' as a picture's alt text
+title, are put in first, so they're inputs too.
+
 | Kind-specific parameter | Type                     | Required | Default    | Description                                                                                                                    |
 | ----------------------- | ------------------------ | -------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `environment`           | str                      | no       | '\_system' | Name of the environment in which to run this stage.                                                                            |
 | `outputs`               | list[str \| SlideOutput] | yes      |            | Files to export, each with the slide it shows, e.g., {path: figures/setup.png, slide: 3}. A PDF without one shows every slide. |
 | `source_path`           | str                      | yes      |            | The PowerPoint file to export from.                                                                                            |
 | `dpi`                   | int \| None              | no       | null       | Resolution of an exported PNG.                                                                                                 |
-| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several.                                               |
+| `trim`                  | bool \| None             | no       | null       | Crop each slide to what's drawn on it, which it does unless a PDF shows several or the whole deck.                             |
 
 ### `procedure`
 

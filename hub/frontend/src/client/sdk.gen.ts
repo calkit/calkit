@@ -2732,7 +2732,8 @@ export class UsersService {
    * Post User Google Presentation Figure
    *
    * Put the latest version of a project figure in a Google Slides
-   * presentation, replacing the images tagged with its path.
+   * presentation, replacing the images linked to its path, and linking a
+   * new one to the ``project`` given, e.g., 'calkit://calkit.io/alice/wake'.
    */
   public static postUserGooglePresentationFigure<
     ThrowOnError extends boolean = true,
@@ -2740,6 +2741,7 @@ export class UsersService {
     parameters: {
       file_id: string
       path: string
+      project?: string | null
       bodyUsersPostUserGooglePresentationFigure: BodyUsersPostUserGooglePresentationFigure
     },
     options?: Options<never, ThrowOnError>,
@@ -2755,6 +2757,7 @@ export class UsersService {
           args: [
             { in: "path", key: "file_id" },
             { in: "query", key: "path" },
+            { in: "query", key: "project" },
             { key: "bodyUsersPostUserGooglePresentationFigure", map: "body" },
           ],
         },
@@ -2865,14 +2868,15 @@ export class UsersService {
   /**
    * Get User Google Presentation Components
    *
-   * Get the project figures, values, and tables a Google Slides
-   * presentation shows.
+   * Get the project components of ``kinds`` a Google Slides presentation
+   * shows, or its figures, values, and tables, which released CLIs know.
    */
   public static getUserGooglePresentationComponents<
     ThrowOnError extends boolean = true,
   >(
     parameters: {
       file_id: string
+      kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -2882,7 +2886,14 @@ export class UsersService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "file_id" }] }],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "kinds" },
+          ],
+        },
+      ],
     )
     return (options?.client ?? client).get<
       GetUserGooglePresentationComponentsResponses,
@@ -6870,7 +6881,9 @@ export class ProjectsService {
    * Post Project Google File Figure
    *
    * Put the latest version of a project figure in a project's Google
-   * Slides presentation, replacing the images tagged with its path.
+   * Slides presentation, replacing the images linked to its path, and
+   * linking a new one to the ``project`` given, e.g.,
+   * 'calkit://calkit.io/alice/wake'.
    */
   public static postProjectGoogleFileFigure<
     ThrowOnError extends boolean = true,
@@ -6880,6 +6893,7 @@ export class ProjectsService {
       project_name: string
       file_id: string
       path: string
+      project?: string | null
       bodyProjectsPostProjectGoogleFileFigure: BodyProjectsPostProjectGoogleFileFigure
     },
     options?: Options<never, ThrowOnError>,
@@ -6897,6 +6911,7 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "file_id" },
             { in: "query", key: "path" },
+            { in: "query", key: "project" },
             { key: "bodyProjectsPostProjectGoogleFileFigure", map: "body" },
           ],
         },
@@ -7019,8 +7034,9 @@ export class ProjectsService {
   /**
    * Get Project Google File Components
    *
-   * Get the project figures, values, and tables a project's Google
-   * Slides presentation shows.
+   * Get the project components of ``kinds`` a project's Google Slides
+   * presentation shows, or its figures, values, and tables, which released
+   * CLIs know.
    */
   public static getProjectGoogleFileComponents<
     ThrowOnError extends boolean = true,
@@ -7029,6 +7045,7 @@ export class ProjectsService {
       owner_name: string
       project_name: string
       file_id: string
+      kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -7044,6 +7061,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "file_id" },
+            { in: "query", key: "kinds" },
           ],
         },
       ],

@@ -1053,8 +1053,6 @@ def record_home(
     changed, and anything else in the file is kept as it is, e.g., others'
     entries or keys a newer Calkit writes.
     """
-    from urllib.parse import urlsplit, urlunsplit
-
     import yaml
 
     from calkit.config import normalize_hub_url
@@ -1065,17 +1063,12 @@ def record_home(
     if owner and name:
         hub_url = normalize_hub_url(str(ck_info.get("hub") or "calkit.io"))
         home["project_url"] = f"{hub_url}/{owner}/{name}"
-    # Only a web URL, without any credentials or local path a remote has
     declared_repo_url = ck_info.get("git_repo_url")
-    git_repo_url = calkit.normalize_git_url(
+    git_repo_url = calkit.git.get_web_url(
         str(declared_repo_url or git_remote_url or "")
-    ).removesuffix(".git")
-    parts = urlsplit(git_repo_url)
-    if parts.scheme in ("http", "https") and parts.hostname:
-        netloc = parts.hostname + (f":{parts.port}" if parts.port else "")
-        home["git_repo_url"] = urlunsplit(
-            (parts.scheme, netloc, parts.path.rstrip("/"), "", "")
-        )
+    )
+    if git_repo_url is not None:
+        home["git_repo_url"] = git_repo_url
     if not home:
         return
     home["path"] = Path(path_in_project).as_posix()

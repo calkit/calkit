@@ -28,9 +28,10 @@ class Usage(NamedTuple):
     # Anonymous visitors' human page views, as (UTC day, visitor ID, owner
     # name, project name, latest time), one per page owner and project
     visits: list[tuple[str, str, str, str, float]]
-    # By install ID: when the CLI was last used on an install that shares
-    # usage, as a Unix time, going by the day used rather than when sent
-    cli_installs: dict[str, float] = {}
+    # CLI users who share usage, by their install's ID, since it isn't
+    # linked to an account: when the CLI was last used there, as a Unix
+    # time, going by the day used rather than when sent
+    cli_users: dict[str, float] = {}
 
 
 def get_usage(days: int = 30) -> Usage | None:
@@ -61,7 +62,7 @@ def get_usage(days: int = 30) -> Usage | None:
             },
             visits=[(v[0], v[1], v[2], v[3], v[4]) for v in cached["visits"]],
             # Not in one cached before these were counted
-            cli_installs=cached.get("cli_installs") or {},
+            cli_users=cached.get("cli_users") or {},
         )
     since = time.time() - days * 86400
     # Export dates are UTC for projects created since 2023
@@ -72,7 +73,7 @@ def get_usage(days: int = 30) -> Usage | None:
     days_seen: dict[tuple[str, str], tuple[int, bool, float]] = {}
     device_accounts: dict[str, str] = {}
     visits: dict[tuple[str, str, str, str], float] = {}
-    cli_installs: dict[str, float] = {}
+    cli_users: dict[str, float] = {}
     try:
         resp = requests.get(
             f"https://{settings.MIXPANEL_EXPORT_HOST}/api/2.0/export",
@@ -123,8 +124,8 @@ def get_usage(days: int = 30) -> Usage | None:
                 except ValueError:
                     pass
                 install_id = str(props.get("distinct_id") or "")
-                cli_installs[install_id] = max(
-                    used, cli_installs.get(install_id, 0.0)
+                cli_users[install_id] = max(
+                    used, cli_users.get(install_id, 0.0)
                 )
             if props.get("bot") or props.get("webdriver") or client:
                 continue
@@ -176,7 +177,7 @@ def get_usage(days: int = 30) -> Usage | None:
             for person, t in last_seen.items()
         },
         visits=[(*visit, t) for visit, t in visits.items()],
-        cli_installs=cli_installs,
+        cli_users=cli_users,
     )
     cache.set_json(key, usage._asdict(), ttl=3600)
     return usage

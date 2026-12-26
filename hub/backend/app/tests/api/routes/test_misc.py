@@ -574,8 +574,8 @@ def test_get_hub_stats(
             )
             for minute in (0, 1)
         ],
-        # CLI installs that share usage are counted apart, by the day the
-        # CLI was used, however much later that was sent
+        # CLI users who share usage are counted apart, by the day the CLI
+        # was used, however much later that was sent
         *[
             (
                 "Used CLI",
@@ -706,7 +706,7 @@ def test_get_hub_stats(
                 "last_7_days": 1,
                 "last_30_days": 1,
             },
-            "active_cli_installs": {
+            "active_cli_users": {
                 "last_day": 1,
                 "last_7_days": 2,
                 "last_30_days": 2,
@@ -748,7 +748,7 @@ def test_get_hub_stats(
                 "last_7_days": 1,
                 "last_30_days": 1,
             },
-            "active_cli_installs": {
+            "active_cli_users": {
                 "last_day": 1,
                 "last_7_days": 2,
                 "last_30_days": 2,

@@ -101,8 +101,8 @@ inputs change.
 The correct pattern is identical to what a human should do:
 
 1. The agent writes or edits code and defines pipeline stages in `calkit.yaml`
-2. A human (or a CI check) runs `calkit run`, which executes the pipeline and
-   produces all derived outputs with full provenance saved
+2. The agent, a human, or a CI check runs `calkit run`, which executes the
+   pipeline and produces all derived outputs with full provenance saved
 
 See [Use with AI tools](ai-tools.md) for setup instructions for specific tools.
 

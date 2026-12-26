@@ -37,10 +37,13 @@ environments:
     path: environment.yml
 ```
 
+<!-- TODO: needs human review -->
+
 The `host` for a cluster scheduler environment is optional.
-It can be useful to define for the sake of documentation,
-to ensure certain pipeline stages only run on certain clusters,
-or to invalidate cached outputs if the host changes.
+When it names another machine, Calkit submits jobs there over SSH
+(see [Connecting to a cluster](#connecting-to-a-cluster)),
+which ensures certain pipeline stages only run on certain clusters.
+It can also invalidate cached outputs if the host changes.
 
 `shell-script`, `shell-command`, and `command` stages can run directly in
 `slurm` or `pbs` environments, e.g.,:
@@ -146,7 +149,7 @@ in the example below.
 
 Note that `options` sit under `scheduler`, since they only mean something
 to a scheduler, while `setup` sits on the stage itself:
-a stage on a [`system` environment](environments.md#setup-commands) has
+a stage on a [`system` environment](environments.md#system-environments) has
 setup commands and no scheduler at all.
 Setup commands written under `scheduler` are still read, so an existing
 project keeps working.

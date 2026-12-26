@@ -111,7 +111,7 @@ test-cov: ## Test the code coverage with pytest.
 
 .PHONY: test-docs
 test-docs: sync-docs ## Test if documentation can be built without warnings or errors.
-	@uv run mkdocs build -s
+	@uvx zensical@0.1.7 build --strict
 
 .PHONY: schema
 schema: ## Generate the published JSON schemas for calkit.yaml and kits.
@@ -148,7 +148,7 @@ devcontainer-image: ## Build the dev container image and smoke test it.
 
 .PHONY: docs
 docs: sync-docs ## Build and serve the documentation.
-	@uv run mkdocs serve --livereload
+	@uvx zensical@0.1.7 serve
 
 .PHONY: import-profile
 import-profile: ## Profile the import time of the CLI.

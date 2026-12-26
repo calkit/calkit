@@ -27,7 +27,7 @@ Features:
 
 - An automatically-managed uv virtual environment for data processing and
   visualization
-- A LaTeX publication built with a Docker container
+- A LaTeX publication built in a Calkit-managed TeX Live environment
 - A dev container spec to enable editing and collaboration with GitHub
   Codespaces
 

@@ -319,6 +319,9 @@ pipeline:
       kind: markdown
       target_path: images/latex/README.md
       environment: pipeline
+    docs-index:
+      kind: markdown
+      target_path: docs/index.md
 
 figures:
   - path: docs/img/latex-word-round-trip.png

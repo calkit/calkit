@@ -31,15 +31,29 @@ However, Pandoc produces
 a Word document that doesn't look like the compiled LaTeX unless a custom
 template is provided,
 and migrating the contributions back into LaTeX is a manual process.
-Calkit, on the other hand, uses Word's built in PDF converter and inserts
-special bookmarks into the .docx file to enable merging changes and comments
+
+<!-- TODO: needs human review -->
+
+Calkit, on the other hand, uses Word's own PDF import where Word is
+installed, so the copy looks like the PDF,
+and records inside the .docx file which source line each paragraph came
+from and the text as sent.
+This enables merging changes and comments
 back into the original .tex source idempotently,
 allowing teams to work in both systems without painful manual merges.
 
+<!-- TODO: needs human review -->
+
 <!-- prettier-ignore -->
 !!! note
-    Exporting and reviewing require Microsoft Word, on macOS or Windows.
-    However, merging changes back into LaTeX does not.
+    Where Word isn't installed, e.g., on Linux, `to-docx` converts the
+    LaTeX source with TeX4ht and LibreOffice instead
+    (`--engine libreoffice`),
+    and `calkit install libreoffice` installs LibreOffice if needed.
+    There's also an experimental `--engine pandoc`.
+    Reviewers need something that edits .docx files with comments and
+    tracked changes, e.g., Word,
+    but merging changes back into LaTeX doesn't need Word at all.
 
 ## Exporting the document for review
 
@@ -64,9 +78,23 @@ the compiled PDF is up-to-date.
 
 By default, the Word document is written next to the PDF, e.g.,
 `paper/main-for-review.docx`, but this can be controlled with the `-o` flag.
-It will look very similar to the PDF, except that
-equations are pictures, which reviewers can comment on but not edit,
-and tables are tab-separated text rather than native Word tables.
+
+<!-- TODO: needs human review -->
+
+With Word, it will look very similar to the PDF.
+If [Pandoc](https://pandoc.org) is installed (`calkit install pandoc`),
+equations are converted from the source into native Word equations
+and tables are rebuilt from the source as native Word tables,
+so reviewers can edit both.
+Without Pandoc, equations stay as Word's PDF import left them,
+partly as pictures, which reviewers can comment on but not edit.
+With `--engine libreoffice`,
+the copy follows the source rather than the PDF's page layout,
+tables come from TeX4ht's conversion,
+and equations become Word equations, converted from the source when Pandoc
+is installed.
+The experimental `--engine pandoc` converts the whole source with Pandoc,
+so equations and tables are native Word ones throughout.
 
 By default the Word document has "track changes" enabled,
 and if you export with `--comment-only`

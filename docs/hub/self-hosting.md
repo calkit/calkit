@@ -8,13 +8,32 @@ so expect to get your hands dirty.
 
 ## What the stack looks like
 
-The hub runs as a Docker Compose stack:
-a Traefik reverse proxy,
-a FastAPI backend,
-a React frontend,
-a PostgreSQL database,
-MinIO for object storage,
-and Prometheus/Loki/Grafana for monitoring.
+<!-- TODO: needs human review -->
+
+The hub runs as a Docker Compose stack
+(services are named as in `hub/docker-compose.yml`):
+
+- A Traefik reverse proxy, routing each subdomain to its service.
+- A FastAPI backend (`backend`),
+  with a second copy (`backend-dvc`) on its own workers
+  that serves only DVC file transfers.
+- A React frontend (`frontend`).
+- A PostgreSQL database (`db`),
+  with Adminer (`adminer`) for browsing it at the `adminer` subdomain.
+- A Valkey cache (`cache`) holding what's worked out from each commit,
+  which also holds the job queue.
+- An rq `worker` that runs queued jobs, e.g., warming pages after a push,
+  and `cron`, which queues jobs that run on a schedule,
+  e.g., keeping Box connections alive.
+- A `relay` that pairs browsers with machines people link to the hub,
+  at the `relay` subdomain.
+- A `texmf-proxy` that serves TeX Live files to the in-browser LaTeX preview
+  one at a time, at the `texmf` subdomain.
+- MinIO (`minio`) for object storage,
+  which only runs when `COMPOSE_PROFILES` includes `objects`.
+- Prometheus, Loki, Alloy (which collects container logs for Loki),
+  and Grafana for monitoring,
+  with `redis-exporter` and `rq-exporter` reporting on the cache and queue.
 
 ## What you'll need
 
@@ -29,7 +48,13 @@ and Prometheus/Loki/Grafana for monitoring.
   can be configured.
 - Optionally, credentials for the outside integrations:
   Zenodo and Zotero apps, Stripe for paid plans, and Mixpanel for
-  analytics. These can be left disabled for a lab-internal instance.
+  analytics. These can be left disabled for a lab-internal instance. <!-- TODO: needs human review -->
+  Connecting Hugging Face and Box storage needs OAuth apps on each
+  (`HF_CLIENT_ID` and `HF_CLIENT_SECRET`, `BOX_CLIENT_ID` and
+  `BOX_CLIENT_SECRET`), and each is turned off while its variables are unset.
+  Signing in with Google and opening Google Drive files need a Google OAuth
+  client (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`),
+  plus `GOOGLE_PICKER_API_KEY` for selecting files from Drive.
 
 You'll also need your own terms of service.
 The hub's `/terms` page, which everyone agrees to when signing in,
@@ -63,9 +88,10 @@ Grant these permissions:
 | Organization: Members      | Read-only    | Checking which orgs a user belongs to                          |
 | Account: Email addresses   | Read-only    | Matching a GitHub account to a hub user                        |
 
-Set `GH_CLIENT_ID` and `GH_APP_PRIVATE_KEY` on the backend from the App's
-client ID and a generated private key.
-The two have to belong to the same App:
+Set `GH_CLIENT_ID`, `GH_CLIENT_SECRET`, and `GH_APP_PRIVATE_KEY` on the
+backend from the App's client ID, a generated client secret,
+and a generated private key.
+The client ID and key have to belong to the same App:
 a mismatch shows up as a 401 from GitHub when the hub tries to mint an
 installation token.
 

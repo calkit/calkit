@@ -7,7 +7,7 @@ so they stay current with the results they show.
 The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
-[Quarto](../quarto.md), [Typst](../typst.md),
+[Quarto](../quarto.md), [MyST](../myst.md), [Typst](../typst.md),
 and [Office](../tutorials/office.md).
 This page covers what they share, and where they differ.
 
@@ -17,7 +17,7 @@ This page covers what they share, and where they differ.
 
 Calkit finds a project's documents without them being listed in `calkit.yaml`:
 the source of each stage that builds a document,
-e.g., `paper/paper.tex` for a LaTeX stage,
+e.g., `paper/main.tex` for a LaTeX stage,
 Markdown and Quarto files in a `docs`, `documentation`, or `notes` folder,
 and the project's README.
 Each takes its title from the document itself,
@@ -30,7 +30,7 @@ with `calkit new publication` or `calkit new presentation`,
 or Label as on the hub,
 lists it under `publications` or `presentations` with its type.
 A document a stage builds into one file is listed by that file,
-the one it'd be exported as, e.g., `paper/paper.pdf`,
+the one it'd be exported as, e.g., `paper/main.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
@@ -57,25 +57,27 @@ To ask someone for comments, suggestions, or edits,
 select **Share** in the viewer or editor.
 See [collaboration](../collaboration/index.md) for examples.
 
-## Citing project components
+## Including project components
 
 <!-- TODO: needs human review -->
 
-LaTeX, Quarto, Typst, and Markdown documents cite values from results
+LaTeX, Quarto, MyST, Typst, and Markdown documents include values from results
 files by their path in the project with the same `ckvalue` vocabulary:
 `\ckvalue` in [LaTeX](../latex.md#including-project-components),
 the `ckvalue` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
+the `{ckvalue}` role in
+[MyST](../myst.md#figures-tables-files-and-values-from-the-pipeline),
 `#ckvalue` in [Typst](../typst.md#values-figures-and-tables-from-the-pipeline),
 and value markers in [Markdown](../pipeline/markdown.md#values),
 with `ckrefval` for values quoted from references.
-LaTeX also includes figures, tables, and other LaTeX by path with
-`\ckfigure`, `\cktable`, and `\ckinclude`.
+LaTeX, Quarto, MyST, and Typst also include figures, tables,
+and other files by path with `ckfigure`, `cktable`, and `ckinclude`.
 
 ## Dependencies
 
 <!-- TODO: needs human review -->
 
-A LaTeX, Quarto, or Typst document's stage depends on what it cites,
+A LaTeX, Quarto, MyST, or Typst document's stage depends on what it includes,
 found by reading it,
 so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.

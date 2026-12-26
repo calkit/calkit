@@ -13437,6 +13437,7 @@
     },
     "SBatchStage": {
       "additionalProperties": false,
+      "description": "Deprecated: use a ``shell-script`` stage with ``scheduler``,\nwhich ``sbatch`` stages are rewritten into when the pipeline compiles.",
       "properties": {
         "always_run": {
           "default": false,

@@ -932,7 +932,7 @@ def sync(
         list[str] | None,
         typer.Argument(
             help=(
-                "Paths to sync with Overleaf, e.g., 'paper/paper.pdf'. "
+                "Paths to sync with Overleaf, e.g., 'paper/main.pdf'. "
                 "If not provided, all Overleaf publications will be synced."
             ),
         ),

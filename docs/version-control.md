@@ -201,7 +201,8 @@ It:
 What isn't set up is skipped.
 It doesn't update results,
 so a document that shows out-of-date ones isn't sent.
-A paper changed on Overleaf is rebuilt, though, so its PDF matches.
+A paper changed on Overleaf or in the project is rebuilt, though,
+so its PDF matches.
 [Imports](provenance.md) aren't updated either;
 they only change when asked to, with `calkit sync import`.
 
@@ -257,7 +258,7 @@ Options:
   mechanism.
 - `--commit-message`, `-m`: Create a commit after adding
   and use the provided message.
-- `--auto-commit-message`, `-M`: Commit with an automatically-generated message.
+- `--auto-message`, `-M`: Commit with an automatically-generated message.
   Only compatible when adding one path.
 - `--push`: Push to the Git or DVC remote after committing.
 
@@ -446,7 +447,7 @@ repo expensive to clone or download,
 its storage location can be changed with:
 
 ```sh
-calkit update path-storage
+calkit update path-storage data/big-file.csv --to dvc
 ```
 
 Note that this will not clean out all the previous versions stored in

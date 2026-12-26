@@ -857,7 +857,8 @@ def build(
     in its environment, with its options, and from its working directory,
     unless an environment, latexmkrc, or output or aux directory is given.
     Otherwise, if no environment is given, latexmk runs with TeX installed
-    on this machine if available, or else in a TeX Live Docker container.
+    on this machine if available, or else in Calkit's default TeX Live
+    environment.
     """
     import time
 

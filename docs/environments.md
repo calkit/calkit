@@ -41,12 +41,17 @@ Calkit supports the following environment types:
 - [Pixi](https://github.com/prefix-dev/pixi)
 - [`renv`](https://rstudio.github.io/renv/index.html)
 - [Julia](https://julialang.org/)
-- [MATLAB](https://www.mathworks.com/products/matlab.html)
+- [MATLAB](https://www.mathworks.com/products/matlab.html),
+  installed or in Docker (`matlab-docker`)
+- [GNU Octave](https://octave.org/)
+- [TeX Live](https://tug.org/texlive/)
 - [Nix](https://nixos.org/) (flake-based)
 - [npm](https://docs.npmjs.com/) and [Bun](https://bun.com/),
   for JavaScript packages
 - [SLURM](https://slurm.schedmd.com/documentation.html)
+  and [PBS](https://www.openpbs.org/)
 - `system` (the machine itself, local or reached over SSH)
+- `switch` (one of several environments, picked by the machine)
 
 Environment definitions live in the project's `calkit.yaml` file
 in the `environments` section.
@@ -252,6 +257,16 @@ and `uv` is very easy to install and very fast.
 If your project already has a `requirements.txt` you'd like to keep,
 a `uv-venv` environment can use it as is.
 
+<!-- TODO: needs human review -->
+
+A Python script that stands on its own may not need an entry under
+`environments` at all:
+a `python-script` stage with no `environment` runs its script with uv
+in the environment the script
+[declares itself](#scripts-that-declare-their-own)
+in an inline `# /// script` block (PEP 723),
+locked in a file beside it.
+
 If you have non-Python dependencies that depend on complex compiled binaries
 (as scientific and engineering oriented tooling often does)
 and a `uv` environment can't be built on your machine,
@@ -298,14 +313,16 @@ Then you can run a command in that environment with:
 calkit xenv -n foam -- icoFoam -help
 ```
 
-You can similarly jump into an interactive `bash` terminal with:
+You can similarly jump into an interactive shell in the container with:
 
 ```sh
-calkit xenv -n foam bash
+calkit shell -e foam
 ```
 
+<!-- TODO: needs human review -->
+
 Some Docker images are CLI tools with an image entrypoint already defined
-(for example `minlag/mermaid-cli`).
+(for example `pandoc/core`, whose entrypoint is `pandoc`).
 In that case, use `command_mode: entrypoint` so Calkit passes your command
 arguments directly to the container entrypoint instead of running
 `shell -c ...`.
@@ -313,20 +330,24 @@ arguments directly to the container entrypoint instead of running
 ```yaml
 # In calkit.yaml
 environments:
-  mermaid:
+  pandoc:
     kind: docker
-    image: minlag/mermaid-cli
-    wdir: /data
+    image: pandoc/core:3.6
     command_mode: entrypoint
 ```
 
 Then execute with:
 
 ```sh
-calkit xenv -n mermaid -- \
-  -i figures/my-mermaid-diagram.mmd \
-  -o figures/my-mermaid-diagram.pdf
+calkit xenv -n pandoc -- notes/summary.md -o notes/summary.html
 ```
+
+<!-- TODO: needs human review -->
+
+For Mermaid diagrams,
+use a [`mermaid-export` stage](pipeline/index.md#mermaid-export)
+with an [npm environment](#javascript-npm-and-bun) instead,
+which needs no Docker.
 
 But what if there isn't an image out there that has everything you need
 already installed into it?
@@ -349,7 +370,7 @@ calkit new docker-env \
 will create a Dockerfile in the project and add the environment
 named `foam2` to the `calkit.yaml` file.
 Calling `calkit xenv -n foam2 bash` will cause the image to be built
-and a lock file `Dockerfile-lock.json` to be created.
+and a lock file to be created in `.calkit/env-locks/foam2`.
 Note that the Dockerfile path can be controlled with the `--path` option.
 
 You can go in and modify the Dockerfile, e.g.,
@@ -616,13 +637,13 @@ simply replace `uv-env` with `uv-venv` in the above command and a
 file will be created instead.
 
 ```sh
-calkit xenv -n my-env python -c "import matplotlib, print(matplotlib.__version__)"
+calkit xenv -n my-env python -c "import matplotlib; print(matplotlib.__version__)"
 ```
 
 If you were to run something like:
 
 ```sh
-calkit xenv -n my-env python -c "import pandas, print(pandas.__version__)"
+calkit xenv -n my-env python -c "import pandas; print(pandas.__version__)"
 ```
 
 it would fail,
@@ -743,7 +764,7 @@ A prefix for the environment can be specified to keep all packages under the
 project directory, e.g., by adding `--prefix .conda-envs/my-conda-env`.
 If this option is omitted, the environment will become part of Conda's
 system-wide collection of environments with a name like
-`{project_name}-{env_name}`,
+`{project-name}.{env_name}`,
 where the project name is added to avoid conflicts.
 
 Similar to other environment types,
@@ -760,7 +781,8 @@ will create it.
 If you add any dependencies to `environment.yml`,
 calling that same command will cause the environment to be rebuilt
 before execution,
-and an updated `environment-lock.yml` file will be created.
+and an updated lock file will be created in
+`.calkit/env-locks/my-conda-env`.
 Again this highlights Calkit's declarative design philosophy.
 Declare the environment and what command should be executed inside,
 and Calkit will handle the rest.
@@ -813,6 +835,8 @@ See the [HPC guide](hpc.md) for how to use SLURM (and PBS) environments in pipel
 
 ### System
 
+<a id="system-environments"></a>
+
 A `system` environment is the machine as it is,
 with nothing built, installed, or isolated by Calkit.
 It's an escape hatch for software Calkit doesn't manage,
@@ -837,9 +861,18 @@ Locked properties are recorded in the environment's lock file the first
 time it's checked.
 On a machine where one of them differs, `calkit run` skips the stages
 using the environment rather than mixing results from different
-machines, until the lock is updated with `calkit update env --lock`.
+machines, until the lock is updated with
+`calkit update env -n NAME --lock`.
 With `relock: auto`, the lock follows the machine instead, and the
 stages rerun.
+
+<!-- TODO: needs human review -->
+
+Locking a property the machine can't supply, e.g., a tool that isn't
+installed, is an error rather than a recorded null---a stage that claims to
+be pinned to something it isn't is worse than one that pins nothing.
+A property that's neither listed below nor an app's version
+is reported as an error too, rather than silently locking nothing.
 
 <!-- AUTO-GENERATED: SYSTEM-LOCK-PROPERTIES:START -->
 
@@ -1796,46 +1829,6 @@ which the Mermaid CLI finds through fontconfig on Linux,
 but not on macOS or Windows, where Chrome, which it draws with,
 doesn't use fontconfig.
 
-## System environments
-
-A `system` environment runs things on the machine as it is, with nothing
-built, installed, or isolated.
-It's the escape hatch for software Calkit doesn't manage, e.g., a site-wide
-module system or a hand-built toolchain.
-
-Nothing about the machine is pinned by default, since opting out of
-isolation is the point of this kind.
-`lock` is how a project says which properties its results actually depend
-on:
-
-```yaml
-environments:
-  cluster:
-    kind: system
-    host: gpu-node-1.example.edu
-    lock:
-      - os
-      - julia-version
-```
-
-Locked properties are written to the environment's lock file, which stages
-depend on, the first time the environment is checked.
-On a machine where one of them differs, the lock is left alone, so
-results already computed stay current, and stages that need to run are
-skipped there rather than mixing in results from a different machine.
-Run `calkit update env -n NAME --lock` to make the new machine the one
-results come from, or set `relock: auto` for the lock to follow whichever
-machine runs the stages.
-Locking a property the machine can't supply, e.g., a tool that isn't
-installed, is an error rather than a recorded null---a stage that claims to
-be pinned to something it isn't is worse than one that pins nothing.
-
-<!-- prettier-ignore -->
-!!! note
-    The properties available to `lock` are a fixed set, so editors can offer
-    them and a typo is reported rather than silently locking nothing. See
-    the `system` entry in the reference below for the full list.
-
 ## Running a project on more than one machine
 
 A project often runs on more than one machine, e.g., a laptop for the
@@ -1846,7 +1839,7 @@ These settings decide what happens where:
   for it to run there.
   Elsewhere, its stages are skipped and keep their outputs, so the rest
   of the pipeline still runs
-  (see [requirements](requirements.md#requirements-of-a-stage-or-an-environment)).
+  (see [requirements](requirements.md#stage-or-environment-specific-requirements)).
 - A `switch` environment picks one of several environments by machine,
   e.g., a SLURM cluster where `sbatch` exists and this machine otherwise,
   without rerunning stages when the project moves between them.

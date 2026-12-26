@@ -2,26 +2,43 @@
 
 LaTeX is a longstanding favorite typesetting system for technical
 documents, and its math syntax has become the de facto standard.
-It's also a great choice to use in a Calkit pipeline to produce
-papers and theses since it can easily include figures, tables, and
-even numerical result values produced in other stages,
+
+<!-- TODO: needs human review -->
+
+With Calkit, a paper or thesis written in LaTeX takes its figures, tables,
+and numbers straight from what the project's [pipeline](pipeline/index.md)
+produces,
 so there's no need to copy/paste them in, like you might in
-like Microsoft Word.
+Microsoft Word,
+and the PDF is rebuilt whenever anything it uses changes,
+so it always matches the results.
 
-For one-off compilation,
-Calkit offers a `calkit latex build` command,
-which will invoke `latexmk`, optionally using one of the
-project's [environments](environments.md):
+<!-- TODO: needs human review -->
 
-```sh
-calkit latex build paper/main.tex --env tex
-```
+The shortest path there:
 
-Without `--env`, a document a pipeline stage builds is built as that
-stage does, i.e., in its environment and with its options.
-Otherwise, `latexmk` is called directly
-if it's installed on the system, and in Calkit's TinyTeX/TeXlive
-container if it isn't.
+1. [Add the document to the pipeline](#adding-a-document-to-the-pipeline)
+   as a `latex` stage,
+   or start a new one from a [template](#using-a-template),
+   which adds the stage too.
+1. [Include](#including-project-components) the figures, tables, and values
+   the pipeline produces with `\ckfigure`, `\cktable`, and `\ckvalue`.
+1. Call `calkit run`, which runs the stages that produce them,
+   then builds the PDF.
+
+<!-- TODO: needs human review -->
+
+To write on Overleaf, e.g., with coauthors,
+link the document to an Overleaf project,
+and `calkit overleaf sync` brings each side's edits to the other,
+along with what the document includes from the pipeline;
+see [Overleaf integration](overleaf.md).
+To write on your machine,
+[VS Code](#previewing-in-vs-code) previews a change without running the rest
+of the pipeline.
+The rest of this page is reference for those steps,
+then for what else Calkit does with a LaTeX document,
+e.g., comparing revisions and keeping comments in the source.
 
 ## Adding a document to the pipeline
 
@@ -49,33 +66,20 @@ pipeline:
 
 <!-- TODO: needs human review -->
 
-## Previewing in VS Code
+To build a document once, outside the pipeline,
+Calkit offers a `calkit latex build` command,
+which will invoke `latexmk`, optionally using one of the
+project's [environments](environments.md):
 
-`calkit run` brings everything the document depends on up to date first,
-which can take a while.
-To see how a change to the document looks,
-use the "Preview PDF" button in the editor toolbar for a document a `latex`
-stage builds.
-It builds the document the way its stage does, in the stage's environment,
-with the figures and other inputs as they are, without running the stages
-that make them.
-The PDF goes where the stage puts it,
-and the stage still shows as out of date until `calkit run` builds it,
-if the document or its inputs changed.
-It won't start while the pipeline is running.
+```sh
+calkit latex build paper/main.tex --env tex
+```
 
-For a project whose documents build with a
-[TeX Live environment](environments.md#tex-live),
-`calkit update vscode-config` sets up LaTeX Workshop to build them that way,
-so it also previews each time you save,
-and "Preview PDF" uses the same build.
-Otherwise, LaTeX Workshop builds on save with its own settings,
-and "Preview PDF" builds in a terminal.
-LaTeX Workshop looks for every document's PDF in one place:
-if all the `latex` stages set the same `output_dir`, it looks there,
-so a document no stage builds won't show in its viewer;
-otherwise, it looks beside each document,
-so a stage that puts its PDF elsewhere won't.
+Without `--env`, a document a pipeline stage builds is built as that
+stage does, i.e., in its environment and with its options.
+Otherwise, `latexmk` is called directly
+if it's installed on your machine, and in Calkit's default TeX Live
+environment if it isn't.
 
 ## Using a template
 
@@ -109,58 +113,10 @@ For a template whose class loads packages a build may not detect,
 e.g., `latex/pnas`, which uses Helvetica and English hyphenation,
 the environment lists them under `packages` from the start.
 
-## Packages
-
-Calkit's LaTeX image includes the packages used by common journal classes
-and most papers,
-which makes it a fraction of the size of a full TeX Live distribution.
-If a document uses a package the image doesn't include,
-`calkit latex build` will install it the first time it's needed.
-Installed packages are kept in the project in `.calkit/local/texmf`,
-which is ignored by Git,
-so they don't need to be installed again on the next build.
-
-<!-- TODO: needs human review -->
-
-Packages are only installed automatically in a
-[TeX Live environment](environments.md#tex-live),
-whose lock gains them,
-or a Docker environment built from Calkit's image.
-With no environment specified and no stage building the document,
-`calkit latex build` uses the LaTeX installed on your machine if there is
-one, and otherwise a TeX Live environment Calkit keeps for the machine
-in `~/.calkit/texlive`.
-For other images or a LaTeX distribution installed on your machine,
-you'll need to install packages the usual way.
-
-## Inputs
-
-A document's class, style, bibliography, and figure files
-need to be declared as inputs to its pipeline stage.
-`calkit new latex-stage` and `calkit new publication`
-scan through the document and
-add the ones that live in the project, following `\input`, `\include`, and
-any class or style file that loads others.
-Pass `--no-detect-inputs` to turn this off, and `--input` to add more.
-`calkit xr` detects the same inputs when the command it wraps builds a
-document.
-
-<!-- TODO: needs human review -->
-
-`calkit.sty` and the `_calkit` folder beside the document aren't inputs,
-since Calkit writes them for the build.
-
-The stage also depends on whatever the document includes this way when the
-pipeline is compiled, declared or not,
-so a figure added later, e.g., on Overleaf, rebuilds the paper when it
-changes.
-Declaring them still matters for the web app's in-browser editor,
-which loads exactly what the stage declares.
-
 ## Including project components
 
 A document can include figures, tables, and result values from anywhere in
-the project by their path, with the commands the `calkit` package:
+the project by their path, with commands from the `calkit` package:
 
 ```latex
 \usepackage{calkit}
@@ -339,6 +295,84 @@ results file by the pipeline.
 those read their argument as a number.
 For a value with units, write the unit after it, e.g.,
 `\ckvalue[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
+
+<!-- TODO: needs human review -->
+
+## Previewing in VS Code
+
+`calkit run` brings everything the document depends on up to date first,
+which can take a while.
+To see how a change to the document looks,
+use the "Preview PDF" button in the editor toolbar for a document a `latex`
+stage builds.
+It builds the document the way its stage does, in the stage's environment,
+with the figures and other inputs as they are, without running the stages
+that make them.
+The PDF goes where the stage puts it,
+and the stage still shows as out of date until `calkit run` builds it,
+if the document or its inputs changed.
+It won't start while the pipeline is running.
+
+For a project whose documents build with a
+[TeX Live environment](environments.md#tex-live),
+`calkit update vscode-config` sets up LaTeX Workshop to build them that way,
+so it also previews each time you save,
+and "Preview PDF" uses the same build.
+Otherwise, LaTeX Workshop builds on save with its own settings,
+and "Preview PDF" builds in a terminal.
+LaTeX Workshop looks for every document's PDF in one place:
+if all the `latex` stages set the same `output_dir`, it looks there,
+so a document no stage builds won't show in its viewer;
+otherwise, it looks beside each document,
+so a stage that puts its PDF elsewhere won't.
+
+## Inputs
+
+A document's class, style, bibliography, and figure files
+need to be declared as inputs to its pipeline stage.
+`calkit new latex-stage` and `calkit new publication`
+scan through the document and
+add the ones that live in the project, following `\input`, `\include`, and
+any class or style file that loads others.
+Pass `--no-detect-inputs` to turn this off, and `--input` to add more.
+`calkit xr` detects the same inputs when the command it wraps builds a
+document.
+
+The stage also depends on whatever the document includes this way when the
+pipeline is compiled, declared or not,
+so a figure added later, e.g., on Overleaf, rebuilds the paper when it
+changes.
+Declaring them still matters for the web app's in-browser editor,
+which loads exactly what the stage declares.
+
+<!-- TODO: needs human review -->
+
+`calkit.sty` and the `_calkit` folder beside the document aren't inputs,
+since Calkit writes them for the build.
+
+## Packages
+
+<!-- TODO: needs human review -->
+
+Packages are installed automatically in a
+[TeX Live environment](environments.md#tex-live),
+whose lock gains them,
+or a Docker environment built from Calkit's image.
+With no environment specified and no stage building the document,
+`calkit latex build` uses the LaTeX installed on your machine if there is
+one, and otherwise a TeX Live environment Calkit keeps for the machine
+in `~/.calkit/texlive`.
+For other images or a LaTeX distribution installed on your machine,
+you'll need to install packages the usual way.
+
+Calkit's LaTeX Docker image includes the packages
+used by common journal classes and most papers,
+which makes it a fraction of the size of a full TeX Live distribution.
+If a document built with it uses a package the image doesn't include,
+`calkit latex build` will install it the first time it's needed.
+Installed packages are kept in the project in `.calkit/local/texmf`,
+which is ignored by Git,
+so they don't need to be installed again on the next build.
 
 ## Build dates
 
@@ -671,32 +705,35 @@ thread, so newer attributes survive older tools.
 
 ### From the command line
 
-`calkit latex comments` reads and edits threads in place.
+`calkit list comments`, `calkit new comment`, `calkit update comment`,
+and `calkit delete comment` read and edit threads in place.
 To list a document's threads, including those in files it inputs,
 in the order they appear:
 
 ```sh
-calkit latex comments list paper/main.tex --unresolved
+calkit list comments paper/main.tex --unresolved
 ```
 
 To start a thread above the paragraph at a line, about some of its text:
 
 ```sh
-calkit latex comments add paper/intro.tex --line 12 \
+calkit new comment paper/intro.tex --line 12 \
   --highlight "the wake recovers" -m "How quickly?"
 ```
 
-This prints the new thread's ID, which `reply`, `resolve`, `reopen`,
-and `delete` take with `--id`.
+This prints the new thread's ID, which `calkit update comment`
+(with `--reply`, `--resolve`, or `--reopen`) and `calkit delete comment`
+take with `--id`.
 They also take `--line` with the number of any line in the thread:
 
 ```sh
-calkit latex comments reply paper/intro.tex --id 3f9a2c1b -m "Within 3D."
-calkit latex comments resolve paper/intro.tex --id 3f9a2c1b
+calkit update comment paper/intro.tex --id 3f9a2c1b --reply "Within 3D."
+calkit update comment paper/intro.tex --id 3f9a2c1b --resolve
 ```
 
 Authors default to Git's `user.name` and `user.email`.
-Pass `--json` to `list` or `add` for output other programs can read.
+Pass `--json` to `list comments` or `new comment`
+for output other programs can read.
 
 ### In VS Code
 

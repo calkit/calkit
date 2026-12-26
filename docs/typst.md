@@ -12,11 +12,11 @@ pipeline:
   stages:
     paper:
       kind: typst
-      target_path: paper/paper.typ
+      target_path: paper/main.typ
       environment: typst
 ```
 
-The PDF goes beside the document, e.g., `paper/paper.pdf`, unless
+The PDF goes beside the document, e.g., `paper/main.pdf`, unless
 `output_path` says otherwise, and is stored with DVC, or in Git with
 `output_storage: git`.
 Extra arguments for `typst compile` go in `args`,
@@ -127,7 +127,7 @@ wherever the document, or a Typst file it includes, imports it from,
 e.g., beside the document, but never over a `calkit.typ` it didn't write,
 or one a newer Calkit wrote, which it warns you to upgrade to.
 Keep it in Git, so the document compiles the same without Calkit, e.g.,
-with `typst compile --root . paper/paper.typ` from the project's folder,
+with `typst compile --root . paper/main.typ` from the project's folder,
 as long as the files it reads are on this machine.
 A value without a format is written as the results file has it, except
 that Typst reads some JSON numbers with 17 significant figures one unit

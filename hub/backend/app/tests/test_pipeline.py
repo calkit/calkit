@@ -15,6 +15,8 @@ from app.pipeline import (
     color_mermaid_by_status,
     compute_stage_statuses,
     find_frozen_tainted_stages,
+    find_stage_for_path,
+    fold_generated_stage_statuses,
 )
 from app.storage import ProjectStorage
 
@@ -996,6 +998,12 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             name: locked for name in ("added", "dropped", "frozen", "loop@a")
         }
     }
+    # A dep dropped from dvc.yaml since, which has changed, e.g., calkit.yaml
+    # once a stage stopped depending on it
+    dvc_lock["stages"]["dropped-dep"] = {
+        **locked,
+        "deps": locked["deps"] + [{"path": "new.csv", "md5": _md5("old\n")}],
+    }
     dvc_yaml = {
         "stages": {
             # A dep and an out declared since the last run, so with no hash
@@ -1007,6 +1015,11 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
             # Dropping a declaration leaves the locked hashes to compare,
             # which still match, so DVC doesn't call it changed
             "dropped": {"cmd": "python script.py", "outs": ["out.txt"]},
+            "dropped-dep": {
+                "cmd": "python script.py",
+                "deps": ["script.py"],
+                "outs": ["out.txt"],
+            },
             "frozen": {
                 "cmd": "python script.py",
                 "deps": ["script.py", "new.csv"],
@@ -1032,6 +1045,7 @@ def test_declared_deps_and_outs_missing_from_lock(tmp_path):
     assert statuses["added"].modified_inputs == ["new.csv"]
     assert statuses["added"].modified_outputs == ["extra.txt"]
     assert statuses["dropped"].status == "up-to-date"
+    assert statuses["dropped-dep"].status == "up-to-date"
     assert statuses["loop@a"].status == "up-to-date"
     # Frozen still reads as frozen, but its change keeps it tainted
     assert statuses["frozen"].status == "frozen"
@@ -1409,3 +1423,84 @@ def test_color_mermaid_by_status() -> None:
     assert "\tclass node1 stale" in colored
     assert "\tclass node2 up-to-date" in colored
     assert "node3 " not in colored.split("classDef", 1)[1]
+
+
+def test_fold_generated_stage_statuses() -> None:
+    # An item's own stage is the item, and one detecting a stage's inputs is
+    # folded into it, which is as out of date as the worst of them, for all
+    # their reasons, or into every item of an iterated stage
+    folded = fold_generated_stage_statuses(
+        {
+            "run[a]": StageStatus(
+                status="up-to-date", modified_inputs=["x.csv"]
+            ),
+            "run[b]": StageStatus(status="up-to-date"),
+            "run/detect-inputs": StageStatus(
+                status="stale", modified_inputs=["src/helper.py", "x.csv"]
+            ),
+            "sim@x": StageStatus(status="up-to-date"),
+            "plot": StageStatus(status="frozen"),
+            "plot/detect-inputs": StageStatus(
+                status="stale", modified_command=True
+            ),
+            "gone/detect-inputs": StageStatus(status="not-run"),
+        }
+    )
+    assert folded == {
+        "run@a": StageStatus(
+            status="stale", modified_inputs=["x.csv", "src/helper.py"]
+        ),
+        "run@b": StageStatus(
+            status="stale", modified_inputs=["src/helper.py", "x.csv"]
+        ),
+        "sim@x": StageStatus(status="up-to-date"),
+        "plot": StageStatus(status="frozen", modified_command=True),
+        "gone": StageStatus(status="not-run"),
+    }
+    # What an item's own stage makes is the item's, as stages are shown
+    dvc_lock = {
+        "stages": {
+            "run[a]": {"outs": [{"path": "fig.png"}]},
+            "run/detect-inputs": {
+                "outs": [{"path": ".calkit/detected-inputs/run/a.json"}]
+            },
+        }
+    }
+    assert find_stage_for_path("fig.png", dvc_lock) == "run@a"
+    for valid_stages in [{"run@a"}, {"other"}]:
+        assert (
+            find_stage_for_path("fig.png", dvc_lock, valid_stages=valid_stages)
+            == "run@a"
+        )
+    assert (
+        find_stage_for_path(".calkit/detected-inputs/run/a.json", dvc_lock)
+        == "run"
+    )
+    assert find_stage_for_path("other.png", dvc_lock) is None
+    # A frozen item and what reads it are named as they're shown
+    dvc_yaml = {
+        "stages": {
+            "run[a]": {"cmd": "r", "frozen": True, "outs": ["fig.png"]},
+            "plot": {"cmd": "p", "deps": ["fig.png"]},
+        }
+    }
+    dvc_lock = {
+        "stages": {
+            "run[a]": {"cmd": "r", "outs": [{"path": "fig.png"}]},
+            "plot": {"cmd": "p", "deps": [{"path": "fig.png"}]},
+        }
+    }
+    for modified_inputs, expected in [
+        (["x.csv"], {"run@a", "plot"}),
+        ([], set()),
+    ]:
+        statuses = {
+            "run@a": StageStatus(
+                status="frozen", modified_inputs=modified_inputs
+            ),
+            "plot": StageStatus(status="up-to-date"),
+        }
+        assert (
+            find_frozen_tainted_stages(dvc_yaml, dvc_lock, statuses)
+            == expected
+        )

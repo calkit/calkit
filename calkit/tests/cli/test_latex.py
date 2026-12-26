@@ -44,7 +44,7 @@ def get_value(tex: str, key: str) -> str:
 
 def test_from_json(tmp_dir):
     # Test setup
-    data = {"sup": 5.555, "lol": 3}
+    data = {"sup": 5.555, "lol": 3, "cutoffFrequency": 1}
     with open("test.json", "w") as f:
         json.dump(data, f)
     with open("test2.json", "w") as f:
@@ -72,6 +72,8 @@ def test_from_json(tmp_dir):
             "theresults",
             "--format-json",
             json.dumps(fmt_dict),
+            "--format",
+            "mult={3*2*3.14159/cutoffFrequency:.1f} s",
         ],
         check=True,
     )
@@ -85,6 +87,7 @@ def test_from_json(tmp_dir):
     assert get_value(tex, "result2") == "sup is 5.555 and lol is 3"
     assert get_value(tex, "result3") == "1.7e+14"
     assert get_value(tex, "lol") == "3"
+    assert get_value(tex, "mult") == "18.8 s"
     # Both output files should have been written with the same content
     with open("paper/results2.tex") as f:
         assert f.read() == tex
@@ -327,6 +330,8 @@ def test_build_ck_components(tmp_dir):
         )
     with open("results/count.tex", "w") as f:
         f.write("Trials: 42.\n")
+    with open("results/runs.csv", "w") as f:
+        f.write("run,n\n" + "".join(f"r{i},{i}\n" for i in range(5)))
     # A value quoted from a reference, recorded in calkit.yaml
     with open("refs.bib", "w") as f:
         f.write("@article{liu2025, title={Orbits}, author={Liu, A.}}\n")
@@ -397,6 +402,9 @@ def test_build_ck_components(tmp_dir):
             "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"
             "\\ckinclude{results/count}\n"
+            "\\cktable[rows=2]{results/runs.csv}\n"
+            "\\resizebox{3cm}{!}{\\cktable[rows=1]{results/runs.csv}}\n"
+            "\\cktable[rows=all]{results/runs.csv}\n"
             "\\end{document}\n"
         )
     # Components can be mapped in without building
@@ -480,6 +488,19 @@ def test_build_ck_components(tmp_dir):
     assert "Spaced: 0.1." in text
     assert "Colon: 7." in text
     assert "Trials: 42." in text
+    # A table shows up to its rows, saying when it's cut short, even in a
+    # box, or all of them
+    pdf = pypdfium2.PdfDocument("paper/main.pdf")
+    try:
+        all_text = " ".join(
+            " ".join(page.get_textpage().get_text_range().split())
+            for page in pdf
+        )
+    finally:
+        pdf.close()
+    assert all_text.count("First 2 rows of results/runs.csv") == 1
+    assert all_text.count("First row of results/runs.csv") == 1
+    assert all_text.count("r4 4") == 1
     # A bookmark shows the value as it is, rather than the command
     pdf = pypdfium2.PdfDocument("paper/main.pdf")
     try:
@@ -2386,14 +2407,14 @@ def test_comments(tmp_dir):
     with open("main.md") as f:
         assert "Code." not in f.read()
     # Hand-written threads can close on a message's last line
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("<!-- COMMENT\n  D:\n    Short. -->\nEnd.\n")
     listed = json.loads(ck("list", "main.md", "--json"))
     assert listed[-1]["messages"][0]["text"] == "Short."
     assert listed[-1]["anchor"]["text"] == "End."
     # A thread shown in a fence, e.g., as an example, is code, not a thread
     example = "````md\n<!-- COMMENT\n  E:\n    Example.\n-->\n```\n````\n"
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("\n" + example)
     assert len(json.loads(ck("list", "main.md", "--json"))) == len(listed)
     with open("main.md") as f:
@@ -2457,12 +2478,15 @@ def test_from_markdown(tmp_dir):
             "<!-- /calkit values -->\n"
         )
     with open("template.tex", "w") as f:
-        f.write("$body$\nBuilt by $calkit-version$ from $project$.\n")
+        f.write(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "$body$\nBuilt by $calkit-version$ from $project$.\n"
+        )
     os.makedirs("img")
     with open("img/p.png", "wb") as f:
         f.write(b"")
-    with open("main.md", "a") as f:
-        f.write("\n![A plot](img/p.png)\n")
+    with open("main.md", "a", encoding="utf-8") as f:
+        f.write("\n![A plot \U0001f389](img/p.png)\n")
     # Both LaTeX, with images pointed at from where it's written, and a
     # second copy of it
     subprocess.check_call(
@@ -2479,8 +2503,11 @@ def test_from_markdown(tmp_dir):
             "template.tex",
         ]
     )
-    assert "{../img/p.png}" in open("other/main.tex").read()
-    tex = open("build/main.tex").read()
+    assert "{../img/p.png}" in open("other/main.tex", encoding="utf-8").read()
+    with open("build/main.tex", encoding="utf-8") as f:
+        tex = f.read()
+    # An emoji pdfLaTeX would stop at has something to draw it
+    assert r"\texttwemoji{1f389}" in tex.split(r"\begin{document}")[0]
     # The value is current and links to the question citing it, not just
     # the first to cite its file
     assert r"\href{https://calkit.io/someone/proj/questions/2}{2.0}" in tex
@@ -2489,7 +2516,7 @@ def test_from_markdown(tmp_dir):
     version = re.sub(r"\.dev\d+$", ".dev", calkit.__version__.split("+")[0])
     assert f"Built by {version} from" in tex
     # The Markdown itself is kept current too
-    assert "-->2.0<!--" in open("main.md").read()
+    assert "-->2.0<!--" in open("main.md", encoding="utf-8").read()
     # Only PDFs and LaTeX can be written
     result = subprocess.run(
         ["calkit", "latex", "from-markdown", "main.md", "-o", "main.html"],

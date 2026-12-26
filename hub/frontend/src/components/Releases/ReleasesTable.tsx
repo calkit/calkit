@@ -508,6 +508,7 @@ const ReleasesTable = ({
             . This cannot be undone.
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={confirmDelete.onClose}>Cancel</Button>
             <Button
               variant="danger"
               isLoading={deleteMutation.isPending}
@@ -515,7 +516,6 @@ const ReleasesTable = ({
             >
               Delete
             </Button>
-            <Button onClick={confirmDelete.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

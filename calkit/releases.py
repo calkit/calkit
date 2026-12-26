@@ -943,8 +943,12 @@ def prune_for_stage(
 
     def is_required(name: str) -> bool:
         # Foreach/matrix stages are keyed by base name in calkit.yaml but
-        # generated as "stage@item" in dvc.yaml and dvc.lock
-        return name in required_stages or name.split("@")[0] in required_stages
+        # generated as "stage@item" in dvc.yaml and dvc.lock, or "stage[item]"
+        # when they find paths
+        return (
+            name in required_stages
+            or calkit.pipeline.get_calkit_stage_name(name) in required_stages
+        )
 
     # Drop the stages we don't need, along with any environment that only
     # those stages used

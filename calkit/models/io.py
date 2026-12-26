@@ -12,7 +12,13 @@ from calkit.models.base import Model
 
 class InputsFromStageOutputs(Model):
     from_stage_outputs: str = Field(
-        description="Name of a stage whose outputs are inputs to this one."
+        description=(
+            "Name of a stage whose outputs are inputs to this one, "
+            "including those listed in files. One item of an iterated stage "
+            "can be named like 'stage@item', as for 'calkit run', and an "
+            "iterated stage can name one by its values, like "
+            "'stage@{case}', so each of its items takes its own."
+        )
     )
 
 
@@ -429,9 +435,29 @@ class PathInput(Model):
             "env-var",
             "file-part",
             "python-object",
+            "list-file",
         ):
             raise ValueError(f"a '{data['kind']}' input is not a path")
         return data
+
+
+class ListFile(Model):
+    """A file listing more of a stage's inputs or outputs, e.g., ones only
+    the code knows.
+
+    A JSON or YAML file holds a list, each entry written as it would be in
+    the stage, and a ``.txt`` file holds a path per line. An iterated
+    stage can name a file for each item, so its items can read and make
+    different files.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["list-file"] = Field(description="Always 'list-file'.")
+    path: str = Field(
+        description="Path to the file, a JSON or YAML list, or a '.txt' file "
+        "with a path per line. An iterated stage can name one for each item, "
+        "e.g., 'analysis/{case}/inputs.json'."
+    )
 
 
 class Input(Model):

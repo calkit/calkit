@@ -231,18 +231,18 @@ const Delete = ({
             </AlertDialogBody>
             <AlertDialogFooter gap={3}>
               <Button
-                variant="danger"
-                type="submit"
-                isLoading={isSubmitting || mutation.isPending}
-              >
-                Delete
-              </Button>
-              <Button
                 ref={cancelRef}
                 onClick={onClose}
                 isDisabled={isSubmitting}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="danger"
+                type="submit"
+                isLoading={isSubmitting || mutation.isPending}
+              >
+                Delete
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

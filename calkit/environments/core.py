@@ -15,7 +15,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import toml
 import yaml
@@ -25,7 +25,7 @@ from sqlitedict import SqliteDict
 import calkit
 
 if TYPE_CHECKING:
-    from calkit.models.core import SwitchOption
+    from calkit.models.environments import SwitchOption
 
 DOCKER_ARCHS = [
     "amd64",
@@ -1115,7 +1115,7 @@ def get_uv_extras(env: dict) -> list[str]:
     """
     from pydantic import ValidationError
 
-    from calkit.models.core import UvExtra
+    from calkit.models.environments import UvExtra
 
     extras = []
     for extra in env.get("extras") or []:
@@ -1220,7 +1220,7 @@ def _load_switch(env_name: str, envs: dict) -> list["SwitchOption"]:
     """A switch's options, validated."""
     from pydantic import ValidationError
 
-    from calkit.models.core import SwitchEnvironment
+    from calkit.models.environments import SwitchEnvironment
 
     try:
         return SwitchEnvironment.model_validate(envs.get(env_name)).switch
@@ -1238,7 +1238,7 @@ def check_condition(condition: object) -> bool:
     """Check whether a switch condition, e.g., ``os_is: linux``, holds on
     this machine.
     """
-    from calkit.models.core import (
+    from calkit.models.environments import (
         AppExistsCondition,
         EnvVarEqualsCondition,
         EnvVarExistsCondition,
@@ -2557,6 +2557,10 @@ STAGE_KIND_APPS = {
 # Those that run their app in their environment instead, unless it's only
 # a machine
 STAGE_KINDS_RUN_IN_ENV = frozenset({"gimp-export", "inkscape-export"})
+# The app each kind of stage needs installed on this machine only when its
+# environment is `_system`, e.g., a Typst stage in a Docker environment gets
+# Typst from the image instead
+SYSTEM_ENV_STAGE_KIND_APPS = {"typst": "typst"}
 
 
 def get_stage_app_env_name(stage: dict, envs: dict) -> str | None:
@@ -2661,14 +2665,16 @@ def get_implied_stage_app(
     stage: dict, used: list[tuple[str, dict]], project_requirements: list
 ) -> str | None:
     """Get the app a stage's kind runs here from the system, e.g., Word,
-    unless it's declared here, or runs in the stage's environment, e.g.,
-    Inkscape in a Docker one.
+    or Typst with the `_system` environment, unless it's declared here, or
+    runs in the stage's environment, e.g., Inkscape in a Docker one.
 
     Such a stage runs here whatever machine it names, so what's declared
     for another machine doesn't count.
     """
     kind = str(stage.get("kind"))
     app = STAGE_KIND_APPS.get(kind)
+    if app is None and str(stage.get("environment") or "_system") == "_system":
+        app = SYSTEM_ENV_STAGE_KIND_APPS.get(kind)
     if app is None:
         return None
     # A switch counts as what it picks, which is among those used
@@ -2694,7 +2700,21 @@ def get_pipeline_env_names(
     """
     import calkit
     import calkit.markdown
-    from calkit.pipeline import get_stage_items
+    from calkit.pipeline import (
+        get_detect_from_paths,
+        get_shown_stage_name,
+        get_stage_items,
+        parse_generated_stage_name,
+    )
+
+    def reads_matlab(stage: Any) -> bool:
+        # What detecting its inputs reads, which takes MATLAB
+        if not isinstance(stage, dict):
+            return False
+        detect_from = get_detect_from_paths(stage)
+        if detect_from:
+            return any(p.lower().endswith(".m") for p in detect_from)
+        return str(stage.get("kind")).startswith("matlab-")
 
     @functools.cache
     def outer_runs_elsewhere(env_name: str) -> bool:
@@ -2720,10 +2740,23 @@ def get_pipeline_env_names(
         for k, v in stages.items()
         if not (isinstance(v, dict) and v.get("frozen"))
     }
+    # Stages named as DVC has them are those they're compiled from, except
+    # that detecting a stage's inputs only takes its environment, or each
+    # item's, for MATLAB code
+    any_named = bool(targets)
+    shown_targets = []
+    for target in targets or []:
+        parsed = parse_generated_stage_name(target)
+        if parsed is not None and parsed[1] is None:
+            if reads_matlab(stages.get(parsed[0])):
+                shown_targets.append(parsed[0])
+        else:
+            shown_targets.append(get_shown_stage_name(target))
+    targets = shown_targets
     # An item named runs in its own environment, not its siblings'
-    item_targets = {t for t in targets or [] if "@" in t}
-    stage_targets = set(targets or []) - item_targets
-    if targets:
+    item_targets = {t for t in targets if "@" in t}
+    stage_targets = set(targets) - item_targets
+    if any_named:
         # Split targets by "@" to handle sub-stages from iterations
         targets = [t.split("@")[0] for t in targets]
         # A target naming a markdown stage covers every stage its file

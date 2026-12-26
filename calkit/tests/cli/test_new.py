@@ -2703,6 +2703,18 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     with zipfile.ZipFile(io.BytesIO(uploads[1].data)) as zipf:
         assert zipf.namelist() == checked[0]
     assert calkit.load_calkit_info()["releases"]["v3"]["includes_pipeline"]
+    # A project release is one zip, and the repo's latest unless told not
+    httpserver.clear_log()
+    res = release("-n", "v3.1", ".")
+    assert res.exit_code == 0, res.stdout
+    uploads = get_requests("POST")[1:]
+    assert [req.args["name"] for req in uploads] == ["kit-test-v3.1.zip"]
+    assert get_requests("PATCH")[0].json["make_latest"] == "true"
+    assert calkit.load_calkit_info()["releases"]["v3.1"]["kind"] == "project"
+    httpserver.clear_log()
+    res = release("-n", "v3.2", "--no-github-latest", ".")
+    assert res.exit_code == 0, res.stdout
+    assert get_requests("PATCH")[0].json["make_latest"] == "false"
     # Several paths can be given a kind, but which one is of that kind
     # can't be told, so none is declared as one
     res = release(

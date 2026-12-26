@@ -969,8 +969,8 @@ class Release(Model):
     ) = Field(
         default=None,
         description=(
-            "What the release is of, if one kind of thing, e.g., not "
-            "several files."
+            "What kind of artifact is being released, e.g., project, "
+            "dataset, figure, publication."
         ),
     )
     path: str | list[str] | None = Field(

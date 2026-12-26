@@ -12764,7 +12764,7 @@
             }
           ],
           "default": null,
-          "description": "What the release is of, if one kind of thing, e.g., not several files.",
+          "description": "What kind of artifact is being released, e.g., project, dataset, figure, publication.",
           "title": "Kind"
         },
         "path": {

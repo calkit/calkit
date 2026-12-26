@@ -5708,16 +5708,15 @@ def new_release(
         ),
     ] = False,
     github_latest: Annotated[
-        bool,
+        bool | None,
         typer.Option(
-            "--github-latest",
+            "--github-latest/--no-github-latest",
             help=(
-                "With --to github, mark the release as the repo's latest. "
-                "Otherwise GitHub decides for a project release, and a "
-                "release of files isn't."
+                "With --to github, whether to mark the release as the "
+                "repo's latest. By default, only a project release is."
             ),
         ),
-    ] = False,
+    ] = None,
     license_ids: Annotated[
         list[str],
         typer.Option(
@@ -5764,7 +5763,7 @@ def new_release(
             raise_error("A project release can't include other paths")
         if include_pipeline or embed_kit:
             raise_error("--pipeline and --kit take one path")
-    if github_latest and not to_github:
+    if github_latest is not None and not to_github:
         raise_error("--github-latest only applies with --to github")
     if to_github:
         if draft_only:
@@ -6178,13 +6177,11 @@ def new_release(
                         body=release_description or "",
                         asset_paths=asset_paths,
                         # A file's release isn't the project's latest
-                        # version, e.g., of a CLI the repo also releases
+                        # version, unless that's asked for
                         make_latest=(
-                            True
-                            if github_latest
-                            else None
-                            if path == "."
-                            else False
+                            path == "."
+                            if github_latest is None
+                            else github_latest
                         ),
                     )["html_url"]
                 except Exception as e:

@@ -329,9 +329,10 @@ so nothing is added to the references or `CITATION.cff`,
 and no authors or license are asked for.
 When there's something to cite, e.g., at submission,
 release to an archival service as above.
-Unless the whole project is released, i.e., with `.` as the path,
-it isn't marked as the repo's latest release;
-add `--github-latest` to mark it.
+Only a release of the whole project, i.e., with `.` as the path,
+is marked as the repo's latest release.
+`--github-latest` marks any other, and `--no-github-latest` leaves a
+project release unmarked.
 A release of several paths is recorded with no kind,
 as is any release of a file Calkit can't tell the kind of,
 unless `--kind` gives one.

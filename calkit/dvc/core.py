@@ -300,6 +300,12 @@ def skip_stages(
     date is added to ``skipped`` with its reason, including one that only
     went out of date when a stage it depends on ran after it was visited,
     since a frozen stage has no edges to order it after them.
+
+    Any other stage about to run without an input a skipped one makes is
+    skipped too, since DVC would delete its outputs and then fail. Most are
+    in ``reasons`` already, but not all inputs are known until now, e.g.,
+    those only DVC's stages have, those detected during the run, or a file
+    in a folder that's there without it.
     """
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
@@ -335,6 +341,34 @@ def skip_stages(
     # Visited while up to date, so checked again whenever a stage runs,
     # while DVC holds the repo lock that checking needs
     unchanged: list[tuple[Any, bool]] = []
+    # What skipped stages make, with their names
+    skipped_outs: dict[str, str] = {}
+
+    def add_outs(stage: Any) -> None:
+        for out in stage.outs:
+            if out.protocol == "local":
+                skipped_outs[Path(out.fs_path).as_posix()] = (
+                    calkit.pipeline.get_shown_stage_name(stage.addressing)
+                )
+
+    def find_lost_input(stage: Any) -> str | None:
+        """Why a stage can't run, if it lacks something a skipped one
+        makes."""
+        for dep in stage.deps:
+            if dep.protocol != "local" or dep.exists:
+                continue
+            path = Path(dep.fs_path).as_posix()
+            for out, upstream in skipped_outs.items():
+                # It, a folder it's in, or something in it
+                if f"{path}/".startswith(f"{out}/") or out.startswith(
+                    f"{path}/"
+                ):
+                    return (
+                        f"it needs '{dep}' from stage '{upstream}', which is "
+                        "skipped and hasn't made it; if it was made "
+                        "elsewhere, 'calkit pull' gets it"
+                    )
+        return None
 
     def is_stale(stage: Any, **kwargs: Any) -> bool:
         # Frozen stages never report changed deps, so ask without it
@@ -353,10 +387,29 @@ def skip_stages(
         stage = original_load.__func__(cls, *args, **kwargs)
         if reason_for(stage) is not None:
             stage.frozen = True
+            add_outs(stage)
         return stage
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
         reason = reason_for(self)
+        # With --pull, DVC gets what it can itself
+        if reason is None and not kwargs.get("pull"):
+            lost_reason = find_lost_input(self)
+            if lost_reason is not None and (
+                kwargs.get("force")
+                or self.changed(
+                    kwargs.get("allow_missing", False), kwargs.get("upstream")
+                )
+            ):
+                logging.getLogger("dvc").info(
+                    "Stage '%s' can't run on this machine, skipping: %s",
+                    self.addressing,
+                    lost_reason,
+                )
+                if skipped is not None:
+                    skipped[self.addressing] = lost_reason
+                add_outs(self)
+                return None
         if reason is None:
             result = original_reproduce(self, *args, **kwargs)
             if result is not None and skipped is not None:

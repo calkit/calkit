@@ -18,6 +18,7 @@ from calkit.releases import (
     create_bibtex,
     create_citation_cff,
     create_release_readme,
+    get_default_title,
     ls_files,
     parse_bibtex,
     prune_for_stage,
@@ -192,6 +193,30 @@ def test_create_release_readme():
         release_kind="project", name="v1", git_rev="a1b2c3d"
     )
     assert readme.startswith("# v1\n\n")
+
+
+def test_get_default_title():
+    ck_info = {
+        "title": "My project",
+        "publications": [
+            {"path": "paper/paper.pdf", "title": "A paper"},
+            {"path": "paper/notes.pdf"},
+        ],
+    }
+    # What's released is titled with its own title and the release's name
+    assert get_default_title("v0.1.1", ["."], ck_info) == "My project v0.1.1"
+    assert (
+        get_default_title("draft-1", ["./paper/paper.pdf"], ck_info)
+        == "A paper draft-1"
+    )
+    # Nothing titles an untitled or undeclared path, or several paths
+    assert get_default_title("v1", ["paper/notes.pdf"], ck_info) is None
+    assert get_default_title("v1", ["data.csv"], ck_info) is None
+    assert get_default_title("v1", ["."], {}) is None
+    assert (
+        get_default_title("v1", ["paper/paper.pdf", "data.csv"], ck_info)
+        is None
+    )
 
 
 def test_parse_bibtex(monkeypatch):

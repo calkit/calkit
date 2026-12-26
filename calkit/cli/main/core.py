@@ -2475,47 +2475,9 @@ def commit(
     ]
     try:
         if kept_removals or whole_project:
-            import shutil
-            import tempfile
-
             if modified:
                 repo.git.add("--", *modified)
-            others = set(get_all_staged()) - set(commit_paths)
-
-            def reset(to_reset: list[str]) -> None:
-                # In chunks to stay under command line length limits
-                for i in range(0, len(to_reset), 100):
-                    repo.git.reset(
-                        "-q",
-                        "--",
-                        *[f":(top,literal){p}" for p in to_reset[i : i + 100]],
-                    )
-
-            git_index_path = os.path.join(
-                repo.working_dir, repo.git.rev_parse("--git-path", "index")
-            )
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                index_path = os.path.join(tmp_dir, "index")
-                shutil.copy(git_index_path, index_path)
-                with repo.git.custom_environment(GIT_INDEX_FILE=index_path):
-                    reset(sorted(others))
-                    # Cleaning up after the commit would take what's only
-                    # staged in the other index to be unused
-                    output = repo.git(
-                        c=["maintenance.auto=false", "gc.auto=0"]
-                    ).commit(cmd)
-            # Hooks can change what's committed, which this index would undo
-            committed = repo.git.diff_tree(
-                "--root",
-                "--no-commit-id",
-                "--name-only",
-                "--no-renames",
-                "-r",
-                "-z",
-                "HEAD",
-            ).split("\0")
-            own = set(commit_paths) | (set(committed) - others)
-            reset([p for p in get_all_staged() if p in own])
+            output = calkit.git.commit_staged(repo, commit_paths, message)
         else:
             if restrict:
                 cmd += ["--"] + commit_paths
@@ -2777,7 +2739,7 @@ def _offer_dvc_for_large_figures() -> list[str]:
             # that's out of date, says why and is saved in Git as it is,
             # without stopping the save. Nothing changes before it fails.
             try:
-                update_path_storage([path], to="dvc")
+                update_path_storage([path], to="dvc", no_commit=True)
             except typer.Exit as e:
                 if e.exit_code == 0:
                     raise
@@ -4317,7 +4279,7 @@ def _concurrent_scheduler_prepass(
     targets: list[str],
     keep_going: bool,
     quiet: bool,
-    skip_stages: list[str] | None = None,
+    skip_stages: dict[str, str] | None = None,
 ) -> None:
     """Submit iterated scheduler-stage jobs concurrently before ``dvc repro``.
 
@@ -4329,13 +4291,13 @@ def _concurrent_scheduler_prepass(
     ``dvc repro`` then sees the items as up-to-date and records them,
     preserving granular per-item caching so a failed sweep resumes only the
     failed items. Not used under --force (the caller runs those serially).
+    ``skip_stages`` are stages or items to leave alone, with the reasons.
     """
-    import sys
-
     import calkit.pipeline
 
+    skip_stages = skip_stages or {}
     eligible = calkit.pipeline.get_concurrent_scheduler_stages(ck_info)
-    eligible = [name for name in eligible if name not in (skip_stages or [])]
+    eligible = [name for name in eligible if name not in skip_stages]
     if targets:
         eligible = [name for name in eligible if name in targets]
     if not eligible:
@@ -4344,6 +4306,7 @@ def _concurrent_scheduler_prepass(
         item_targets, upstream_targets = (
             calkit.pipeline.get_matrix_item_targets(stage_name)
         )
+        item_targets = [t for t in item_targets if t not in skip_stages]
         if not item_targets:
             continue
         # Each item holds a local polling process for the job's lifetime, so
@@ -4357,20 +4320,29 @@ def _concurrent_scheduler_prepass(
                 "submission holds a local process, so reduce the sweep size "
                 "or split it across multiple runs."
             )
+        # Build shared upstreams first; if two items raced to build the same
+        # stale dependency, one would fail with an rwlock "busy" error. Those
+        # skipped are only known to this process, so it's done here.
+        if upstream_targets:
+            with (
+                calkit.dvc.dvc_lock_timeout(
+                    calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT
+                ),
+                calkit.dvc.skip_stages(skip_stages),
+            ):
+                returncode = _run_dvc_repro(["repro"] + upstream_targets)
+            if returncode:
+                raise_error(
+                    f"Failed to build dependencies for stage '{stage_name}'"
+                )
+        # One still lacking an input is left for the main run to deal with
+        item_targets = calkit.pipeline.get_targets_with_inputs(item_targets)
+        if not item_targets:
+            continue
         if not quiet:
             calkit.echo(
                 f"🧵 Submitting {len(item_targets)} '{stage_name}' jobs"
             )
-        # Build shared upstreams first; if two items raced to build the same
-        # stale dependency, one would fail with an rwlock "busy" error. Go
-        # through `calkit dvc` so the ck:// remote scheme is registered.
-        if upstream_targets:
-            up_cmd = [sys.executable, "-m", "calkit", "dvc", "repro"]
-            up_cmd += upstream_targets
-            if subprocess.run(up_cmd).returncode != 0:
-                raise_error(
-                    f"Failed to build dependencies for stage '{stage_name}'"
-                )
         results = calkit.pipeline.reproduce_targets_concurrently(
             item_targets, max_workers=len(item_targets)
         )
@@ -4666,7 +4638,7 @@ def run(
 ) -> dict:
     """Check requirements and run the pipeline."""
     import contextlib
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     import dvc.log
     import dvc.repo
@@ -4702,8 +4674,49 @@ def run(
             if spinner:
                 spinner.start()
 
+    # What finds the stages waiting on others, the stages it looks through,
+    # and the names of those to look at, or None for all
+    find_waiting: Callable[..., Any] = calkit.pipeline.get_waiting_finder({})
+    gate_stages: dict[str, dict] = {}
+    gate_scope: set[str] | None = set()
+
+    def update_gated_stages() -> None:
+        """Work out which stages are skipped, i.e., those that can't run
+        themselves, and those that need what one of them hasn't made."""
+        waiting, waiting_errors, blocked = find_waiting(
+            own_gated,
+            own_errors,
+            stage_names=gate_scope,
+            offered=unmet_requirements,
+        )
+        blocked_by.clear()
+        blocked_by.update(blocked)
+        gate_errors.clear()
+        gate_errors.update(own_errors | waiting_errors)
+        gated_stages.clear()
+        gated_stages.update(own_gated | waiting | gate_errors)
+
+    def would_wait(name: str, met: set[str]) -> bool:
+        """Whether all of a stage would still need something that a skipped
+        stage hasn't made if these stages' requirements were met."""
+        if not blocked_by.get(name):
+            return False
+        waiting, waiting_errors, _ = find_waiting(
+            {n: r for n, r in own_gated.items() if n not in met},
+            {n: r for n, r in own_errors.items() if n not in met},
+            stage_names=gate_scope,
+        )
+        waiting |= waiting_errors
+        items = calkit.pipeline.get_iteration_items(
+            gate_stages.get(name) or {}, params=ck_info.get("parameters")
+        )
+        return name in waiting or (
+            bool(items) and all(f"{name}@{item}" in waiting for item in items)
+        )
+
     def gate(stage_names: set[str] | None) -> None:
         """Skip the stages that can't run here, of these or all of them."""
+        nonlocal find_waiting, gate_scope, gate_stages
         expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
         # A frozen stage named with --force runs, so whether it can is
         # checked like any other's
@@ -4738,10 +4751,10 @@ def run(
                     interactive=False if spinner else None,
                     manual=can_ask,
                     requirements_by_stage=unmet_requirements,
-                    blocked_by=blocked_by,
                     checked=gate_checked,
                     machines_by_stage=remote_machines,
                     unreachable=unreachable_stages,
+                    waiting=False,
                 )
             # A machine that couldn't be reached may only need asking about,
             # e.g., for its host
@@ -4753,23 +4766,35 @@ def run(
                         system_info=system_info,
                         interactive=True,
                         checked=gate_checked,
+                        waiting=False,
                     )
                 gated |= retried
+            # Those skipped as requested needn't be able to run, nor be
+            # offered what they need to
+            for found in (gated, errors, unmet_requirements):
+                for name in list(found):
+                    if name.split("@")[0] in skip:
+                        del found[name]
+            own_gated.update(gated)
+            own_errors.update(errors)
+            if stage_names is None:
+                gate_scope = None
+            elif gate_scope is not None:
+                gate_scope = gate_scope | stage_names
+            gate_stages = expanded.get("pipeline", {}).get("stages", {})
+            find_waiting = calkit.pipeline.get_waiting_finder(expanded)
+            known_errors = set(gate_errors)
+            update_gated_stages()
         except Exception as e:
             raise_error(f"Failed to check stage requirements: {e}")
-        # Those skipped as requested needn't be able to run, nor be offered
-        # what they need to
-        for name in skip:
-            gated.pop(name, None)
-            errors.pop(name, None)
-            unmet_requirements.pop(name, None)
         # One that lacks an app may be offered it, and is reported at the
         # end if it's still skipped
-        for stage_name, reason in errors.items():
-            if stage_name not in unmet_requirements:
+        for stage_name, reason in gate_errors.items():
+            if (
+                stage_name not in unmet_requirements
+                and stage_name not in known_errors
+            ):
                 warn(f"Stage '{stage_name}' can't run: {reason}")
-        gate_errors.update(errors)
-        gated_stages.update(gated | errors)
 
     def check_envs(
         info: dict,
@@ -5116,6 +5141,10 @@ def run(
     # one that would run, and those skipped for another's missing output
     unmet_requirements: dict[str, list] = {}
     blocked_by: dict[str, set[str]] = {}
+    # Those that can't run themselves, rather than for needing what one of
+    # these hasn't made, which is worked out again as requirements are met
+    own_gated = dict(gated_stages)
+    own_errors: dict[str, str] = {}
     # Filled in by the run with the skipped stages that were out of date
     skipped_stale: dict[str, str] = {}
     # Getting ready to run takes a step per project, so one spinner says
@@ -5400,7 +5429,6 @@ def run(
             except Exception as e:
                 os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                 raise_error(f"Failed to find which stages would run: {e}")
-            met = []
             # Those asked about, and so declined if not met
             visited: set[str] = set()
             with paused():
@@ -5408,12 +5436,8 @@ def run(
                     if gated_name not in would_run:
                         continue
                     # Nothing to ask if what it waits on won't run
-                    if any(
-                        u in gated_stages
-                        and u not in reqs_met
-                        and (u not in offered or u in visited)
-                        for u in blocked_by.get(gated_name, set())
-                    ):
+                    may_be_met = {n for n in offered if n not in visited}
+                    if would_wait(gated_name, met=reqs_met | may_be_met):
                         continue
                     visited.add(gated_name)
                     reqs = unmet_requirements[gated_name]
@@ -5436,27 +5460,21 @@ def run(
                         continue
                     reqs_met.add(gated_name)
             # Each runs once nothing it waits on is skipped, freeing those
-            # waiting on it, but not one still lacking its own requirements
-            freed = True
-            while freed:
-                freed = False
-                for gated_name in list(gated_stages):
-                    if gated_name in unmet_requirements:
-                        if gated_name not in reqs_met:
-                            continue
-                    elif gated_name not in blocked_by:
-                        continue
-                    if blocked_by.get(gated_name, set()) & set(gated_stages):
-                        continue
-                    del gated_stages[gated_name]
-                    gate_errors.pop(gated_name, None)
-                    met.append(gated_name)
-                    freed = True
+            # waiting on it, but not one still lacking its own requirements,
+            # nor items of one that need something else
+            for name in reqs_met:
+                own_gated.pop(name, None)
+                own_errors.pop(name, None)
+            gated_before = list(gated_stages)
+            update_gated_stages()
+            met = [n for n in gated_before if n not in gated_stages]
             if not met:
                 break
             step("Checking environments", "📦")
             try:
-                check_envs(ck_info, targets=met)
+                check_envs(
+                    ck_info, targets=met, skip_stages=list(gated_stages)
+                )
             except calkit.docker.DockerNotReadyError as e:
                 os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                 raise_error(str(e))
@@ -5816,7 +5834,7 @@ def run(
             targets=targets,
             keep_going=keep_going,
             quiet=quiet,
-            skip_stages=list(gated_stages),
+            skip_stages=gated_stages,
         )
     start_time_no_tz = calkit.utcnow(remove_tz=True)
     start_time = calkit.utcnow(remove_tz=False)

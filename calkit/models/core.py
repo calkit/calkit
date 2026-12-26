@@ -955,16 +955,35 @@ ProcedureEntry = Annotated[
 
 
 class Release(Model):
-    kind: Literal[
-        "project",
-        "publication",
-        "dataset",
-        "figure",
-        "presentation",
-        "software",
-        "model",
-    ]
-    path: str | None = None
+    kind: (
+        Literal[
+            "project",
+            "publication",
+            "dataset",
+            "figure",
+            "presentation",
+            "software",
+            "model",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "What kind of artifact is being released, e.g., project, "
+            "dataset, figure, publication."
+        ),
+    )
+    path: str | list[str] | None = Field(
+        default=None,
+        description="A list if more than one path was released.",
+    )
+    title: str | None = Field(
+        default=None,
+        description=(
+            "Title given to the release where it's published, if one was "
+            "given. Otherwise it's titled from what's released and its name."
+        ),
+    )
     git_rev: str | None = Field(
         default=None,
         deprecated=True,

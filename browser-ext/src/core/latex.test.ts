@@ -464,6 +464,8 @@ describe("getShownValue", () => {
     // numbers, as calkit.sty prints them
     expect(getShownValue(0.30868, ".0\\%")).toBe("31%");
     expect(getShownValue(0.30868, "+.0\\%")).toBe("+31%");
+    expect(getShownValue(1234.5, ",.0\\%")).toBe("123,450%");
+    expect(getShownValue(1234.5, "+,.0\\%")).toBe("+123,450%");
     expect(getShownValue(-0.141, "+.3f")).toBe("-0.141");
     expect(getShownValue(0.13, "+.3f")).toBe("+0.130");
     expect(getShownValue(868.37, "+.2m")).toBe("+8.68 × 10²");
@@ -476,6 +478,7 @@ describe("getShownValue", () => {
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");
     expect(getShownValue(0.4075738095238095, "{:>10}")).toBe("0.407574");
+    expect(getShownValue(1.5, "+.2q")).toBe("1.5");
     expect(getShownValue("text", ".2f")).toBe("text");
     expect(getShownValue([1, 2], "")).toBe("[1,2]");
   });

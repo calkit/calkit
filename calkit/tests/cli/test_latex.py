@@ -393,6 +393,7 @@ def test_build_ck_components(tmp_dir):
             "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
             # % starts a comment in TeX, so a percentage is written \%
             "Percent: \\ckvalue[.1\\%]{results/metrics.json}{share}.\n"
+            "Big percent: \\ckvalue[,.0\\%]{results/metrics.json}{rate}.\n"
             "Signed: \\ckvalue[+.2f]{results/metrics.json}{rmse}.\n"
             "Both: \\ckvalue[+.0\\%]{results/metrics.json}{half}.\n"
             "Signed math: \\ckvalue[+.2m]{results/metrics.json}{rate}.\n"
@@ -421,6 +422,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert "figures/not-yet.png is not in the project yet" in out.stdout
     assert "calkit.yaml records no value 'nope' quoted from 'liu2025'" in (
         out.stdout
@@ -436,6 +438,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert os.path.isfile("paper/main.pdf")
     # Not brought in yet, so it prints as ?? rather than failing the build
     assert "figures/not-yet.png is not in the project yet" in out.stdout
@@ -489,6 +492,7 @@ def test_build_ck_components(tmp_dir):
     # As Python formats them, i.e., times 100 to fixed places, and with a
     # sign for positive numbers
     assert "Percent: 1.2%." in text
+    assert "Big percent: 86,837%." in text
     assert "Signed: +0.12." in text
     assert "Both: +50%." in text
     # The plus is only on the mantissa, and a negative number that rounds

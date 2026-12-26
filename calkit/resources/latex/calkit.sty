@@ -41,7 +41,8 @@
 % e.g., on Overleaf, applies without bringing anything in again. A format is
 % siunitx options, passed to \num, or a Python format spec, which is turned
 % into them: .2f (decimal places), .3g or .3 (significant figures), .2e
-% (scientific), d (integer), with a leading comma to group thousands. .2r
+% (scientific), d (integer), .0\% (percentage), with a leading + for a
+% positive sign and a comma to group thousands. .2r
 % is significant figures without exponents, as in d3-format, which extends
 % Python's specs with it. .2m is scientific notation written as math
 % elsewhere, e.g., in Markdown, which in LaTeX is the same as .2e.
@@ -66,15 +67,15 @@
 \cs_new_protected:Npn \__calkit_num:nn #1#2
   {
     \tl_set:Nx \l__calkit_spec_tl { \tl_trim_spaces:n {#1} }
-    % A percentage is written \%, since % starts a comment
-    \exp_args:NNnV \tl_replace_all:Nnn \l__calkit_spec_tl { \% }
-      \c_percent_str
     % Without a format, siunitx's defaults apply, including \sisetup's
     \tl_if_empty:NTF \l__calkit_spec_tl { \num {#2} }
       {
         \tl_if_in:NnTF \l__calkit_spec_tl { = }
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
           {
+            % A percentage is written \%, since % starts a comment
+            \exp_args:NNnV \tl_replace_all:Nnn \l__calkit_spec_tl { \% }
+              \c_percent_str
             \exp_args:NnV \regex_extract_once:nnNTF
               { \A ([\+\-]?) (,?) (?: \. (\d+) )? ([defgmr\%]?) \Z }
               \l__calkit_spec_tl \l__calkit_spec_seq

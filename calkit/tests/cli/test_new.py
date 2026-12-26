@@ -2564,8 +2564,9 @@ def test_new_internal_release(tmp_dir):
 
 
 def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
-    import hashlib
+    import shutil
 
+    import calkit.dvc.zip
     import calkit.kits
 
     def get_requests(method: str) -> list:
@@ -2635,7 +2636,7 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
         assert res.exit_code != 0
         assert message in " ".join((res.stdout + res.stderr).split())
     assert not httpserver.log
-    # A dry run doesn't tag, push, upload, or change the project
+    # A dry run doesn't tag, push, upload, or record anything
     res = release(
         "-n", "v0", "--dry-run", "--kind", "dataset", "scripts/make.py"
     )
@@ -2765,24 +2766,68 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     ck_info = calkit.load_calkit_info()
     assert ck_info["releases"]["v4"]["kind"] == "dataset"
     assert "datasets" not in ck_info
-    # A released file that's recorded for this commit but not on this
-    # machine is fetched from the project's storage first
+    # What's released, and what checking its stage reads, is fetched from
+    # the project's storage if it's recorded for this commit but not on this
+    # machine. Nothing else is touched, e.g., a zipped folder whose zip
+    # isn't here.
     httpserver.clear_log()
-    with open("data/raw.csv", "rb") as f:
-        raw_data = f.read()
+    os.makedirs("small")
+    with open("small/a.txt", "w") as f:
+        f.write("a")
     for cmd in [
+        [sys.executable, "-m", "calkit", "add", "--to", "dvc-zip", "small"],
         ["dvc", "remote", "add", "-d", "local", str(tmp_path / "dvc-remote")],
         ["dvc", "push", "-q"],
-        ["git", "commit", "-qam", "Add DVC remote"],
+        ["git", "commit", "-qam", "Add small files and DVC remote"],
     ]:
         subprocess.check_call(cmd)
+    small_zip_path = calkit.dvc.zip.get_zip_path("small")
+    with open("data/raw.csv", "rb") as f:
+        raw_data = f.read()
+    with open("figures/fig.pdf", "rb") as f:
+        fig_data = f.read()
+    with open("small/unsynced.txt", "w") as f:
+        f.write("Not zipped yet")
+    for missing_path in ["data/raw.csv", small_zip_path]:
+        os.remove(missing_path)
+    for missing_dir in ["figures", ".dvc/cache"]:
+        shutil.rmtree(missing_dir)
+    res = release("-n", "v4.1", "figures/fig.pdf")
+    assert res.exit_code == 0, res.stdout + res.stderr
+    assert "Fetching files" in res.stdout
+    assert get_requests("POST")[1].data == fig_data
+    with open("data/raw.csv", "rb") as f:
+        assert f.read() == raw_data
+    assert len(os.listdir("figures")) == 4
+    assert sorted(os.listdir("small")) == ["a.txt", "unsynced.txt"]
+    assert not os.path.exists(small_zip_path)
+    # So is a file in a released folder, and a zipped folder, with
+    # everything else the whole pipeline's check reads when no stage makes
+    # what's released
+    httpserver.clear_log()
     os.remove("data/raw.csv")
-    raw_md5 = hashlib.md5(raw_data).hexdigest()
-    os.remove(f".dvc/cache/files/md5/{raw_md5[:2]}/{raw_md5[2:]}")
-    res = release("-n", "v4.1", "data/raw.csv")
-    assert res.exit_code == 0, res.stdout
-    assert "Fetching released files" in res.stdout
-    assert get_requests("POST")[1].data == raw_data
+    for missing_dir in ["small", "figures", ".dvc/cache"]:
+        shutil.rmtree(missing_dir)
+    res = release("-n", "v4.2", "data", "small")
+    assert res.exit_code == 0, res.stdout + res.stderr
+    assert len(os.listdir("figures")) == 4
+    uploads = get_requests("POST")[1:]
+    assert [req.args["name"] for req in uploads] == ["data.zip", "small.zip"]
+    for upload_req, member in zip(uploads, ["data/raw.csv", "small/a.txt"]):
+        with zipfile.ZipFile(io.BytesIO(upload_req.data)) as zipf:
+            assert member in zipf.namelist()
+    # One that isn't in the project's storage stops the release
+    httpserver.clear_log()
+    os.remove("data/raw.csv")
+    shutil.rmtree(".dvc/cache")
+    assert os.listdir("small") == ["a.txt"]
+    shutil.move(str(tmp_path / "dvc-remote"), str(tmp_path / "dvc-remote-off"))
+    res = release("-n", "v4.3", "data/raw.csv")
+    assert res.exit_code != 0
+    assert "Couldn't fetch" in res.stdout + res.stderr
+    assert not httpserver.log
+    shutil.move(str(tmp_path / "dvc-remote-off"), str(tmp_path / "dvc-remote"))
+    subprocess.check_call(["dvc", "pull", "-q"])
     # If a file fails to upload, the draft, the tag, and the record all go,
     # and the path it was given a kind for isn't declared
     httpserver.clear_log()

@@ -199,27 +199,21 @@ def update_release(
         paths = [draft.get("path") or "."]
         if isinstance(paths[0], list):
             paths = paths[0]
-        # What's released is what's recorded for the commit it's tagged at
-        missing_paths = calkit.releases.get_missing_paths(paths)
-        if missing_paths:
-            from calkit.cli.main.core import pull as pull_files
-
-            typer.echo(
-                "Fetching released files that aren't on this machine: "
-                + ", ".join(missing_paths)
-            )
-            pull_files(
-                targets=["dvc"], dvc_args=missing_paths, no_recursive=True
-            )
-        typer.echo(f"Checking pipeline is up-to-date for release {draft_name}")
+        # As when it's released without drafting, the whole pipeline is
+        # checked if no stage makes what's released
         targets = None
         if paths != ["."]:
             stage_names = [
                 calkit.pipeline.get_stage_for_output(p, ck_info) for p in paths
             ]
-            targets = sorted({s for s in stage_names if s is not None})
-        if targets is None or targets:
-            check_pipeline(targets)
+            targets = sorted({s for s in stage_names if s is not None}) or None
+        # What's released is what's recorded for the commit it's tagged at
+        try:
+            calkit.releases.fetch_missing_paths(paths, targets)
+        except Exception as e:
+            raise_error(str(e))
+        typer.echo(f"Checking pipeline is up-to-date for release {draft_name}")
+        check_pipeline(targets)
         try:
             url = calkit.releases.publish_to_github(
                 draft_name,

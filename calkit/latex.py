@@ -2130,13 +2130,15 @@ LOCAL_DOCX_MERGES_DIR = os.path.join(LOCAL_DIR, "docx-merges")
 # Where TeX4ht builds a Word export's source; machine-local, like the diffs
 DOCX_BUILD_DIR = os.path.join(LOCAL_DIR, "latex-docx-build")
 # Word bookmark names: 40 chars max, letters/digits/underscores
-_INCLUDE_RE = re.compile(
-    r"^\s*\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
+# Commands that bring in another file, including the import package's, which
+# take a folder and a file
+_INCLUDE = (
+    r"\\(input|include|subfile|(?:sub)?(?:import|inputfrom|includefrom))\*?"
+    r"\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
 )
+_INCLUDE_RE = re.compile(r"^\s*" + _INCLUDE)
 # An include anywhere in a line, e.g., after text
-_INLINE_INCLUDE_RE = re.compile(
-    r"\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
-)
+_INLINE_INCLUDE_RE = re.compile(_INCLUDE)
 _BLOCK_START_RE = re.compile(
     r"^\s*\\(begin|end|section|subsection|subsubsection|chapter|part|item|"
     r"caption|maketitle|documentclass)\b"
@@ -2533,14 +2535,20 @@ def flatten(
                 if line[pos : m.start()].strip():
                     out.append(SourceLine(rel, i, line[pos : m.start()]))
                 cmd, a, b = m.groups()
-                target = Path(b) if cmd == "import" and b else Path(a)
-                start = base / a if cmd == "import" else base
+                imports = cmd.endswith(("import", "from")) and bool(b)
+                start, target = base, Path(a)
+                if imports:
+                    # The sub forms start from the importing file's folder,
+                    # the others from where TeX compiles
+                    folder = base if cmd.startswith("sub") else main.parent
+                    start = folder / a
+                    target = Path(b)
                 child = start / target
                 if child.suffix == "":
                     child = child.with_suffix(".tex")
                 # TeX reads \input paths from where it compiles, and only
-                # \import moves that to the imported file's folder
-                visit(child, child.parent if cmd == "import" else base)
+                # an import moves that to the imported folder
+                visit(child, start if imports else base)
                 pos = m.end()
             if line[pos:].strip():
                 out.append(SourceLine(rel, i, line[pos:]))

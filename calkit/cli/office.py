@@ -165,13 +165,13 @@ def update_pptx(
             f"{dest} is open in PowerPoint, so close it first, or delete "
             f"{lock_path} if it isn't"
         )
-    fetched = None
+    project = None
     with tempfile.TemporaryDirectory() as tmp_dir:
         try:
             if project_dir is None:
-                project_dir, fetched = find_project(source, tmp_dir)
-                if fetched is not None:
-                    typer.echo(f"Using files last pushed to {fetched[0].uri}")
+                project_dir, project = find_project(source, tmp_dir)
+                if project is not None:
+                    typer.echo(f"Using files last pushed to {project.uri}")
                 elif project_dir != ".":
                     typer.echo(f"Using project in {project_dir}")
             done = update_components(
@@ -180,7 +180,7 @@ def update_pptx(
                 project_dir=project_dir,
                 dpi=dpi,
                 relink=relink,
-                fetched=fetched,
+                project=project,
             )
         except (OSError, ValueError) as e:
             raise_error(str(e))
@@ -191,13 +191,19 @@ def update_pptx(
             "'calkit:figures/plot.png?kind=figure'"
         )
         return
+    n_locked = 0
     for linked, changed in done:
+        c = linked.component
+        shown = (c.path or c.name or "") + (f" ({c.key})" if c.key else "")
         if changed:
-            c = linked.component
-            shown = c.path + (f" ({c.key})" if c.key else "")
             typer.echo(f"Updated {shown} on {linked.where}")
+        elif c.rev is not None:
+            n_locked += 1
+            typer.echo(f"Left {shown} on {linked.where}: locked to {c.rev}")
     n_changed = sum(changed for _, changed in done)
+    n_unlocked = len(done) - n_locked
     typer.echo(
-        f"{n_changed} of {len(done)} linked "
-        f"{'shape was' if len(done) == 1 else 'shapes were'} out of date"
+        f"{n_changed} of {n_unlocked} linked "
+        f"{'shape was' if n_unlocked == 1 else 'shapes were'} out of date"
+        + (f", and {n_locked} locked" if n_locked else "")
     )

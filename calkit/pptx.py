@@ -44,8 +44,6 @@ CUSTOM_PROPS_TYPE = (
 )
 CUSTOM_PROPS_FMTID = "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"
 PROJECT_PROPERTY = "calkit-project"
-# What the files a deck shows were when it was last filled, as JSON
-SOURCES_PROPERTY = "calkit-sources"
 # Where PowerPoint keeps an SVG, beside the PNG older versions show
 SVG_BLIP_URI = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}"
 IMAGE_TYPES = {
@@ -288,7 +286,8 @@ class Presentation:
         in them, from the project in ``project_dir``, keeping each shape's
         style, position, and width.
 
-        Returns each linked shape and whether it changed. Raises
+        Returns each linked shape and whether it changed, which one locked
+        to a version never does. Raises
         ``ValueError`` if one can't be filled, e.g., because its file
         doesn't exist yet.
         """
@@ -300,6 +299,9 @@ class Presentation:
             self.get_local_projects(project_dir),
         ):
             c = linked.component
+            if c.rev is not None:
+                done.append((linked, False))
+                continue
             shown = c.path
             try:
                 if c.kind == "figure":
@@ -495,39 +497,6 @@ class Presentation:
         document property, and say whether it changed.
         """
         return self._set_property(PROJECT_PROPERTY, uri)
-
-    def get_sources(self) -> dict | None:
-        """What the files the deck shows were when it was last filled, as
-        ``calkit.presentations.get_sources`` gives them, if it says.
-        """
-        import json
-
-        text = self._get_property(SOURCES_PROPERTY)
-        try:
-            sources = json.loads(text) if text else None
-        except ValueError:
-            return None
-        return sources if isinstance(sources, dict) else None
-
-    def set_sources(self, sources: dict) -> bool:
-        """Record what the files the deck shows were, unless it already
-        records the same files, contents, and repo, and say whether it
-        changed.
-
-        The commit isn't compared, so updating a deck after an unrelated
-        commit doesn't change it, which would need another commit.
-        """
-        import json
-
-        recorded = self.get_sources()
-        if recorded is not None and all(
-            recorded.get(k) == sources.get(k)
-            for k in ("files", "git_repo_url", "path")
-        ):
-            return False
-        return self._set_property(
-            SOURCES_PROPERTY, json.dumps(sources, separators=(",", ":"))
-        )
 
     def _get_property(self, name: str) -> str | None:
         if CUSTOM_PROPS_PART not in self.parts:
@@ -932,72 +901,48 @@ def update_components(
     project_dir: str = ".",
     dpi: int = 300,
     relink: bool = False,
-    fetched: tuple[ProjectRef, dict] | None = None,
+    project: ProjectRef | None = None,
 ) -> list[tuple[LinkedShape, bool]]:
     """Put the figures, values, and tables a deck's shapes are linked to in
-    them, from the project in ``project_dir``, or, if they were ``fetched``
-    there, from the project and commit that says.
+    them, from the project in ``project_dir``, which is ``project``, if only
+    the files it shows are there, e.g., fetched from a hub.
 
     Writes ``output``, or ``source`` itself if anything changed, and
     returns each linked shape and whether what it shows changed. If the
     project has an owner and name, links to it are rewritten to name it as
     it is now, e.g., in a fork, with its hub, so they still lead to it from
     a copy kept elsewhere, and it's recorded as the project the deck was
-    updated in. What the files it shows were is recorded too, so a copy can
-    be checked for staleness. Raises ``ValueError`` before writing anything
-    if a shape can't be filled, or if the deck is from another project,
-    whose files can have the same paths, unless it's to ``relink`` it.
+    updated in. Shapes locked to a version are left as they are. Raises
+    ``ValueError`` before writing anything if a shape can't be filled, or if
+    the deck is from another project, whose files can have the same paths,
+    unless it's to ``relink`` it.
     """
-    from calkit.presentations import (
-        get_project_ref,
-        get_sources,
-        is_from_project,
-        parse_project_uri,
-    )
+    from calkit.presentations import get_project_ref, parse_project_uri
 
     pres = Presentation(source)
-    recorded_project = parse_project_uri(pres.get_project())
-    recorded_sources = pres.get_sources()
-    here = get_project_ref(project_dir) if fetched is None else fetched[0]
-    is_own = fetched is not None or is_from_project(
-        recorded_project, recorded_sources, project_dir
-    )
-    if not is_own and not relink:
-        origin = pres.get_project() or (recorded_sources or {}).get(
-            "git_repo_url"
-        )
+    recorded = parse_project_uri(pres.get_project())
+    here = project or get_project_ref(project_dir)
+    if recorded not in (None, here) and not relink:
         raise ValueError(
-            f"{source} is from {origin}, not "
+            f"{source} is from {pres.get_project()}, not "
             f"{here.uri if here else os.path.abspath(project_dir)}; use "
             "--relink to link it to this project instead"
         )
     done = pres.fill(project_dir=project_dir, dpi=dpi)
-    relinked = False
+    changed = any(c for _, c in done)
     if here is not None:
         for linked, _ in done:
             tag = dataclasses.replace(linked.component, project=here).tag
-            if tag != linked.component.tag:
+            if linked.component.rev is None and tag != linked.component.tag:
                 linked.set_tag(tag)
-                relinked = True
-    recorded = here is not None and pres.set_project(here.uri)
-    if done:
-        paths = (s.component.path for s, _ in done)
-        sources = get_sources(
-            paths,
-            project_dir,
-            recorded_sources if is_own and here == recorded_project else None,
-        )
-        if fetched is not None:
-            sources = fetched[1] | {"files": sources["files"]}
-        recorded = pres.set_sources(sources) or recorded
-    if output is not None or relinked or recorded or any(c for _, c in done):
+                changed = True
+        changed = pres.set_project(here.uri) or changed
+    if output is not None or changed:
         pres.save(output)
     return done
 
 
-def find_project(
-    source: str, tmp_dir: str
-) -> tuple[str, tuple[ProjectRef, dict] | None]:
+def find_project(source: str, tmp_dir: str) -> tuple[str, ProjectRef | None]:
     """Where to fill a deck from, as ``update_components`` takes it: the
     current project, or, outside of one, e.g., for a deck that was emailed,
     the deck's own, from the folder it's in, elsewhere on this machine, or
@@ -1011,7 +956,7 @@ def find_project(
         fetch_files,
         find_checkout,
         get_names,
-        is_from_project,
+        get_project_ref,
         parse_project_uri,
     )
 
@@ -1025,42 +970,35 @@ def find_project(
         return "." if here == os.path.realpath(".") else here, None
     pres = Presentation(source)
     project = parse_project_uri(pres.get_project())
-    sources = pres.get_sources() or {}
     holder = get_dir(os.path.dirname(source) or ".")
-    if holder is not None and is_from_project(project, sources, holder):
+    if holder is not None and project in (None, get_project_ref(holder)):
         return holder, None
-    git_repo_url = sources.get("git_repo_url")
-    if project is None and not git_repo_url:
+    if project is None:
         return ".", None
-    checkout = find_checkout(project, sources)
+    checkout = find_checkout(project)
     if checkout is not None:
         return checkout, None
-    why = "not on this machine"
-    if project is not None:
 
-        def get_paths() -> list[str]:
-            linked = pres.get_linked_shapes(get_names(tmp_dir), [project])
-            return [s.component.path for s in linked]
+    def get_paths() -> list[str]:
+        linked = pres.get_linked_shapes(get_names(tmp_dir), [project])
+        return [s.component.path for s in linked if s.component.rev is None]
 
-        try:
-            return tmp_dir, (
-                project,
-                fetch_files(project, get_paths, tmp_dir),
-            )
-        except ValueError as e:
-            why += f", and {e}"
-    raise ValueError(
-        f"Can't read {source}'s project, "
-        f"{git_repo_url if project is None else project.uri}: {why}"
-        + (f"; clone {git_repo_url} to update from it" if git_repo_url else "")
-    )
+    try:
+        fetch_files(project, get_paths, tmp_dir)
+    except ValueError as e:
+        raise ValueError(
+            f"Can't read {source}'s project, {project.uri}: not on this "
+            f"machine, and {e}"
+        ) from None
+    return tmp_dir, project
 
 
 def get_linked_components(
     path: str, project_dir: str | None = None
 ) -> list[Component]:
     """The figures, values, and tables a deck's shapes are linked to, in
-    the order they're shown, each once, or none if it can't be read.
+    the order they're shown, each once, or none if it can't be read, leaving
+    out ones locked to a version, which don't follow their files.
 
     Read again only when the deck's size or time changes, since the
     pipeline asks before every run and status check.
@@ -1126,7 +1064,9 @@ def get_linked_components(
     except Exception:
         # Exporting says what's wrong
         shapes = []
-    components = list(dict.fromkeys(s.component for s in shapes))
+    components = list(
+        dict.fromkeys(s.component for s in shapes if s.component.rev is None)
+    )
     cache[path] = {
         "signature": signature,
         "components": [dataclasses.asdict(c) for c in components],

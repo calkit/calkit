@@ -235,6 +235,17 @@ def test_client(tmp_path, monkeypatch):
                             "title": "calkit://calkit.io/bob/x/"
                             "figures/a.png?kind=figure",
                         },
+                        {
+                            "objectId": "img5",
+                            "image": {},
+                            "title": "calkit://calkit.io/alice/wake/"
+                            "figures/a.png?kind=figure&rev=v1",
+                        },
+                        {
+                            "objectId": "img6",
+                            "image": {},
+                            "title": "calkit:figures/d.png?kind=figure&rev=v1",
+                        },
                     ],
                 }
             ]
@@ -265,7 +276,7 @@ def test_client(tmp_path, monkeypatch):
     assert client.create_presentation("Poster") == expected
     # A linked image is replaced where it is, whether its link names the
     # project or, written before links did, none, but not one linked to
-    # another project's figure
+    # another project's figure, nor one locked to a version
     here = ProjectRef("calkit.io", "alice", "wake")
     resp = client.put_figure(
         pid, "figures/a.png", "https://signed/a.png", here
@@ -282,6 +293,13 @@ def test_client(tmp_path, monkeypatch):
             "imageReplaceMethod": "CENTER_INSIDE",
         }
     }
+    # Shown only by a locked image, it's not added again
+    n_batches = len(batches)
+    resp = client.put_figure(
+        pid, "figures/d.png", "https://signed/d.png", here
+    )
+    assert (resp["replaced"], resp["added"]) == (0, False)
+    assert len(batches) == n_batches
     # A figure shown nowhere yet is added to the first slide, linked to the
     # project, so the presentation keeps its trail back
     resp = client.put_figure(

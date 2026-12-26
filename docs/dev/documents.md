@@ -270,6 +270,11 @@ with the settings in a fixed order,
 so the same component is always written the same way.
 Settings a version doesn't know are kept when it rewrites a link,
 so an older add-in doesn't drop a newer Calkit's setting.
+A link with a `rev` is locked to that version of its project,
+e.g., last week's slide in an append-only deck,
+so updating skips it and nothing depends on its file.
+It's understood before anything writes one,
+since a version ignoring it would update a figure someone had locked.
 A link without a kind is an error,
 and so is a `#`, so a link in the first form is never misread,
 and a link naming both a path and a result.
@@ -310,18 +315,11 @@ and updating it rewrites them,
 along with any relative ones, to name the project as it is now.
 Exporting always reads the project the stage is in,
 but updating the deck itself first checks that it's from that project,
-i.e., it has the same hub, owner, and name, is in the same repo and folder,
-or has the commit the deck was last filled at,
 since paths like `figures/plot.png` are common to many projects.
 
-The deck also records its project's Git repo, by its web URL,
-and folder in it, in `calkit-sources` beside the commit,
-under the names an Overleaf project's `_calkit/info.yaml` uses,
-so it can be traced without a hub.
-A deck updated outside its project is filled from a checkout found by either,
+A deck updated outside its project is filled from a checkout of it,
 or else from its hub, but only if that's the one in use,
-since anyone can make a deck that names any hub or repo.
-For the same reason, a repo isn't cloned automatically.
+since anyone can make a deck that names any hub.
 
 Links to other projects are refused until they're built.
 In a project, they'd be read through an `imported_from` entry pinning the

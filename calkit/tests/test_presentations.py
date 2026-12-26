@@ -46,6 +46,12 @@ def test_tags(tmp_path, monkeypatch):
     assert pr.get_component(
         "calkit:r.json?rows=3&format=.1f&key=x&kind=value"
     ).tag == ("calkit:r.json?kind=value&key=x&format=.1f&rows=3")
+    # One locked to a version is read as it is, whichever project it's to
+    locked = "calkit://calkit.io/a/b/r.png?kind=figure&rev=abc123"
+    c = pr.get_component(locked)
+    assert (c.path, c.rev, c.options, c.tag) == ("r.png", "abc123", (), locked)
+    c = pr.get_component("calkit:?rev=v1&name=gone&kind=value")
+    assert (c.path, c.tag) == ("", "calkit:?kind=value&name=gone&rev=v1")
     # A named component is linked by its name rather than its path, and a
     # named value needs no key
     names = {

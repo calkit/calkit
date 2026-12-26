@@ -1,4 +1,3 @@
-import hashlib
 import io
 import os
 import posixpath
@@ -8,7 +7,6 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-import git
 import pypdfium2 as pdfium
 import pytest
 from PIL import Image
@@ -583,39 +581,8 @@ def test_projects(tmp_path: Path) -> None:
         )
     )
     assert deck.read_bytes() == filled
-    # It records what the files it shows were, so a copy can be checked for
-    # staleness, which an unrelated commit doesn't change
-    sources = Presentation(str(deck)).get_sources()
-    assert sources is not None
-    assert sources["files"] == {
-        "figures/plot.png": hashlib.sha256(
-            (tmp_path / "figures/plot.png").read_bytes()
-        ).hexdigest(),
-        "results/cases.csv": hashlib.sha256(b"a,b\n1,2\n").hexdigest(),
-        "results/stats.json": hashlib.sha256(b'{"gain": 1.5}').hexdigest(),
-    }
-    assert (sources["commit"], sources["dirty"]) == (None, None)
-    repo = git.Repo.init(tmp_path)
-    with repo.config_writer() as config:
-        config.set_value("user", "name", "Test")
-        config.set_value("user", "email", "test@test.com")
-    repo.git.add(A=True)
-    repo.git.commit("-m", "Add")
-    update_components(str(deck), project_dir=str(tmp_path))
-    assert deck.read_bytes() == filled
-    # Filling from a changed file records it, and the commit it changed
-    # since
-    (tmp_path / "results/stats.json").write_text('{"gain": 2.5}')
-    update_components(str(deck), project_dir=str(tmp_path))
-    sources = Presentation(str(deck)).get_sources()
-    assert sources is not None
-    assert sources["files"]["results/stats.json"] == (
-        hashlib.sha256(b'{"gain": 2.5}').hexdigest()
-    )
-    assert sources["commit"] == repo.head.commit.hexsha
-    assert sources["dirty"] is True
     # In a fork, or after a rename, links to the project the deck was
-    # updated in are its own, and are renamed with it
+    # updated in are its own, and are renamed with it when asked
     (tmp_path / "calkit.yaml").write_text(
         "owner: you\nname: fork\nhub: https://staging.calkit.io\n"
     )
@@ -626,13 +593,17 @@ def test_projects(tmp_path: Path) -> None:
         "results/stats.json",
         "results/cases.csv",
     ]
-    update_components(str(deck), project_dir=str(tmp_path))
+    with pytest.raises(ValueError, match="--relink"):
+        update_components(str(deck), project_dir=str(tmp_path))
+    update_components(str(deck), project_dir=str(tmp_path), relink=True)
     assert Presentation(str(deck)).get_project() == (
         "calkit://staging.calkit.io/you/fork"
     )
     assert read_links(deck)[0] == (
         "calkit://staging.calkit.io/you/fork/figures/plot.png?kind=figure"
     )
+    filled_deck = tmp_path / "filled.pptx"
+    shutil.copy(deck, filled_deck)
     # A shape linked to another project, e.g., from a slide copied in,
     # isn't read from this one
     pres = Presentation(str(deck))
@@ -646,3 +617,24 @@ def test_projects(tmp_path: Path) -> None:
     pres.save()
     with pytest.raises(ValueError, match="another project"):
         update_components(str(deck), project_dir=str(tmp_path))
+    # One locked to a version is left as it is, link included, whichever
+    # project it's to, and isn't something the deck depends on
+    locked = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure&rev=v1"
+    pres = Presentation(str(filled_deck))
+    pres.get_linked_shapes(local=pres.get_local_projects(str(tmp_path)))[
+        0
+    ].set_tag(locked)
+    pres.save(str(deck))
+    Image.new("RGB", (600, 200), "blue").save(tmp_path / "figures/plot.png")
+    before = Presentation(str(deck)).parts
+    done = update_components(str(deck), project_dir=str(tmp_path))
+    assert [(s.component.rev, changed) for s, changed in done][0] == (
+        "v1",
+        False,
+    )
+    pres = Presentation(str(deck))
+    assert pres.parts == before
+    assert read_links(deck)[0] == locked
+    assert [
+        c.path for c in get_linked_components("deck.pptx", str(tmp_path))
+    ] == ["results/stats.json", "results/cases.csv"]

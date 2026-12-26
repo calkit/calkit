@@ -1498,6 +1498,7 @@ class Client:
         version, fetched by Slides from ``image_url``, keeping each one's
         place and size, or, if none is, add it to the first slide, tagged
         with a link naming ``project``, for someone to move into place.
+        Images locked to a version are left as they are.
 
         Returns how many images were replaced, whether one was added, and
         when the presentation was then last edited.
@@ -1505,15 +1506,22 @@ class Client:
         tag = get_figure_tag(figure_path, project)
         wanted = parse_tag(tag)
 
+        n_locked = 0
+
         def shows_figure(title: str | None) -> bool:
+            nonlocal n_locked
             try:
                 c = parse_tag(title)
             except ValueError:
                 return False
             # A link naming no project is to the one the presentation is in
-            return (c.kind, c.path) == (wanted.kind, wanted.path) and (
+            shows = (c.kind, c.path) == (wanted.kind, wanted.path) and (
                 None in (c.project, project) or c.project == project
             )
+            if shows and c.rev is not None:
+                n_locked += 1
+                return False
+            return shows
 
         def get_tagged_ids(elements: list[dict]) -> list[str]:
             ids = []
@@ -1540,6 +1548,14 @@ class Client:
             raise GoogleError(
                 "The presentation has no slides to put the figure on", 422
             )
+        # Shown already, so there's none to add
+        if n_locked and not image_ids:
+            info = self.get_file_info(presentation_id)
+            return {
+                "replaced": 0,
+                "added": False,
+                "modified_time": info["modified_time"],
+            }
         batch: list[dict[str, Any]]
         if image_ids:
             batch = [
@@ -2508,6 +2524,9 @@ def export_file(
             component = get_component(c["tag"], names, local)
         except ValueError as e:
             warn(f"Left {where} as it is: {e}")
+            continue
+        if component.rev is not None:
+            typer.echo(f"Left {where} as it is: locked to {component.rev}")
             continue
         components.append(dict(c, path=component.path, key=component.key))
         if c["kind"] == "figure" or c["tag"] in (

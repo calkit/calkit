@@ -97,23 +97,18 @@ so a named result isn't found as a value.
 
 Settings are encoded as in any URI, e.g., a format of `+.2f` is
 `format=%2B.2f`, and ones Calkit doesn't know are kept.
-Updating a deck rewrites its links to name its project as it is then,
-so a deck in a fork or a renamed project shows that project's files.
+Updating a deck rewrites its links to name its project as it is then.
 Links to other projects, e.g., from a slide copied out of another
 project's deck, aren't supported yet.
 The same links work in [Google Slides](google-workspace.md).
 
 <!-- TODO: needs human review -->
 
-A deck also records what each file it shows was when it was last updated,
-by its SHA-256, the commit it was updated at,
-and the project's Git repo, if it has a web URL, without any credentials,
-so a copy sent out of the project can be checked for what's gone stale,
-and leads back to the project even without a hub.
-It's kept in the deck's `calkit-sources` property,
-which anyone who has the deck can read,
-and only changes when a file it shows does,
-so updating a deck after an unrelated commit leaves it as it is.
+To keep a slide as it was presented,
+add `rev` to a link's settings with the commit or tag it shows,
+e.g., `calkit:figures/plot.png?kind=figure&rev=v1.0`.
+Updating leaves that shape alone and says so,
+and it isn't an input of the stage exporting the deck.
 
 ## Updating a deck
 
@@ -136,15 +131,13 @@ is updated the same way, from any folder that isn't in a project.
 It's filled from its project on your machine, if it's there,
 or else with what was last pushed to its hub,
 if that's the hub you use, logging in if the project isn't public.
-If neither has it, clone the project's Git repo and run it again.
+If neither has it, clone the project and run it again.
 
 A deck from another project isn't filled from the one you're in,
 since their files can have the same paths.
-A fork, or a project that's been renamed, counts as the same one,
-as long as the deck was last updated from a commit it has
-or it's in the same Git repo.
-To link a deck to the current project anyway,
-e.g., one started from a template, use `--relink`.
+To link a deck to the current project instead,
+e.g., in a fork, after renaming the project,
+or for a deck started from a template, use `--relink`.
 
 ## Exporting a deck in the pipeline
 

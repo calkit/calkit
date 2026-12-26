@@ -131,6 +131,8 @@ export type ToEditor =
       /** Add the text to the end of the item's line instead, e.g., a
        * comment saying its numbers aren't results. */
       endOfLine?: boolean;
+      /** Other typed numbers reading the same, to replace along with it. */
+      others?: number[];
     };
 
 // CodeMirror comes from Overleaf's bundle at runtime, so it's untyped here
@@ -870,6 +872,17 @@ function replaceItem(message: ToEditor & { type: "replaceItem" }): void {
   const changes = message.endOfLine
     ? [{ from: end, to: end, insert: message.text }]
     : [{ from: item.from, to: item.to, insert: message.text }];
+  for (const index of message.endOfLine ? [] : message.others ?? []) {
+    const other = citations[index];
+    if (
+      !other?.typed ||
+      index === message.index ||
+      doc.sliceString(other.from, other.to) !== item.typed?.text
+    ) {
+      return fail(changed);
+    }
+    changes.push({ from: other.from, to: other.to, insert: message.text });
+  }
   const text = doc.toString();
   const body = text.search(/^[^%\n]*\\begin\s*\{document\}/m);
   const loaded =

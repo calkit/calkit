@@ -1117,6 +1117,63 @@ def find_printed_numbers(nb: dict) -> list[dict]:
     return found
 
 
+def find_assigned_numbers(nb: dict) -> list[dict]:
+    """Numbers a notebook's code cells set variables to at their top level,
+    e.g., ``wavelength_nm = 620``, which a number typed into a document may
+    repeat, each as ``find_printed_numbers`` gives a cell's, with the one
+    number and its variable, and marked as assigned.
+    """
+    import ast
+
+    def get_number(node: ast.AST) -> int | float | None:
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            number = get_number(node.operand)
+            return None if number is None else -number
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool)
+        ):
+            return node.value
+        return None
+
+    found = []
+    for i, cell in enumerate(nb.get("cells", [])):
+        if cell.get("cell_type") != "code" or not cell.get("id"):
+            continue
+        source = cell.get("source", "")
+        # IPython's magics and shell commands aren't Python
+        lines = [
+            "" if line.lstrip().startswith(("%", "!")) else line
+            for line in (
+                "".join(source) if isinstance(source, list) else source
+            ).splitlines()
+        ]
+        try:
+            tree = ast.parse("\n".join(lines))
+        except SyntaxError:
+            continue
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target, value = stmt.targets[0], stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                target, value = stmt.target, stmt.value
+            else:
+                continue
+            number = get_number(value)
+            if isinstance(target, ast.Name) and number is not None:
+                found.append(
+                    {
+                        "cell": cell["id"],
+                        "cell_index": i,
+                        "numbers": [repr(number)],
+                        "variables": [target.id],
+                        "assigned": True,
+                    }
+                )
+    return found
+
+
 # How much of a file to read when deciding whether it's a marimo notebook.
 # marimo writes its header at the top, but a project's own license banner or
 # module docstring comes first, so leave room for one.

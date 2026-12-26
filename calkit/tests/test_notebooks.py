@@ -574,6 +574,46 @@ def test_find_printed_numbers():
             "variables": ["df"],
         },
     ]
+    # Only a plain number set at a cell's top level, in a cell with an ID
+    nb = {
+        "cells": [
+            {
+                "cell_type": "code",
+                "id": "a",
+                "source": [
+                    "%matplotlib inline\n",
+                    "wavelength_nm = 620\n",
+                    "offset: float = -0.5\n",
+                    "on = True\n",
+                    "temps = [15, 25]\n",
+                    "a = b = 3\n",
+                    "n = len(temps)\n",
+                    "def f():\n",
+                    "    inner = 7\n",
+                ],
+            },
+            {"cell_type": "markdown", "id": "b", "source": "x = 5"},
+            {"cell_type": "code", "id": "c", "source": "tol = 1e-3\nx = ("},
+            {"cell_type": "code", "source": "y = 2"},
+        ]
+    }
+    assert calkit.notebooks.find_assigned_numbers(nb) == [
+        {
+            "cell": "a",
+            "cell_index": 0,
+            "numbers": ["620"],
+            "variables": ["wavelength_nm"],
+            "assigned": True,
+        },
+        {
+            "cell": "a",
+            "cell_index": 0,
+            "numbers": ["-0.5"],
+            "variables": ["offset"],
+            "assigned": True,
+        },
+    ]
+    assert calkit.notebooks.find_assigned_numbers({}) == []
 
 
 def test_add_cell_outputs(tmp_path):

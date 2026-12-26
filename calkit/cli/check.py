@@ -3263,7 +3263,9 @@ def check_document_values(
         # One at a time, since documents can share files a fix changes
         check = run_check(document)
         if fix:
-            interactive = not json_output and sys.stdin.isatty()
+            interactive = not json_output and calkit.core.is_terminal(
+                sys.stdin
+            )
             new_replaced, new_ignored = fix_document_values(
                 check, wdir=wdir, interactive=interactive
             )

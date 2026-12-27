@@ -2,7 +2,7 @@
   "name": "calkit-office-addin",
   "displayName": "Calkit",
   "description": "Put a Calkit project's figures, values, and tables in PowerPoint slides, and keep them up to date.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "type": "module",

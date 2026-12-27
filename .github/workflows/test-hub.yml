@@ -43,6 +43,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
+      office_addin: ${{ steps.filter.outputs.office_addin }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -69,6 +70,12 @@ jobs:
               - '.dockerignore'
             frontend:
               - 'hub/frontend/**'
+            office_addin:
+              - '.github/workflows/test-hub.yml'
+              - 'office-addin/**'
+              - 'hub/docker-compose.yml'
+              - 'hub/frontend/Dockerfile'
+              - 'hub/frontend/nginx*.conf'
 
   backend:
     needs: changes
@@ -114,6 +121,56 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
         working-directory: hub/frontend
+
+  office-addin:
+    needs: changes
+    if: needs.changes.outputs.office_addin == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20.19.5"
+          cache: npm
+          cache-dependency-path: office-addin/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+        working-directory: office-addin
+      - name: Run unit tests
+        run: npm test
+        working-directory: office-addin
+      # The dev image the other jobs use has no Nginx, so this is the only
+      # place CI checks how the deployed one serves files
+      - name: Build it into the hub's Nginx image
+        run: |
+          docker build --target office-addin-server \
+            --build-context office-addin=office-addin \
+            --build-arg HUB_URL=https://calkit.io \
+            -t office-addin-server hub/frontend
+          docker run -d --rm -p 8080:80 office-addin-server
+      - name: Check how it's served
+        run: |
+          url=http://localhost:8080/office
+          get() { curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$@"; }
+          get "$url/manifest.xml" | grep -q https://calkit.io/office/taskpane.html
+          # PowerPoint on the web can frame it, and new versions are seen
+          get -D headers.txt -o taskpane.html "$url/taskpane.html"
+          grep -i '^content-security-policy:.*https://\*.live.com' headers.txt
+          grep -i '^cache-control: no-cache' headers.txt
+          # Every file the page and manifest name is there
+          paths=$(
+            {
+              grep -o '"/office/[^"]*"' taskpane.html
+              get "$url/manifest.xml" | grep -o '"https://calkit.io/office/[^"]*"'
+            } | tr -d '"' | sed 's|^https://calkit.io||' | sort -u
+          )
+          for path in $paths; do
+            echo "$path"
+            get -o /dev/null "http://localhost:8080$path" || exit 1
+          done
+          # Rather than the app's page, which would look like a manifest
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/nope")" = 404
 
   end-to-end:
     needs: [changes, frontend-unit]

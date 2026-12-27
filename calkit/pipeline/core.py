@@ -4478,6 +4478,10 @@ def get_made_paths(ck_info: dict, wdir: str | None = None) -> set[str]:
     return made
 
 
+def _matches(regex: re.Pattern[str], text: str) -> bool:
+    return regex.fullmatch(text) is not None
+
+
 def get_other_output_check(wdir: str | None = None) -> Callable[[str], bool]:
     """A function saying whether a stage outside a project's ``calkit.yaml``
     makes a path, relative to the project, i.e., one of another project in
@@ -4519,10 +4523,10 @@ def get_other_output_check(wdir: str | None = None) -> Callable[[str], bool]:
         try:
             info = calkit.markdown.expand_ck_info(info, wdir=other_dir).ck_info
             made = get_made_paths(info, wdir=other_dir)
-            is_output, _ = Pipeline.model_validate(
+            is_made, _ = Pipeline.model_validate(
                 info.get("pipeline") or {}
             ).get_output_checks()
-            checks.append((other_dir, is_output))
+            checks.append((other_dir, is_made))
         except Exception:
             # Compiling that project says what's wrong with it
             pass
@@ -4564,8 +4568,8 @@ def get_other_output_check(wdir: str | None = None) -> Callable[[str], bool]:
                                 os.path.dirname(path), stage.get("wdir") or ""
                             )
                         ),
-                        lambda p, regex=re.compile("|".join(patterns)): bool(
-                            regex.fullmatch(p)
+                        functools.partial(
+                            _matches, re.compile("|".join(patterns))
                         ),
                     )
                 )
@@ -5432,7 +5436,8 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
-        # The parts stages read, except the values quoted from references,
+        # The parts stages read, of calkit.yaml or of a Markdown file another
+        # includes, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
         written: set[str] = set()
@@ -5451,6 +5456,10 @@ def to_dvc(
                     part,
                     calkit.file_parts.get_calkit_yaml_data(
                         ck_info, section, part_item
+                    )
+                    if source == calkit.file_parts.CALKIT_YAML
+                    else calkit.markdown.get_included_text(
+                        source, section, wdir=wdir
                     ),
                     wdir=wdir,
                 )

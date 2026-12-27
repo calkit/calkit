@@ -394,6 +394,11 @@ def test_to_dvc_calkit_commands_exist(
             "target_path": "notes.md",
             "pdf_path": "notes.pdf",
         },
+        "mdincludes": {
+            "kind": "markdown-includes",
+            "environment": "_system",
+            "target_path": "notes.md",
+        },
         "google-docs": {
             "kind": "google-docs-export",
             "url": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv",

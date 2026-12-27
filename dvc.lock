@@ -470,7 +470,7 @@ stages:
       size: 173486
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 58e426068f1d0f6319acbd9912f98707
+      md5: 15dd477093ab15ef56e62acc12888da8
       size: 125632
     - path: scripts/.python-version
       hash: md5

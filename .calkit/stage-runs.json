@@ -153,13 +153,13 @@
     }
   },
   "latex-word-round-trip-figure": {
-    "start_time": "2026-12-27T16:29:24.046000",
-    "end_time": "2026-12-27T16:29:26.082000",
-    "git_rev": "30944b9af27fc9d0d7cc94c3f9ba5e21fcccaeaf",
+    "start_time": "2026-12-27T16:30:51.958000",
+    "end_time": "2026-12-27T16:30:53.550000",
+    "git_rev": "4af73c5a1ff8c543770725c9850213cd09c04931",
     "git_dirty": false,
-    "dvc_lock_hash": "sha256:fd398e1bbe849fd4a3206b721041ee47755f902aca567e2c3a5dbd9b7ed92465",
-    "calkit_version": "0.57.1.dev62+g30944b9af",
-    "calkit_git_rev": "30944b9af27fc9d0d7cc94c3f9ba5e21fcccaeaf",
+    "dvc_lock_hash": "sha256:09a8b0f3771b60a4046afbb11cdeda8c0c7c97c67d8a665984be656817e29a6b",
+    "calkit_version": "0.57.1.dev63+g4af73c5a1",
+    "calkit_git_rev": "4af73c5a1ff8c543770725c9850213cd09c04931",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",

@@ -41,12 +41,14 @@ import {
   FiMonitor,
 } from "react-icons/fi"
 import { MdEdit } from "react-icons/md"
+import { SiGoogledocs } from "react-icons/si"
 import { SiOverleaf } from "react-icons/si"
 import { z } from "zod"
 import ClearableInput from "../Common/ClearableInput"
 import Tooltip from "../Common/Tooltip"
 
 import { ProjectsService } from "../../client"
+import { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useProject, {
   useProjectPresentations,
@@ -64,18 +66,27 @@ import {
   matchesQuery,
 } from "../../lib/documents"
 import { handleError } from "../../lib/errors"
-import { decodeBase64Utf8 } from "../../lib/strings"
+import {
+  getTodoSecretHeaders,
+  saveAccessLinkToken,
+} from "../../lib/guestAccess"
+import { hasRelativeAssets, inlineRelativeAssets } from "../../lib/htmlAssets"
+import { decodeBase64Utf8, safeHref } from "../../lib/strings"
 import LoadingSpinner from "../Common/LoadingSpinner"
 import Markdown from "../Common/Markdown"
 import NoArtifactFound from "../Common/NoArtifactFound"
 import PageMenu from "../Common/PageMenu"
 import PdfCanvas from "../Common/PdfCanvas"
+import { readProjectFile } from "../Common/SandboxedHtml"
 import NewGoogleSlides from "../Presentations/NewGoogleSlides"
-import DocumentEditor from "../Publications/DocumentEditor"
+import DocumentEditor, { DocumentView } from "../Publications/DocumentEditor"
 import ImportOverleaf from "../Publications/ImportOverleaf"
 import LatexEditor from "../Publications/LatexEditor"
 import NewPublication from "../Publications/NewPublication"
-import DocumentViewer, { getFirstFile } from "./DocumentViewer"
+import DocumentViewer, {
+  type CommentRequest,
+  getFirstFile,
+} from "./DocumentViewer"
 import NewDocument from "./NewDocument"
 
 // The page's state in the URL, shared by its three routes, so links into
@@ -89,6 +100,12 @@ export const documentsSearchSchema = z.object({
   editor_open: z.boolean().optional(),
   // Whether the editor is showing the comment threads in the source
   editor_comments: z.boolean().optional(),
+  // The comment the viewer opens on, by its thread's ID, or "pending:" and
+  // its to-do's number while it waits to be accepted
+  comment: z.string().optional(),
+  // The suggestion the editor saves changes to, by number, "new" for one
+  // started on the first save
+  suggestion: z.string().optional(),
   new_open: z.boolean().optional(),
   compare_open: z.boolean().optional(),
   base_ref: z.string().optional(),
@@ -192,6 +209,16 @@ function DocCard({
     /\.(md|qmd|typ)$/i.test(doc.sourcePath)
       ? doc.sourcePath
       : null
+  // Quarto's is rendered as its draft is, since as Markdown its shortcodes
+  // and divs would show as they're written, which is what's shown if it
+  // can't be
+  const [draft, setDraft] = useState<"rendering" | "rendered" | "failed">(
+    "rendering",
+  )
+  const draftEngine =
+    sourceThumb && /\.qmd$/i.test(sourceThumb) && draft !== "failed"
+      ? getDraftEngine(sourceThumb, doc.stageKind)
+      : null
   const textQuery = useQuery({
     queryKey: [
       "projects",
@@ -203,14 +230,19 @@ function DocCard({
     ],
     enabled:
       previewWidth !== undefined &&
+      !draftEngine &&
       (built?.format === "html" || Boolean(sourceThumb)),
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
       if (built?.format === "html") {
-        if (built.src.startsWith("data:")) {
-          return decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
-        }
-        return (await fetch(built.src, { credentials: "omit" })).text()
+        const html = built.src.startsWith("data:")
+          ? decodeBase64Utf8(built.src.slice(built.src.indexOf(",") + 1))
+          : await (await fetch(built.src, { credentials: "omit" })).text()
+        // The frame can't load the page's own files, e.g., its CSS
+        if (!hasRelativeAssets(html, doc.path)) return html
+        return inlineRelativeAssets(html, doc.path, (path) =>
+          readProjectFile(ownerName, projectName, path, gitRef),
+        ).catch(() => html)
       }
       const item = await ProjectsService.getProjectContents({
         owner_name: ownerName,
@@ -295,6 +327,27 @@ function DocCard({
               onLoad={() => setImageLoaded(true)}
             />
           </>
+        ) : draftEngine && sourceThumb ? (
+          <>
+            {draft === "rendering" && <LoadingSpinner size="md" />}
+            {previewWidth !== undefined && (
+              // Hidden until rendered, since its own spinner is scaled
+              // down with its page
+              <Box visibility={draft === "rendering" ? "hidden" : undefined}>
+                <ScaledPage>
+                  <DocumentView
+                    engine={draftEngine}
+                    ownerName={ownerName}
+                    projectName={projectName}
+                    docPath={sourceThumb}
+                    gitRef={gitRef}
+                    height="100%"
+                    onRender={(ok) => setDraft(ok ? "rendered" : "failed")}
+                  />
+                </ScaledPage>
+              </Box>
+            )}
+          </>
         ) : (built?.format === "html" || sourceThumb) && !textQuery.isError ? (
           textQuery.data === undefined ? (
             <LoadingSpinner size="md" />
@@ -345,7 +398,7 @@ function DocCard({
             <Icon as={icon} fontSize="3xl" />
             {doc.category &&
               !built &&
-              !getDraftEngine(doc.sourcePath ?? "") && (
+              !getDraftEngine(doc.sourcePath ?? "", doc.stageKind) && (
                 <Text fontSize="xs" textAlign="center" px={3}>
                   Not built yet
                 </Text>
@@ -434,6 +487,22 @@ function DocCard({
               />
             </Tooltip>
           )}
+          {doc.googleDocUrl && (
+            <Tooltip label="Open in Google Docs">
+              <IconButton
+                as="a"
+                target="_blank"
+                href={safeHref(doc.googleDocUrl)}
+                rel="noopener noreferrer"
+                aria-label="Open in Google Docs"
+                icon={<SiGoogledocs />}
+                size="xs"
+                variant="ghost"
+                position="relative"
+                zIndex={1}
+              />
+            </Tooltip>
+          )}
         </Flex>
         <Text
           fontSize="xs"
@@ -469,11 +538,80 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       search: (prev: any) => ({ ...prev, ...change }),
       replace,
     } as any)
-  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const { userHasWriteAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   // Changes are committed to the default branch, so not offered on another
   const canWrite = userHasWriteAccess && !ref
+  // What the viewer can do on the open document, if they can't write:
+  // what a to-do granted them, a link they were sent allows, or the public
+  // can, e.g., commenting, and the to-do it's for
+  const accessQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "part-access",
+      "current",
+      search.path ?? null,
+      isLoggedIn(),
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectCurrentPartAccess({
+        owner_name: accountName,
+        project_name: projectName,
+        path: search.path ?? null,
+      }).then((response) => {
+        // A link that can't be used anymore isn't kept, or sent again
+        if (
+          ["Link revoked", "Link expired"].includes(response.data.problem ?? "")
+        ) {
+          saveAccessLinkToken(accountName, projectName, null)
+        }
+        return response.data
+      }),
+    enabled: !userHasWriteAccess && !ref && projectRequest.isSuccess,
+  })
+  const access = userHasWriteAccess || ref ? null : accessQuery.data ?? null
+  const accessNote =
+    access?.todo_title || access?.todo_body
+      ? `${access.todo_created_by ?? "Owner"}: ${
+          access.todo_body || access.todo_title
+        }`
+      : null
+  const canComment = ["comment", "suggest", "edit"].includes(
+    access?.action ?? "",
+  )
+  // Others edit drafts in a suggestion of their own, if they can suggest,
+  // as anyone reading can a project open to suggestions, signed in or not:
+  // their edits stay in the browser until they sign in to submit them
+  const isGuest =
+    ["suggest", "edit"].includes(access?.action ?? "") ||
+    (!userHasWriteAccess &&
+      !ref &&
+      projectRequest.data?.public_collab === "suggest")
+  // Comments from someone who can't write, going straight into the source
+  // if trusted, or else waiting for a writer to accept them
+  const commentRequest: CommentRequest | null =
+    access && canComment
+      ? {
+          allowsAnyone: access.via === "link",
+          personal: access.personal ?? false,
+          trusted: access.trusted ?? false,
+          note: accessNote,
+          parentNumber: access.todo_number ?? null,
+        }
+      : null
+  const getEditableTarget = (doc: Parameters<typeof getEditTarget>[0]) => {
+    const target = getEditTarget(doc)
+    if (canWrite || (isGuest && target && target.kind !== "latex")) {
+      return target
+    }
+    return null
+  }
   const documentsQuery = useQuery({
     queryKey: ["projects", accountName, projectName, "documents", ref],
     queryFn: () =>
@@ -580,8 +718,25 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   })
+  // In a folder of documents, the one the viewer shows is what's edited
+  const getShownDoc = (doc: ListedDoc): ListedDoc => {
+    if (!doc.files?.length) return doc
+    const file =
+      search.file && doc.files.includes(search.file)
+        ? search.file
+        : getFirstFile(doc.files)
+    return { ...doc, sourcePath: file ?? null }
+  }
+  // Not in a suggestion left open from before
   const edit = (doc: ListedDoc) =>
-    navigate({ path: doc.path, editor_open: true })
+    navigate({
+      path: doc.path,
+      file: doc.files?.length
+        ? getShownDoc(doc).sourcePath ?? undefined
+        : undefined,
+      editor_open: true,
+      suggestion: undefined,
+    })
   const closeViewer = () =>
     navigate({
       path: undefined,
@@ -596,7 +751,36 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       resolve_as: undefined,
     })
   const closeEditor = () =>
-    navigate({ editor_open: undefined, editor_comments: undefined })
+    navigate({
+      editor_open: undefined,
+      editor_comments: undefined,
+      suggestion: undefined,
+    })
+  // The user's suggestions still going, to resume
+  const suggestionsQuery = useQuery({
+    queryKey: [
+      "projects",
+      accountName,
+      projectName,
+      "todos",
+      { kind: "suggestion", mine: true },
+    ],
+    queryFn: () =>
+      ProjectsService.getProjectTodos({
+        owner_name: accountName,
+        project_name: projectName,
+        kind: "suggestion",
+        mine: true,
+        ...getTodoSecretHeaders(accountName, projectName),
+      }).then((response) => response.data),
+    enabled: !ref,
+  })
+  // Those still going on a document, which resuming opens
+  const suggestions = (suggestionsQuery.data ?? []).filter(
+    (s) =>
+      (s.suggestion_state === "draft" || s.suggestion_state === "submitted") &&
+      s.doc_path,
+  )
   const labelMutation = useMutation({
     mutationFn: (vars: { path: string; category: DocCategory; kind: string }) =>
       ProjectsService.postProjectDocumentLabel({
@@ -630,7 +814,9 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       : undefined
   const editTarget =
     search.editor_open && search.path
-      ? getEditTarget(selected ?? { sourcePath: search.path })
+      ? getEditTarget(
+          selected ? getShownDoc(selected) : { sourcePath: search.path },
+        )
       : null
   // The list view shows the selected document's contents under the list,
   // leaving the document the width
@@ -673,6 +859,43 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
                 <MenuItem onClick={uploadPub.onOpen}>Upload</MenuItem>
                 <MenuItem onClick={labelPub.onOpen}>
                   Label existing file
+                </MenuItem>
+              </MenuList>
+            </Portal>
+          </Menu>
+        )}
+        {suggestions.length > 0 && (
+          <Menu>
+            <MenuButton as={Button} size="xs" variant="outline">
+              Suggestions ({suggestions.length})
+            </MenuButton>
+            <Portal>
+              <MenuList zIndex="popover">
+                {suggestions.map((s) => (
+                  <MenuItem
+                    key={s.id}
+                    onClick={() =>
+                      navigate({
+                        path: s.doc_path ?? undefined,
+                        editor_open: true,
+                        suggestion: String(s.number),
+                      })
+                    }
+                  >
+                    #{s.number} {s.title || s.doc_path || "Untitled"}
+                    {s.pr_number ? ` · PR #${s.pr_number}` : ""}
+                  </MenuItem>
+                ))}
+                <MenuItem
+                  color="ui.dim"
+                  onClick={() =>
+                    routerNavigate({
+                      to: "/$accountName/$projectName/todo",
+                      params: { accountName, projectName },
+                    })
+                  }
+                >
+                  All suggestions
                 </MenuItem>
               </MenuList>
             </Portal>
@@ -866,9 +1089,11 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               canWrite={canWrite}
               userHasWriteAccess={userHasWriteAccess}
+              isPublic={Boolean(projectRequest.data?.is_public)}
+              commentRequest={commentRequest}
               onClose={closeViewer}
               onEdit={
-                canWrite && getEditTarget(selected)
+                getEditableTarget(getShownDoc(selected))
                   ? () => edit(selected)
                   : undefined
               }
@@ -894,8 +1119,12 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
               gitRef={ref}
               isActive={i === active}
               onOpen={() => open(doc)}
+              // Which one isn't clear for a folder of several
               onEdit={
-                canWrite && getEditTarget(doc) ? () => edit(doc) : undefined
+                (doc.files?.length ?? 0) < 2 &&
+                getEditableTarget(getShownDoc(doc))
+                  ? () => edit(doc)
+                  : undefined
               }
             />
           ))}
@@ -974,14 +1203,16 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
       {selected && !editTarget && layout === "gallery" && (
         <DocumentViewer
           doc={selected}
+          isPublic={Boolean(projectRequest.data?.is_public)}
           ownerName={accountName}
           projectName={projectName}
           gitRef={ref}
           canWrite={canWrite}
           userHasWriteAccess={userHasWriteAccess}
+          commentRequest={commentRequest}
           onClose={closeViewer}
           onEdit={
-            canWrite && getEditTarget(selected)
+            getEditableTarget(getShownDoc(selected))
               ? () => edit(selected)
               : undefined
           }
@@ -1010,25 +1241,40 @@ export default function DocumentsPage({ category }: DocumentsPageProps) {
           }
         />
       )}
-      {userHasWriteAccess && editTarget && editTarget.kind !== "latex" && (
-        <DocumentEditor
-          engine={getDraftEngine(editTarget.path)!}
-          isOpen
-          onClose={closeEditor}
-          ownerName={accountName}
-          projectName={projectName}
-          docPath={editTarget.path}
-          deps={
-            (selected?.publication ?? selected?.presentation)?.stage_info
-              ?.deps ?? undefined
-          }
-          publication={selected?.publication}
-          commentsOpen={Boolean(search.editor_comments)}
-          onCommentsOpenChange={(open) =>
-            navigate({ editor_comments: open || undefined })
-          }
-        />
-      )}
+      {(userHasWriteAccess || isGuest) &&
+        editTarget &&
+        editTarget.kind !== "latex" && (
+          <DocumentEditor
+            // Remade when the documents arrive and name its engine, e.g.,
+            // MyST for Markdown a MyST stage builds
+            key={`${search.suggestion || !userHasWriteAccess ? "suggest" : "edit"}:${
+              getDraftEngine(editTarget.path, selected?.stageKind)?.name
+            }`}
+            canWrite={userHasWriteAccess}
+            suggestion={search.suggestion}
+            onSuggestionChange={(suggestion) => navigate({ suggestion }, true)}
+            access={access}
+            accessNote={accessNote}
+            isPublic={Boolean(projectRequest.data?.is_public)}
+            engine={getDraftEngine(editTarget.path, selected?.stageKind)!}
+            isOpen
+            onClose={closeEditor}
+            ownerName={accountName}
+            projectName={projectName}
+            docPath={editTarget.path}
+            stage={selected?.stage}
+            stageKind={selected?.stageKind}
+            deps={
+              (selected?.publication ?? selected?.presentation)?.stage_info
+                ?.deps ?? undefined
+            }
+            publication={selected?.publication}
+            commentsOpen={Boolean(search.editor_comments)}
+            onCommentsOpenChange={(open) =>
+              navigate({ editor_comments: open || undefined })
+            }
+          />
+        )}
     </Box>
   )
 }

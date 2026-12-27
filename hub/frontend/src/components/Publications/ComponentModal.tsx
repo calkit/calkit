@@ -27,6 +27,7 @@ import { load as yamlLoad } from "js-yaml"
 import { useMemo } from "react"
 
 import { type Figure, ProjectsService } from "../../client"
+import useProject from "../../hooks/useProject"
 import FigureEditLauncher from "../Figures/FigureEditLauncher"
 import FileEditorModal, { isEditableText } from "../Files/FileEditorModal"
 import NotebookRunLauncher from "../Notebooks/NotebookRunLauncher"
@@ -85,6 +86,8 @@ const ComponentModal = ({
 }: ComponentModalProps) => {
   const codeEditor = useDisclosure()
   const stageEditor = useDisclosure()
+  // Only writers change the code or stage behind it from here
+  const { userHasWriteAccess } = useProject(ownerName, projectName)
   const path = target.path
   const pipelineQuery = useQuery({
     queryKey: ["projects", ownerName, projectName, "pipeline", undefined],
@@ -257,6 +260,7 @@ const ComponentModal = ({
                 Show in editor
               </Button>
             ) : (
+              userHasWriteAccess &&
               codePath &&
               isEditableText(codePath) && (
                 <Button size="sm" variant="primary" onClick={codeEditor.onOpen}>
@@ -273,7 +277,7 @@ const ComponentModal = ({
                 Notebook <ExternalLinkIcon mx="2px" />
               </Link>
             )}
-            {stageName && (
+            {userHasWriteAccess && stageName && (
               <Button size="sm" onClick={stageEditor.onOpen}>
                 Edit stage
               </Button>
@@ -283,7 +287,7 @@ const ComponentModal = ({
               <ExternalLinkIcon mx="2px" />
             </Link>
           </HStack>
-          {codePath?.endsWith(".ipynb") && (
+          {userHasWriteAccess && codePath?.endsWith(".ipynb") && (
             <Box mt={2}>
               <NotebookRunLauncher
                 ownerName={ownerName}

@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 import calkit
 import calkit.google
 import calkit.google as gs
+import calkit.google_docs
 import calkit.latex
 import calkit.models.pipeline
 from calkit.cli.export import export_app
@@ -1739,6 +1740,12 @@ def test_cli_files(tmp_dir, monkeypatch):
         f"/projects/me/unknown/google/files/{pid}",
         f"/user/google/files/{pid}",
     ]
+    asked.clear()
+    get_file_response("get", pid, "/edits", connect=False, service="docs")
+    assert asked == [
+        f"/projects/me/unknown/google/docs/{pid}/edits",
+        f"/user/google/docs/{pid}/edits",
+    ]
     # A file Calkit can't open yet, e.g., one made in Google Drive, is
     # selected for it in the hub's Google file picker
     selected = []
@@ -2043,7 +2050,13 @@ def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
             + "".join(
                 f'<w:p w14:paraId="{pid}"><w:r><w:t>{t}</w:t></w:r></w:p>'
                 for pid, t in zip(
-                    [f"x{i}", str(i)][-len(c["text"].split("|")) :],
+                    [
+                        *(
+                            f"x{i}_{n}"
+                            for n in range(len(c["text"].split("|")) - 1)
+                        ),
+                        str(i),
+                    ],
                     c["text"].split("|"),
                 )
             )
@@ -2176,6 +2189,33 @@ def test_add_docx_comments():
     assert gs.add_docx_comments("", docx) == ""
 
 
+def test_add_docx_comments_image():
+    """One on an image goes above it, not above its data at the end."""
+    images = "[image1]: <data:x>\n\n[image2]: <data:y>"
+    markdown = f"One\n\n![][image1]\n\nTwo\n\n![][image2]\n\n{images}"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run(t) for t in ["One", "", "Two", ""]]
+        paragraphs[n] = get_run("", 0)
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
+        # Nothing moves in a sync with nothing to do
+        assert calkit.google_docs.merge(out, out, out).text == out
+    # Several in a row are told apart by which comes first
+    markdown = f"One\n\n![][image1]\n\n![][image2]\n\nTwo\n\n{images}"
+    drawing = "<w:r><w:drawing/></w:r>"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run("One"), drawing, "", drawing, get_run("Two")]
+        paragraphs[n] = get_run("", 0) + drawing
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
+
+
 def test_add_docx_comments_assigned():
     docx = make_docx(
         [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)],
@@ -2221,6 +2261,65 @@ def test_add_docx_comments_assigned():
     before = list(lines)
     calkit.latex.write_comment(lines, threads[0])
     assert lines == before
+
+
+def test_add_docx_comments_reactions():
+    # Google puts reactions in a comment's text, which isn't the comment
+    at = "at 12/25/2026, 12:16 AM UTC"
+    prose = "Note: 2 total reactions where A reacted with B"
+    paragraphs = [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)]
+    plain_docx = make_docx(
+        paragraphs,
+        [
+            {"author": "Ann", "minute": 1, "text": "Check this"},
+            {"author": "Bo", "minute": 2, "text": "Yes", "parent": 0},
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": "Who?|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+            {"author": "Ann", "minute": 4, "text": prose},
+        ],
+    )
+    reacted_docx = make_docx(
+        paragraphs,
+        [
+            {
+                "author": "Ann",
+                "minute": 1,
+                "text": f"Check this|1 total reaction Bo reacted with 👍 {at}",
+            },
+            {
+                "author": "Bo",
+                "minute": 2,
+                "text": f"Yes|1 total reaction Ann reacted with 👍 {at}",
+                "parent": 0,
+            },
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": f"Who?|2 total reactions Bo reacted with 👍 {at},"
+                f" Cy reacted with ❤ {at}|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+            {"author": "Ann", "minute": 4, "text": prose},
+        ],
+    )
+    md = "One\n\nTwo\n\nThree\n"
+    plain_out = gs.add_docx_comments(md, plain_docx)
+    out = gs.add_docx_comments(md, reacted_docx)
+    plain_threads = calkit.latex.parse_comments(plain_out.split("\n"), "x.md")
+    threads = calkit.latex.parse_comments(out.split("\n"), "x.md")
+    assert [t.messages() for t in threads] == [
+        [("Ann", "Check this"), ("Bo", "Yes")],
+        [("Ann", "Who?")],
+        [("Ann", prose)],
+    ]
+    # Adding reactions keeps each thread's ID the same
+    assert [t.id for t in threads] == [t.id for t in plain_threads]
+    assert "total reaction Bo" not in out
+    assert "Cy reacted" not in out
 
 
 def test_import_docs(tmp_dir, monkeypatch):
@@ -2310,3 +2409,98 @@ def test_import_docs(tmp_dir, monkeypatch):
     stages = calkit.load_calkit_info()["pipeline"]["stages"]
     assert "comments" not in stages["export-plain"]
     assert "comments" not in stages["export-n"]
+
+
+def test_edit_document(monkeypatch):
+    """What's asked of the Docs API, and what's refused."""
+    from types import SimpleNamespace
+
+    from calkit.google import Client, GoogleError
+
+    client = Client("token")
+    revision = "r1"
+    posted = []
+
+    def respond(status_code, body):
+        return SimpleNamespace(
+            ok=status_code < 400, status_code=status_code, json=lambda: body
+        )
+
+    def get(url, params, timeout):
+        if "docs.googleapis" not in url:
+            return respond(
+                200,
+                {
+                    "id": "d",
+                    "name": "Doc",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "modifiedTime": "t1",
+                },
+            )
+        assert params["suggestionsViewMode"] == "SUGGESTIONS_INLINE"
+        size = {"width": {"magnitude": 90}, "height": {"magnitude": 45}}
+        image = {"size": size, "imageProperties": {"contentUri": "secret"}}
+        tab = {
+            "documentTab": {
+                "body": {"content": [1]},
+                "documentStyle": {
+                    "pageSize": {"width": {"magnitude": 612}},
+                    "marginLeft": {"magnitude": 72},
+                    "marginRight": {"magnitude": 72},
+                },
+                "inlineObjects": {
+                    "a": {"inlineObjectProperties": {"embeddedObject": image}},
+                    "b": {},
+                },
+            }
+        }
+        return respond(
+            200, {"revisionId": revision, "tabs": [{**tab, "childTabs": [1]}]}
+        )
+
+    def post(url, json, timeout):
+        posted.append(json)
+        ok = json["writeControl"]["requiredRevisionId"] == revision
+        return respond(200 if ok and json["requests"] else 400, {})
+
+    monkeypatch.setattr(client.http, "get", get)
+    monkeypatch.setattr(client.http, "post", post)
+    assert client.get_document("d") == {
+        "revision_id": "r1",
+        "n_tabs": 2,
+        "body": {"content": [1]},
+        "text_width": 468,
+        "image_sizes": {"a": [90, 45], "b": [0, 0]},
+    }
+    edits = [{"insertText": {}}]
+    assert client.edit_document("d", edits, "r1")["modified_time"] == "t1"
+    # Someone else's edit is told apart from a mistake
+    for edits_i, revision_id, status_code in [
+        (edits, "r0", 409),
+        ([], "r1", 400),
+    ]:
+        with pytest.raises(GoogleError) as e:
+            client.edit_document("d", edits_i, revision_id)
+        assert e.value.status_code == status_code
+    # Only what a sync needs is let through
+    n = len(posted)
+    for request in [{"insertPageBreak": {}}, {}, {"insertText": 1, "x": 2}]:
+        with pytest.raises(GoogleError, match="Only a document"):
+            client.edit_document("d", [request], "r1")
+    # Including images from anywhere else
+    urls = {"a.png": "https://objects.test/a"}
+    for request in [
+        {"insertInlineImage": {"uri": "https://x.test/a.png"}},
+        {"replaceImage": {"uri": "b.png"}},
+        {"replaceImage": {}},
+        {"replaceImage": {"uri": ["a.png"]}},
+        {"replaceImage": 1},
+    ]:
+        with pytest.raises(GoogleError, match="No image was sent"):
+            client.edit_document("d", [request], "r1", urls)
+    assert len(posted) == n
+    request = {"insertInlineImage": {"uri": "a.png", "location": 1}}
+    client.edit_document("d", [request], "r1", urls)
+    assert posted[-1]["requests"] == [
+        {"insertInlineImage": {"uri": urls["a.png"], "location": 1}}
+    ]

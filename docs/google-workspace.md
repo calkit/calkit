@@ -253,6 +253,110 @@ pipeline:
 
 On the hub, a presentation lists the figures, values, and tables it shows.
 
+<!-- TODO: needs human review -->
+
+## Editing a document in the project too
+
+A Google Docs document can be kept the same as a Markdown file in the
+project, so collaborators can write in Google Docs
+while you, or an agent, edit the file:
+
+```sh
+calkit new google-docs-sync https://docs.google.com/document/d/... \
+    docs/methods.md
+```
+
+This writes the file from the document and adds it to `calkit.yaml`:
+
+```yaml
+syncs:
+  - kind: google-docs
+    path: docs/methods.md
+    url: https://docs.google.com/document/d/.../edit
+```
+
+Edit it in either place, then run:
+
+```sh
+calkit sync
+```
+
+which brings in what was edited in Google Docs, sends what was edited in the
+file, and commits and pushes the file.
+See [`calkit sync`](version-control.md#sync) for what else it syncs.
+`calkit status` says which side has edits,
+asking Google at most every five minutes.
+To ask right away, run `calkit status -c syncs`.
+The file is also listed with the project's documents on the Hub,
+with buttons to open it in Google Docs and to sync it.
+
+- Only the words that changed are edited in the document,
+  so its formatting stays as it is.
+  They're edited directly, not suggested.
+- How the file is written doesn't matter,
+  e.g., a formatter can wrap its lines or change its list markers.
+- If both sides changed the same words, nothing is sent,
+  and the file gets both versions between `<<<<<<<` and `>>>>>>>` marks.
+  Keep what should stay, delete the marks, and sync again.
+- The document's comments are kept in the file,
+  as `<!-- COMMENT ... -->` blocks above what they're about,
+  unless `--no-comments` is used.
+  Comments and replies written in the file aren't sent to Google Docs yet.
+- [Values](pipeline/markdown.md#values) the pipeline fills in are sent as
+  text.
+  If someone edits one in Google Docs, it's put back,
+  since the next run would do so anyway.
+  A document showing out-of-date values or figures isn't sent;
+  run `calkit run` first.
+
+### Images and figures
+
+Images are synced too, including figures the pipeline makes:
+
+```markdown
+![Power at each wind speed.](../figures/power.png)
+```
+
+- After `calkit run` changes a figure, `calkit sync` replaces it in the
+  document, where it is and as wide as it is there.
+- An image added in Google Docs is saved beside the Markdown file, e.g.,
+  `docs/img/methods.md/1.png` for `docs/methods.md`,
+  and one replaced there replaces its file here.
+  Google exports these only as large as they're shown,
+  so put the original in the project instead if you need its full resolution.
+  Large ones go in DVC.
+- Resizing an image in Google Docs doesn't change its file.
+- A figure the pipeline makes, or one that's imported,
+  is put back if it's replaced in Google Docs.
+- If one was changed on both sides, nothing is sent,
+  and the file gets both for you to choose from, like any other conflict.
+
+Google Docs takes PNG, JPEG, and GIF images, up to 25 megapixels,
+so save a copy of a PDF or SVG figure as one of those.
+To say how wide a new one should be, use HTML,
+e.g., `<img src="../figures/power.png" width="400">`.
+Alt text and captions in the brackets stay in the file.
+
+Google can only copy an image from a URL,
+so the hub gives it one that can't be guessed
+and stops working once the image is copied.
+
+### What can't be sent yet
+
+Text, headings, lists, links, images, and table rows can be edited from the
+file.
+New tables, table columns, code blocks, footnotes, checklists, and other HTML
+can't be sent yet, nor can edits to text with suggestions waiting,
+rows with cells merged across them, or a document with several tabs.
+If the file has any of those, the sync says where and changes nothing.
+Math is sent as it's written, e.g., `$x^2$`.
+
+`calkit import google-docs` is different:
+it adds a stage that exports the document,
+which overwrites any edits made to the file in the project.
+If one already exports the document to the file,
+`calkit new google-docs-sync` takes its place.
+
 ## Making figures in Google Slides
 
 A slide can also be a figure,

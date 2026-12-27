@@ -111,6 +111,7 @@ def test_list_releases(tmp_dir):
     releases = {
         "v1": {"kind": "project", "internal": True, "published": "bogus"},
         "v2": {"kind": "project", "internal": True, "path": "paper.pdf"},
+        "v3": {"kind": "dataset", "publisher": "github", "path": "a.zip"},
     }
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump({"releases": releases}, f)
@@ -121,6 +122,8 @@ def test_list_releases(tmp_dir):
     assert parsed["v1"]["published"] is None
     assert parsed["v2"]["published"] is None
     assert parsed["v2"]["path"] == "paper.pdf"
+    # Nor is one for a GitHub release, which is published when it's made
+    assert parsed["v3"]["published"] is True
     out = subprocess.check_output(["calkit", "list", "releases"], text=True)
     assert "v1:" in out
     assert "    kind: project" in out
@@ -702,3 +705,44 @@ def test_list_kits(kit_project, tmp_path):
     res = runner.invoke(app, ["list", "kits", "--json"])
     assert res.exit_code == 0, res.stdout
     assert json.loads(res.stdout)[0]["name"] == tag_name
+
+
+def test_list_documents(tmp_dir):
+    ck_info = {
+        "publications": [
+            {"path": "paper/main.pdf", "kind": "report", "stage": "paper"}
+        ],
+        "presentations": [{"path": "talk.pdf", "kind": "slides"}],
+        "documents": [{"path": "notes.md"}],
+        "syncs": [
+            {"kind": "google-docs", "path": p, "url": f"https://x.org/{p}"}
+            for p in ["docs/a.md", "notes.md", "paper/main.md"]
+        ]
+        + ["odd"],
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "markdown",
+                    "target_path": "paper/main.md",
+                    "pdf": {
+                        "output_path": "paper/main.pdf",
+                        "environment": "tex",
+                    },
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    result = CliRunner().invoke(calkit_app, ["ls", "docs", "--json"])
+    assert result.exit_code == 0, result.output
+    # With those synced with something, which aren't listed twice
+    assert [
+        (d["path"], d["type"], d.get("synced_with"))
+        for d in json.loads(result.output)
+    ] == [
+        ("paper/main.pdf", "publication", "https://x.org/paper/main.md"),
+        ("talk.pdf", "presentation", None),
+        ("notes.md", "document", "https://x.org/notes.md"),
+        ("docs/a.md", "document", "https://x.org/docs/a.md"),
+    ]

@@ -68,7 +68,9 @@ const sortValue = (r: ReleaseListItem, key: SortKey): string | number => {
     case "name":
       return r.name.toLowerCase()
     case "path":
-      return (r.path && r.path !== "." ? r.path : "").toLowerCase()
+      return (
+        r.path && r.path !== "." ? [r.path].flat().join(", ") : ""
+      ).toLowerCase()
     case "version":
       return (r.git_ref ?? r.git_rev_abbrev ?? "").toLowerCase()
     case "date":
@@ -219,7 +221,7 @@ const ReleasesTable = ({
   const releases = (releasesQuery.data ?? []).filter(
     (r) =>
       !filterLower ||
-      `${r.name} ${r.path ?? ""} ${r.publisher ?? ""}`
+      `${r.name} ${[r.path ?? ""].flat().join(" ")} ${r.publisher ?? ""}`
         .toLowerCase()
         .includes(filterLower),
   )
@@ -351,7 +353,7 @@ const ReleasesTable = ({
                       color="blue.500"
                     >
                       <Text noOfLines={1} maxW="180px">
-                        {r.path || "."}
+                        {[r.path || "."].flat().join(", ")}
                       </Text>
                     </Link>
                   </Td>

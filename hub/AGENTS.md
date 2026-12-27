@@ -41,6 +41,7 @@ Key points:
 - Apply migrations with: `docker compose exec backend alembic upgrade head`
 - Check current version with: `alembic current` (from `backend/` directory)
 - Squash into one per branch/PR
+- After amending a PR's migration, redo it on the dev database with: `make redo-db-migration`
 
 ## Development Environment
 

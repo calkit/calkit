@@ -3,6 +3,7 @@
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import stat
@@ -1405,7 +1406,10 @@ def test_save_moves_large_figure(tmp_dir, monkeypatch, capsys):
     run()
     with open("notes.md", "a") as f:
         f.write("More\n")
+    n_commits = int(git("rev-list", "--count", "HEAD"))
     save(paths=["notes.md", "make.py"], message="Move", no_push=True)
+    # In the one commit, not one of its own
+    assert int(git("rev-list", "--count", "HEAD")) == n_commits + 1
     committed = git("ls-tree", "-r", "--name-only", "HEAD").split()
     assert "proj/fig.png" not in committed
     assert "/fig.png" in git("show", "HEAD:proj/.gitignore")
@@ -2179,6 +2183,732 @@ def test_run_requires_matlab_on_path(tmp_dir, monkeypatch):
         "release": "R2019a",
         "products": [],
     }
+
+
+def test_run_detects_inputs(tmp_dir):
+    def calkit_run() -> str:
+        out = subprocess.run(
+            ["calkit", "run"], capture_output=True, text=True, check=True
+        )
+        return out.stdout
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def get_deps(stage_name: str) -> list[str]:
+        with open("dvc.yaml") as f:
+            return calkit.ryaml.load(f)["stages"][stage_name]["deps"]
+
+    subprocess.check_call(["calkit", "init"])
+    with open(".gitignore", "a") as f:
+        f.write("count.txt\n")
+    with open("helper.py", "w") as f:
+        f.write("VALUE = 1\n")
+    with open("other.py", "w") as f:
+        f.write("OTHER = 2\n")
+    # It counts its runs
+    with open("run.py", "w") as f:
+        f.write(
+            "import helper\n\n"
+            "with open('count.txt', 'a') as f:\n    f.write('x')\n"
+            "with open('out.txt', 'w') as f:\n    f.write(str(helper.VALUE))\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "use": {
+                    "kind": "python-script",
+                    "script_path": "run.py",
+                    "environment": "_system",
+                    "detect_inputs": True,
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = calkit_run()
+    # What it reads is detected first, and it runs once, with that recorded,
+    # so one run leaves nothing stale
+    assert out.index("Running stage 'use/detect-inputs'") < out.index(
+        "Running stage 'use'"
+    )
+    with open("count.txt") as f:
+        assert f.read() == "x"
+    with open(".calkit/detected-inputs/use.json") as f:
+        assert json.load(f) == {"inputs": ["helper.py"]}
+    assert "helper.py" in get_deps("use")
+    assert get_stale() == []
+    with open(".calkit/stage-runs.json") as f:
+        assert {"use", "use/detect-inputs"} <= set(json.load(f))
+    # Reading something else is found in the same run, without running again
+    with open("run.py") as f:
+        script = f.read()
+    with open("run.py", "w") as f:
+        f.write("import other\n" + script)
+    # Shown as the stage, not the one detecting its inputs
+    assert get_stale() == ["use"]
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xx"
+    assert "other.py" in get_deps("use")
+    assert get_stale() == []
+    # And changing it reruns the stage
+    with open("other.py", "w") as f:
+        f.write("OTHER = 3\n")
+    assert "use" in get_stale()
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xxx"
+    assert get_stale() == []
+    # What it imports only through another module is found too, so
+    # changing it reruns the stage, once
+    with open("deep.py", "w") as f:
+        f.write("DEEP = 1\n")
+    with open("other.py", "w") as f:
+        f.write("import deep\nOTHER = 3\n")
+    calkit_run()
+    assert "deep.py" in get_deps("use")
+    with open("count.txt") as f:
+        assert f.read() == "xxxx"
+    with open("deep.py", "w") as f:
+        f.write("DEEP = 2\n")
+    assert "use" in get_stale()
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "xxxxx"
+    assert get_stale() == []
+    # Detected from a file named, which is an input too, in place of what
+    # the stage runs, with one outside the project warned about, since it
+    # can't be an input
+    with open("post.py", "w") as f:
+        f.write("import helper\nopen('../outside.csv')\n")
+    ck_info["pipeline"]["stages"]["use"]["detect_inputs"] = ["post.py"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = calkit_run()
+    assert "Stage 'use' reads ../outside.csv, which is outside" in out
+    with open(".calkit/detected-inputs/use.json") as f:
+        assert json.load(f) == {"inputs": ["helper.py", "post.py"]}
+    assert "other.py" not in get_deps("use")
+    assert get_stale() == []
+    # An iterated stage's items each detect theirs, and only the item
+    # reading what changed reruns
+    for word in ("a", "b"):
+        with open(f"mod_{word}.py", "w") as f:
+            f.write("VALUE = 1\n")
+        with open(f"run_{word}.py", "w") as f:
+            f.write(
+                f"import mod_{word}\nimport helper\n\n"
+                "with open('count.txt', 'a') as f:\n"
+                f"    f.write('{word}')\n"
+            )
+    ck_info["pipeline"]["stages"]["each"] = {
+        "kind": "python-script",
+        "script_path": "run_{word}.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "word", "values": ["a", "b"]}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/each/a.json") as f:
+        assert json.load(f)["inputs"] == ["helper.py", "mod_a.py"]
+    assert get_stale() == []
+    with open("count.txt", "w") as f:
+        f.write("")
+    with open("mod_a.py", "w") as f:
+        f.write("VALUE = 2\n")
+    assert get_stale() == ["each@a"]
+    with open("helper.py") as f:
+        helper = f.read()
+    with open("helper.py", "w") as f:
+        f.write(helper + "\n")
+    assert sorted(get_stale()) == ["each@a", "each@b", "use"]
+    with open("helper.py", "w") as f:
+        f.write(helper)
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "a"
+    assert get_stale() == []
+    # A stage reading what another makes runs after it, even when it isn't
+    # there yet for detection to find, and never with what it made before
+    with open("make.py", "w") as f:
+        f.write("with open('data.txt', 'w') as f:\n    f.write('1')\n")
+    with open("read.py", "w") as f:
+        f.write(
+            "with open('data.txt') as f:\n    text = f.read()\n"
+            "with open('read.txt', 'w') as f:\n    f.write(text)\n"
+        )
+    ck_info["pipeline"]["stages"] = {
+        "read": {
+            "kind": "python-script",
+            "script_path": "read.py",
+            "environment": "_system",
+            "detect_inputs": True,
+            "outputs": [{"path": "read.txt", "storage": "git"}],
+        },
+        "make": {
+            "kind": "python-script",
+            "script_path": "make.py",
+            "environment": "_system",
+            "outputs": [{"path": "data.txt", "storage": "git"}],
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = calkit_run()
+    assert out.index("Running stage 'make'") < out.index(
+        "Running stage 'read'"
+    )
+    with open("read.txt") as f:
+        assert f.read() == "1"
+    assert "data.txt" in get_deps("read")
+    assert get_stale() == []
+    # Starting to detect while what it reads is out of date
+    del ck_info["pipeline"]["stages"]["read"]["detect_inputs"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    os.remove(".calkit/detected-inputs/read.json")
+    calkit_run()
+    ck_info["pipeline"]["stages"]["read"]["detect_inputs"] = True
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("make.py", "w") as f:
+        f.write("with open('data.txt', 'w') as f:\n    f.write('2')\n")
+    calkit_run()
+    with open("read.txt") as f:
+        assert f.read() == "2"
+    assert get_stale() == []
+    # Forcing runs each stage once
+    out = subprocess.run(
+        ["calkit", "run", "--force"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    for name in ["make", "read", "read/detect-inputs"]:
+        assert out.count(f"Running stage '{name}'") == 1
+    # A detected input that's gone, e.g., no longer read and deleted,
+    # doesn't stop detection from running again
+    with open("read.py", "w") as f:
+        f.write("with open('read.txt', 'w') as f:\n    f.write('none')\n")
+    del ck_info["pipeline"]["stages"]["make"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    os.remove("data.txt")
+    calkit_run()
+    with open(".calkit/detected-inputs/read.json") as f:
+        assert json.load(f) == {"inputs": []}
+    assert get_stale() == []
+    # One deleted while still read is detected again, leaving the stage
+    # out of date, which DVC wouldn't for a missing input
+    with open("data.txt", "w") as f:
+        f.write("1")
+    with open("read.py", "w") as f:
+        f.write(
+            "with open('data.txt') as f:\n    text = f.read()\n"
+            "with open('read.txt', 'w') as f:\n    f.write(text)\n"
+        )
+    calkit_run()
+    assert "data.txt" in get_deps("read")
+    assert get_stale() == []
+    os.rename("data.txt", "moved.txt")
+    assert get_stale() == ["read"]
+    os.rename("moved.txt", "data.txt")
+    assert get_stale() == []
+    # What a stage reads back from a folder it makes isn't an input
+    with open("read.py", "w") as f:
+        f.write(
+            "import os\n\nos.makedirs('made', exist_ok=True)\n"
+            "with open('made/data.csv', 'w') as f:\n    f.write('1')\n"
+            "with open('made/data.csv') as f:\n    text = f.read()\n"
+        )
+    ck_info["pipeline"]["stages"]["read"]["outputs"] = [
+        {"path": "made", "storage": "git"}
+    ]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open(".calkit/detected-inputs/read.json") as f:
+        assert json.load(f) == {"inputs": []}
+    assert get_stale() == []
+    # A skipped stage's inputs aren't detected, and one whose detection
+    # fails doesn't stop the others when they're kept going
+    with open("ok.py", "w") as f:
+        f.write("with open('ok.txt', 'w') as f:\n    f.write('o')\n")
+    ck_info["pipeline"]["stages"]["read"]["detect_inputs"] = ["gone.py"]
+    ck_info["pipeline"]["stages"]["ok"] = {
+        "kind": "python-script",
+        "script_path": "ok.py",
+        "environment": "_system",
+        "outputs": [{"path": "ok.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = subprocess.run(
+        ["calkit", "run", "--skip", "read"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "Running stage 'read/detect-inputs'" not in out
+    assert "Running stage 'ok'" in out
+    os.remove("ok.txt")
+    kept_going = subprocess.run(
+        ["calkit", "run", "--keep-going"], capture_output=True, text=True
+    )
+    assert kept_going.returncode != 0
+    assert "Running stage 'ok'" in kept_going.stdout
+    ck_info["pipeline"]["stages"]["read"]["detect_inputs"] = True
+    # A stage in a folder of its own is detected from there, with paths
+    # relative to it, including ones outside it
+    os.makedirs("analysis")
+    with open("shared.txt", "w") as f:
+        f.write("s")
+    with open("analysis/helper.py", "w") as f:
+        f.write("VALUE = 1\n")
+    with open("analysis/sim.py", "w") as f:
+        f.write(
+            "import helper\n\n"
+            "with open('../shared.txt') as f:\n    text = f.read()\n"
+            "with open('sim.txt', 'w') as f:\n    f.write(text)\n"
+        )
+    ck_info["pipeline"]["stages"] = {
+        "sim": {
+            "kind": "python-script",
+            "script_path": "sim.py",
+            "wdir": "analysis",
+            "environment": "_system",
+            "detect_inputs": True,
+            "outputs": [{"path": "sim.txt", "storage": "git"}],
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open("analysis/.calkit/detected-inputs/sim.json") as f:
+        assert json.load(f) == {"inputs": ["../shared.txt", "helper.py"]}
+    assert get_stale() == []
+    with open("shared.txt", "w") as f:
+        f.write("t")
+    assert "sim" in get_stale()
+    # An inline subproject's are found in the same run of its parent's
+    os.makedirs("sub")
+    with open("sub/helper.py", "w") as f:
+        f.write("VALUE = 1\n")
+    with open("sub/run.py", "w") as f:
+        f.write(
+            "import helper\n\n"
+            "with open('out.txt', 'w') as f:\n    f.write(str(helper.VALUE))\n"
+        )
+    with open("sub/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "use": {
+                            "kind": "python-script",
+                            "script_path": "run.py",
+                            "environment": "_system",
+                            "detect_inputs": True,
+                            "outputs": [{"path": "out.txt", "storage": "git"}],
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    ck_info["subprojects"] = [{"path": "sub"}]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    calkit_run()
+    with open("sub/dvc.yaml") as f:
+        assert "helper.py" in calkit.ryaml.load(f)["stages"]["use"]["deps"]
+    assert get_stale() == []
+
+
+def test_run_finding_paths_again(tmp_dir):
+    def calkit_run(*args: str, check: bool = True) -> list[str]:
+        # The stages it ran, in order
+        out = subprocess.run(
+            ["calkit", "run", *args], capture_output=True, text=True
+        )
+        assert (out.returncode == 0) == check, out.stdout + out.stderr
+        return re.findall(r"Running stage '(.+)':", out.stdout)
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def write(path: str, text: str) -> None:
+        with open(path, "w", newline="\n") as f:
+            f.write(text)
+
+    def set_stages(**stages: dict) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+
+    subprocess.check_call(["calkit", "init"])
+    fit = {
+        "kind": "python-script",
+        "script_path": "fit.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "outputs": [{"path": "out.txt", "storage": "git"}],
+    }
+    write(
+        "fit.py",
+        "import os\n\ntext = 'none'\n"
+        "if os.path.exists('data.csv'):\n"
+        "    text = open('data.csv').read()\n"
+        "with open('out.txt', 'w') as f:\n    f.write(text)\n",
+    )
+    set_stages(fit=fit)
+    # An input that isn't there yet is one once it is
+    both = ["fit/detect-inputs", "fit"]
+    assert calkit_run() == both
+    assert get_stale() == []
+    write("data.csv", "1")
+    assert get_stale() == ["fit"]
+    assert calkit_run() == both
+    with open("out.txt") as f:
+        assert f.read() == "1"
+    assert get_stale() == []
+    write("data.csv", "2")
+    assert get_stale() == ["fit"]
+    calkit_run()
+    # After a failure, inputs are detected again, since what fixes it, e.g.,
+    # adding a module, may be one
+    write("fit.py", "import helper\nopen('out.txt', 'w').write(helper.X)\n")
+    assert calkit_run(check=False) == both
+    write("helper.py", "X = '1'\n")
+    assert calkit_run() == both
+    assert get_stale() == []
+    write("helper.py", "X = '2'\n")
+    assert get_stale() == ["fit"]
+    calkit_run()
+    assert calkit_run() == []
+    # A frozen stage's aren't, unless it's forced
+    write("fit.py", "open('out.txt', 'w').write('3')\n")
+    set_stages(fit=fit | {"frozen": True})
+    assert calkit_run() == []
+    assert get_stale() == []
+    assert calkit_run("--force", "fit") == both
+    # Listing fewer files doesn't fail the stage reading them, which ran
+    # with those listed before
+    set_stages(
+        make={
+            "kind": "shell-command",
+            "command": (
+                "rm -rf made; mkdir made; for i in $(cat cases.txt); do "
+                "echo $i > made/$i; echo made/$i; done > list.txt"
+            ),
+            "environment": "_system",
+            "inputs": ["cases.txt"],
+            "outputs": ["list.txt", "made"],
+        },
+        use={
+            "kind": "shell-command",
+            "command": "cat $(cat list.txt) > used.txt",
+            "environment": "_system",
+            "inputs": [{"kind": "list-file", "path": "list.txt"}],
+            "outputs": ["used.txt"],
+        },
+    )
+    write("cases.txt", "1 2")
+    calkit_run()
+    write("cases.txt", "1")
+    assert calkit_run() == ["make", "use"]
+    with open("used.txt") as f:
+        assert f.read() == "1\n"
+    assert get_stale() == []
+
+
+@pytest.mark.parametrize("detect_inputs", [False, True])
+def test_run_items_with_own_requirements(tmp_dir, detect_inputs):
+    # Whether items are DVC's or compile to stages of their own makes no
+    # difference to what they need or how they're named
+    def calkit_run(*args: str) -> set[str]:
+        out = subprocess.run(
+            ["calkit", "run", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        ran = re.findall(r"Running stage '(.+)':", out)
+        return {
+            calkit.pipeline.get_shown_stage_name(name)
+            for name in ran
+            if not name.endswith("/detect-inputs")
+        }
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    subprocess.check_call(["calkit", "init"])
+    with open("reqs.txt", "w") as f:
+        f.write("")
+    with open("prefix.py", "w") as f:
+        f.write(
+            "import sys\n\nwith open(sys.argv[1], 'w') as f:\n"
+            "    f.write(sys.prefix)\n"
+        )
+    no_app = "calkit-test-no-such-app"
+    ck_info = {
+        "environments": {
+            "py": {"kind": "uv-venv", "path": "reqs.txt", "prefix": ".venv"}
+        },
+        "pipeline": {
+            "stages": {
+                "need": {
+                    "kind": "shell-command",
+                    "command": "echo 1 > {app}.txt",
+                    "environment": "_system",
+                    "requirements": ["{app}>=0.0.1"],
+                    "iterate_over": [
+                        {"arg_name": "app", "values": ["git", no_app]}
+                    ],
+                    "outputs": [{"path": "{app}.txt", "storage": "git"}],
+                    "detect_inputs": detect_inputs,
+                },
+                "env": {
+                    "kind": "python-script",
+                    "script_path": "prefix.py",
+                    "args": ["env-{x}.txt"],
+                    "environment": "py",
+                    "iterate_over": [{"arg_name": "x", "values": ["a"]}],
+                    "outputs": [{"path": "env-{x}.txt", "storage": "git"}],
+                    "detect_inputs": detect_inputs,
+                },
+            }
+        },
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    # Compiled already, as a clone's is, without its environment made
+    calkit.pipeline.to_dvc(write=True)
+    # A target's environment is made first
+    assert calkit_run("env@a") == {"env@a"}
+    with open("env-a.txt") as f:
+        assert Path(f.read()).name == ".venv"
+    # An item that can't run here is skipped alone, and what the other's
+    # run found is recorded
+    assert calkit_run() == {"need@git"}
+    assert get_stale() == [f"need@{no_app}"]
+    with open(".calkit/stage-runs.json") as f:
+        records = {
+            calkit.pipeline.get_shown_stage_name(k): v
+            for k, v in json.load(f).items()
+            if not k.endswith("/detect-inputs")
+        }
+    assert "git" in records["need@git"]["requirements"]["apps"]
+    # Items are started from by the names they're shown as
+    if detect_inputs:
+        assert calkit_run("--force", "--downstream", "env") == {"env@a"}
+    assert calkit_run("--force", "--downstream", "need@git") == {"need@git"}
+
+
+def test_run_lists_paths_from_files(tmp_dir):
+    def calkit_run(*args: str, check: bool = True) -> str:
+        out = subprocess.run(
+            ["calkit", "run", *args],
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+        return out.stdout
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def get_deps(stage_name: str) -> list[str]:
+        with open("dvc.yaml") as f:
+            return calkit.ryaml.load(f)["stages"][stage_name]["deps"]
+
+    subprocess.check_call(["calkit", "init"])
+    # Each case reads and makes the files listed for it
+    with open("post.py", "w") as f:
+        f.write(
+            "import json\nimport os\nimport sys\n\n"
+            "case = sys.argv[1]\n"
+            "os.makedirs(f'results/{case}', exist_ok=True)\n"
+            "with open(f'cases/{case}/inputs.json') as f:\n"
+            "    text = ''.join(open(p).read() for p in json.load(f))\n"
+            "with open(f'results/{case}/end.txt', 'w') as f:\n"
+            "    f.write(text)\n"
+            "with open(f'cases/{case}/outputs.json') as f:\n"
+            "    for out in json.load(f):\n"
+            "        path = out if isinstance(out, str) else out['path']\n"
+            "        with open(path, 'w') as g:\n"
+            "            g.write(case + text)\n"
+            "with open('count.txt', 'a') as f:\n    f.write(case)\n"
+        )
+    with open("report.py", "w") as f:
+        f.write(
+            "with open('results/a/fig.txt') as f:\n    text = f.read()\n"
+            "with open('report.txt', 'w') as f:\n    f.write(text)\n"
+        )
+    listed_outputs: dict = {}
+    for case, inputs, outputs in [
+        (
+            "a",
+            ["data-a.txt"],
+            [{"path": "results/a/fig.txt", "storage": "git"}],
+        ),
+        ("b", ["data-b.txt", "data-a.txt"], []),
+    ]:
+        os.makedirs(f"cases/{case}")
+        with open(f"cases/{case}/inputs.json", "w") as f:
+            json.dump(inputs, f)
+        with open(f"cases/{case}/outputs.json", "w") as f:
+            json.dump(outputs, f)
+        listed_outputs[case] = outputs
+        with open(f"data-{case}.txt", "w") as f:
+            f.write(case.upper())
+    with open(".gitignore", "a") as f:
+        f.write("count.txt\n")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                # Before the stage making what it reads
+                "report": {
+                    "kind": "python-script",
+                    "script_path": "report.py",
+                    "environment": "_system",
+                    "inputs": ["results/a/fig.txt"],
+                    "outputs": [{"path": "report.txt", "storage": "git"}],
+                },
+                "post": {
+                    "kind": "python-script",
+                    "script_path": "post.py",
+                    "args": ["{case}"],
+                    "environment": "_system",
+                    "iterate_over": [
+                        {"arg_name": "case", "values": ["a", "b"]}
+                    ],
+                    "inputs": [
+                        {
+                            "kind": "list-file",
+                            "path": "cases/{case}/inputs.json",
+                        }
+                    ],
+                    "outputs": [
+                        {"path": "results/{case}/end.txt", "storage": "git"},
+                        {
+                            "kind": "list-file",
+                            "path": "cases/{case}/outputs.json",
+                        },
+                    ],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = calkit_run()
+    # Each item reads and makes what's listed for it, so what reads one of
+    # its listed outputs runs after it
+    assert out.index("Running stage 'post[a]'") < out.index(
+        "Running stage 'report'"
+    )
+    with open("report.txt") as f:
+        assert f.read() == "aA"
+    assert {"data-a.txt", "data-b.txt"} <= set(get_deps("post[b]"))
+    assert "data-b.txt" not in get_deps("post[a]")
+    assert get_stale() == []
+    # Only the items reading what changed rerun, and what reads theirs
+    os.remove("count.txt")
+    with open("data-b.txt", "w") as f:
+        f.write("B2")
+    assert get_stale() == ["post@b"]
+    calkit_run()
+    with open("count.txt") as f:
+        assert f.read() == "b"
+    with open("data-a.txt", "w") as f:
+        f.write("A2")
+    calkit_run()
+    with open("count.txt") as f:
+        assert sorted(f.read()) == ["a", "b", "b"]
+    with open("report.txt") as f:
+        assert f.read() == "aA2"
+    assert get_stale() == []
+    # Listing another output reruns that item alone
+    os.remove("count.txt")
+    with open("cases/b/outputs.json", "w") as f:
+        json.dump(["results/b/extra.txt"], f)
+    assert get_stale() == ["post@b"]
+    calkit_run()
+    assert os.path.isfile("results/b/extra.txt")
+    with open("count.txt") as f:
+        assert f.read() == "b"
+    assert get_stale() == []
+    # An item reading what another stage makes waits on that stage alone,
+    # not on what makes another item's
+    with open("make.py", "w") as f:
+        f.write(
+            "import os\nimport sys\n\n"
+            "case = sys.argv[1]\n"
+            "if os.path.exists(f'fail-{case}.txt'):\n"
+            "    raise SystemExit(1)\n"
+            "with open(f'made-{case}.txt', 'w') as f:\n"
+            "    f.write(case)\n"
+        )
+    ck_info["environments"] = {"make-env": {"kind": "system"}}
+    ck_info["pipeline"]["stages"]["make"] = {
+        "kind": "python-script",
+        "script_path": "make.py",
+        "args": ["{case}"],
+        "environment": "make-env",
+        "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
+        "outputs": [{"path": "made-{case}.txt", "storage": "git"}],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    for case in ["a", "b"]:
+        with open(f"cases/{case}/inputs.json") as f:
+            inputs = json.load(f)
+        with open(f"cases/{case}/inputs.json", "w") as f:
+            json.dump(inputs + [f"made-{case}.txt"], f)
+    out = calkit_run("-v", "post@a")
+    assert out.index("Running stage 'make@a'") < out.index(
+        "Running stage 'post[a]'"
+    )
+    # Listing them put that stage upstream, so its environment is checked
+    assert "make-env:" in out
+    assert "make@b" not in out
+    assert "post[b]" not in out
+    assert "made-a.txt" in get_deps("post[a]")
+    calkit_run()
+    assert get_stale() == []
+    # Nor is it held up when that one fails
+    os.remove("count.txt")
+    with open("fail-b.txt", "w") as f:
+        f.write("")
+    with open("make.py", "a") as f:
+        f.write("    f.write('2')\n")
+    out = calkit_run("--keep-going", check=False)
+    assert "Running stage 'post[a]'" in out
+    with open("count.txt") as f:
+        assert f.read() == "a"
+    with open("results/a/end.txt") as f:
+        assert f.read() == "A2a2"
+    os.remove("fail-b.txt")
+    calkit_run()
+    assert get_stale() == []
 
 
 def test_run_records_requirements(tmp_dir, monkeypatch):
@@ -3310,6 +4040,18 @@ def test_stage_run_info_last_stage():
     info = _stage_run_info_from_log_content(content, run_finished=True)["a"]
     assert info["status"] == "completed"
     assert info["end_time"] == datetime.fromisoformat(f"{ts}1,000").isoformat()
+    # Passing over the pipeline again, e.g., with inputs detected,
+    # doesn't undo what the first pass did
+    content += "\n" + "\n".join(
+        [
+            f"{ts}2,000 - INFO - Stage 'a' didn't change, skipping",
+            f"{ts}3,000 - INFO - Running stage 'b':",
+            f"{ts}4,000 - INFO - Updating lock file 'dvc.lock'",
+        ]
+    )
+    info = _stage_run_info_from_log_content(content, run_finished=True)
+    assert info["a"]["status"] == "completed"
+    assert info["b"]["status"] == "completed"
 
 
 def test_stage_run_info_last_stage_failed():
@@ -3543,7 +4285,10 @@ def test_run_writes_private_logs(tmp_dir):
     with open(os.path.join(local_runs, os.listdir(local_runs)[0])) as f:
         assert json.load(f)["system"]["os"] == platform.system()
     assert not os.path.exists(os.path.join(".calkit", "local", "systems"))
-    # How each stage's outputs were made is kept with the project, staged
+    # How each stage's outputs were made is kept with the project, staged,
+    # with the LF endings Calkit pins its files to, even on Windows
+    with open(STAGE_RUNS_FPATH, "rb") as f:
+        assert b"\r" not in f.read()
     with open(STAGE_RUNS_FPATH) as f:
         stage_runs = json.load(f)
     entry = stage_runs["s1"]
@@ -6275,6 +7020,90 @@ def test_run_skip(tmp_dir):
     assert "No stage to skip named: fetchh" in res.stdout + res.stderr
 
 
+def test_run_skips_stages_lacking_what_skipped_ones_make(tmp_dir):
+    def make_stage(output: str, *inputs, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"echo new > {output}",
+            "environment": "_system",
+            "inputs": list(inputs),
+            "outputs": [{"path": output, "storage": "git"}],
+        } | kwargs
+
+    subprocess.check_call(["calkit", "init"])
+    app = {"requirements": ["no-such-app-ck"]}
+    stages = {
+        # Its executed copy is only an output of DVC's stage
+        "nb": {
+            "kind": "jupyter-notebook",
+            "notebook_path": "nb.ipynb",
+            "environment": "py",
+        }
+        | app,
+        "from-nb": make_stage("from-nb.txt", {"from_stage_outputs": "nb"}),
+        "after": make_stage("after.txt", "from-nb.txt"),
+        "after-missing": make_stage("gone.txt", {"from_stage_outputs": "nb"}),
+        "after-gone": make_stage("after-gone.txt", "gone.txt"),
+        # A folder that's there without what's needed from it
+        "sims": make_stage("raw", **app),
+        "one": make_stage("one.txt", "raw/one.csv"),
+        "two": make_stage("two.txt", "raw/two.csv"),
+        # Its input is only found during the run
+        "found": make_stage(
+            "found.txt",
+            kind="python-script",
+            script_path="found.py",
+            detect_inputs=True,
+        ),
+        "asked": make_stage("asked.txt"),
+        "after-asked": make_stage("after-asked.txt", "asked.txt"),
+    }
+    del stages["found"]["command"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv-venv", "path": "requirements.txt"}
+                },
+                "pipeline": {"stages": stages},
+            },
+            f,
+        )
+    os.makedirs("raw")
+    kept = ["from-nb", "after-gone", "one", "found", "after-asked"]
+    files = {f"{name}.txt": "old\n" for name in [*kept, "two"]} | {
+        "requirements.txt": "",
+        "nb.ipynb": json.dumps(
+            {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+        ),
+        "found.py": 'print(open("raw/one.csv").read())\n',
+        "raw/two.csv": "2\n",
+    }
+    for path, text in files.items():
+        with open(path, "w") as f:
+            f.write(text)
+    res = subprocess.run(
+        ["calkit", "run", "--skip", "asked"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    # DVC would delete these before finding an input isn't there
+    for name in kept:
+        with open(f"{name}.txt") as f:
+            assert f.read() == "old\n", name
+        assert f"Stage '{name}' can't run on this machine, skipping" in out
+    assert (
+        "it needs 'asked.txt' from stage 'asked', which is skipped and hasn't"
+    ) in out
+    # What has all it needs still runs
+    for name in ["after", "two"]:
+        with open(f"{name}.txt") as f:
+            assert f.read() == "new\n"
+
+
 def test_run_offers_requirements_of_stages_that_would_run(
     tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6536,6 +7365,87 @@ def test_run_offers_requirements_of_stages_that_would_run(
         assert ("Run setup now? [Y/n] y" in out) == made
         assert "Enter a value" not in out
         assert not os.path.exists("up.txt")
+
+
+def test_run_meeting_requirements_keeps_items_waiting(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    import calkit.core
+
+    def make_stage(name: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"echo new > {name}",
+            "environment": "_system",
+            "outputs": [{"path": name, "storage": "git"}],
+        } | kwargs
+
+    def need(name: str) -> dict:
+        return {"requirements": [{"kind": "env-var", "name": name}]}
+
+    subprocess.check_call(["calkit", "init"])
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    app = {"requirements": ["no-such-app-ck"]}
+    stages = {
+        "shared": make_stage("shared.txt", **need("CK_TEST_SHARED")),
+        "lab": make_stage("raw-b.txt", **app),
+        # Each item needs one of its own, besides the one they share
+        "each": make_stage(
+            "each-{case}.txt",
+            command="cat shared.txt raw-{case}.txt > each-{case}.txt",
+            inputs=["shared.txt", "raw-{case}.txt"],
+            **cases,
+        ),
+        "own": make_stage(
+            "own-{case}.txt",
+            command="cat raw-{case}.txt > own-{case}.txt",
+            inputs=["raw-{case}.txt"],
+            **need("CK_TEST_OWN"),
+            **cases,
+        ),
+        "none": make_stage(
+            "none-{case}.txt",
+            inputs=["raw-b.txt"],
+            **need("CK_TEST_NONE"),
+            **cases,
+        ),
+        "not-now": make_stage("not-now.txt", inputs=["shared.txt"]),
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    kept = ["each-b.txt", "own-b.txt", "none-a.txt", "none-b.txt"]
+    kept += ["not-now.txt"]
+    for path in ["raw-a.txt", "each-a.txt", "own-a.txt", *kept]:
+        with open(path, "w") as f:
+            f.write("old\n")
+    for name in ("CK_TEST_SHARED", "CK_TEST_OWN"):
+        monkeypatch.setenv(name, "unset")
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    res = CliRunner().invoke(
+        calkit_app, ["run", "--skip", "not-now"], input="x\ny\n"
+    )
+    assert res.exit_code == 0, res.output
+    # Meeting a stage's requirements only frees the items with all they
+    # need, and nothing is asked for one that has none
+    assert "Missing env var 'CK_TEST_SHARED'" in res.output
+    assert "Missing env var 'CK_TEST_OWN'" in res.output
+    assert "Missing env var 'CK_TEST_NONE'" not in res.output
+    for name in ("each@b", "own@b"):
+        assert (
+            f"Stage '{name}' is out of date but can't run on this machine: "
+            "it needs 'raw-b.txt' from stage 'lab'"
+        ) in res.output
+    contents = {}
+    for path in ["each-a.txt", "own-a.txt", *kept]:
+        with open(path) as f:
+            contents[path] = f.read().split()
+    assert contents == {
+        "each-a.txt": ["new", "old"],
+        "own-a.txt": ["old"],
+    } | dict.fromkeys(kept, ["old"])
 
 
 def test_run_offers_apps_environments_are_built_with(
@@ -7623,6 +8533,94 @@ def test_run_fails_naming_every_markdown_whose_values_cant_be_written(tmp_dir):
         assert f.read().strip() == "good"
     with open("b-good.md") as f:
         assert "-->7<!-- /calkit value -->" in f.read()
+
+
+def test_run_fills_markdown_includes(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("r.json", "w") as f:
+        json.dump({"v": 7}, f)
+    with open("README.md", "w") as f:
+        f.write(
+            "# Project\n\n"
+            "<!-- calkit fragment name=result -->\n"
+            "The value is <!-- ckvalue r.json v -->0<!-- /ckvalue -->.\n"
+            "<!-- /calkit fragment -->\n"
+        )
+    os.makedirs("docs")
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "```sh calkit stage name=echo environment=_system\n"
+            "echo hi\n"
+            "```\n\n"
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "notes": {"kind": "markdown", "target_path": "docs/notes.md"}
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    # The included text is filled in, and then its values
+    with open("docs/notes.md") as f:
+        assert (
+            "<!-- calkit include path=README.md fragment=result -->\n\n"
+            "The value is <!-- ckvalue r.json v -->7<!-- /ckvalue -->.\n\n"
+            "<!-- /calkit include -->\n"
+        ) in f.read()
+    # Filling it in is a stage of its own, with the file's stage's name
+
+    def get_stale_stages() -> dict:
+        out = subprocess.check_output(["calkit", "status", "--json"])
+        status = json.loads(out)["pipeline"]
+        assert not status["errors"]
+        return status["stale_stages"]
+
+    assert get_stale_stages() == {}
+    with open("README.md") as f:
+        readme = f.read()
+    with open("README.md", "w") as f:
+        f.write(readme.replace("# Project", "# My project"))
+    assert get_stale_stages() == {}
+    with open("README.md", "w") as f:
+        f.write(readme.replace("The value", "The new value"))
+    assert list(get_stale_stages()) == ["notes"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "README.md (fragment=result)" in out
+    subprocess.check_call(["calkit", "run", "notes"])
+    assert get_stale_stages() == {}
+    with open("docs/notes.md") as f:
+        filled = f.read()
+    assert "The new value is <!-- ckvalue r.json v -->7<" in filled
+    # A copy that was edited is left alone, and fails the run
+    with open("docs/notes.md", "w") as f:
+        f.write(filled.replace("The new", "My"))
+    with open("README.md", "w") as f:
+        f.write(readme)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode != 0
+    assert "Text included from 'README.md' was edited" in res.stderr
+    with open("docs/notes.md") as f:
+        assert "My value" in f.read()
+    # A file with nothing but includes needs no code blocks
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    subprocess.check_call(["calkit", "run"])
+    with open("docs/notes.md") as f:
+        assert "The value is <!-- ckvalue r.json v -->7<" in f.read()
+    assert get_stale_stages() == {}
 
 
 def test_run_untracks_git_tracked_outputs(tmp_dir):

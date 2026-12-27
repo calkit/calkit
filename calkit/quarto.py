@@ -2541,8 +2541,9 @@ def get_provenance_records(
         # A state, i.e., 'ok', 'stale', 'waiting', 'missing', or 'not-run',
         # and how it reads
         status = get_status(stage)
+        shown_name = calkit.pipeline.get_shown_stage_name(stage)
         if status["status"] == "not-run":
-            return "not-run", f"stage {stage} not run"
+            return "not-run", f"stage {shown_name} not run"
         if not exists(path):
             return "missing", "missing"
         if status["status"] == "stale":
@@ -2554,8 +2555,8 @@ def get_provenance_records(
                     for p in status["modified_inputs"]
                 )
             if status["modified_command"]:
-                return "stale", f"stage {stage} command modified"
-            return "stale", f"stage {stage} out of date"
+                return "stale", f"stage {shown_name} command modified"
+            return "stale", f"stage {shown_name} out of date"
         if get_waiting(stage):
             return "waiting", "waiting on " + ", ".join(get_waiting(stage))
         return "ok", "up to date"
@@ -2612,7 +2613,9 @@ def get_provenance_records(
         return [make_code(path, path=path)]
 
     def get_environment_nodes(stage: str) -> list[dict]:
-        ck_stage = ck_stages.get(stage.split("@")[0]) or {}
+        ck_stage = (
+            ck_stages.get(calkit.pipeline.get_calkit_stage_name(stage)) or {}
+        )
         env_name = ck_stage.get("environment")
         if not isinstance(env_name, str) or not env_name:
             return []
@@ -2675,7 +2678,8 @@ def get_provenance_records(
 
         for i, name in enumerate(order):
             stage_id = f"s{i}"
-            lines.append(f'  {stage_id}[["{name}"]]')
+            shown_name = calkit.pipeline.get_shown_stage_name(name)
+            lines.append(f'  {stage_id}[["{shown_name}"]]')
             for dep in stages[name][0]:
                 if not is_bookkeeping(dep):
                     lines.append(f"  {get_id(dep)} --> {stage_id}")
@@ -2695,7 +2699,9 @@ def get_provenance_records(
     ) -> list[dict]:
         # One stage on the way to it: what it is, what it runs, where, when
         # it last ran, everything it reads, and what it makes on the way
-        ck_stage = ck_stages.get(name.split("@")[0]) or {}
+        ck_stage = (
+            ck_stages.get(calkit.pipeline.get_calkit_stage_name(name)) or {}
+        )
         run = get_run(name)
         commit_sha = (
             str(run["git_rev"]) if run and run.get("git_rev") else None
@@ -2703,7 +2709,10 @@ def get_provenance_records(
         head = [
             make_strong("Stage"),
             make_text(" "),
-            make_code(name, stage=name.split("@")[0]),
+            make_code(
+                calkit.pipeline.get_shown_stage_name(name),
+                stage=calkit.pipeline.get_calkit_stage_name(name),
+            ),
         ]
         if ck_stage.get("kind"):
             head.append(make_text(f" ({ck_stage['kind']})"))
@@ -2775,7 +2784,10 @@ def get_provenance_records(
             source_nodes = (
                 [
                     make_text("stage "),
-                    make_code(producer, stage=producer.split("@")[0]),
+                    make_code(
+                        calkit.pipeline.get_shown_stage_name(producer),
+                        stage=calkit.pipeline.get_calkit_stage_name(producer),
+                    ),
                 ]
                 if producer is not None
                 else get_origin_nodes(dep, gaps)
@@ -2842,7 +2854,11 @@ def get_provenance_records(
             listdir=listdir,
             read_bytes=read_bytes,
         )
-        stage = prov["stage"] if prov["stage"] in stages else None
+        # Named as shown, e.g., 'fit@a' for the stage 'fit[a]' compiled to
+        dvc_names = {
+            calkit.pipeline.get_shown_stage_name(n): n for n in stages
+        } | {n: n for n in stages}
+        stage = dvc_names.get(prov["stage"])
         if stage is not None and stage == doc_stage:
             return {
                 "state": "ok",
@@ -2865,7 +2881,7 @@ def get_provenance_records(
         if not prov["exists"]:
             state, words = "missing", "missing"
             if stage is not None and get_status(stage)["status"] == "not-run":
-                words += f": stage {stage} not run"
+                words += f": stage {prov['stage']} not run"
         elif stage is not None:
             state, words = get_output_state(path, stage)
         elif get_dvc_file_status(path) == "stale":
@@ -3599,6 +3615,10 @@ _INCLUDE_RE = re.compile(r"\{\{<\s*include\s+(\S+)\s*>\}\}")
 _NOT_PROSE_RE = re.compile(
     r"^\s*(:::|\$\$|\{\{<|<|\||\+[-=]|(-{3,}|\*{3,}|_{3,})\s*$)"
 )
+# A document's front matter, which ends with dashes or dots
+FRONT_MATTER_RE = re.compile(
+    r"---[ \t]*\r?\n(?:.*?\n)?(?:---|\.\.\.)[ \t]*\r?(?:\n|$)", re.DOTALL
+)
 # Lines that start a block of their own: headings and list items
 _BLOCK_START_RE = re.compile(r"^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s)")
 # A paragraph that's only an image, which Quarto makes a figure, and a
@@ -3644,10 +3664,20 @@ class QuartoComment:
     line: int = 0
     start: int = 0
     end: int = 0
+    # The line its marks end in, where replies are on lines of their own,
+    # or 0 for the one they start in
+    end_line: int = 0
 
-    def render(self) -> str:
+    def render(self, sep: str = "") -> str:
+        """Its marks, with ``sep`` before each reply, e.g., a line break."""
+
         def escape(text: str) -> str:
-            return _ESCAPED_RE.sub(r"\\\1", " ".join(text.split()))
+            # Without a backtick, between which knitr and Jupyter run inline
+            # code even escaped, or a shortcode's braces, which Quarto runs
+            text = " ".join(text.split()).replace("`", "\u02cb")
+            return _ESCAPED_RE.sub(
+                r"\\\1", re.sub(r"\{(?=\{)", "{\u200b", text)
+            )
 
         def render_attrs(
             ident: str | None, attrs: list[tuple[str, str]]
@@ -3655,8 +3685,10 @@ class QuartoComment:
             parts = [f"#{ident}"] if ident else []
             for key, value in attrs:
                 # On one line, and without a shortcode, which Quarto runs
-                # even in an attribute, e.g., {{< env HOME >}} in a name
-                value = " ".join(value.split()).replace("{{", "{\u200b{")
+                # even in an attribute, e.g., {{< env HOME >}} in a name,
+                # or a backtick, as in text
+                value = " ".join(value.split()).replace("`", "\u02cb")
+                value = re.sub(r"\{(?=\{)", "{\u200b", value)
                 value = value.replace("\\", "\\\\").replace('"', '\\"')
                 parts.append(f'{key}="{value}"')
             return "{" + " ".join(parts) + "}" if parts else ""
@@ -3677,6 +3709,7 @@ class QuartoComment:
                 attrs += [("resolved", "true")] if self.resolved else []
                 attrs += list(self.attrs.items())
             attrs += list(e.attrs.items())
+            out += sep if i else ""
             out += f"[>> {escape(e.text)}]"
             out += render_attrs(None if i else self.id, attrs)
         return out
@@ -3870,10 +3903,15 @@ def parse_comments(text: str) -> list[QuartoComment]:
 
     code_lines = _get_code_lines(text)
     out = []
-    for lineno, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    # Replies read with their thread, by line and where they start
+    taken: set[tuple[int, int]] = set()
+    for lineno, line in enumerate(lines, 1):
         if lineno in code_lines or "[" not in line:
             continue
-        marks = _find_marks(line)
+        marks = [
+            m for m in _find_marks(line) if (lineno, m["start"]) not in taken
+        ]
         k = 0
         while k < len(marks):
             mark = marks[k]
@@ -3916,6 +3954,35 @@ def parse_comments(text: str) -> list[QuartoComment]:
                 thread.entries.append(to_entry(marks[k], known))
                 thread.end = marks[k]["end"]
                 k += 1
+            # Replies may each be on a line of their own after it, where
+            # it ends its line
+            thread.end_line = lineno
+            while (
+                thread.id
+                and not lines[thread.end_line - 1][thread.end :].strip()
+                and thread.end_line < len(lines)
+                and thread.end_line + 1 not in code_lines
+            ):
+                below = lines[thread.end_line]
+                at = len(below) - len(below.lstrip(" \t>"))
+                replies = []
+                for m in _find_marks(below):
+                    if (
+                        m["start"] != at
+                        or m["kind"] != "comment"
+                        or m["attrs"].get("reply-to") != thread.id
+                    ):
+                        break
+                    replies.append(m)
+                    at = m["end"]
+                if not replies:
+                    break
+                known = ("author", "email", "date", "reply-to")
+                thread.end_line += 1
+                for m in replies:
+                    thread.entries.append(to_entry(m, known))
+                    taken.add((thread.end_line, m["start"]))
+                thread.end = at
             out.append(thread)
     return out
 
@@ -3935,14 +4002,31 @@ def find_comment(
 
 def write_comment(text: str, comment: QuartoComment) -> str:
     """A document's text with a parsed thread's marks written over with
-    what it is now."""
+    what it is now, each reply on a line of its own where a line can end,
+    i.e., not in a heading or table row, or before more of its line."""
     lines = text.split("\n")
+    end_line = comment.end_line or comment.line
     line = lines[comment.line - 1]
-    rendered = comment.render()
-    lines[comment.line - 1] = (
-        line[: comment.start] + rendered + line[comment.end :]
-    )
-    comment.end = comment.start + len(rendered)
+    rest = lines[end_line - 1][comment.end :]
+    sep = ""
+    # A line under it of only = or - makes it a heading, and a | may make
+    # it a table's row
+    below = lines[end_line] if end_line < len(lines) else ""
+    if (
+        not rest.strip()
+        and not line.lstrip().startswith("#")
+        and _NOT_PROSE_RE.match(line) is None
+        and "|" not in line
+        and re.fullmatch(r"\s*(=+|-+)\s*", below) is None
+    ):
+        # Indented to stay in a list item or quote
+        lead = re.match(r"(\s*>\s?)*\s*(([-*+]|\d+[.)])\s+)?", line)
+        sep = "\n" + (re.sub(r"[^>\s]", " ", lead.group(0)) if lead else "")
+    rendered = (line[: comment.start] + comment.render(sep)).split("\n")
+    comment.end_line = comment.line + len(rendered) - 1
+    comment.end = len(rendered[-1])
+    rendered[-1] += rest
+    lines[comment.line - 1 : end_line] = rendered
     return "\n".join(lines)
 
 
@@ -3950,18 +4034,20 @@ def delete_comment(text: str, comment: QuartoComment) -> str:
     """A document's text without a parsed thread, keeping the text it
     highlighted."""
     lines = text.split("\n")
+    end_line = comment.end_line or comment.line
     line = lines[comment.line - 1]
-    start, end = comment.start, comment.end
+    rest = lines[end_line - 1][comment.end :]
+    start = comment.start
     kept = comment.highlight or ""
     # Without the space left before it, e.g., in "text [>> note] more"
     if (
         not kept
         and start > 0
         and line[start - 1] == " "
-        and (end == len(line) or line[end] in " .,;:!?)")
+        and (not rest or rest[0] in " .,;:!?)")
     ):
         start -= 1
-    lines[comment.line - 1] = line[:start] + kept + line[end:]
+    lines[comment.line - 1 : end_line] = [line[:start] + kept + rest]
     return "\n".join(lines)
 
 
@@ -4006,12 +4092,27 @@ def add_comment(
     """A document's text with a thread put in the paragraph at or after a
     line: after its highlight's ``occ``-th occurrence there, which the
     thread highlights, or else at the paragraph's end, or on a line of its
-    own after a figure. Also returns the thread, saying where it is."""
+    own after a figure. One on nothing, i.e., at line 0 with no highlight,
+    goes at the top, in a paragraph of its own under any front matter.
+    Also returns the thread, saying where it is."""
     lines = text.split("\n")
     code_lines = _get_code_lines(text)
     # Front matter is YAML, which a mark would break
-    fm = re.match(r"---[ \t]*\n(?:.*?\n)?---[ \t]*(?:\n|$)", text, re.DOTALL)
+    fm = re.match(FRONT_MATTER_RE, text)
     n_fm_lines = fm.group().rstrip("\n").count("\n") + 1 if fm else 0
+    comment.end_line = 0
+    if not line and not comment.highlight:
+        rendered = comment.render()
+        before = [""] if n_fm_lines else []
+        after = (
+            [""]
+            if n_fm_lines < len(lines) and lines[n_fm_lines].strip()
+            else []
+        )
+        lines[n_fm_lines:n_fm_lines] = [*before, rendered, *after]
+        comment.line = n_fm_lines + len(before) + 1
+        comment.start, comment.end = 0, len(rendered)
+        return "\n".join(lines), comment
     if line <= n_fm_lines:
         raise ValueError("Front matter can't hold a comment")
 
@@ -4098,7 +4199,7 @@ def comment_to_dict(path: str, comment: QuartoComment, text: str) -> dict:
         "id": comment.id,
         "path": path,
         "line": comment.line,
-        "nlines": 1,
+        "nlines": (comment.end_line or comment.line) - comment.line + 1,
         "column": comment.start,
         "end_column": comment.end,
         "resolved": comment.resolved,

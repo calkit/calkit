@@ -460,6 +460,15 @@ class Document:
         ]
 
     @property
+    def paragraphs_with_images(self) -> set[int]:
+        """Which of ``paragraph_texts`` have an image in them."""
+        return {
+            n
+            for n, p in enumerate(self.doc.iter(_tag(W, "p")))
+            if next(p.iter(_tag(W, "drawing")), None) is not None
+        }
+
+    @property
     def comments(self) -> list[Comment]:
         data = self.parts.get("word/comments.xml")
         if data is None:

@@ -58,7 +58,7 @@ Grant these permissions:
 | Repository: Administration | Read & write | Creating project repos, and adding and removing collaborators  |
 | Repository: Contents       | Read & write | Reading and writing project files, branches, commits, releases |
 | Repository: Issues         | Read & write | Project discussions, which are kept as issues and comments     |
-| Repository: Pull requests  | Read-only    | Showing the state of a project's pull requests                 |
+| Repository: Pull requests  | Read & write | Showing project pull requests, and submitting editor sessions  |
 | Repository: Packages       | Read & write | Pushing and pulling Docker environment images to GHCR          |
 | Organization: Members      | Read-only    | Checking which orgs a user belongs to                          |
 | Account: Email addresses   | Read-only    | Matching a GitHub account to a hub user                        |

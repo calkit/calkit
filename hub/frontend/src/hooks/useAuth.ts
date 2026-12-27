@@ -21,6 +21,7 @@ import {
   popPostLoginRedirect,
   storeTokens,
 } from "../lib/auth"
+import { clearGuestAccess } from "../lib/guestAccess"
 import useCustomToast from "./useCustomToast"
 
 const isLoggedIn = () => {
@@ -190,6 +191,8 @@ const useAuth = () => {
       )
     } catch {}
     clearTokens()
+    // Links and to-do secrets too, which would outlast the session
+    clearGuestAccess()
     mixpanel.reset()
     localStorage.removeItem("post_login_redirect")
     if (typeof window !== "undefined") {

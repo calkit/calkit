@@ -32,6 +32,10 @@ The parts of ``calkit.yaml`` are:
 - Any top-level key, e.g., ``owner``, as a whole section.
 - ``pipeline``: the whole pipeline, which a parent project's wrapper stage
   for a subproject reads.
+
+The parts of a Markdown file are what others include from it, named as the
+include names them, e.g., ``section=install``, or ``all`` for the whole
+file; see ``calkit.markdown.get_included_text``.
 """
 
 from __future__ import annotations

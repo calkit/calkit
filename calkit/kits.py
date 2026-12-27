@@ -388,13 +388,18 @@ class EmbeddedKit:
         """Whether the artifact is the output the calkit's ``dvc.lock``
         records, or None if it records none.
         """
+        import calkit.pipeline
+
         stage_io = get_stage_io(
             read_project_yaml(self.kit, "dvc.lock"),
             read_project_yaml(self.kit, "dvc.yaml"),
         )
         stage = self.manifest.artifact.stage
         for name, io_ in stage_io.items():
-            if name != stage and name.split("@")[0] != stage:
+            if stage not in (
+                name,
+                calkit.pipeline.get_calkit_stage_name(name),
+            ):
                 continue
             for out_path, out_md5 in io_.get("outs", []):
                 if out_path == self.manifest.artifact.path:
@@ -1106,6 +1111,8 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
 
     import git
 
+    import calkit.pipeline
+
     kit = read(path)
     if kit is None:
         raise KitError(f"{path} has no kit")
@@ -1132,8 +1139,8 @@ def unpack(path: str, dest_dir: str) -> EmbeddedKit:
             read_project_yaml(kit.kit, "dvc.lock"),
             read_project_yaml(kit.kit, "dvc.yaml"),
         ).items()
-        if name == manifest.artifact.stage
-        or name.split("@")[0] == manifest.artifact.stage
+        if manifest.artifact.stage
+        in (name, calkit.pipeline.get_calkit_stage_name(name))
         for out_path, _ in io_["outs"]
     ]
     if not any(

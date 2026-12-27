@@ -291,7 +291,8 @@ def skip_stages(
 
     Keyed by Calkit stage name, which also covers the ``<name>@<item>``
     stages DVC makes from an iterated one and the stages generated from
-    one, e.g., a LaTeX stage's diffs. Only stages in the root ``dvc.yaml``
+    one, e.g., a LaTeX stage's diffs, or the one finding its inputs. Only
+    stages in the root ``dvc.yaml``
     match, so a subproject's stage of the same name isn't skipped. A
     skipped stage is frozen, so its own inputs aren't reproduced on its
     account, and isn't run or recorded in ``dvc.lock``, so it stays out of
@@ -299,9 +300,17 @@ def skip_stages(
     date is added to ``skipped`` with its reason, including one that only
     went out of date when a stage it depends on ran after it was visited,
     since a frozen stage has no edges to order it after them.
+
+    Any other stage about to run without an input a skipped one makes is
+    skipped too, since DVC would delete its outputs and then fail. Most are
+    in ``reasons`` already, but not all inputs are known until now, e.g.,
+    those only DVC's stages have, those detected during the run, or a file
+    in a folder that's there without it.
     """
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
+
+    import calkit.pipeline
 
     def reason_for(stage: Any) -> str | None:
         name = getattr(stage, "name", None)
@@ -310,7 +319,13 @@ def skip_stages(
             return None
         if os.path.normpath(os.path.relpath(dvcfile.path)) != "dvc.yaml":
             return None
-        reason = reasons.get(name, reasons.get(name.split("@")[0]))
+        reason = None
+        for reason_name in (
+            name,
+            calkit.pipeline.get_shown_stage_name(name),
+            calkit.pipeline.get_calkit_stage_name(name),
+        ):
+            reason = reason or reasons.get(reason_name)
         if reason is None:
             # A stage Calkit generated from another says which one
             match = re.match(
@@ -326,6 +341,34 @@ def skip_stages(
     # Visited while up to date, so checked again whenever a stage runs,
     # while DVC holds the repo lock that checking needs
     unchanged: list[tuple[Any, bool]] = []
+    # What skipped stages make, with their names
+    skipped_outs: dict[str, str] = {}
+
+    def add_outs(stage: Any) -> None:
+        for out in stage.outs:
+            if out.protocol == "local":
+                skipped_outs[Path(out.fs_path).as_posix()] = (
+                    calkit.pipeline.get_shown_stage_name(stage.addressing)
+                )
+
+    def find_lost_input(stage: Any) -> str | None:
+        """Why a stage can't run, if it lacks something a skipped one
+        makes."""
+        for dep in stage.deps:
+            if dep.protocol != "local" or dep.exists:
+                continue
+            path = Path(dep.fs_path).as_posix()
+            for out, upstream in skipped_outs.items():
+                # It, a folder it's in, or something in it
+                if f"{path}/".startswith(f"{out}/") or out.startswith(
+                    f"{path}/"
+                ):
+                    return (
+                        f"it needs '{dep}' from stage '{upstream}', which is "
+                        "skipped and hasn't made it; if it was made "
+                        "elsewhere, 'calkit pull' gets it"
+                    )
+        return None
 
     def is_stale(stage: Any, **kwargs: Any) -> bool:
         # Frozen stages never report changed deps, so ask without it
@@ -344,10 +387,29 @@ def skip_stages(
         stage = original_load.__func__(cls, *args, **kwargs)
         if reason_for(stage) is not None:
             stage.frozen = True
+            add_outs(stage)
         return stage
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
         reason = reason_for(self)
+        # With --pull, DVC gets what it can itself
+        if reason is None and not kwargs.get("pull"):
+            lost_reason = find_lost_input(self)
+            if lost_reason is not None and (
+                kwargs.get("force")
+                or self.changed(
+                    kwargs.get("allow_missing", False), kwargs.get("upstream")
+                )
+            ):
+                logging.getLogger("dvc").info(
+                    "Stage '%s' can't run on this machine, skipping: %s",
+                    self.addressing,
+                    lost_reason,
+                )
+                if skipped is not None:
+                    skipped[self.addressing] = lost_reason
+                add_outs(self)
+                return None
         if reason is None:
             result = original_reproduce(self, *args, **kwargs)
             if result is not None and skipped is not None:
@@ -408,6 +470,8 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
     import dvc.repo.reproduce
     from dvc.stage.loader import StageLoader
 
+    import calkit.pipeline
+
     original_load = StageLoader.__dict__["load_stage"]
 
     def load_stage(cls: Any, *args: Any, **kwargs: Any) -> Any:
@@ -415,7 +479,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
         name = getattr(stage, "name", None) or ""
         dvcfile = getattr(stage, "dvcfile", None)
         if (
-            name.split("@")[0] in names
+            calkit.pipeline.get_calkit_stage_name(name) in names
             and dvcfile is not None
             and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
         ):
@@ -429,7 +493,7 @@ def thaw_stages(names: set[str], force_only: bool = False) -> Iterator[None]:
 
         def repro_thawed_only(stage: Any, **stage_kwargs: Any) -> Any:
             name = getattr(stage, "name", None) or ""
-            if name.split("@")[0] not in names:
+            if calkit.pipeline.get_calkit_stage_name(name) not in names:
                 stage_kwargs["force"] = False
             return repro_fn(stage, **stage_kwargs)
 
@@ -455,10 +519,10 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     """Run these stages in ``dvc repro`` while active, as ``--force`` would,
     without forcing the rest.
 
-    Keyed by the names DVC runs them under, e.g., ``stage@item``, in the
-    root ``dvc.yaml``. That's how a stage out of date for a reason DVC
-    can't see, e.g., a run with an app version its requirements no longer
-    allow, runs. Forced, its command runs rather than DVC restoring its
+    Keyed by the names DVC runs them under, e.g., ``stage@item``, or for a
+    subproject's, ``sub/dvc.yaml:stage``. That's how a stage out of date for
+    a reason DVC can't see, e.g., a run with an app version its requirements
+    no longer allow, runs. Forced, its command runs rather than DVC restoring its
     outputs from the run cache, since inputs and command are unchanged.
     """
     from dvc.stage import Stage
@@ -466,12 +530,7 @@ def force_stages(names: Collection[str]) -> Iterator[None]:
     original_reproduce = Stage.reproduce
 
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
-        dvcfile = getattr(self, "dvcfile", None)
-        if (
-            getattr(self, "name", None) in names
-            and dvcfile is not None
-            and os.path.normpath(os.path.relpath(dvcfile.path)) == "dvc.yaml"
-        ):
+        if getattr(self, "name", None) and self.addressing in names:
             kwargs["force"] = True
         return original_reproduce(self, *args, **kwargs)
 
@@ -2034,6 +2093,7 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     """
     import calkit.latex
     import calkit.markdown
+    import calkit.pipeline
     from calkit.models.pipeline import (
         JsonToLatexStage,
         JupyterNotebookStage,
@@ -2048,9 +2108,13 @@ def get_git_output_paths(  # type: ignore[no-any-unimported]
     base = Path(wdir or ".").resolve()
     if ck_info is None:
         ck_info = calkit.load_calkit_info(wdir=wdir)
-    # Markdown stages stand for the stages their blocks declare
+    # Markdown stages stand for the stages their blocks declare, and an
+    # iterated one finding paths for a stage per item
     try:
-        expanded = calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info
+        expanded = calkit.pipeline.expand_found_paths(
+            calkit.markdown.expand_ck_info(ck_info, wdir=wdir).ck_info,
+            wdir=wdir,
+        )
         stages = Pipeline.model_validate(expanded["pipeline"]).stages
     except Exception:
         stages = {}

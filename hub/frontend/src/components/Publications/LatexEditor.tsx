@@ -70,11 +70,13 @@ import {
 } from "../../lib/latexProject"
 import { fetchTree, newBudget } from "../../lib/projectFiles"
 import { trimForSave } from "../../lib/strings"
+import { ArtifactCompareModal } from "../Common/ArtifactCompareModal"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel, { type PanelComment } from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
 import PdfDocumentViewer from "../Common/PdfDocumentViewer"
 import PathPicker from "../Releases/PathPicker"
+import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 
 interface LatexEditorProps {
   isOpen: boolean
@@ -197,6 +199,35 @@ const LatexEditor = ({
   const logPanel = useDisclosure()
   const commitModal = useDisclosure()
   const discardDialog = useDisclosure()
+  // A project figure, table, or result the preview links to, opened over
+  // the editor rather than in a new tab, as the viewer does
+  const [figurePath, setFigurePath] = useState<string | null>(null)
+  const [component, setComponent] = useState<ComponentTarget | null>(null)
+  const openProjectLink = (href: string) => {
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return false
+    }
+    const [, owner, project, page] = url.pathname.split("/")
+    const path = url.searchParams.get("path")
+    if (
+      !path ||
+      owner?.toLowerCase() !== ownerName.toLowerCase() ||
+      project?.toLowerCase() !== projectName.toLowerCase() ||
+      !["figures", "tables", "results"].includes(page)
+    )
+      return false
+    mixpanel.track("Opened component from PDF", {
+      project: `${ownerName}/${projectName}`,
+      doc_path: texPath,
+      kind: page,
+    })
+    if (page === "figures") setFigurePath(path)
+    else setComponent({ path })
+    return true
+  }
   const [textPaths, setTextPaths] = useState<string[]>([])
   const [activePath, setActivePath] = useState<string>(texPath)
   const [mainPath, setMainPath] = useState<string>(texPath)
@@ -1253,6 +1284,7 @@ const LatexEditor = ({
                     <PdfDocumentViewer
                       url={pdfUrl}
                       source="latex-editor-preview"
+                      onLinkClick={openProjectLink}
                       allowDownload={false}
                       downloadDisabledHint="This is a live preview and its figures may be stale. Run the pipeline to generate the official PDF with all figures up to date."
                     />
@@ -1418,6 +1450,26 @@ const LatexEditor = ({
           </ModalFooter>
         </ModalContent>
       </Modal>
+      {figurePath && (
+        <ArtifactCompareModal
+          isOpen
+          onClose={() => setFigurePath(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          path={figurePath}
+          kind="figure"
+        />
+      )}
+      {component && (
+        <ComponentModal
+          isOpen
+          onClose={() => setComponent(null)}
+          ownerName={ownerName}
+          projectName={projectName}
+          target={component}
+          onChanged={() => {}}
+        />
+      )}
       <DiscardChangesDialog
         isOpen={discardDialog.isOpen || blocker.status === "blocked"}
         onKeepEditing={() => {

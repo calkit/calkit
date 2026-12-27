@@ -13,8 +13,11 @@ import {
   Button,
   ButtonGroup,
   Flex,
+  FormControl,
+  FormLabel,
   Input,
   Kbd,
+  LightMode,
   Link,
   Menu,
   MenuButton,
@@ -29,20 +32,21 @@ import {
   ModalOverlay,
   Spinner,
   Text,
+  Textarea,
   VStack,
   useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
-import { Transaction } from "@codemirror/state"
-import { hoverTooltip, keymap } from "@codemirror/view"
-import { useQuery } from "@tanstack/react-query"
-import { useBlocker } from "@tanstack/react-router"
+import { StateEffect, StateField, Transaction } from "@codemirror/state"
+import { Decoration, hoverTooltip, keymap } from "@codemirror/view"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useBlocker, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
 import { EditorView } from "codemirror"
 import { load as yamlLoad } from "js-yaml"
 import mixpanel from "mixpanel-browser"
-import { useEffect, useMemo, useRef, useState } from "react"
-import { FiFile, FiGrid, FiHash, FiImage } from "react-icons/fi"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
+import { FiFile, FiGrid, FiHash, FiImage, FiShare2 } from "react-icons/fi"
 import { drawDiagrams } from "../../lib/diagrams"
 import HeadingContents, {
   HEADINGS_SCRIPT,
@@ -50,10 +54,16 @@ import HeadingContents, {
 } from "../Common/HeadingContents"
 import Tooltip from "../Common/Tooltip"
 
-import { ProjectsService, type Publication } from "../../client"
+import {
+  type AccessCurrent,
+  ProjectsService,
+  type Publication,
+} from "../../client"
 import useAuth from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import useGitBuffers from "../../hooks/useGitBuffers"
+import { setGuestEditing, setPostLoginRedirect } from "../../lib/auth"
+import { appName } from "../../lib/core"
 import {
   type ComponentRef,
   type DocumentEngine,
@@ -62,14 +72,22 @@ import {
   flattenValues,
   getLabel,
 } from "../../lib/documentEngine"
-import type { DocumentPreview } from "../../lib/documentPreview"
+import {
+  type DocumentPreview,
+  RenderFailure,
+  type RenderProblem,
+  getRenderProblems,
+} from "../../lib/documentPreview"
 import { handleError } from "../../lib/errors"
+import { setGitHubReturnTo } from "../../lib/github"
+import { getTodoSecretHeaders, saveTodoSecret } from "../../lib/guestAccess"
 import { commentDate } from "../../lib/latexComments"
 import { type ProjectFile, ext, loadLatexProject } from "../../lib/latexProject"
 import { decodeBase64Utf8 } from "../../lib/strings"
 import CodeEditorPane from "../Common/CodeEditorPane"
 import CommentsPanel from "../Common/CommentsPanel"
 import DiscardChangesDialog from "../Common/DiscardChangesDialog"
+import TodoModal from "../Projects/TodoModal"
 import ComponentModal, { type ComponentTarget } from "./ComponentModal"
 import PublicationView from "./PublicationView"
 
@@ -81,18 +99,109 @@ interface DocumentEditorProps {
   ownerName: string
   projectName: string
   docPath: string
+  // The stage that builds the document, and its kind, if any
+  stage?: string | null
+  stageKind?: string | null
   // The document's stage's deps, which can be outside its folder
   deps?: string[] | null
   commentsOpen?: boolean
   onCommentsOpenChange?: (open: boolean) => void
   // What the pipeline last built from the document, if it's a publication
   publication?: Publication
+  // Whether saving can commit to the default branch, rather than only
+  // suggest changes
+  canWrite?: boolean
+  // The suggestion changes are saved to, by number, "new" for one started
+  // on the first save, or none to edit directly, if allowed
+  suggestion?: string
+  onSuggestionChange?: (suggestion: string | undefined) => void
+  // What someone who can't write can do here, e.g., granted by a to-do, or
+  // through a link, and the to-do a new suggestion answers
+  access?: AccessCurrent | null
+  // What they were asked, e.g., the todo's message, shown while working
+  accessNote?: string | null
+  // Whether the project is public, for whom a to-do can be for
+  isPublic?: boolean
 }
 
 // How long typing pauses before the draft renders, unless the engine says,
 // and before asking the hub again what it reads, which takes longer
 const RENDER_DELAY_MS = 400
 const COMPONENTS_DELAY_MS = 1500
+// How long the draft has failed to render before the source says where,
+// and before the preview says so, since most failures are of something
+// half typed, e.g., an inline code's first backtick
+const PROBLEM_MARK_DELAY_MS = 1500
+const PROBLEM_SHOW_DELAY_MS = 6000
+
+// Where the draft couldn't be rendered, underlined in the source, saying
+// why when pointed at
+interface ProblemMark {
+  from: number
+  to: number
+  message: string
+}
+const setProblemMarks = StateEffect.define<ProblemMark[]>()
+const problemMarks = StateField.define<ProblemMark[]>({
+  create: () => [],
+  update: (marks, tr) => {
+    for (const effect of tr.effects) {
+      if (effect.is(setProblemMarks)) return effect.value
+    }
+    // Kept on what they mark while it's edited, until the next render
+    return tr.docChanged
+      ? marks
+          .map((m) => ({
+            ...m,
+            from: tr.changes.mapPos(m.from, 1),
+            to: tr.changes.mapPos(m.to, 1),
+          }))
+          .filter((m) => m.to > m.from)
+      : marks
+  },
+  provide: (field) =>
+    EditorView.decorations.from(field, (marks) =>
+      Decoration.set(
+        marks.map((m) =>
+          Decoration.mark({ class: "ck-render-problem" }).range(m.from, m.to),
+        ),
+        true,
+      ),
+    ),
+})
+const PROBLEM_MARKS = [
+  problemMarks,
+  EditorView.baseTheme({
+    ".ck-render-problem": {
+      textDecoration: "underline wavy #fc8181",
+      textUnderlineOffset: "3px",
+    },
+  }),
+  hoverTooltip(
+    (view, pos) => {
+      const mark = view.state
+        .field(problemMarks)
+        .find((m) => pos >= m.from && pos <= m.to)
+      if (!mark) return null
+      return {
+        pos: mark.from,
+        end: mark.to,
+        above: true,
+        create: () => {
+          const dom = document.createElement("div")
+          dom.textContent = mark.message
+          dom.style.cssText = "padding:2px 8px;font-size:12px;max-width:420px"
+          return { dom }
+        },
+      }
+    },
+    // Gone once what it's about is edited or rendered again
+    {
+      hideOnChange: true,
+      hideOn: (tr) => tr.effects.some((e) => e.is(setProblemMarks)),
+    },
+  ),
+]
 
 // Comments go in the panel rather than the text, and suggested changes look
 // like tracked changes
@@ -206,6 +315,16 @@ function InsertComponentModal({
   onClose: () => void
 }) {
   const selectedBg = useColorModeValue("gray.100", "whiteAlpha.200")
+  // An input with what it's for above it, since its placeholder goes once
+  // it's filled in
+  const renderField = (label: string, input: ReactNode) => (
+    <FormControl>
+      <FormLabel fontSize="xs" color="ui.dim" mb={0.5}>
+        {label}
+      </FormLabel>
+      {input}
+    </FormControl>
+  )
   const [query, setQuery] = useState("")
   const [path, setPath] = useState("")
   const [caption, setCaption] = useState("")
@@ -334,21 +453,24 @@ function InsertComponentModal({
             )}
           </Box>
           <VStack align="stretch" spacing={2}>
-            <Input
-              size="sm"
-              placeholder={`Path, e.g., ${
-                kind === "value"
-                  ? "results/fit.json"
-                  : kind === "table"
-                    ? "results/fits.csv"
-                    : "figures/fit.png"
-              }`}
-              value={path}
-              onChange={(e) => {
-                setPath(e.target.value)
-                setName(null)
-              }}
-            />
+            {renderField(
+              "Path",
+              <Input
+                size="sm"
+                placeholder={`e.g., ${
+                  kind === "value"
+                    ? "results/fit.json"
+                    : kind === "table"
+                      ? "results/fits.csv"
+                      : "figures/fit.png"
+                }`}
+                value={path}
+                onChange={(e) => {
+                  setPath(e.target.value)
+                  setName(null)
+                }}
+              />,
+            )}
             {kind === "value" ? (
               <>
                 {valuesQuery.data && valuesQuery.data.length > 0 && (
@@ -380,35 +502,48 @@ function InsertComponentModal({
                   </Box>
                 )}
                 <Flex gap={2}>
-                  <Input
-                    size="sm"
-                    placeholder="Key, e.g., fit.slope"
-                    value={key}
-                    onChange={(e) => setKey(e.target.value)}
-                  />
-                  <Input
-                    size="sm"
-                    width="140px"
-                    placeholder="Format, e.g., .3f"
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value)}
-                  />
+                  {renderField(
+                    "Key",
+                    <Input
+                      size="sm"
+                      placeholder="e.g., fit.slope"
+                      value={key}
+                      onChange={(e) => setKey(e.target.value)}
+                    />,
+                  )}
+                  <Box width="140px" flexShrink={0}>
+                    {renderField(
+                      "Format",
+                      <Input
+                        size="sm"
+                        placeholder="e.g., .3f"
+                        value={format}
+                        onChange={(e) => setFormat(e.target.value)}
+                      />,
+                    )}
+                  </Box>
                 </Flex>
               </>
             ) : (
               <>
-                <Input
-                  size="sm"
-                  placeholder="Caption"
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                />
-                <Input
-                  size="sm"
-                  placeholder={`Label, e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
+                {renderField(
+                  "Caption",
+                  <Input
+                    size="sm"
+                    value={caption}
+                    onChange={(e) => setCaption(e.target.value)}
+                  />,
+                )}
+                {engine.syntax.labeled !== false &&
+                  renderField(
+                    "Label, for cross-references",
+                    <Input
+                      size="sm"
+                      placeholder={`e.g., ${kind === "figure" ? "fig" : "tbl"}-fit`}
+                      value={label}
+                      onChange={(e) => setLabel(e.target.value)}
+                    />,
+                  )}
               </>
             )}
           </VStack>
@@ -438,12 +573,22 @@ const DocumentEditor = ({
   ownerName,
   projectName,
   docPath,
+  stage,
+  stageKind,
   deps,
   commentsOpen: commentsOpenProp,
   onCommentsOpenChange: onCommentsOpenChangeProp,
   publication,
+  canWrite = true,
+  suggestion,
+  onSuggestionChange,
+  access,
+  accessNote,
+  isPublic = false,
 }: DocumentEditorProps) => {
   const showToast = useCustomToast()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   // Kept here when the page doesn't keep it, e.g., in its address
   const [ownCommentsOpen, setOwnCommentsOpen] = useState(false)
   const commentsOpen = onCommentsOpenChangeProp
@@ -471,6 +616,14 @@ const DocumentEditor = ({
   const componentsSeqRef = useRef(0)
   // Set when closing on purpose, so leaving isn't asked about again
   const leavingRef = useRef(false)
+  // Where this editor has kept unsaved edits in the browser, or found
+  // some, which only it lets go of, not one open elsewhere with none
+  const unsavedKeysRef = useRef(new Set<string>())
+  // Kept edits that couldn't be put back, e.g., to a file that didn't
+  // load, which stay kept
+  const unrestoredRef = useRef<Record<string, { base: string; text: string }>>(
+    {},
+  )
   const renderingRef = useRef(false)
   const pendingRenderRef = useRef(false)
   const initializedRef = useRef(false)
@@ -487,10 +640,44 @@ const DocumentEditor = ({
   const htmlRef = useRef(html)
   htmlRef.current = html
   const [renderError, setRenderError] = useState<string | null>(null)
+  // How far along a failure to render is in being told: not yet, where
+  // in the source, then in the preview too
+  const [problemStage, setProblemStage] = useState<
+    "hidden" | "marked" | "shown"
+  >("hidden")
+  // Where in the source the last render failed, or what it left out
+  const [located, setLocated] = useState<RenderProblem[]>([])
+  const failing = renderError !== null
+  const renderProblems = useMemo(
+    () => (failing ? located : []),
+    [failing, located],
+  )
+  const unreadParts = useMemo(
+    () => (failing ? [] : located),
+    [failing, located],
+  )
+  const problemStageRef = useRef(problemStage)
+  problemStageRef.current = problemStage
+  // From when it first fails, not each time it fails again while typing
+  useEffect(() => {
+    setProblemStage("hidden")
+    if (!failing) return
+    const timers = [
+      window.setTimeout(() => setProblemStage("marked"), PROBLEM_MARK_DELAY_MS),
+      window.setTimeout(() => setProblemStage("shown"), PROBLEM_SHOW_DELAY_MS),
+    ]
+    return () => timers.forEach(window.clearTimeout)
+  }, [failing])
   const [rendering, setRendering] = useState(false)
   const [loadingEngine, setLoadingEngine] = useState(true)
   const [problems, setProblems] = useState<string[]>([])
   const [flagged, setFlagged] = useState<FlaggedComponent[]>([])
+  // The file each component is, by how the document names it, e.g., a
+  // figure by the name calkit.yaml gives it
+  const [componentPaths, setComponentPaths] = useState<Record<string, string>>(
+    {},
+  )
+  const getComponentPath = (source: string) => componentPaths[source] ?? source
   const [docVersion, setDocVersion] = useState(0)
   const [showResolvedComments, setShowResolvedComments] = useState(false)
   const [view, setView] = useState<"draft" | "pipeline">("draft")
@@ -506,18 +693,310 @@ const DocumentEditor = ({
   const previewPath = engine.getPreviewPath(activePath, docPath)
   const defaultMessage = `Update ${docPath}`
   const [commitMessage, setCommitMessage] = useState(defaultMessage)
+  // Suggesting saves to a suggestion of the user's: a branch, submitted as
+  // a pull request. Its files load at its head, since a branch just pushed
+  // may not be in the hub's clone yet.
+  const suggesting = !canWrite || suggestion !== undefined
+  // Someone granted edits saves through a suggestion too, but one going
+  // straight to the default branch
+  const editingByRequest = !canWrite && access?.action === "edit"
+  const initialSuggestion =
+    suggestion && suggestion !== "new" ? Number(suggestion) : null
+  const [suggestionNumber, setSuggestionNumber] = useState<number | null>(
+    initialSuggestion,
+  )
+  const suggestionNumberRef = useRef(suggestionNumber)
+  suggestionNumberRef.current = suggestionNumber
+  const suggestionHeadRef = useRef<string | null>(null)
+  const suggestionKey = [
+    "projects",
+    ownerName,
+    projectName,
+    "suggestions",
+    suggestionNumber,
+  ]
+  // Someone not signed in, with a link, whose suggestion is theirs by a
+  // secret kept in the browser, unless the link is their own, which says
+  // who they are
+  const anonymous = !user && access?.via === "link"
+  const askName = anonymous && !access?.personal
+  const [authorName, setAuthorName] = useState("")
+  // As last given, for a save that starts before the next render
+  const authorNameRef = useRef(authorName)
+  authorNameRef.current = authorName
+  const [authorEmail, setAuthorEmail] = useState("")
+  const getSecretHeaders = () => getTodoSecretHeaders(ownerName, projectName)
+  const fetchSuggestion = async () => {
+    const state = await ProjectsService.getProjectSuggestion({
+      owner_name: ownerName,
+      project_name: projectName,
+      number: suggestionNumberRef.current!,
+      ...getSecretHeaders(),
+    }).then((response) => response.data)
+    suggestionHeadRef.current = state.exists ? state.head_sha ?? null : null
+    queryClient.setQueryData(
+      ["projects", ownerName, projectName, "suggestions", state.number],
+      state,
+    )
+    return state
+  }
+  const suggestionQuery = useQuery({
+    queryKey: suggestionKey,
+    queryFn: fetchSuggestion,
+    enabled: suggesting && isOpen && Boolean(suggestionNumber),
+    staleTime: 0,
+  })
+  const contribution =
+    suggesting && suggestionNumber ? suggestionQuery.data : undefined
+  const saveToSuggestion = async (
+    files: { path: string; text: string }[],
+    message: string,
+    savedOn: string | null,
+  ) => {
+    let base = savedOn
+    if (!suggestionNumberRef.current) {
+      const created = await ProjectsService.postProjectSuggestion({
+        owner_name: ownerName,
+        project_name: projectName,
+        suggestionPost: {
+          doc_path: docPath,
+          parent_number: access?.todo_number ?? null,
+          direct: editingByRequest,
+          author_name: askName ? authorNameRef.current.trim() || null : null,
+          author_email: askName ? authorEmail.trim() || null : null,
+        },
+        ...getSecretHeaders(),
+      }).then((response) => response.data)
+      if (created.secret) {
+        saveTodoSecret(ownerName, projectName, created.secret)
+      }
+      // Unsaved edits are kept under the suggestion from here on
+      writeUnsaved(created.number)
+      try {
+        if (unsavedKeysRef.current.delete(getUnsavedKey("new"))) {
+          localStorage.removeItem(getUnsavedKey("new"))
+        }
+      } catch {
+        // Not allowed, so nothing was kept
+      }
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "todos"],
+      })
+      suggestionNumberRef.current = created.number
+      setSuggestionNumber(created.number)
+      onSuggestionChange?.(String(created.number))
+    }
+    for (const { path, text } of files) {
+      const state = await ProjectsService.postProjectSuggestionFile({
+        owner_name: ownerName,
+        project_name: projectName,
+        number: suggestionNumberRef.current!,
+        suggestionFile: { path, text, message, base: base ?? "" },
+        ...getSecretHeaders(),
+      }).then((response) => response.data)
+      suggestionHeadRef.current = state.head_sha ?? null
+      queryClient.setQueryData(
+        ["projects", ownerName, projectName, "suggestions", state.number],
+        state,
+      )
+      base = state.head_sha ?? null
+    }
+  }
   const git = useGitBuffers({
     ownerName,
     projectName,
     enabled: ready && isOpen,
     isEditable: (path) => engine.editable.has(ext(path)),
     editorName: engine.name,
+    ...(suggesting && {
+      saveFiles: saveToSuggestion,
+      // Before the first save, it builds on the default branch
+      fetchHead: async () => {
+        if (suggestionNumberRef.current) {
+          const state = await fetchSuggestion()
+          if (state.exists) return state.head_sha ?? null
+        }
+        const head = await ProjectsService.getProjectGitRemoteHead({
+          owner_name: ownerName,
+          project_name: projectName,
+        }).then((response) => response.data)
+        return head.sha ?? null
+      },
+    }),
   })
   const loadFiles = (fresh?: boolean) =>
     loadLatexProject(ownerName, projectName, docPath, deps, {
       fresh,
       kinds: engine.kinds,
+      ref: suggesting ? suggestionHeadRef.current ?? undefined : undefined,
     })
+  // Unsaved edits, kept in the browser between visits, e.g., while signing
+  // in to save, with what they were edited on to merge them with what's
+  // there by the next
+  const getUnsavedKey = (id: number | string | null) =>
+    `calkit:unsaved:${ownerName}/${projectName}/${docPath}:${
+      id ?? (suggesting ? "new" : "edit")
+    }`
+  const writeUnsaved = (
+    id: number | string | null = suggestionNumberRef.current,
+  ) => {
+    const key = getUnsavedKey(id)
+    const edits = { ...unrestoredRef.current }
+    for (const path of git.dirtyRef.current) {
+      const base = git.baseBuffersRef.current.get(path) ?? ""
+      const text = git.buffersRef.current.get(path) ?? ""
+      // Not one just saved, which is still listed until the next render
+      if (base !== text) edits[path] = { base, text }
+    }
+    try {
+      if (Object.keys(edits).length) {
+        localStorage.setItem(key, JSON.stringify(edits))
+        unsavedKeysRef.current.add(key)
+      } else if (unsavedKeysRef.current.delete(key)) {
+        // Saved or undone here; another editor's, e.g., in another tab,
+        // stay kept
+        localStorage.removeItem(key)
+      }
+    } catch {
+      // Full, or not allowed; they're still in the editor
+    }
+  }
+  // To the other way of saving, with what's unsaved kept for the editor
+  // that's made again for it
+  const switchMode = (to: "new" | undefined) => {
+    // Only where the editor is made again for it, and not to the way it's in
+    if (!onSuggestionChange || (to === "new") === suggesting) return
+    if (git.dirtyRef.current.size) {
+      const key = getUnsavedKey(suggestionNumberRef.current)
+      writeUnsaved(to ?? "edit")
+      leavingRef.current = true
+      try {
+        if (unsavedKeysRef.current.delete(key)) localStorage.removeItem(key)
+      } catch {
+        // Not allowed, so nothing was kept
+      }
+    }
+    onSuggestionChange(to)
+  }
+  // What a save said of Calkit's GitHub App not reaching their fork
+  const [appNeeded, setAppNeeded] = useState<string | null>(null)
+  // To GitHub to add it, and back to their edits, kept in the browser
+  const addApp = () => {
+    writeUnsaved()
+    setGitHubReturnTo(`${window.location.pathname}${window.location.search}`)
+    leavingRef.current = true
+    window.location.href = `https://github.com/apps/${appName}/installations/new`
+  }
+  const signIn = () => {
+    writeUnsaved()
+    setGuestEditing(`/${ownerName}/${projectName}`)
+    setPostLoginRedirect(`${window.location.pathname}${window.location.search}`)
+    leavingRef.current = true
+    navigate({ to: "/login" })
+  }
+  const pullMain = async () => {
+    try {
+      await ProjectsService.postProjectSuggestionPull({
+        owner_name: ownerName,
+        project_name: projectName,
+        number: suggestionNumberRef.current!,
+        ...getSecretHeaders(),
+      })
+      await pull()
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    }
+  }
+  // Kept as they're made, and once they're saved, let go
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keeps whatever's unsaved while open
+  useEffect(() => {
+    if (!ready || !isOpen) return
+    const timer = window.setInterval(() => {
+      if (!leavingRef.current) writeUnsaved()
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [ready, isOpen])
+  const submitModal = useDisclosure()
+  const shareModal = useDisclosure()
+  const [submitTitle, setSubmitTitle] = useState("")
+  const [submitNote, setSubmitNote] = useState("")
+  const [submitting, setSubmitting] = useState(false)
+  // Kept while signing in, to pick submitting up again after
+  const submitAfterSignInKey = `calkit:submit:${ownerName}/${projectName}/${docPath}`
+  const requestSubmit = () => {
+    if (git.saving || !ready) return
+    if (!user && !anonymous) {
+      try {
+        sessionStorage.setItem(submitAfterSignInKey, "1")
+      } catch {
+        // Not allowed, so they select it again once back
+      }
+      signIn()
+      return
+    }
+    const unresolved = git.unresolved()
+    if (unresolved.length > 0) {
+      showToast(
+        "Resolve conflicts first",
+        `Remove the conflict markers (<<<<<<<) in: ${unresolved.join(", ")}`,
+        "error",
+      )
+      return
+    }
+    setSubmitTitle(contribution?.title ?? "")
+    submitModal.onOpen()
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when back from signing in
+  useEffect(() => {
+    if (!ready || !user || !suggesting) return
+    try {
+      if (!sessionStorage.getItem(submitAfterSignInKey)) return
+      sessionStorage.removeItem(submitAfterSignInKey)
+    } catch {
+      return
+    }
+    if (git.dirtyRef.current.size > 0) requestSubmit()
+  }, [ready, user])
+  const submit = async () => {
+    setSubmitting(true)
+    try {
+      // Unsaved edits are saved first, described by its title
+      if (git.dirtyRef.current.size > 0) {
+        const message = submitTitle.trim() || `Suggestions for ${docPath}`
+        if (!(await save(message, true))) return
+      }
+      const state = await ProjectsService.postProjectSuggestionSubmission({
+        owner_name: ownerName,
+        project_name: projectName,
+        number: suggestionNumberRef.current!,
+        ...getSecretHeaders(),
+        suggestionSubmission: {
+          title: submitTitle || `Suggestions for ${docPath}`,
+          body: submitNote || null,
+        },
+      }).then((response) => response.data)
+      queryClient.setQueryData(
+        ["projects", ownerName, projectName, "suggestions", state.number],
+        state,
+      )
+      queryClient.invalidateQueries({
+        queryKey: ["projects", ownerName, projectName, "todos"],
+      })
+      queryClient.invalidateQueries({ queryKey: ["user", "todos"] })
+      submitModal.onClose()
+      showToast(
+        "Submitted",
+        anonymous
+          ? "Project's owners will review"
+          : `PR #${state.pr_number} opened`,
+        "success",
+      )
+    } catch (e) {
+      handleError(e as AxiosError, showToast)
+    } finally {
+      setSubmitting(false)
+    }
+  }
   const {
     data: projectFiles,
     error: loadError,
@@ -531,6 +1010,8 @@ const DocumentEditor = ({
       "document-project",
       engine.name,
       docPath,
+      // A suggestion's files are at its own head
+      initialSuggestion ?? (suggesting ? "new" : "edit"),
     ],
     // Fresh, at least as new as the commit read first, which is what saving
     // checks against. Without the document itself, nothing opens to edit,
@@ -553,6 +1034,26 @@ const DocumentEditor = ({
     if (!projectFiles || initializedRef.current) return
     initializedRef.current = true
     git.addFiles(projectFiles.files, projectFiles.commitSha)
+    try {
+      // Or those made signed out by someone who turned out to be a writer
+      const fromNew = !suggesting && !localStorage.getItem(getUnsavedKey(null))
+      const key = getUnsavedKey(fromNew ? "new" : suggestionNumberRef.current)
+      const stored = localStorage.getItem(key)
+      // This editor's to keep up from here on
+      if (stored !== null && !fromNew) unsavedKeysRef.current.add(key)
+      const kept = JSON.parse(stored ?? "{}") as Record<
+        string,
+        { base: string; text: string }
+      >
+      if (fromNew) localStorage.removeItem(key)
+      for (const [path, edit] of Object.entries(kept)) {
+        if (!git.restore(path, edit.base, edit.text)) {
+          unrestoredRef.current[path] = edit
+        }
+      }
+    } catch {
+      // Unreadable, so there's nothing to restore
+    }
     setActivePath(docPath)
     setReady(true)
   }, [projectFiles, docPath])
@@ -651,7 +1152,14 @@ const DocumentEditor = ({
       }
       componentsRef.current.written.forEach(add)
       preview.setFiles(files)
-      const page = await drawDiagrams(await preview.render(previewPath))
+      // Without what can't be read, rather than nothing, when there's no
+      // page yet or it's failed a while; else the last page stays while
+      // what's being typed is, for a moment, not readable
+      const rendered = await preview.render(
+        previewPath,
+        !htmlRef.current || problemStageRef.current === "shown",
+      )
+      const page = await drawDiagrams(rendered.html)
       const frame = frameRef.current?.contentWindow
       if (engine.updatesInPlace && frame && htmlRef.current) {
         frame.postMessage({ ckPreviewUpdate: page }, "*")
@@ -659,8 +1167,13 @@ const DocumentEditor = ({
         setHtml(decoratePreview(page, scrollRef.current))
       }
       setRenderError(null)
+      setLocated(rendered.problems)
     } catch (e) {
-      setRenderError(e instanceof Error ? e.message : String(e))
+      const error = e instanceof Error ? e.message : String(e)
+      setRenderError(error)
+      setLocated(
+        (e instanceof RenderFailure && e.problems) || getRenderProblems(error),
+      )
     } finally {
       renderingRef.current = false
       setRendering(false)
@@ -674,6 +1187,10 @@ const DocumentEditor = ({
   // open now
   const renderRef = useRef(render)
   renderRef.current = render
+  // Once it's failed a while, again without what can't be read
+  useEffect(() => {
+    if (problemStage === "shown") void renderRef.current()
+  }, [problemStage])
   // What the draft reads, from the hub, saying whether that changed
   const loadComponents = async (): Promise<boolean> => {
     const seq = ++componentsSeqRef.current
@@ -693,9 +1210,19 @@ const DocumentEditor = ({
       componentsRef.current = found
       setProblems(found.problems)
       setFlagged(found.flagged)
+      const dir = previewPath.slice(0, previewPath.lastIndexOf("/") + 1)
+      setComponentPaths(
+        Object.fromEntries(
+          Object.entries(found.urls).map(([source, url]) => [
+            source,
+            resolvePath(dir, url),
+          ]),
+        ),
+      )
     } catch (e) {
       if (seq !== componentsSeqRef.current) return false
       componentsRef.current = { files: [], written: [] }
+      setComponentPaths({})
       setFlagged([])
       setProblems([`Components not loaded: ${String(e)}`])
     }
@@ -789,8 +1316,57 @@ const DocumentEditor = ({
           },
         })),
       ),
+      PROBLEM_MARKS,
     ]
   }, [engine])
+  // Where the draft's render fails in the file that's open, from there to
+  // its line's end, once it's failed for a moment
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the view is made again for each file
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const marks: ProblemMark[] = []
+    for (const p of [
+      ...(problemStage === "hidden" ? [] : renderProblems),
+      ...unreadParts,
+    ]) {
+      if (p.path !== activePath) continue
+      // Not one reported outside the file, which has no line to mark
+      if (p.line < 1 || p.line > view.state.doc.lines) continue
+      const line = view.state.doc.line(p.line)
+      const from = Math.min(line.from + Math.max(p.column - 1, 0), line.to)
+      // An empty one can't be marked, so its whole line is, if it has any
+      const start = from < line.to ? from : line.from
+      if (start < line.to) {
+        marks.push({ from: start, to: line.to, message: p.message })
+      }
+    }
+    view.dispatch({ effects: setProblemMarks.of(marks) })
+  }, [renderProblems, unreadParts, problemStage, activePath, ready])
+  // To where a render failed, in whichever file that is
+  const jumpRef = useRef<RenderProblem | null>(null)
+  const jump = () => {
+    const view = viewRef.current
+    const to = jumpRef.current
+    if (!view || !to || to.path !== activePathRef.current) return
+    jumpRef.current = null
+    if (to.line < 1 || to.line > view.state.doc.lines) return
+    const line = view.state.doc.line(to.line)
+    view.dispatch({
+      selection: {
+        anchor: Math.min(line.from + Math.max(to.column - 1, 0), line.to),
+      },
+      scrollIntoView: true,
+    })
+    view.focus()
+  }
+  const goToProblem = (problem: RenderProblem) => {
+    jumpRef.current = problem
+    if (problem.path === activePath) jump()
+    else if (git.textPaths.includes(problem.path)) setActivePath(problem.path)
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once its file is the one open
+  useEffect(jump, [activePath])
   // The project's figures, tables, and results, by title, to insert and
   // to name what the document shows
   const { data: objects } = useQuery({
@@ -846,7 +1422,7 @@ const DocumentEditor = ({
     }
     const list = c.kind === "table" ? objects?.tables : objects?.figures
     return (
-      list?.find((o) => o.path === c.path)?.title ??
+      list?.find((o) => o.path === getComponentPath(c.path))?.title ??
       c.path.split("/").pop() ??
       c.path
     )
@@ -990,12 +1566,26 @@ const DocumentEditor = ({
       applyText(text, true)
     }
   }, [git.mergeNonce])
+  // By whoever's signed in, or else whom a link names or who they say
+  // they are
   const newEntry = (text: string) => ({
-    author: user?.full_name || user?.github_username || user?.email || "",
+    author:
+      user?.full_name ||
+      user?.github_username ||
+      user?.email ||
+      (anonymous && (access?.recipient_name || authorNameRef.current.trim())) ||
+      "",
     email: user?.email ?? null,
     date: commentDate(),
     text,
   })
+  // A name given with a comment, which their suggestion is made under too,
+  // since a comment can be what starts it
+  const takeAuthorName = (name: string | null) => {
+    if (!askName || !name) return
+    authorNameRef.current = name
+    setAuthorName(name)
+  }
   // Applies a change to the text being edited, saying why one can't be
   // made, e.g., the thread it's on is gone
   const editText = (change: (text: string) => string) => {
@@ -1012,15 +1602,28 @@ const DocumentEditor = ({
       throw e
     }
   }
-  // Throws, keeping the draft, when it can't go where the cursor is
-  const postComment = (body: string) => {
+  // On what's selected, or without a selection, on the paragraph the
+  // cursor is in, or for Quarto, whose comments can be on nothing, at the
+  // document's top, being about all of it.
+  // Throws, keeping the draft, when it can't go there.
+  const postComment = (body: string, name: string | null) => {
     const view = viewRef.current
     if (!view) return
+    takeAuthorName(name)
     const sel = view.state.selection.main
     const text = view.state.doc.toString()
     let next: string
     try {
-      next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      if (sel.empty && engine.name === "Quarto") {
+        try {
+          next = engine.comments.add(text, 0, 0, newEntry(body))
+        } catch {
+          // Not at the top, e.g., in front matter, so where the cursor is
+          next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+        }
+      } else {
+        next = engine.comments.add(text, sel.from, sel.to, newEntry(body))
+      }
       mixpanel.track("Commented on document", {
         project: `${ownerName}/${projectName}`,
         doc_path: docPath,
@@ -1036,7 +1639,9 @@ const DocumentEditor = ({
       )
       throw e
     }
+    const wasDirty = git.dirtyRef.current.size > 0
     applyText(next)
+    saveComment(wasDirty)
   }
   // Show where a thread is in the source
   const goToThread = (id: string) => {
@@ -1056,6 +1661,10 @@ const DocumentEditor = ({
   const requestSaveRef = useRef(() => {})
   const requestSave = () => {
     if (git.saving || !ready) return
+    if (suggesting && !user && !anonymous) {
+      if (git.dirtyRef.current.size > 0) signIn()
+      return
+    }
     const unresolved = git.unresolved()
     if (unresolved.length > 0) {
       showToast(
@@ -1075,20 +1684,27 @@ const DocumentEditor = ({
   }
   // Others' pushes are merged in first, so saving never replaces them, and
   // again if more land while saving
-  const save = async () => {
+  // Set at once, since checking for others' pushes comes before the commit
+  const [committing, setCommitting] = useState(false)
+  // Whether it saved, without saying so when quiet, e.g., on the way to
+  // submitting
+  const save = async (message = commitMessage, quiet = false) => {
+    if (committing) return false
     if (git.pulling) {
       showToast("Not saved yet", "Pulling updates; save after", "error")
-      return
+      return false
     }
+    setCommitting(true)
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         if ((await git.behind()) && !(await pull())) {
           commitModal.onClose()
-          return
+          return false
         }
-        const result = await git.save(commitMessage)
-        if (result === "busy") return
+        const result = await git.save(message)
+        if (result === "busy") return false
         if (result === "saved") {
+          writeUnsaved()
           mixpanel.track(`Saved ${engine.name} changes`, {
             project: `${ownerName}/${projectName}`,
             doc_path: docPath,
@@ -1096,18 +1712,51 @@ const DocumentEditor = ({
           setSavedHere(true)
           setCommitMessage(defaultMessage)
           commitModal.onClose()
-          showToast("Saved", "Changes committed", "success")
-          return
+          if (!quiet) {
+            showToast(
+              "Saved",
+              suggesting && !editingByRequest
+                ? "Saved to suggestion"
+                : "Changes committed",
+              "success",
+            )
+          }
+          return true
         }
       }
       showToast("Not saved", "Others keep pushing; save again", "error")
     } catch (e) {
-      if ((e as AxiosError).isAxiosError)
+      const detail = (e as AxiosError<{ detail?: unknown }>).response?.data
+        ?.detail
+      // Their fork is out of reach of Calkit's GitHub App, as the hub
+      // says it in `APP_NEEDED`, which adding it there fixes
+      if (
+        typeof detail === "string" &&
+        detail.startsWith("Calkit app needed")
+      ) {
+        commitModal.onClose()
+        setAppNeeded(detail)
+      } else if ((e as AxiosError).isAxiosError)
         handleError(e as AxiosError, showToast)
       else showToast("Not saved", String((e as Error).message ?? e), "error")
+    } finally {
+      setCommitting(false)
     }
+    return false
   }
   requestSaveRef.current = requestSave
+  // A comment made while suggesting goes in the suggestion at once, with
+  // whatever else was unsaved, rather than waiting to be saved, if they
+  // can save, i.e., are signed in or named by a link
+  const saveComment = (wasDirty: boolean) => {
+    if (!suggesting || (!user && !anonymous)) return
+    // With conflicts to resolve, it waits to be saved with them
+    if (git.unresolved().length > 0) return
+    const message = wasDirty
+      ? `Edit and comment on ${docPath}`
+      : `Comment on ${docPath}`
+    window.setTimeout(() => void save(message, true), 0)
+  }
   // Cmd/Ctrl+S anywhere here, e.g., in the comments, not in an editor
   // opened over this one, which saves its own file; through the ref, since
   // this is set up before the files load
@@ -1189,6 +1838,27 @@ const DocumentEditor = ({
         >
           <Flex align="center" gap={3} px={4} py={2} borderBottomWidth="1px">
             <Text fontWeight="bold">{activePath}</Text>
+            {/* Those who can't edit only suggest, which they should know */}
+            {!canWrite && !editingByRequest && (
+              <Tooltip label="Saves go in suggestion for owners to review">
+                <Badge colorScheme="purple" variant="subtle">
+                  Suggesting
+                </Badge>
+              </Tooltip>
+            )}
+            {accessNote && (
+              <Tooltip label={accessNote} whiteSpace="pre-line">
+                <Text
+                  fontSize="sm"
+                  color="ui.dim"
+                  maxW="320px"
+                  isTruncated
+                  tabIndex={0}
+                >
+                  {accessNote}
+                </Text>
+              </Tooltip>
+            )}
             {git.dirty.size > 0 && (
               <Badge colorScheme="orange" variant="subtle">
                 {git.dirty.size} unsaved
@@ -1221,17 +1891,121 @@ const DocumentEditor = ({
                 ↻ Pull updates
               </Button>
             )}
-            <Button
-              size="sm"
-              onClick={requestSave}
-              isLoading={git.saving}
-              isDisabled={git.dirty.size === 0 || git.pulling}
-            >
-              Save
-            </Button>
-            <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
-              <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
-            </Text>
+            {/* Only where the page can open the editor the other way */}
+            {canWrite && onSuggestionChange && (
+              <Menu>
+                <MenuButton as={Button} size="sm" variant="ghost">
+                  {suggesting && !editingByRequest ? "Suggesting" : "Editing"} ▾
+                </MenuButton>
+                <MenuList zIndex="popover">
+                  <MenuItem
+                    onClick={() => switchMode(undefined)}
+                    isDisabled={!suggesting}
+                  >
+                    Editing: save to{" "}
+                    {contribution?.default_branch ?? "default branch"}
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => switchMode("new")}
+                    isDisabled={suggesting}
+                  >
+                    Suggesting: save to suggestion for review
+                  </MenuItem>
+                </MenuList>
+              </Menu>
+            )}
+            {/* Where it stands, for someone who doesn't read pull requests */}
+            {contribution?.suggestion_state &&
+              contribution.suggestion_state !== "draft" && (
+                <Badge
+                  colorScheme={
+                    { submitted: "blue", merged: "green", closed: "gray" }[
+                      contribution.suggestion_state
+                    ]
+                  }
+                >
+                  {
+                    {
+                      submitted: "Submitted",
+                      merged: "Accepted",
+                      closed: "Closed",
+                    }[contribution.suggestion_state]
+                  }
+                </Badge>
+              )}
+            {contribution?.pr_url && (
+              <Link
+                href={contribution.pr_url}
+                isExternal
+                fontSize="sm"
+                whiteSpace="nowrap"
+              >
+                PR #{contribution.pr_number}
+              </Link>
+            )}
+            {(contribution?.behind ?? 0) > 0 && (
+              <Button
+                size="sm"
+                onClick={pullMain}
+                isLoading={git.pulling}
+                isDisabled={Boolean(contribution?.problem)}
+                title={`${contribution?.behind} new commit(s) on ${contribution?.default_branch}`}
+              >
+                Pull {contribution?.default_branch}
+              </Button>
+            )}
+            {/* Signed out, there's nowhere to save a draft, only to submit,
+                which asks them to sign in */}
+            {(!suggesting || user || anonymous) && (
+              <Button
+                size="sm"
+                onClick={requestSave}
+                isLoading={git.saving && !submitting}
+                isDisabled={
+                  git.dirty.size === 0 ||
+                  git.pulling ||
+                  Boolean(contribution?.problem)
+                }
+                title={contribution?.problem || undefined}
+              >
+                {!suggesting || editingByRequest
+                  ? "Save"
+                  : contribution?.suggestion_state === "submitted"
+                    ? "Update suggestion"
+                    : "Save draft"}
+              </Button>
+            )}
+            {suggesting &&
+              !editingByRequest &&
+              (!contribution?.exists ||
+                contribution.suggestion_state === "draft") && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={requestSubmit}
+                  isDisabled={
+                    (git.dirty.size === 0 && !contribution?.exists) ||
+                    git.pulling ||
+                    git.saving ||
+                    Boolean(contribution?.problem)
+                  }
+                  title={
+                    contribution?.problem ||
+                    (!user && !anonymous
+                      ? "Sign in, then open PR for project's owners to review"
+                      : anonymous
+                        ? "Send changes to project's owners to review"
+                        : "Open PR for project's owners to review")
+                  }
+                >
+                  Submit suggestion
+                </Button>
+              )}
+            {(!suggesting || user || anonymous) && (
+              <Text fontSize="xs" color="ui.dim" whiteSpace="nowrap">
+                <Kbd>{IS_MAC ? "⌘" : "Ctrl"}</Kbd>+<Kbd>S</Kbd> to save
+              </Text>
+            )}
             <Button
               size="sm"
               variant={commentsOpen ? "solid" : "ghost"}
@@ -1241,9 +2015,20 @@ const DocumentEditor = ({
               Comments{threads.open ? ` (${threads.open})` : ""}
             </Button>
             <Box flex="1" />
-            <Text fontSize="xs" color="ui.dim">
-              Draft preview; code doesn't run (run pipeline for official output)
-            </Text>
+            <Tooltip
+              label={
+                stage
+                  ? `Code doesn't run here; ${stageKind ?? ""} stage ${stage} builds official output`
+                  : "Code doesn't run here"
+              }
+            >
+              <Text fontSize="xs" color="ui.dim" tabIndex={0}>
+                {/* Most Markdown, e.g., a README, needs no stage */}
+                {stage
+                  ? `Draft preview; stage ${stage} builds official output`
+                  : "Draft preview"}
+              </Text>
+            </Tooltip>
             <Link
               href={engine.credit.href}
               isExternal
@@ -1253,6 +2038,16 @@ const DocumentEditor = ({
             >
               {engine.credit.label}
             </Link>
+            {canWrite && (
+              <Button
+                size="sm"
+                variant="outline"
+                leftIcon={<FiShare2 />}
+                onClick={shareModal.onOpen}
+              >
+                Share
+              </Button>
+            )}
             <ModalCloseButton position="static" />
           </Flex>
           <ModalBody p={0} overflow="hidden">
@@ -1367,11 +2162,13 @@ const DocumentEditor = ({
                     <VStack align="stretch" spacing={0}>
                       {referenced.map((c) => {
                         const path =
-                          c.kind === "value" ? getResultsPath(c.path) : c.path
+                          c.kind === "value"
+                            ? getResultsPath(c.path)
+                            : getComponentPath(c.path)
                         const issue = flagged.find(
                           (f) =>
                             f.key ===
-                            (c.kind === "value" ? `${path}:${c.key}` : path),
+                            (c.kind === "value" ? `${path}:${c.key}` : c.path),
                         )
                         return (
                           <Tooltip
@@ -1438,20 +2235,23 @@ const DocumentEditor = ({
                       borderBottomWidth="1px"
                       bg="gray.50"
                     >
-                      <ButtonGroup size="xs" isAttached variant="outline">
-                        <Button
-                          isActive={view === "draft"}
-                          onClick={() => setView("draft")}
-                        >
-                          Draft
-                        </Button>
-                        <Button
-                          isActive={view === "pipeline"}
-                          onClick={() => setView("pipeline")}
-                        >
-                          Pipeline output
-                        </Button>
-                      </ButtonGroup>
+                      {/* On the page's white, whatever the app's colors */}
+                      <LightMode>
+                        <ButtonGroup size="xs" isAttached variant="outline">
+                          <Button
+                            isActive={view === "draft"}
+                            onClick={() => setView("draft")}
+                          >
+                            Draft
+                          </Button>
+                          <Button
+                            isActive={view === "pipeline"}
+                            onClick={() => setView("pipeline")}
+                          >
+                            Pipeline output
+                          </Button>
+                        </ButtonGroup>
+                      </LightMode>
                       {view === "pipeline" && outputStale && (
                         <Tooltip label="Run pipeline to update">
                           <Badge colorScheme="orange">Out of date</Badge>
@@ -1504,26 +2304,64 @@ const DocumentEditor = ({
                         </Text>
                       </Flex>
                     )}
-                    {renderError && (
-                      <Box
-                        position="absolute"
-                        left={0}
-                        right={0}
-                        bottom={0}
-                        // With nothing rendered yet, the error is the pane
-                        top={html ? undefined : 0}
-                        maxH={html ? "40vh" : undefined}
-                        overflowY="auto"
-                        bg="gray.900"
-                        color="gray.100"
-                        fontFamily="mono"
-                        fontSize="xs"
-                        whiteSpace="pre-wrap"
-                        p={2}
-                      >
-                        {renderError}
-                      </Box>
-                    )}
+                    {/* Over a page that's rendered, only once it's
+                        failed a while, as what its source marks, or the
+                        error itself if it names no place */}
+                    {renderError &&
+                      html &&
+                      problemStage === "shown" &&
+                      renderProblems.length > 0 && (
+                        <Box
+                          position="absolute"
+                          left={0}
+                          right={0}
+                          bottom={0}
+                          maxH="40vh"
+                          overflowY="auto"
+                          bg="red.50"
+                          color="red.800"
+                          borderTopWidth="1px"
+                          borderColor="red.200"
+                          fontSize="xs"
+                          px={3}
+                          py={1}
+                        >
+                          {renderProblems.map((p) => (
+                            <Text
+                              key={`${p.path}:${p.line}:${p.column}`}
+                              cursor="pointer"
+                              _hover={{ textDecoration: "underline" }}
+                              onClick={() => goToProblem(p)}
+                            >
+                              {p.path === activePath ? "Line" : `${p.path}:`}{" "}
+                              {p.line}: {p.message}
+                            </Text>
+                          ))}
+                        </Box>
+                      )}
+                    {renderError &&
+                      (!html ||
+                        (problemStage === "shown" &&
+                          renderProblems.length === 0)) && (
+                        <Box
+                          position="absolute"
+                          left={0}
+                          right={0}
+                          bottom={0}
+                          // With nothing rendered yet, the error is the pane
+                          top={html ? undefined : 0}
+                          maxH={html ? "40vh" : undefined}
+                          overflowY="auto"
+                          bg="gray.900"
+                          color="gray.100"
+                          fontFamily="mono"
+                          fontSize="xs"
+                          whiteSpace="pre-wrap"
+                          p={2}
+                        >
+                          {renderError}
+                        </Box>
+                      )}
                     {rendering && html && (
                       <Spinner
                         size="sm"
@@ -1554,14 +2392,20 @@ const DocumentEditor = ({
                       canResolve
                       showResolved={showResolvedComments}
                       onShowResolvedChange={setShowResolvedComments}
-                      emptyText="Select text in source to comment"
+                      emptyText="Select text in source to comment on it"
+                      askAuthorName={askName}
                       onHighlightClick={(c) => goToThread(c.id)}
-                      onPostComment={(body) => postComment(body)}
-                      onPostReply={(parentId, body) =>
+                      onPostComment={(body, { authorName: name }) =>
+                        postComment(body, name)
+                      }
+                      onPostReply={(parentId, body, { authorName: name }) => {
+                        takeAuthorName(name)
+                        const wasDirty = git.dirtyRef.current.size > 0
                         editText((text) =>
                           engine.comments.reply(text, parentId, newEntry(body)),
                         )
-                      }
+                        saveComment(wasDirty)
+                      }}
                       onResolve={(id, resolved) => {
                         try {
                           editText((text) =>
@@ -1575,6 +2419,42 @@ const DocumentEditor = ({
               </Flex>
             )}
           </ModalBody>
+        </ModalContent>
+      </Modal>
+      {canWrite && (
+        <TodoModal
+          isOpen={shareModal.isOpen}
+          onClose={shareModal.onClose}
+          ownerName={ownerName}
+          projectName={projectName}
+          isPublic={isPublic}
+          target={{ kind: "document", path: docPath }}
+          defaultGrant="suggest"
+        />
+      )}
+      <Modal
+        isOpen={appNeeded !== null}
+        onClose={() => setAppNeeded(null)}
+        size="md"
+        isCentered
+      >
+        <ModalOverlay />
+        <ModalContent>
+          <ModalHeader>Add Calkit to GitHub</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <Text mb={2}>{appNeeded}.</Text>
+            <Text fontSize="sm" color="ui.dim">
+              Suggestions are saved in your fork, which Calkit's GitHub app
+              needs access to. Unsaved changes are kept; submit again after.
+            </Text>
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button onClick={() => setAppNeeded(null)}>Cancel</Button>
+            <Button variant="primary" onClick={addApp}>
+              Add to GitHub
+            </Button>
+          </ModalFooter>
         </ModalContent>
       </Modal>
       <Modal
@@ -1603,18 +2483,124 @@ const DocumentEditor = ({
               onChange={(e) => setCommitMessage(e.target.value)}
               placeholder={defaultMessage}
             />
+            {/* Named in its commits, if they like, before it's made */}
+            {askName && !suggestionNumber && (
+              <VStack align="stretch" spacing={3} mt={4}>
+                <FormControl>
+                  <FormLabel fontSize="sm">Your name</FormLabel>
+                  <Input
+                    autoComplete="name"
+                    value={authorName}
+                    onChange={(e) => setAuthorName(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </FormControl>
+                <FormControl>
+                  <FormLabel fontSize="sm">Your email</FormLabel>
+                  <Input
+                    type="email"
+                    autoComplete="email"
+                    value={authorEmail}
+                    onChange={(e) => setAuthorEmail(e.target.value)}
+                    placeholder="Optional"
+                  />
+                </FormControl>
+              </VStack>
+            )}
           </ModalBody>
           <ModalFooter gap={3}>
-            <Button onClick={commitModal.onClose} isDisabled={git.saving}>
+            <Button
+              onClick={commitModal.onClose}
+              isDisabled={committing || git.saving}
+            >
               Cancel
             </Button>
             <Button
               variant="primary"
               type="submit"
-              isLoading={git.saving}
+              isLoading={committing || git.saving}
               isDisabled={git.pulling}
             >
               Save
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+      <Modal
+        isOpen={submitModal.isOpen}
+        onClose={submitModal.onClose}
+        size={{ base: "sm", md: "md" }}
+        isCentered
+        motionPreset="none"
+      >
+        <ModalOverlay />
+        <ModalContent
+          as="form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void submit()
+          }}
+        >
+          <ModalHeader>Submit suggestion</ModalHeader>
+          <ModalCloseButton />
+          <ModalBody>
+            <VStack align="stretch" spacing={3}>
+              <FormControl>
+                <FormLabel fontSize="sm">Title</FormLabel>
+                <Input
+                  autoComplete="off"
+                  value={submitTitle}
+                  onChange={(e) => setSubmitTitle(e.target.value)}
+                  placeholder={`Suggestions for ${docPath}`}
+                />
+              </FormControl>
+              <FormControl>
+                <FormLabel fontSize="sm">Note to project owners</FormLabel>
+                <Textarea
+                  value={submitNote}
+                  onChange={(e) => setSubmitNote(e.target.value)}
+                  placeholder="Optional"
+                  rows={4}
+                />
+              </FormControl>
+              {/* Named in its commits, if they like, before it's made */}
+              {askName && !suggestionNumber && (
+                <>
+                  <FormControl>
+                    <FormLabel fontSize="sm">Your name</FormLabel>
+                    <Input
+                      autoComplete="name"
+                      value={authorName}
+                      onChange={(e) => setAuthorName(e.target.value)}
+                      placeholder="Optional"
+                    />
+                  </FormControl>
+                  <FormControl>
+                    <FormLabel fontSize="sm">Your email</FormLabel>
+                    <Input
+                      type="email"
+                      autoComplete="email"
+                      value={authorEmail}
+                      onChange={(e) => setAuthorEmail(e.target.value)}
+                      placeholder="Optional"
+                    />
+                  </FormControl>
+                </>
+              )}
+              <Text fontSize="sm" color="ui.dim">
+                {/* Someone sent a link may not know what a pull request is */}
+                {anonymous
+                  ? "Sends changes to project's owners to review"
+                  : "Opens pull request for project's owners to review"}
+              </Text>
+            </VStack>
+          </ModalBody>
+          <ModalFooter gap={3}>
+            <Button onClick={submitModal.onClose} isDisabled={submitting}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" isLoading={submitting}>
+              Submit
             </Button>
           </ModalFooter>
         </ModalContent>
@@ -1633,6 +2619,11 @@ const DocumentEditor = ({
             return
           }
           leavingRef.current = true
+          unrestoredRef.current = {}
+          unsavedKeysRef.current.delete(
+            getUnsavedKey(suggestionNumberRef.current),
+          )
+          localStorage.removeItem(getUnsavedKey(suggestionNumberRef.current))
           if (blocker.status === "blocked") blocker.proceed()
           else close()
         }}
@@ -1672,7 +2663,11 @@ const DocumentEditor = ({
             )
           })()}
           summary={
-            flagged.find((f) => f.key === target.path)?.summary ?? undefined
+            flagged.find(
+              (f) =>
+                f.key === target.path ||
+                getComponentPath(f.key) === target.path,
+            )?.summary ?? undefined
           }
           onChanged={() => {
             // What it shows may have been made again
@@ -1701,10 +2696,16 @@ interface DocumentViewProps {
   reloadKey?: number
   // A branch, tag, or commit to show it at, rather than the project's head
   gitRef?: string
+  // Text to render in place of a file's own, by path, e.g., the document
+  // as someone suggests it be. Rendered again when it's another object.
+  texts?: Record<string, string> | null
   // Where to show its headings as a table of contents
   contentsContainer?: HTMLElement | null
   section?: SectionProps["section"]
   onSectionChange?: SectionProps["onSectionChange"]
+  // Told once it's rendered, or couldn't be, e.g., by a thumbnail that
+  // shows its own spinner until then
+  onRender?: (ok: boolean) => void
 }
 
 // A document as the editor's draft shows it, without the editor, e.g., on
@@ -1719,12 +2720,16 @@ export const DocumentView = ({
   find,
   reloadKey = 0,
   gitRef,
+  texts,
   contentsContainer,
   section,
   onSectionChange,
+  onRender,
 }: DocumentViewProps) => {
   const onSelectionRef = useRef(onSelection)
   onSelectionRef.current = onSelection
+  const onRenderRef = useRef(onRender)
+  onRenderRef.current = onRender
   const scrollRef = useRef(0)
   const shownPathRef = useRef<string | null>(null)
   const frameRef = useRef<HTMLIFrameElement | null>(null)
@@ -1772,13 +2777,22 @@ export const DocumentView = ({
         found.files.forEach(add)
         projectFiles.forEach(add)
         found.written.forEach(add)
+        for (const [path, text] of Object.entries(texts ?? {})) {
+          files.set(path, text)
+        }
         filesRef.current = [...found.files, ...projectFiles]
         preview.setFiles(files)
-        const page = await drawDiagrams(await preview.render(previewPath))
-        if (!cancelled) setHtml(decoratePreview(page, scrollRef.current))
+        // Nobody's typing, so without what can't be read
+        const rendered = await preview.render(previewPath, true)
+        const page = await drawDiagrams(rendered.html)
+        if (cancelled) return
+        setHtml(decoratePreview(page, scrollRef.current))
+        onRenderRef.current?.(true)
       })
       .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (cancelled) return
+        setError(e instanceof Error ? e.message : String(e))
+        onRenderRef.current?.(false)
       })
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frameRef.current?.contentWindow) return
@@ -1813,7 +2827,16 @@ export const DocumentView = ({
       window.removeEventListener("message", onMessage)
       preview.terminate()
     }
-  }, [engine, ownerName, projectName, docPath, version, reloadKey, gitRef])
+  }, [
+    engine,
+    ownerName,
+    projectName,
+    docPath,
+    version,
+    reloadKey,
+    gitRef,
+    texts,
+  ])
   useEffect(() => {
     if (find) {
       frameRef.current?.contentWindow?.postMessage(

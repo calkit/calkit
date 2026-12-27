@@ -11,7 +11,7 @@
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
-| [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
+| [`status\|st`](#top-command-status-st)           | View status (project, version control, syncs, and/or pipeline).                                              |
 | [`diff`](#top-command-diff)                      | Get a unified Git and DVC diff.                                                                              |
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
@@ -110,7 +110,7 @@ Options:
 
 ### `calkit status|st`
 
-View status (project, version control, and/or pipeline).
+View status (project, version control, syncs, and/or pipeline).
 
 Usage:
 
@@ -126,11 +126,11 @@ Arguments:
 
 Options:
 
-| Option             | Type      | Required | Default | Description                                                                                                                                                                                           |
-| ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
-| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                          |
-| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                |
+| Option             | Type      | Required | Default | Description                                                                                                                                                                                                                                                                                                  |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, syncs, or imports. By default, all but imports are shown, since checking imports asks each one's source. Naming syncs asks each system for new edits, which is otherwise done at most every few minutes. Can be specified multiple times. |
+| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                                                                                                                                 |
+| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                                                                                                                       |
 
 <a id="top-command-diff"></a>
 
@@ -899,6 +899,7 @@ Create a new Calkit object.
 | [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation, or, with a template, create one.                                                                                                 |
 | [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
 | [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
+| [`google-docs-sync`](#subcommand-new-create-google-docs-sync)             | Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.                                                                |
 | [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
 | [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                             |
 | [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                                                                   |
@@ -1127,6 +1128,35 @@ Options:
 | `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
 | `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
 | `--no-commit` | boolean   | no       | False   |                                                                              |
+
+<a id="subcommand-new-create-google-docs-sync"></a>
+
+#### `calkit new|create google-docs-sync`
+
+Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.
+
+The file is written from the document, and 'calkit sync' then brings edits in from Google Docs and sends the project's. To only bring them in, use 'calkit import google-docs'.
+
+Usage:
+
+```text
+calkit new|create google-docs-sync [OPTIONS] URL PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                    |
+| -------- | ---- | -------- | ------- | -------------------------------------------------------------- |
+| `url`    | str  | yes      |         | The document's URL.                                            |
+| `path`   | str  | yes      |         | Markdown file to keep the same as it, e.g., 'docs/methods.md'. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                        |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Leave its comments out of the file.                |
+| `--overwrite`   | boolean | no       | False   | Replace a file that's different from the document. |
+| `--no-commit`   | boolean | no       | False   |                                                    |
 
 <a id="subcommand-new-create-question"></a>
 
@@ -2198,35 +2228,37 @@ Create a new release.
 Usage:
 
 ```text
-calkit new|create release [OPTIONS] [PATH]
+calkit new|create release [OPTIONS] [PATHS...]
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                     |
-| -------- | ---- | -------- | ------- | ----------------------------------------------- |
-| `path`   | str  | no       | .       | The path to release; '.' for a project release. |
+| Argument | Type      | Required | Default | Description                                                                        |
+| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | The path to release; '.' for a project release. A GitHub release can take several. |
 
 Options:
 
-| Option                    | Type      | Required | Default | Description                                                                                                                                                                                           |
-| ------------------------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--name`, `-n`            | str       | yes      |         | A name for the release, typically kebab-case or a semantic version. Will be used for the Git tag and GitHub release title.                                                                            |
-| `--kind`                  | str       | no       |         | What kind of release to create. Will attempt to infer from path if not provided.                                                                                                                      |
-| `--description`, `--desc` | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                 |
-| `--date`                  | str       | no       |         | Release date. Will default to today.                                                                                                                                                                  |
-| `--pipeline`              | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out. |
-| `--kit`                   | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                         |
-| `--no-docker-images`      | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                            |
-| `--dry-run`               | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                           |
-| `--no-commit`             | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                    |
-| `--no-push`               | boolean   | no       | False   | Do not push to Git remote.                                                                                                                                                                            |
-| `--internal`              | boolean   | no       | False   | Create an internal release that is not published to an archival service. Still creates a Git tag and release record in calkit.yaml, but does not upload files or create a GitHub release.             |
-| `--no-github`             | boolean   | no       | False   | Do not create a GitHub release.                                                                                                                                                                       |
-| `--to`                    | str       | no       |         | Archival service to use for external releases (zenodo or caltechdata); ignored for --internal releases. If not specified, default_archival_service from the config will be used.                      |
-| `--draft`                 | boolean   | no       | False   | Create draft record with reserved DOI but do not publish.                                                                                                                                             |
-| `--license`               | list[str] | no       |         | License ID (from https://spdx.org/licenses). Multiple can be specified. Will try to infer from LICENSE file, if present.                                                                              |
-| `--verbose`, `-v`         | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                 |
+| Option                                  | Type      | Required | Default | Description                                                                                                                                                                                                                                         |
+| --------------------------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                          | str       | yes      |         | A name for the release, typically kebab-case or a semantic version. Will be used for the Git tag and GitHub release title.                                                                                                                          |
+| `--kind`                                | str       | no       |         | What kind of release to create. Will attempt to infer from path if not provided.                                                                                                                                                                    |
+| `--title`                               | str       | no       |         | Title for the release where it's published. By default, an archive's record takes the title of what's released, and a GitHub release that title and the release name, or the name alone.                                                            |
+| `--description`, `--desc`               | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                                                               |
+| `--date`                                | str       | no       |         | Release date. Will default to today.                                                                                                                                                                                                                |
+| `--pipeline`                            | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out.                                               |
+| `--kit`                                 | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                                                                       |
+| `--no-docker-images`                    | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                                                                          |
+| `--dry-run`                             | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                                                                         |
+| `--no-commit`                           | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                                                                  |
+| `--no-push`                             | boolean   | no       | False   | Do not push to Git remote.                                                                                                                                                                                                                          |
+| `--internal`                            | boolean   | no       | False   | Create an internal release that is not published to an archival service. Still creates a Git tag and release record in calkit.yaml, but does not upload files or create a GitHub release.                                                           |
+| `--no-github`                           | boolean   | no       | False   | Do not create a GitHub release.                                                                                                                                                                                                                     |
+| `--to`                                  | str       | no       |         | Where to release to: an archival service (zenodo or caltechdata), or github, for a GitHub release with the paths as its files and no DOI; ignored for --internal releases. If not specified, default_archival_service from the config will be used. |
+| `--draft`                               | boolean   | no       | False   | Create draft record with reserved DOI but do not publish.                                                                                                                                                                                           |
+| `--github-latest`, `--no-github-latest` | boolean   | no       |         | With --to github, whether to mark the release as the repo's latest. By default, only a project release is.                                                                                                                                          |
+| `--license`                             | list[str] | no       |         | License ID (from https://spdx.org/licenses). Multiple can be specified. Will try to infer from LICENSE file, if present.                                                                                                                            |
+| `--verbose`, `-v`                       | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                                               |
 
 <a id="subcommand-new-create-workspace"></a>
 
@@ -2606,32 +2638,33 @@ Options:
 
 List Calkit objects.
 
-| Command                                                         | Description                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                 |
-| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                   |
-| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
-| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
-| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
-| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
-| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
-| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                   |
-| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                              |
-| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds. |
-| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                     |
-| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
-| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
-| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
-| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
-| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
-| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
-| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
-| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                  |
-| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                              |
-| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
-| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
-| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
-| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
+| Command                                                         | Description                                                                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                                                            |
+| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                                                              |
+| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                                                             |
+| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                                                              |
+| [`documents\|docs`](#subcommand-list-ls-documents-docs)         | List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs. |
+| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                                                                        |
+| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                                                               |
+| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                                                                 |
+| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                                                              |
+| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                                                                         |
+| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds.                                            |
+| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                                                                |
+| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                                                                         |
+| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                                                             |
+| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                                                                     |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                                                              |
+| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                                                             |
+| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                                                                   |
+| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                                                            |
+| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                                                             |
+| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                                                                         |
+| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                                                                      |
+| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                                                                 |
+| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                                                                          |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                                                                    |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2710,6 +2743,25 @@ Options:
 | `--json`          | boolean | no       | False   | Output result as JSON.                                          |
 | `--declared-only` | boolean | no       | False   | Only list results declared in calkit.yaml; skip auto-detection. |
 | `--status`, `-s`  | boolean | no       | False   | Also say whether each result's stage is up to date.             |
+
+<a id="subcommand-list-ls-documents-docs"></a>
+
+#### `calkit list|ls documents|docs`
+
+List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs.
+
+Usage:
+
+```text
+calkit list|ls documents|docs [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                           |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each document's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                                |
 
 <a id="subcommand-list-ls-presentations-pres"></a>
 
@@ -4156,7 +4208,7 @@ Update objects.
 | [`vscode-config`](#subcommand-update-vscode-config)   | Update a project's VS Code config to match this version of Calkit's recommendations. |
 | [`github-actions`](#subcommand-update-github-actions) | Update a project's GitHub Actions to match this version of Calkit's recommendations. |
 | [`notebook`](#subcommand-update-notebook)             | Update notebook information.                                                         |
-| [`markdown`](#subcommand-update-markdown)             | Update the values Markdown files show, and check their imported images.              |
+| [`markdown`](#subcommand-update-markdown)             | Update Markdown files' values and included text, and check their imported images.    |
 | [`agent-skills`](#subcommand-update-agent-skills)     | Update Calkit's plugin in each coding agent on this machine.                         |
 | [`uv-env`](#subcommand-update-uv-env)                 | Update a uv environment.                                                             |
 | [`pixi-env`](#subcommand-update-pixi-env)             | Update a pixi environment.                                                           |
@@ -4309,9 +4361,9 @@ Options:
 
 #### `calkit update markdown`
 
-Update the values Markdown files show, and check their imported images.
+Update Markdown files' values and included text, and check their imported images.
 
-Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
+What each include holds, e.g., between '<!-- calkit include path=README.md section=results -->' and '<!-- /calkit include -->', is rewritten from the section, fragment, or whole file it names, unless it was edited there, which that would undo. Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
 Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
 
@@ -4329,9 +4381,10 @@ Arguments:
 
 Options:
 
-| Option    | Type    | Required | Default | Description                                                                                                                              |
-| --------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check` | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, or an imported image that doesn't match its import. |
+| Option            | Type    | Required | Default | Description                                                                                                                                                                      |
+| ----------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check`         | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, text that's no longer what it includes, or an imported image that doesn't match its import. |
+| `--allow-missing` | boolean | no       | False   | Leave a file's values as they are if any can't be read, e.g., from results not made yet.                                                                                         |
 
 <a id="subcommand-update-agent-skills"></a>
 
@@ -4646,7 +4699,7 @@ Options:
 
 Move paths between Git and DVC storage without rerunning anything.
 
-A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The changes are committed, leaving out anything else already staged. With --no-commit, the tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
 
 Usage:
 
@@ -4662,9 +4715,10 @@ Arguments:
 
 Options:
 
-| Option       | Type | Required | Default | Description                      |
-| ------------ | ---- | -------- | ------- | -------------------------------- |
-| `--to`, `-t` | str  | yes      |         | Where to store them: git or dvc. |
+| Option        | Type    | Required | Default | Description                      |
+| ------------- | ------- | -------- | ------- | -------------------------------- |
+| `--to`, `-t`  | str     | yes      |         | Where to store them: git or dvc. |
+| `--no-commit` | boolean | no       | False   | Do not commit changes to repo.   |
 
 <a id="subcommand-update-dataset"></a>
 
@@ -5401,7 +5455,7 @@ Options:
 
 Build a Markdown file into a PDF with pandoc and LaTeX.
 
-Value markers are filled from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
+Includes are filled from the files they name and value markers from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
 
 Usage:
 
@@ -6288,13 +6342,13 @@ Options:
 
 Sync with external systems.
 
-| Command                                 | Description                                          |
-| --------------------------------------- | ---------------------------------------------------- |
-| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing. |
-| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing. |
-| [`all`](#subcommand-sync-all)           | Sync all registered systems.                         |
-| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.       |
-| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                          |
+| Command                                 | Description                                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
+| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
+| [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
+| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
+| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
 
@@ -6336,13 +6390,29 @@ Options:
 
 #### `calkit sync all`
 
-Sync all registered systems.
+Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given.
+
+Commits edits to synced files, pulls from Git and DVC, merges in edits made in Google Docs and Overleaf and sends the project's, then pushes to Git and DVC. What isn't set up is skipped. Results aren't updated, so a document that shows out-of-date ones isn't sent, but a paper changed on Overleaf is rebuilt. Imports aren't updated.
 
 Usage:
 
 ```text
-calkit sync all
+calkit sync all [OPTIONS] [PATHS...]
 ```
+
+Arguments:
+
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Files or folders to sync, from 'syncs' or 'overleaf_sync' in calkit.yaml. Defaults to everything. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                           |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
+| `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
+| `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
 
 <a id="subcommand-sync-import"></a>
 

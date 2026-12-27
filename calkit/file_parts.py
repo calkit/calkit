@@ -37,6 +37,10 @@ section, or ``*`` for all of the file, compared as data: those of YAML, JSON,
 and TOML files, and the functions, classes, and variables of Python ones.
 A range of any text file's lines, compared as text, is ``*lines:<range>``,
 e.g., ``*lines:12-40``. Keys can't otherwise start with ``*``.
+
+The parts of a Markdown file are what others include from it, named as the
+include names them, e.g., ``section=install``, or ``all`` for the whole
+file; see ``calkit.markdown.get_included_text``.
 """
 
 from __future__ import annotations
@@ -119,8 +123,14 @@ def get_input_section(source: str, key: str) -> str:
 def is_from_source(source: str, section: str) -> bool:
     """Whether a part holds what its file does under a key, or in some of
     its lines, so it can be worked out from the file alone, i.e., any but
-    the parts of a ``calkit.yaml`` Calkit has stages depend on."""
-    return posixpath.basename(source) != CALKIT_YAML or section.startswith("*")
+    the parts of a ``calkit.yaml`` Calkit has stages depend on, and what one
+    Markdown file includes from another, which can include more itself."""
+    if section.startswith("*"):
+        return True
+    suffix = posixpath.splitext(source)[1].lower()
+    return posixpath.basename(source) != CALKIT_YAML and (
+        suffix in (PYTHON_SUFFIX, *DATA_SUFFIXES)
+    )
 
 
 def get_lines_key(lines: int | str) -> str:
@@ -940,9 +950,10 @@ def write_from_sources(
                 _, key, _ = parse_path(part) or ("", WHOLE_FILE, None)
                 texts[part] = get_text(get_part, key)
         except ValueError as e:
-            if part not in (stages or {}):
+            stage = (stages or {}).get(part)
+            if stage is None:
                 raise
-            raise ValueError(f"{e}, for stage '{stages[part]}'") from e
+            raise ValueError(f"{e}, for stage '{stage}'") from e
         for part, text in texts.items():
             _, key, _ = parse_path(part) or ("", WHOLE_FILE, None)
             part_path = os.path.join(root, part)

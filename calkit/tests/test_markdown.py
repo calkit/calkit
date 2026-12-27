@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -2221,6 +2222,472 @@ def test_image_sources(tmp_path, monkeypatch):
         expand_ck_info(ck_info)
 
 
+def test_includes(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        parse_markdown,
+        rewrite_links,
+        set_includes,
+        set_values,
+        shift_headings,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "notes/a").mkdir(parents=True)
+    (tmp_path / "results.json").write_text('{"rms": 0.29331, "n": 401}')
+    summary = (
+        "## Results\n\n"
+        "The RMS is <!-- ckvalue results.json rms .2f -->0.29"
+        "<!-- /ckvalue -->.\n"
+        '![Plot](figures/plot.png) from [the data](data/raw.csv#L2 "Data"),'
+        " [docs](https://example.org/docs), [above](#project),"
+        " [root](/abs.md) and `[code](not/rewritten.md)`.\n\n"
+        "[ref]: figures/other.png\n"
+        "[^1]: A footnote.\n"
+        '<img src="figures/logo.svg">\n\n'
+        "```md\n# Not a heading\n![x](in/code.png)\n```\n"
+    )
+    readme = (
+        "# Project\n\n"
+        "<!-- calkit fragment name=summary -->\n"
+        + summary
+        + "<!-- /calkit fragment -->\n\n"
+        "```python calkit stage name=analysis\npass\n```\n\n"
+        "<!-- calkit values path=results.json -->\n"
+        "<!-- calkit fragment name=table -->\n"
+        "| n |\n| --- |\n| <!-- ckvalue n -->?<!-- /ckvalue --> |\n"
+        "<!-- /calkit fragment -->\n"
+        "<!-- /calkit values -->\n"
+    )
+    (tmp_path / "README.md").write_text(readme)
+    # A fragment's text is copied with its links pointed at the same files
+    # from the including file and its headings shifted, but not in code. A
+    # fragment in a values block is copied into one for the same file, so
+    # its markers still name it.
+    paper = (
+        "# Paper\n\n"
+        "<!-- calkit include path=README.md fragment=summary "
+        "shift-headings=1 -->\n"
+        "stale\n"
+        "<!-- /calkit include -->\n\n"
+        "<!-- calkit include path=README.md fragment=table -->\n"
+        "<!-- /calkit include -->\n\n"
+        "```md\n<!-- calkit include path=missing.md -->\n```\n"
+    )
+    # Set apart by blank lines, so pandoc reads it as blocks of its own
+    included_summary = (
+        "\n### Results\n\n"
+        "The RMS is <!-- ckvalue results.json rms .2f -->0.29"
+        "<!-- /ckvalue -->.\n"
+        '![Plot](../figures/plot.png) from [the data](../data/raw.csv#L2 "Data"),'
+        " [docs](https://example.org/docs), [above](#project),"
+        " [root](/abs.md) and `[code](not/rewritten.md)`.\n\n"
+        "[ref]: ../figures/other.png\n"
+        "[^1]: A footnote.\n"
+        '<img src="../figures/logo.svg">\n\n'
+        "```md\n# Not a heading\n![x](in/code.png)\n```\n\n"
+    )
+    new, changed = set_includes(paper, "docs/paper.md")
+    assert changed
+    assert new == (
+        "# Paper\n\n"
+        "<!-- calkit include path=README.md fragment=summary "
+        "shift-headings=1 -->\n"
+        + included_summary
+        + "<!-- /calkit include -->\n\n"
+        "<!-- calkit include path=README.md fragment=table -->\n\n"
+        "<!-- calkit values path=results.json -->\n"
+        "| n |\n| --- |\n| <!-- ckvalue n -->?<!-- /ckvalue --> |\n"
+        "<!-- /calkit values -->\n\n"
+        "<!-- /calkit include -->\n\n"
+        "```md\n<!-- calkit include path=missing.md -->\n```\n"
+    )
+    assert set_includes(new, "docs/paper.md") == (new, False)
+    # Values are then filled in the including file, from the same results,
+    # and filling both again changes nothing
+    filled, _ = set_values(new, "docs/paper.md")
+    assert "<!-- ckvalue n -->401<!-- /ckvalue -->" in filled
+    again, _ = set_values(set_includes(filled, "docs/paper.md")[0], "x.md")
+    assert again == filled
+    # What's included declares nothing in the including file
+    assert parse_markdown(readme)[0].name == "analysis"
+    whole = (
+        "<!-- calkit include path=README.md -->\n<!-- /calkit include -->\n"
+    )
+    whole_new, _ = set_includes(whole, "docs/all.md")
+    assert parse_markdown(whole_new) == []
+    # The whole file is included without its fragment markers
+    assert "calkit fragment" not in whole_new
+    assert "# Project\n" in whole_new
+    assert "](../figures/plot.png)" in whole_new
+    assert "<!-- calkit values path=results.json -->" in whole_new
+    # Includes nest, and each copy is relative to the file it's in, with
+    # headings shifted by each
+    (tmp_path / "notes/a/methods.md").write_text(
+        "<!-- calkit fragment name=setup -->\n"
+        "<!-- calkit include path=README.md fragment=summary "
+        "shift-headings=1 -->\n"
+        "<!-- /calkit include -->\n"
+        "<!-- /calkit fragment -->\n"
+    )
+    nested, _ = set_includes(
+        "<!-- calkit include path=notes/a/methods.md fragment=setup "
+        "shift-headings=-3 -->\n"
+        "<!-- /calkit include -->\n",
+        "docs/paper.md",
+    )
+    assert nested == (
+        "<!-- calkit include path=notes/a/methods.md fragment=setup "
+        "shift-headings=-3 -->\n"
+        + included_summary.replace("### Results", "# Results")
+        + "<!-- /calkit include -->\n"
+    )
+    # Two files can each include a fragment of the other
+    (tmp_path / "docs/other.md").write_text(
+        "<!-- calkit fragment name=note -->\nA note.\n"
+        "<!-- /calkit fragment -->\n\n"
+        "<!-- calkit include path=README.md fragment=table -->\n"
+        "<!-- /calkit include -->\n"
+    )
+    mutual = (
+        "<!-- calkit fragment name=table -->\nTable.\n"
+        "<!-- /calkit fragment -->\n"
+        "<!-- calkit include path=docs/other.md fragment=note -->\n"
+        "<!-- /calkit include -->\n"
+    )
+    assert "A note.\n" in set_includes(mutual, "README.md")[0]
+    # But not a fragment that includes itself, however indirectly
+    (tmp_path / "x.md").write_text(
+        "<!-- calkit fragment name=a -->\n"
+        "<!-- calkit include path=y.md -->\n<!-- /calkit include -->\n"
+        "<!-- /calkit fragment -->\n"
+    )
+    (tmp_path / "y.md").write_text(
+        "<!-- calkit include path=x.md fragment=a -->\n"
+        "<!-- /calkit include -->\n"
+    )
+    with pytest.raises(
+        MarkdownParseError, match="cycle: z.md -> x.md#a -> y.md -> x.md#a"
+    ):
+        set_includes(
+            "<!-- calkit include path=x.md fragment=a -->\n"
+            "<!-- /calkit include -->\n",
+            "z.md",
+        )
+    with pytest.raises(MarkdownParseError, match="cycle: z.md -> z.md"):
+        set_includes(
+            "<!-- calkit include path=z.md -->\n<!-- /calkit include -->\n",
+            "z.md",
+        )
+    # Errors name the file and line
+    include = "<!-- calkit include {} -->\n<!-- /calkit include -->\n"
+    for bad, match, path, line in [
+        (
+            include.format("path=nope.md"),
+            "'nope.md' does not exist",
+            "z.md",
+            2,
+        ),
+        (
+            include.format("path=README.md fragment=nope"),
+            r"no fragment named 'nope' \(fragments: summary, table\)",
+            "z.md",
+            2,
+        ),
+        (include.format("fragment=table"), "names no file", "z.md", 2),
+        (include.format("path=../out.md"), "not in the project", "z.md", 2),
+        (include.format("path=/etc/x.md"), "not in the project", "z.md", 2),
+        (include.format("path=README.md level=1"), "unrecognized", "z.md", 2),
+        (
+            include.format("path=README.md shift-headings=x"),
+            "whole number",
+            "z.md",
+            2,
+        ),
+        ("<!-- calkit include path=README.md -->\n", "not ended", "z.md", 2),
+        ("Text\n<!-- /calkit include -->\n", "ends no", "z.md", 3),
+        (
+            "<!-- calkit fragment name=a -->\n<!-- /calkit fragment -->\n"
+            "<!-- calkit fragment name=a -->\n<!-- /calkit fragment -->\n",
+            "already marked on line 2",
+            "z.md",
+            4,
+        ),
+        ("\n<!-- calkit fragment name=a -->\n", "not ended", "z.md", 3),
+        ("<!-- /calkit fragment -->\n", "ends no", "z.md", 2),
+        ("<!-- calkit fragment -->\n", "must be named", "z.md", 2),
+        ("<!-- calkit fragment name=../a -->\n", "not valid", "z.md", 2),
+        (
+            "<!-- calkit fragment name=a x=1 -->\n",
+            "unrecognized",
+            "z.md",
+            2,
+        ),
+        (
+            "Text <!-- calkit include path=README.md -->\n",
+            "line of its own",
+            "z.md",
+            2,
+        ),
+        (
+            "<!-- calkit values path=r.json -->\n"
+            "<!-- calkit fragment name=a -->\n<!-- /calkit values -->\n"
+            "<!-- /calkit fragment -->\n",
+            "starts before fragment 'a' and ends in it",
+            "z.md",
+            4,
+        ),
+        (
+            "<!-- calkit fragment name=a -->\n"
+            "<!-- calkit values path=r.json -->\n<!-- /calkit fragment -->\n"
+            "<!-- /calkit values -->\n",
+            "starts in fragment 'a' and ends after it",
+            "z.md",
+            4,
+        ),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match) as e:
+            set_includes("\n" + bad, "z.md")
+        assert (e.value.path, e.value.line) == (path, line), bad
+    # An error in an included file names that file and its line
+    (tmp_path / "bad.md").write_text(
+        "<!-- calkit fragment name=a -->\n\n"
+        "<!-- calkit include path=gone.md -->\n<!-- /calkit include -->\n"
+        "<!-- /calkit fragment -->\n"
+    )
+    with pytest.raises(MarkdownParseError, match="gone.md") as e:
+        set_includes(include.format("path=bad.md fragment=a"), "z.md")
+    assert (e.value.path, e.value.line) == ("bad.md", 3)
+    # Markers in code spans are examples
+    assert (
+        set_includes("`<!-- calkit include path=x -->`\n", "z.md")[1] is False
+    )
+    # An include on a fence is a mistake, not a block
+    with pytest.raises(MarkdownParseError, match="not a code block"):
+        parse_markdown("```python calkit include path=a.md\npass\n```\n")
+    with pytest.raises(MarkdownParseError, match="not ended"):
+        parse_markdown("<!-- calkit include path=README.md -->\nText.\n")
+    # Links and headings on their own
+    assert rewrite_links("[a](b/c.md)\n", "x", "x/y") == "[a](../b/c.md)\n"
+    assert rewrite_links("[a](../c.md)\n", "x", "") == "[a](c.md)\n"
+    assert rewrite_links("[a](<b c.md>)\n", "", "d") == "[a](<../b c.md>)\n"
+    assert rewrite_links("[a](b/)\n", "", "d") == "[a](../b/)\n"
+    assert rewrite_links("[a](mailto:x@y.z)\n", "", "d") == (
+        "[a](mailto:x@y.z)\n"
+    )
+    assert shift_headings("# A\n###### B\n#C\n", 2) == "### A\n###### B\n#C\n"
+    assert shift_headings("## A\n", -5) == "# A\n"
+
+
+def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
+    from calkit.markdown import expand_ck_info
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "README.md").write_text(
+        "<!-- calkit fragment name=results -->\n"
+        "RMS: <!-- ckvalue results.json rms .2f -->?<!-- /ckvalue -->\n\n"
+        "![Plot](figures/plot.png)\n\n"
+        "<!-- calkit include path=notes/methods.md -->\n"
+        "<!-- /calkit include -->\n"
+        "<!-- /calkit fragment -->\n"
+    )
+    (tmp_path / "notes/methods.md").write_text("![Rig](rig.png)\n")
+    # What it includes is filled in when the pipeline is compiled, so its
+    # values and images are inputs too, as is a file a stage will write
+    (tmp_path / "docs/paper.md").write_text(
+        "<!-- calkit include path=README.md fragment=results -->\n"
+        "<!-- /calkit include -->\n\n"
+        "<!-- calkit include path=generated/table.md -->\n"
+        "<!-- /calkit include -->\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "paper": {
+                    "kind": "markdown",
+                    "target_path": "docs/paper.md",
+                    "pdf": {"environment": "tex"},
+                },
+                "readme": {"kind": "markdown", "target_path": "README.md"},
+            }
+        }
+    }
+    # Filling in a file's includes is its stage's own work, unless building
+    # its PDF does that too
+    stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert list(stages) == ["paper/pdf", "readme"]
+    assert stages["readme"]["kind"] == "markdown-includes"
+    assert stages["paper/pdf"]["inputs"] == [
+        "results.json",
+        "figures/plot.png",
+        "notes/rig.png",
+        "README.md",
+        "notes/methods.md",
+        "generated/table.md",
+    ]
+
+
+def test_markdown_includes_stage(tmp_path, monkeypatch):
+    from calkit.markdown import get_included_text
+    from calkit.pipeline import translate_run_targets
+
+    def compile_stage(name: str = "readme") -> dict:
+        return calkit.pipeline.to_dvc(ck_info=ck_info, write=True)[name]
+
+    def read_part(section: str) -> str:
+        path = f".calkit/local/file-parts/a.md/{section}.json"
+        return (tmp_path / path).read_text()
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.check_call(["git", "init", "-q"])
+    value = "<!-- ckvalue r.json v -->{}<!-- /ckvalue -->"
+    source = f"# A\n\nTop.\n\n## One\n\nIs {value}.\n\n## Two\n\nTwo.\n"
+    (tmp_path / "a.md").write_text(source.format(0))
+    readme = (
+        "<!-- calkit include path=a.md section=one -->\n"
+        "<!-- /calkit include -->\n"
+        "<!-- calkit include path=made/b.md -->\n<!-- /calkit include -->\n"
+    )
+    (tmp_path / "README.md").write_text(
+        readme + "```sh calkit stage name=make outputs=[made]\necho\n```\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "readme": {"kind": "markdown", "target_path": "README.md"}
+            }
+        }
+    }
+    # The markdown stage itself fills in includes, along with what its
+    # blocks declare, so naming it runs both
+    assert translate_run_targets(["readme"], ck_info=ck_info)[0] == [
+        "readme/make",
+        "readme",
+    ]
+    stage = compile_stage()
+    assert stage["cmd"] == "calkit update markdown README.md --allow-missing"
+    assert not stage.get("outs")
+    # It depends on only the part it includes, or the whole of a file another
+    # stage writes, so it runs after that
+    part = ".calkit/local/file-parts/a.md/section%3Done.json"
+    assert stage["deps"] == [part, "made/b.md"]
+    before = read_part("section%3Done")
+    assert "## One" in before
+    assert "Two" not in before
+    # Neither another section nor a value's text changes that part
+    (tmp_path / "a.md").write_text(source.format(1).replace("Two.", "Three."))
+    compile_stage()
+    assert read_part("section%3Done") == before
+    (tmp_path / "a.md").write_text(source.format(1).replace("Is", "Was"))
+    compile_stage()
+    assert "Was" in read_part("section%3Done")
+    # One that isn't there is for filling it in to say
+    (tmp_path / "a.md").write_text("# A\n")
+    compile_stage()
+    assert read_part("section%3Done") == "null\n"
+    assert get_included_text("a.md", "all") == "\n# A\n\n"
+    assert get_included_text("missing.md", "fragment=x") is None
+
+
+def test_section_includes(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        get_heading_slug,
+        set_includes,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "guide.md").write_text(
+        "# Guide\n\n"
+        "## How the mean is computed\n\n"
+        "Text with ![f](img/a.png).\n\n"
+        "### Detail\n\n"
+        "Detail.\n\n"
+        "```sh\n# not a heading\n```\n\n"
+        "## How the mean is computed\n\n"
+        "Second.\n\n"
+        "## Custom {#custom-id}\n\n"
+        "Custom.\n\n"
+        "<!-- calkit values path=results.json -->\n\n"
+        "## In values\n\n"
+        "N is <!-- ckvalue n -->?<!-- /ckvalue -->.\n\n"
+        "## Also in values\n\n"
+        "<!-- /calkit values -->\n\n"
+        "## Top\n\n"
+        "<!-- calkit include path=part.md -->\n"
+        "## Part\n"
+        "<!-- /calkit include -->\n\n"
+        "After.\n\n"
+        "## Last *one*? ##\n"
+        "Last.\n"
+    )
+    (tmp_path / "part.md").write_text("## Part\n")
+
+    def include(attrs: str) -> str:
+        text = f"<!-- calkit include {attrs} -->\n<!-- /calkit include -->\n"
+        new, _ = set_includes(text, "docs/paper.md")
+        assert new.startswith(f"<!-- calkit include {attrs} -->\n")
+        assert new.endswith("<!-- /calkit include -->\n")
+        return new.split("\n", 1)[1].rsplit("<!-- /calkit include -->", 1)[0]
+
+    # A section runs to the next heading at its level or above, not one in
+    # code or included from another file, and is found by its anchor as
+    # GitHub makes it, with a suffix for one used before
+    assert include("path=guide.md section=how-the-mean-is-computed") == (
+        "\nText with ![f](../img/a.png).\n\n### Detail\n\nDetail.\n\n"
+        "```sh\n# not a heading\n```\n\n"
+    )
+    assert include("path=guide.md section=how-the-mean-is-computed-1") == (
+        "\nSecond.\n\n"
+    )
+    assert include("path=guide.md section=top") == (
+        "\n\n## Part\n\n\nAfter.\n\n"
+    )
+    assert include("path=guide.md section=last-one") == "\nLast.\n\n"
+    # Or by an id given with pandoc's attributes, or by its heading's
+    # text, with the heading itself if asked for
+    custom = include("path=guide.md section=custom-id")
+    assert custom.startswith("\nCustom.\n\n")
+    assert include("path=guide.md section=custom-custom-id") == custom
+    assert include(
+        "path=guide.md heading=Custom with-heading=true shift-headings=1"
+    ) == ("\n### Custom {#custom-id}\n" + custom)
+    # A section in a values block is copied into one for the same file, and
+    # a block it starts or ends is ended or started where it does
+    assert custom == (
+        "\nCustom.\n\n<!-- calkit values path=results.json -->\n\n"
+        "<!-- /calkit values -->\n\n"
+    )
+    assert include("path=guide.md section=in-values") == (
+        "\n<!-- calkit values path=results.json -->\n\n"
+        "N is <!-- ckvalue n -->?<!-- /ckvalue -->.\n\n"
+        "<!-- /calkit values -->\n\n"
+    )
+    assert include("path=guide.md section=also-in-values") == (
+        "\n<!-- calkit values path=results.json -->\n\n"
+        "<!-- /calkit values -->\n\n"
+    )
+    for attrs, match in [
+        ("section=nope", r"no section 'nope' \(sections: guide, how-the"),
+        ('heading="How the mean is computed"', "lines 3, 15"),
+        ("heading=Nope", "no section headed 'Nope'"),
+        ("fragment=a section=b", "fragment and section"),
+        ("with-heading=true", "for including a section"),
+        ("section=top with-heading=yes", "true or false"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            include("path=guide.md " + attrs)
+    assert get_heading_slug("How *it* works?") == "how-it-works"
+    assert get_heading_slug("snake_case `code` <!-- x -->") == (
+        "snake_case-code"
+    )
+    assert get_heading_slug("Café & [Co.](x.md)") == "café--co"
+
+
 def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # The cache's directory keeps itself out of Git, in the working
     # directory or another project's, even if it was there already
@@ -2239,3 +2706,144 @@ def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             )
             assert (local_dir / "markdown-values.json").is_file()
             assert (local_dir / ".gitignore").read_text() == "*\n"
+
+
+def test_includes_from_site(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        convert_admonitions,
+        link_to_site,
+        set_includes,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs/guide").mkdir(parents=True)
+    (tmp_path / "docs/guide/start.md").write_text(
+        "# Start\n\n"
+        "[Same](other.md#part), [up](../index.md), [index](sub/index.md),\n"
+        "[root](/api.md), [out](../../src/a.py), [here](#start),\n"
+        "[url](https://example.org/a.md), `[code](a.md)`,\n"
+        "![Plot](../img/plot.png) <img src='/img/logo.png'>\n\n"
+        "```md\n# [Code](a.md)\n\n!!! note\n    Code.\n```\n\n"
+        "<!-- prettier-ignore -->\n"
+        '!!! warning "Careful"\n    One.\n\n    - Two\n\n'
+        "!!! abstract\n    Unknown.\n"
+    )
+    marker = (
+        "<!-- calkit include path=docs/guide/start.md section=start "
+        "site-url=https://example.org/docs/ site-dir=docs -->\n"
+    )
+    new, _ = set_includes(marker + "<!-- /calkit include -->\n", "README.md")
+    assert new == (
+        marker + "\n"
+        "[Same](https://example.org/docs/guide/other#part), "
+        "[up](https://example.org/docs), "
+        "[index](https://example.org/docs/guide/sub),\n"
+        "[root](https://example.org/docs/api), [out](src/a.py), "
+        "[here](#start),\n"
+        "[url](https://example.org/a.md), `[code](a.md)`,\n"
+        "![Plot](https://example.org/docs/img/plot.png) "
+        "<img src='https://example.org/docs/img/logo.png'>\n\n"
+        "```md\n# [Code](a.md)\n\n!!! note\n    Code.\n```\n\n"
+        "<!-- prettier-ignore -->\n"
+        "> [!WARNING]\n> **Careful**\n>\n> One.\n>\n> - Two\n\n"
+        "!!! abstract\n    Unknown.\n\n"
+        "<!-- /calkit include -->\n"
+    )
+    assert set_includes(new, "README.md") == (new, False)
+    # Prettier keeps an alert as it is only with a comment before it
+    assert convert_admonitions("Text.\n\n!!! tip\n    A.\n\nB.\n") == (
+        "Text.\n\n<!-- prettier-ignore -->\n> [!TIP]\n> A.\n\nB.\n"
+    )
+    # The site's folder is the file's own by default, or can be the project
+    assert link_to_site("[a](b.md) [c](../d.md)", "docs", "docs", "u") == (
+        "[a](u/b) [c](../d.md)"
+    )
+    assert link_to_site("[a](b.md) [c](../d.md)", "docs", ".", "u") == (
+        "[a](u/docs/b) [c](u/d)"
+    )
+    for attrs, match in [
+        ("site-url=example.org", "must start with"),
+        ("site-dir=docs", "with 'site-url='"),
+        ("site-url=https://example.org site-dir=src", "not in 'site-dir'"),
+        ("site-url", "needs a value"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            set_includes(
+                f"<!-- calkit include path=docs/guide/start.md {attrs} -->\n"
+                "<!-- /calkit include -->\n",
+                "README.md",
+            )
+
+
+def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        fill,
+        write_filled,
+    )
+
+    def update() -> str:
+        text = readme.read_text()
+        new_text = fill(text, "README.md")
+        if new_text != text:
+            write_filled(new_text, "README.md")
+        return new_text
+
+    def git(*args: str) -> None:
+        subprocess.check_call(["git", *args])
+
+    monkeypatch.chdir(tmp_path)
+    readme = tmp_path / "README.md"
+    source = tmp_path / "a.md"
+    (tmp_path / "r.json").write_text('{"v": 7}')
+    value = "<!-- ckvalue r.json v -->{}<!-- /ckvalue -->"
+    source.write_text(f"One {value.format(0)}.\n")
+    start = "<!-- calkit include path=a.md -->\n"
+    end = "<!-- /calkit include -->\n"
+    # Text marked as an include for the first time is replaced
+    readme.write_text(start + "Old copy.\n" + end)
+    assert f"One {value.format(7)}." in update()
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "Start")
+    # A copy that's as committed, or as last filled in, is only out of date,
+    # including on another machine, which has no record of filling it
+    source.write_text("Two.\n")
+    assert "Two." in update()
+    source.write_text("Three.\n")
+    assert "Three." in update()
+    git("checkout", "-q", "README.md")
+    (tmp_path / ".calkit/local/markdown-includes.json").unlink()
+    assert "Three." in update()
+    # One a formatter wrapped, or whose value changed, isn't edited
+    source.write_text(f"A long line of text {value.format(0)}.\n")
+    update()
+    text = readme.read_text()
+    readme.write_text(text.replace("line of", "line\nof").replace("7", "8"))
+    source.write_text("Four.\n")
+    assert "Four." in update()
+    source.write_text("Five.\n\n```sh\nif x\n  y\n```\n")
+    # One someone edited is left alone, saying where to edit instead
+    text = readme.read_text().replace("Four", "Mine")
+    readme.write_text(text)
+    with pytest.raises(MarkdownParseError, match="README.md:1.*'a.md' was"):
+        update()
+    assert readme.read_text() == text
+    # Making the same edit there resolves it, as does deleting the text
+    source.write_text("Mine.\n")
+    assert update() == text
+    # Spacing matters in code
+    source.write_text("```sh\nif x\n  y\n```\n")
+    update()
+    text = readme.read_text()
+    readme.write_text(text.replace("  y", "y"))
+    source.write_text("Six.\n")
+    with pytest.raises(MarkdownParseError, match="edited here"):
+        update()
+    readme.write_text(start + end)
+    assert "Six." in update()
+    # What a merge left is resolved by filling it
+    readme.write_text(text.replace("if x", "<<<<<<< ours"))
+    (tmp_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n")
+    assert "Six." in update()

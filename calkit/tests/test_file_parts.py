@@ -777,6 +777,25 @@ def test_read_tex_fragments():
         "outer": ["One. 5\\% % a comment", "", "Two.", "Three."],
         "rows": ["a & b \\\\"],
     }
+    # The space the commands skip goes with them, and what isn't run, or is
+    # a % that isn't a comment, is left alone
+    assert file_parts.read_fragments(
+        "\\begin{ckfragment}{outer}\n"
+        "(\\begin{ckfragment}{a}\nseven\n\\end{ckfragment}), then\n"
+        "\\verb|\\begin{ckfragment}{x}| \\url{a%20b}"
+        "\\begin{ckfragment}{b} eight \\end{ckfragment}, done\n"
+        "\\iffalse\\begin{ckfragment}{x}\\fi\n"
+        "\\end{ckfragment}\n\\end{document}\\begin{ckfragment}{x}\n",
+        "a.tex",
+    ) == {
+        "a": ["seven"],
+        "b": ["eight"],
+        "outer": [
+            "(seven), then",
+            "\\verb|\\begin{ckfragment}{x}| \\url{a%20b}eight, done",
+            "\\iffalse\\begin{ckfragment}{x}\\fi",
+        ],
+    }
     # It's only a command in LaTeX
     assert "inline" not in file_parts.read_fragments(text, "a.txt")
     begin, end = "\\begin{ckfragment}{a}\n", "\\end{ckfragment}\n"

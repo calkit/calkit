@@ -894,10 +894,12 @@ def detect_inputs(
     managed_style = posixpath.join(root_dir, STYLE_FNAME)
     managed_dir = posixpath.join(root_dir, COMPONENTS_DIR)
     found: set[str] = set()
-    # Source files whose own inputs still need collecting, and everything
-    # already visited, so a pair of files including each other terminates.
-    queue = [root]
+    # Source files whose own inputs still need collecting, or text to read
+    # as part of one, and everything already visited, so a pair of files
+    # including each other terminates.
+    queue: list[tuple[str, str | None]] = [(root, None)]
     seen = {root}
+    includes_fragments = False
 
     def add(rel: str) -> None:
         if rel == managed_style or rel.startswith(managed_dir + "/"):
@@ -907,16 +909,26 @@ def detect_inputs(
         is_source = posixpath.splitext(rel)[1] in _SOURCE_EXTS
         if is_source and rel not in seen:
             seen.add(rel)
-            queue.append(rel)
+            queue.append((rel, None))
 
     while queue:
-        current = queue.pop()
-        try:
-            tex = _strip_comments(
-                (base / current).read_text(encoding="utf-8", errors="replace")
-            )
-        except (OSError, UnicodeDecodeError):
-            continue
+        current, tex = queue.pop()
+        if tex is None:
+            try:
+                tex = (base / current).read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            except (OSError, UnicodeDecodeError):
+                tex = ""
+        tex = _strip_comments(tex)
+        # What it includes of other files is read as if it were written here
+        if not includes_fragments and re.search(
+            r"\\ckinclude\s*\[[^\]]*fragment", tex
+        ):
+            includes_fragments = True
+            queue += [
+                (root, text) for text in read_included_fragments(base / root)
+            ]
         # TeX resolves a reference against the compile's working directory,
         # which is the root document's; a nested file written as if paths
         # were relative to itself is common enough to try too
@@ -1141,10 +1153,24 @@ def read_ck_usage(
     queue = [c for c in components if c.fragment is not None]
     if queue and root is None:
         root = find_project_root(os.path.dirname(document))
+
+    def read_copy(path: str) -> str | None:
+        folder = Path(document).parent.as_posix()
+        return read(posixpath.join(folder, COMPONENTS_DIR, path))
+
     while queue:
+        component = queue.pop(0)
         fragment_text = _read_ck_fragment(
-            queue.pop(0), lambda p: read(posixpath.join(root or "", p))
+            component, lambda p: read(posixpath.join(root or "", p))
         )
+        # The copy it has, if the file isn't here, e.g., it isn't pulled
+        if fragment_text is None:
+            path, _ = component_path(
+                component,
+                lambda p: read_copy(get_copy_path(component, p)) is not None,
+            )
+            if path is not None:
+                fragment_text = read_copy(get_copy_path(component, path))
         for c in _find_ck_components(_strip_comments(fragment_text or "")):
             if c not in components:
                 components[c] = None
@@ -1169,6 +1195,20 @@ def _read_ck_fragment(
         return None
 
 
+def read_included_fragments(document: Path) -> list[str]:
+    """The text of each fragment of another file a document includes, and
+    those include, with ``\\ckinclude``.
+    """
+    _, components = read_ck_usage(str(document))
+    root = find_project_root(str(document.parent))
+    texts = [
+        _read_ck_fragment(c, lambda p: _read_leniently(os.path.join(root, p)))
+        for c in components
+        if c.fragment is not None
+    ]
+    return [text for text in texts if text is not None]
+
+
 def get_fragment_text(text: str, path: str, name: str) -> str:
     """A fragment of the LaTeX file at ``path``, from that file's text.
     Raises ``ValueError`` if there's no such fragment, or it can't be read.
@@ -1182,10 +1222,11 @@ def get_fragment_text(text: str, path: str, name: str) -> str:
 
 
 def has_fragment(path: str, name: str) -> bool:
-    """Whether the LaTeX file at ``path`` has a fragment by that name."""
+    """Whether the LaTeX file at ``path`` has a fragment by that name, and
+    is text a stage can depend on part of."""
     try:
-        get_fragment_text(_read_leniently(path) or "", path, name)
-    except ValueError:
+        get_fragment_text(Path(path).read_text(encoding="utf-8"), path, name)
+    except (OSError, ValueError):
         return False
     return True
 
@@ -1733,6 +1774,12 @@ def _within_project(path: str, root: str) -> bool:
     return False
 
 
+def is_in_project(path: str, project_dir: str | None) -> bool:
+    """Whether a project path is really in the project, not a link out."""
+    root = os.path.abspath(project_dir or ".")
+    return _within_project(os.path.join(root, path), root)
+
+
 @dataclass
 class CkMapping:
     """What goes in a ``_calkit`` folder for the components documents
@@ -1838,6 +1885,9 @@ def plan_ck_components(
             if here:
                 try:
                     text = get_fragment_text(read_text(rel), rel, c.fragment)
+                except UnicodeDecodeError as e:
+                    problems.append(f"Can't read {rel} as text: {e}")
+                    continue
                 except Exception as e:
                     problems.append(str(e))
                     continue
@@ -1865,7 +1915,8 @@ def plan_ck_components(
                 reached.add(other_path)
                 queue += inner.get(other_path, ())
         if copy_path in reached:
-            del fragments[copy_path]
+            # Written anyway, since the document's stage depends on it
+            fragments[copy_path] = "\\textbf{??}\n"
             path, _, name = copy_path.removeprefix(
                 FRAGMENTS_DIR + "/"
             ).rpartition("/")

@@ -4964,7 +4964,11 @@ def get_included_parts(
                     for kind, name in [
                         ("fragment", i.fragment),
                         ("section", i.section),
-                        ("heading", i.heading),
+                        # Quoted if it has spaces, as v0.57.1 has it
+                        (
+                            "heading",
+                            i.heading and format_attr_value(i.heading),
+                        ),
                     ]
                     if name is not None
                 ),
@@ -5000,6 +5004,8 @@ def read_include_part(text: str, path: str, part: str) -> str:
     part, or of its values, which are filled in by the file including it.
     """
     kind, _, name = part.partition("=")
+    if kind == "heading" and any(c.isspace() for c in name):
+        name = str(parse_attrs(part)["heading"])
     include = _Include(
         path=path,
         fragment=name if kind == "fragment" else None,

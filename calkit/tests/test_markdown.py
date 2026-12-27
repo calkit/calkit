@@ -2599,11 +2599,11 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
     )
     assert compile_stage()["deps"] == [
         get_path("a.md", "section=one"),
-        get_path("c.md", "heading=How, exactly?"),
+        get_path("c.md", 'heading="How, exactly?"'),
         "made/b.md",
     ]
     before = read_part("a.md", "section=one")
-    assert "Like so." in read_part("c.md", "heading=How, exactly?")
+    assert "Like so." in read_part("c.md", 'heading="How, exactly?"')
     (tmp_path / "a.md").write_text(nested.format("\nLike so.\n\n"))
     compile_stage()
     assert read_part("a.md", "section=one") == before

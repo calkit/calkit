@@ -2132,10 +2132,12 @@ class LatexStage(Stage):
             copy_path = calkit.latex.get_copy_path(c, rel)
             if c.fragment is None or not in_git:
                 paths.append(rel)
-            # One that isn't marked yet prints as ?? too
             elif calkit.latex.has_fragment(
                 os.path.join(project_dir or "", rel), c.fragment
             ):
+                # Not brought in, as from outside the project
+                if not calkit.latex.is_in_project(rel, project_dir):
+                    continue
                 self._fragments.append(
                     FragmentInput(
                         kind="fragment",
@@ -2143,7 +2145,11 @@ class LatexStage(Stage):
                         name=c.fragment,
                     )
                 )
+            # One that isn't there, or can't be read, prints as ??, so the
+            # stage depends on the whole file, or it would look up to date
+            # with what the fragment held before
             else:
+                paths.append(rel)
                 continue
             if c.kind != "value" and in_git:
                 copied.append(copy_path)

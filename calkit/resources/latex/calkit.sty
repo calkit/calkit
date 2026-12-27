@@ -507,30 +507,36 @@
 % Inputs TeX a stage generated. Outside a float, what it marks a caption
 % with is put back after, since it isn't in a group of its own; one would
 % scope what the file defines, too.
-% With \ck@fragment set, it's only that fragment of the file, which Calkit
-% writes to a file of its own. It's cleared before the file is read, so
-% it doesn't apply to what that includes.
-\let\ck@fragment\@empty
 \newcommand\ck@include[2]{%
   \edef\ck@p{\ck@path{#2}}%
-  \ifx\ck@fragment\@empty
-    \let\ck@copy\ck@p
-    \def\ck@what{#2}%
-  \else
-    \edef\ck@copy{fragments/\ck@p/\ck@fragment.tex}%
-    \edef\ck@what{fragment \ck@fragment\space of \ck@p}%
-    \let\ck@fragment\@empty
-  \fi
-  \IfFileExists{\ck@dir/\ck@copy}%
+  \IfFileExists{\ck@dir/\ck@p}%
     {\ifdefined\@captype
-      \ck@markcaption{#1?path=\ck@p}\input{\ck@dir/\ck@copy}%
+      \ck@markcaption{#1?path=\ck@p}\input{\ck@dir/\ck@p}%
     \else
       \let\ck@savedcaptionlink\ck@captionlink
       \edef\ck@captionlink{#1?path=\ck@p}%
-      \input{\ck@dir/\ck@copy}%
+      \input{\ck@dir/\ck@p}%
       \let\ck@captionlink\ck@savedcaptionlink
     \fi}%
-    {\ck@missing{\ck@what}}}
+    {\ck@missing{#2}}}
+% Inputs a fragment of a file, which Calkit writes to a file of its own, in
+% a group, as it's in where it's from. The space TeX reads at the end of a
+% file is dropped, since a fragment can be part of a sentence.
+\newcommand\ck@includefragment[1]{%
+  \edef\ck@p{\ck@path{#1}}%
+  \edef\ck@copy{fragments/\ck@p/\ck@fragment.tex}%
+  \IfFileExists{\ck@dir/\ck@copy}%
+    {\ifdefined\@captype\ck@markcaption{files?path=\ck@p}\fi
+      \begingroup
+      \ifdefined\@captype\else\edef\ck@captionlink{files?path=\ck@p}\fi
+      \input{\ck@dir/\ck@copy}%
+      \ck@endfragment
+      \expandafter\endgroup\if@ignore\@ignorefalse\ignorespaces\fi}%
+    {\ck@missing{fragment \ck@fragment\space of \ck@p}}}
+% Drops the space at a fragment's end, or after it if there's nothing before
+% it on the line, i.e., after display math, which skips the space itself
+\newcommand\ck@endfragment{%
+  \ifhmode\ifnum\lastnodetype=-1 \ignorespacesafterend\else\unskip\fi\fi}
 % \cktable[options]{path}: a table a stage generated, as TeX, or as a CSV
 % or TSV file, which is laid out with the options: format=<format> for
 % every number, as \ckvalue's, formats={<format>, ...} for each column's,
@@ -545,14 +551,14 @@
       \ck@table{#1}{#2}}%
     {\ck@include{tables}{#2}}}
 % \ckinclude[fragment=<name>]{path}: any other TeX in the project, e.g., that
-% a stage generated, or only a fragment of it. The space TeX reads at the
-% end of a file is dropped after a fragment, which can be part of a sentence.
+% a stage generated, or only a fragment of it
 \define@key{ck@include}{fragment}{\def\ck@fragment{#1}}
 \newcommand\ckinclude[2][]{%
   \let\ck@fragment\@empty
   \setkeys{ck@include}{#1}%
-  \ck@include{files}{#2}%
-  \if\relax\detokenize{#1}\relax\else\ifhmode\unskip\fi\fi}
+  \ifx\ck@fragment\@empty\expandafter\@firstoftwo
+  \else\expandafter\@secondoftwo\fi
+    {\ck@include{files}{#2}}{\ck@includefragment{#2}}}
 % \begin{ckfragment}{name}: a fragment another document, or this one, can
 % include, which prints as it would without being marked
-\newenvironment{ckfragment}[1]{\ignorespaces}{\ifhmode\unskip\fi}
+\newenvironment{ckfragment}[1]{\ignorespaces}{\ck@endfragment}

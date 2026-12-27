@@ -263,11 +263,19 @@ The values, figures, and tables the fragment shows with Calkit's commands
 come along, and so do the fragments it includes.
 Anything else it uses, e.g., a file it names with `\includegraphics`,
 a package, a macro, or a citation, has to work in both documents.
+A path in one of those is from the folder of the document being built.
 
 A fragment can be part of a sentence or many paragraphs, and can hold others.
-Names must be unique in a file.
+Its name can have letters, digits, `.`, `_`, and `-`,
+and must be unique in a file, which must be UTF-8.
 Like any LaTeX environment, it can't cross the ends of another,
-and a macro defined in it isn't defined after it.
+and a macro defined or font changed in it only applies within it.
+Write the environment out where it's used, rather than in a macro of your own,
+since Calkit finds fragments by reading the file.
+
+If there's no such fragment, or the file's fragments can't be read,
+e.g., because one isn't ended, it prints as **??**,
+and the build says what's wrong.
 
 ### Tables from CSV files
 

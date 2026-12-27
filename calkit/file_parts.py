@@ -220,6 +220,18 @@ _FRAGMENT_MARKER_RE = re.compile(
     r"^\s*(?:#+|%+|//+|--+|!+|;+|/\*+|<!--)\s*(?P<end>/?)calkit fragment\b"
     r"(?P<attrs>.*?)\s*(?:\*/|-->)?\s*$"
 )
+# What in LaTeX isn't commands to run, or is one that's only a character
+_TEX_NOT_CODE_RE = re.compile(
+    r"\\begin\s*\{(verbatim\*?|[BLV]?Verbatim\*?|lstlisting|minted|comment"
+    r"|alltt|filecontents\*?|tcblisting)\}.*?\\end\s*\{\1\}"
+    r"|\\iffalse(?![A-Za-z]).*?\\fi(?![A-Za-z])"
+    r"|\\end\s*\{document\}.*"
+    r"|\\verb\*?([^A-Za-z\s*])[^\n]*?\2"
+    # Where a % isn't a comment
+    r"|\\(?:url|href|path)\s*\{[^{}\n]*\}"
+    r"|\\.|%[^\n]*",
+    re.DOTALL,
+)
 # calkit.sty's environment for marking one in LaTeX
 _TEX_FRAGMENT_RE = re.compile(
     r"\\begin\s*\{ckfragment\}\s*\{(?P<name>[^{}]*)\}"
@@ -309,28 +321,42 @@ def read_tex_fragments(text: str, source: str) -> dict[str, list[str]]:
     from calkit.markdown import check_name
 
     def blank(m: re.Match[str]) -> str:
-        return re.sub(r"[^\n]", " ", m.group())
+        if m.group().startswith("\\") and len(m.group()) == 2:
+            return m.group()
+        # Only a comment leaves a line that looks empty
+        filler = " " if m.group().startswith("%") else "x"
+        return re.sub(r"[^\n]", filler, m.group())
 
-    # What isn't run is blanked, so everything else stays where it is
-    code = re.sub(r"(?<!\\)(?:\\\\)*%[^\n]*", blank, text)
-    code = re.sub(
-        r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment)\}"
-        r".*?\\end\{\1\}",
-        blank,
-        code,
-        flags=re.DOTALL,
-    )
+    # What isn't run is written over, so everything else stays where it is
+    code = _TEX_NOT_CODE_RE.sub(blank, text)
     fragments: dict[str, list[str]] = {}
     # Each open one's name, line, and what's been read of it
     opened: list[tuple[str, int, list[str]]] = []
     position = 0
     for m in _TEX_FRAGMENT_RE.finditer(code):
         n = code.count("\n", 0, m.start()) + 1
-        # Commands alone on a line take the whole line with them
-        start = code.rfind("\n", 0, m.start()) + 1
-        end = code.find("\n", m.end()) + 1 or len(code)
-        if code[start : m.start()].strip() or code[m.end() : end].strip():
-            start, end = m.span()
+        # What the commands skip goes with them: the rest of a line they end,
+        # with its comment, its indentation, and before the end of one, its
+        # last space or line break, unless that would join lines with a
+        # comment or paragraph break between them
+        start, end = m.span()
+        line_start = code.rfind("\n", 0, start) + 1
+        next_line = code.find("\n", end) + 1 or len(code)
+        starts_line = not code[line_start:start].strip()
+        ends_line = not code[end:next_line].strip()
+        if starts_line:
+            start = line_start
+        if ends_line and (starts_line or m.group("name") is not None):
+            end = next_line
+        elif m.group("name") is not None:
+            end += len(text[end:]) - len(text[end:].lstrip(" \t"))
+        else:
+            last_line = code.rfind("\n", 0, max(line_start - 1, 0)) + 1
+            before = text[last_line:line_start]
+            if not starts_line:
+                start = max(position, line_start, len(text[:start].rstrip()))
+            elif before.strip() and before == code[last_line:line_start]:
+                start = max(position, line_start - 1)
         for _, _, read in opened:
             read.append(text[position:start])
         position = end

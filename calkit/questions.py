@@ -1207,9 +1207,7 @@ def _find_latex_sources(pdf_path: str, ck_info: dict, wdir: str) -> list[str]:
     ``.tex`` beside or below it, since documents are commonly split with
     ``\\input``.
     """
-    from calkit.pipeline import get_stage_for_output
-
-    stage_name = get_stage_for_output(pdf_path, ck_info)
+    stage_name = stage_for_path(pdf_path, ck_info)
     stages = ck_info.get("pipeline", {}).get("stages", {})
     stage = stages.get(stage_name) if stage_name else None
     if not isinstance(stage, dict) or stage.get("kind") != "latex":

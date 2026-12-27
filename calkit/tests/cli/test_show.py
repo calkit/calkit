@@ -377,6 +377,40 @@ def test_show_question(tmp_dir):
         "- Value `results/metrics.json` *(error: value evidence needs a key)*"
     ) in show("2")
     assert show("sub:1") == "# sub: 1. Does the sub work?\n\n`- - - -`\n"
+    # Hiding the answer leaves out everything that gives it away
+    ck_info["questions"][1] |= {
+        "hypothesis": "It gets to {acc}.",
+        "notes": "Better than chance.",
+        "validations": [
+            {
+                "by": {"email": "a@example.org"},
+                "date": "2026-01-01 00:00:00+00:00",
+                "notes": "Holds up.",
+            }
+        ],
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    out = show("effect", "--hide-answer")
+    assert "**Approach:** Score it." in out
+    assert "- Result `results/metrics.json`\n  - `acc` at `accuracy`\n" in out
+    assert "calkit show question effect" in out
+    hidden = json.loads(show("effect", "--hide-answer", "--json"))
+    assert hidden["answer_hidden"]
+    for text in [out, json.dumps(hidden)]:
+        assert "It gets to {acc}." in text
+        for given_away in [
+            "0.9",
+            "0.8",
+            "Accuracy is",
+            "Better than chance",
+            "Holds up",
+            "See the results section",
+        ]:
+            assert given_away not in text
+    assert "Holds up" in show("effect")
+    # One with no answer says so
+    assert "Not answered yet" in show("1", "--hide-answer")
     # A question that isn't there is an error
     for ref, message in [
         ("3", "There is no question 3"),

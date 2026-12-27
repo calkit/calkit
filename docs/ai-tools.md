@@ -120,6 +120,10 @@ This gives you these action skills:
   references, trying to reproduce its results, and filing your comments,
   while leaving the judgment to you. See
   [peer reviewing a paper](tutorials/peer-review.md). <!-- TODO: needs human review -->
+- **`/calkit:understand-paper`**: helps you understand a paper and the code
+  and data behind it, by drafting its claims as questions for you to answer,
+  reproducing its results, and testing the decisions behind them. See
+  [understanding a paper](tutorials/understanding-a-paper.md). <!-- TODO: needs human review -->
 - **`/calkit:resolve-merge-conflicts`**: resolves merge conflicts, choosing
   for each pipeline stage which run's results to keep. See
   [merging branches](version-control.md#merging-branches).

@@ -3162,7 +3162,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
         f.write("The mean was 868.\n")
     # With no path, every LaTeX document is checked, and typed values fail
     result = subprocess.run(
-        ["calkit", "check", "document-values"],
+        ["calkit", "check", "doc-values"],
         capture_output=True,
         text=True,
         env=os.environ | {"COLUMNS": "200"},
@@ -3217,7 +3217,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
         "[-c document-values]"
     ) in result.stdout
     result = subprocess.run(
-        ["calkit", "check", "repro", "--offline", "-c", "document-values"],
+        ["calkit", "check", "repro", "--offline", "-c", "doc-values"],
         capture_output=True,
         text=True,
         env=os.environ | {"COLUMNS": "200"},
@@ -3229,7 +3229,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
     with open("paper/main.tex", "w") as f:
         f.write(tex.replace("235", "236"))
     result = subprocess.run(
-        ["calkit", "fix", "document-values"],
+        ["calkit", "fix", "doc-values"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

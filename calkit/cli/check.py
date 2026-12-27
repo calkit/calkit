@@ -357,7 +357,12 @@ def check_repro(
     from calkit.reproducibility import DETAIL_CATEGORIES, check_reproducibility
 
     valid = list(DETAIL_CATEGORIES)
-    for category in categories or []:
+    # As 'calkit check doc-values' is short for 'document-values'
+    categories = [
+        "document-values" if category == "doc-values" else category
+        for category in categories or []
+    ]
+    for category in categories:
         if category not in valid:
             raise_error(
                 f"Invalid category: {category}. Valid categories are: {valid}"

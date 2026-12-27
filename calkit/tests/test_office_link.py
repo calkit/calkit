@@ -348,12 +348,17 @@ def test_server(tmp_path, monkeypatch):
         # Requests that change things take turns, but others don't wait
         active = {"n": 0, "max": 0}
         lock = threading.Lock()
+        all_active = threading.Event()
 
         def get_slow_reply(msg):
             with lock:
                 active["n"] += 1
                 active["max"] = max(active["max"], active["n"])
-            time.sleep(0.3)
+                if active["n"] == 3:
+                    all_active.set()
+            # Long enough for others to start if they may, however slowly
+            # they connect
+            all_active.wait(0.3 if msg["type"] == "project.status" else 30)
             with lock:
                 active["n"] -= 1
             return {"id": msg.get("id"), "ok": True, "result": None}

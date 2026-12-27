@@ -494,10 +494,7 @@ function layout(m: RegExpExecArray, body: string, negative: boolean): string {
   const align = zero && !alignChar ? "=" : alignChar || ">";
   const width = widthText ? Number(widthText) : 0;
   if (sep) {
-    const [whole, rest] = body.split(".");
-    if (/^\d+$/.test(whole)) {
-      body = group(whole, sep) + (rest !== undefined ? "." + rest : "");
-    }
+    body = body.replace(/^\d+/, (whole) => group(whole, sep));
   }
   const sign = negative
     ? "-"

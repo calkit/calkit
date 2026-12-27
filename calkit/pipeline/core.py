@@ -4296,6 +4296,7 @@ def is_file_part(entry: Any) -> bool:
     return isinstance(entry, dict) and entry.get("kind") in (
         "file-part",
         "python-object",
+        "fragment",
     )
 
 

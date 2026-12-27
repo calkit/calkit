@@ -36,7 +36,8 @@ A stage can also name parts of other files as inputs, with the key as the
 section, or ``*`` for all of the file, compared as data: those of YAML, JSON,
 and TOML files, and the functions, classes, and variables of Python ones.
 A range of any text file's lines, compared as text, is ``*lines:<range>``,
-e.g., ``*lines:12-40``. Keys can't otherwise start with ``*``.
+e.g., ``*lines:12-40``, and the lines between a fragment's markers are
+``*fragment:<name>``. Keys can't otherwise start with ``*``.
 """
 
 from __future__ import annotations
@@ -64,6 +65,8 @@ PIPELINE = "pipeline"
 WHOLE_FILE = "*"
 # What starts the section for a range of a file's lines
 LINES = "*lines:"
+# What starts the section for a fragment, i.e., the lines between its markers
+FRAGMENT = "*fragment:"
 # A key a stage names in calkit.yaml, told apart from the parts of it Calkit
 # itself has stages depend on, which don't hold just what the file does
 KEY = "*key:"
@@ -154,6 +157,8 @@ def describe_key(key: str) -> str:
     """A section as it's shown to people, e.g., ``lines 12-40``."""
     lines = parse_lines_key(key)
     if lines is None:
+        if key.startswith(FRAGMENT):
+            return f"fragment={key.removeprefix(FRAGMENT)}"
         return key.removeprefix(KEY)
     start, end = lines
     return f"line {start}" if start == end else f"lines {start}-{end}"
@@ -171,6 +176,68 @@ def get_lines(text: str, key: str) -> list[str]:
     if end > len(all_lines):
         raise KeyError(key)
     return all_lines[start - 1 : end]
+
+
+# A fragment's markers are comments on lines of their own, in any language
+# whose comments start with one of these
+_FRAGMENT_MARKER_RE = re.compile(
+    r"^\s*(?:#+|%+|//+|--+|!+|;+|/\*+|<!--)\s*(?P<end>/?)calkit fragment\b"
+    r"(?P<attrs>.*?)\s*(?:\*/|-->)?\s*$"
+)
+
+
+def read_fragments(text: str, source: str) -> dict[str, list[str]]:
+    """The lines of each fragment marked in a file's text, by name, e.g.::
+
+        # calkit fragment name=fit
+        ...
+        # /calkit fragment
+
+    Fragments can be nested, and their markers aren't part of any. Raises
+    ``ValueError`` if a marker can't be read, or a fragment isn't ended or
+    is marked twice.
+    """
+    from calkit.markdown import check_name, parse_attrs
+
+    fragments: dict[str, list[str]] = {}
+    names: list[str] = []
+    for n, line in enumerate(text.removesuffix("\n").split("\n"), start=1):
+        m = _FRAGMENT_MARKER_RE.match(line)
+        if m is None:
+            for name in names:
+                fragments[name].append(line)
+            continue
+        if m.group("end"):
+            if not names:
+                raise ValueError(
+                    f"{source}:{n}: '/calkit fragment' ends no fragment"
+                )
+            names.pop()
+            continue
+        try:
+            attrs = parse_attrs(m.group("attrs"))
+        except ValueError as e:
+            raise ValueError(f"{source}:{n}: {e}") from e
+        if set(attrs) != {"name"} or isinstance(attrs["name"], bool):
+            raise ValueError(
+                f"{source}:{n}: 'calkit fragment' takes a name and nothing "
+                "else, e.g., 'calkit fragment name=fit'"
+            )
+        name = str(attrs["name"])
+        check_name(name, "Fragment", source, n)
+        if name in fragments:
+            raise ValueError(
+                f"{source}:{n}: fragment '{name}' is already marked; names "
+                "must be unique in a file"
+            )
+        fragments[name] = []
+        names.append(name)
+    if names:
+        raise ValueError(
+            f"{source}: fragment '{names[-1]}' is not ended; add a "
+            "'/calkit fragment' comment after its last line"
+        )
+    return fragments
 
 
 def find_moved_lines(text: str, key: str, old: list[str]) -> str | None:
@@ -802,6 +869,10 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
         return content.decode("utf-8-sig").replace("\r\n", "\n")
 
     @functools.cache
+    def get_fragments() -> dict[str, list[str]]:
+        return read_fragments(read_text(), source)
+
+    @functools.cache
     def get_reader() -> Callable[[str], Any]:
         try:
             if suffix == PYTHON_SUFFIX:
@@ -828,6 +899,18 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
                 ) from None
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
+        if key.startswith(FRAGMENT):
+            name = key.removeprefix(FRAGMENT)
+            try:
+                fragments = get_fragments()
+            except UnicodeDecodeError as e:
+                raise ValueError(f"Can't read {source} as text: {e}") from e
+            if name not in fragments:
+                known = ", ".join(sorted(fragments)) or "none"
+                raise ValueError(
+                    f"{source} has no fragment '{name}' (fragments: {known})"
+                )
+            return fragments[name]
         get = get_reader()
         key = key.removeprefix(KEY)
         try:

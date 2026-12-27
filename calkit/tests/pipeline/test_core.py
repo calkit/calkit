@@ -8659,8 +8659,9 @@ def test_file_part_inputs(tmp_dir):
         f.write("turbine: {tilt: 6}\ncases: {a: 1, b: 2}\nplot: {dpi: 100}\n")
     with open("code/helpers.py", "w") as f:
         f.write("SCALE = 2\ndef load():\n    return SCALE\nOTHER = 1\n")
+    gain = "% calkit fragment name=gain\ngain = {};\n% /calkit fragment\n"
     with open("code/run.m", "w") as f:
-        f.write("% Run\ntilt = 6;\nyaw = 0;\n")
+        f.write("% Run\ntilt = 6;\nyaw = 0;\n" + gain.format(1))
     for case in ["a", "b"]:
         with open(f"code/{case}.json", "w") as f:
             f.write('{"u": 1}')
@@ -8689,6 +8690,7 @@ def test_file_part_inputs(tmp_dir):
                         },
                         {"kind": "file-part", "path": "{case}.json"},
                         {"kind": "file-part", "path": "run.m", "lines": 2},
+                        {"kind": "fragment", "path": "run.m", "name": "gain"},
                         {
                             "kind": "file-part",
                             "path": "../calkit.yaml",
@@ -8742,6 +8744,7 @@ def test_file_part_inputs(tmp_dir):
         "../" + get_path("code/X.json", "*").replace("X", "${item.case}"),
         "../" + get_path("calkit.yaml", "*key:parameters.dt"),
         "../" + get_path("code/run.m", "*lines:2"),
+        "../" + get_path("code/run.m", "*fragment:gain"),
     }
     # One another stage makes is depended on whole, since it's made later
     assert stages["use-made"]["deps"] == ["made.yaml"]
@@ -8758,7 +8761,7 @@ def test_file_part_inputs(tmp_dir):
             '    """Load it."""\n    return SCALE\n'
         )
     with open("code/run.m", "w") as f:
-        f.write("% Run it\ntilt = 6;\nyaw = 5;\n")
+        f.write("% Run it\ntilt = 6;\nyaw = 5;\n% New\n\n" + gain.format(1))
     ck_info["parameters"]["unused"] = 2
     write_ck_info()
     assert get_stale() == {}
@@ -8772,14 +8775,14 @@ def test_file_part_inputs(tmp_dir):
     with open("code/helpers.py", "w") as f:
         f.write("SCALE = 3\ndef load():\n    return SCALE\n")
     with open("code/run.m", "w") as f:
-        f.write("% Run it\ntilt = 0;\nyaw = 5;\n")
+        f.write("% Run it\ntilt = 0;\nyaw = 5;\n" + gain.format(2))
     ck_info["parameters"]["dt"] = 0.2
     write_ck_info()
     changed = [
         "config.yaml (turbine.tilt)",
         "code/helpers.py (load)",
         "calkit.yaml (parameters.dt)",
-        "code/run.m (line 2)",
+        "code/run.m (line 2; fragment=gain)",
     ]
     stale = get_stale()
     assert set(stale) == {"sim@a", "sim@b"}
@@ -8813,7 +8816,7 @@ def test_file_part_inputs(tmp_dir):
     with open("config.yaml", "w") as f:
         f.write("turbine: {tilt: 0}\ncases: {a: 1, b: 2}\n")
     inputs = ck_info["pipeline"]["stages"]["sim"]["inputs"]
-    inputs[4]["key"] = "parameters.nope"
+    inputs[5]["key"] = "parameters.nope"
     with pytest.raises(ValueError, match="calkit.yaml doesn't have key"):
         calkit.pipeline.to_dvc(ck_info, write=True)
     # A value written differently in a path can't name a part in DVC's
@@ -8866,6 +8869,9 @@ def test_file_part_inputs(tmp_dir):
             "isn't a Python name",
         ),
         ([{"kind": "python-object", "path": "m.py", "name": []}], "empty"),
+        ([{"kind": "fragment", "path": "a.m", "name": ""}], "empty"),
+        ([{"kind": "fragment", "path": "a.m", "name": []}], "empty"),
+        ([{"kind": "fragment", "path": "a.m"}], "name"),
     ]:
         stage["inputs"] = inputs
         with pytest.raises(ValueError, match=message):
@@ -8875,6 +8881,7 @@ def test_file_part_inputs(tmp_dir):
     stage["inputs"] = [
         {"kind": "python-object", "path": "{case}.py", "name": "f_{case}"},
         {"kind": "file-part", "path": "notes.txt", "lines": ["1-2", 5]},
+        {"kind": "fragment", "path": "run.m", "name": "fit-{case}"},
     ]
     stage["iterate_over"] = [{"arg_name": "case", "values": ["a"]}]
     stages = calkit.pipeline.to_dvc(
@@ -8884,6 +8891,7 @@ def test_file_part_inputs(tmp_dir):
         get_path("X.py", "f_X").replace("X", "${item.case}"),
         get_path("notes.txt", "*lines:1-2"),
         get_path("notes.txt", "*lines:5"),
+        get_path("run.m", "*fragment:fit-X").replace("X", "${item.case}"),
     ]
     # Neither can one whose path would be too long for file systems, nor two
     # that only differ by case, which are the same file on some

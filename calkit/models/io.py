@@ -265,7 +265,8 @@ class FilePartInput(Model):
     the file, still ignoring comments and formatting, which works for a
     Python file too. In any text file, it can be a range of lines, compared
     as text. A Python function, class, or variable is a ``python-object``
-    input instead.
+    input instead, and lines marked in the file, which can move, are a
+    ``fragment`` one.
 
     If another stage makes the file, this stage depends on all of it, since
     it has to run after that one.
@@ -404,8 +405,47 @@ class PythonObjectInput(Model):
         return self.name if isinstance(self.name, list) else [self.name]
 
 
+class FragmentInput(Model):
+    """Lines marked as a fragment of a text file, which a stage depends on
+    rather than all of the file.
+
+    The markers are comments in the file's own language, each on a line of
+    its own, e.g., ``# calkit fragment name=fit`` before the lines and
+    ``# /calkit fragment`` after them, so the fragment follows the lines as
+    the rest of the file changes. It's compared as text.
+
+    If another stage makes the file, this stage depends on all of it, since
+    it has to run after that one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["fragment"] = Field(description="Always 'fragment'.")
+    path: str = Field(
+        description="Path to the text file. An iterated stage can name one "
+        "for each item, e.g., 'models/{model}.m'."
+    )
+    name: str | list[str] = Field(
+        description="The fragment's name, as marked in the file, e.g., "
+        "'fit'. Can be a list, and can use an iterated stage's values."
+    )
+
+    @model_validator(mode="after")
+    def _named(self) -> "FragmentInput":
+        if not self.name or not all(self.keys):
+            raise ValueError("a fragment's name can't be empty")
+        return self
+
+    @property
+    def keys(self) -> list[str]:
+        """The sections of the file to depend on, as the parts name them."""
+        from calkit.file_parts import FRAGMENT
+
+        names = self.name if isinstance(self.name, list) else [self.name]
+        return [FRAGMENT + name if name else "" for name in names]
+
+
 # Inputs that are parts of files
-PART_INPUTS = (FilePartInput, PythonObjectInput)
+PART_INPUTS = (FilePartInput, PythonObjectInput, FragmentInput)
 
 
 class PathInput(Model):
@@ -435,6 +475,7 @@ class PathInput(Model):
             "env-var",
             "file-part",
             "python-object",
+            "fragment",
             "list-file",
         ):
             raise ValueError(f"a '{data['kind']}' input is not a path")

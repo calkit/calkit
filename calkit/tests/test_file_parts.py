@@ -215,6 +215,53 @@ def test_lines():
     assert moved("a\n\n\nb\n", "*lines:1", [""]) is None
 
 
+def test_fragments():
+    # Marked with comments in the file's own language
+    for source, start, end in [
+        ("run.m", "% calkit fragment name=fit", "% /calkit fragment"),
+        ("m.py", "# calkit fragment name=fit", "# /calkit fragment"),
+        ("a.jl", "  ## calkit fragment name=fit", "  ## /calkit fragment"),
+        ("a.c", "/* calkit fragment name=fit */", "/* /calkit fragment */"),
+        ("a.cpp", "// calkit fragment name=fit", "//   /calkit fragment"),
+        ("a.f90", "! calkit fragment name=fit", "! /calkit fragment"),
+        ("c.toml", '#calkit fragment name="fit"', "#/calkit fragment"),
+    ]:
+        for newline in ["\n", "\r\n"]:
+            lines = ["a = 1", start, "b = 2", "", "c = 3", end, "d = 4"]
+            get = file_parts.read_source(newline.join(lines).encode(), source)
+            assert get("*fragment:fit") == ["b = 2", "", "c = 3"]
+            with pytest.raises(ValueError, match=r"'x' \(fragments: fit\)"):
+                get("*fragment:x")
+    assert file_parts.describe(
+        [file_parts.get_path("run.m", "*fragment:fit")]
+    ) == ["run.m (fragment=fit)"]
+    # One in another is part of it, but its markers aren't
+    text = """# calkit fragment name=a
+x = 1
+# calkit fragment name=b
+y = 2
+# /calkit fragment
+# /calkit fragment
+# Not a marker: calkit fragment name=c
+"""
+    assert file_parts.read_fragments(text, "a.R") == {
+        "a": ["x = 1", "y = 2"],
+        "b": ["y = 2"],
+    }
+    for bad, message in [
+        ("# calkit fragment name=a\n", "'a' is not ended"),
+        ("# /calkit fragment\n", "a.R:1: .* ends no fragment"),
+        ("# calkit fragment\n", "takes a name"),
+        ("# calkit fragment name=a x=1\n", "takes a name"),
+        ("# calkit fragment name=a/b\n", "not valid"),
+        (text + text, "a.R:8: fragment 'a' is already marked"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            file_parts.read_fragments(bad, "a.R")
+    with pytest.raises(ValueError, match="as text"):
+        file_parts.read_source(b"\xff\xfe", "run.m")("*fragment:a")
+
+
 def test_read_python():
     def get(text: str, key: str) -> dict | str:
         return file_parts.read_python(text.encode())(key)

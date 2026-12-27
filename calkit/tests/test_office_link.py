@@ -538,6 +538,22 @@ def test_read_file(tmp_path, monkeypatch):
         read_file(str(project), "figures/plot.png")
 
 
+def test_projects_request(tmp_path, monkeypatch):
+    from calkit.office_link import get_reply
+
+    home = make_home(tmp_path, monkeypatch)
+    make_project(home / "calkit" / "proj", "me", "proj")
+    # Which a link couldn't name
+    make_project(home / "calkit" / "mine", "me", "mine")
+    (home / "calkit" / "mine" / "calkit.yaml").write_text("name: mine\n")
+    reply = get_reply({"id": 1, "type": "office.projects"})
+    assert reply["ok"]
+    found = reply["result"]["projects"]
+    assert [(p["owner"], p["name"], p["hub"]) for p in found] == [
+        ("me", "proj", "calkit.io")
+    ]
+
+
 def test_find_deck_links(tmp_path, monkeypatch):
     from calkit.tests.test_pptx_links import make_linkable_project, strip_links
 

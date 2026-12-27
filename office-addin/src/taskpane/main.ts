@@ -1,6 +1,6 @@
 /**
  * The task pane: the deck's project, from where the deck is saved or as
- * chosen on the hub, its status and what to do with it, and its figures,
+ * chosen from this machine's or the hub's, its status and what to do with it, and its figures,
  * values, and tables to put in slides and bring up to date.
  */
 import "./style.css";
@@ -21,11 +21,13 @@ import {
   getProjectName,
   LocalLink,
   parseProjectName,
+  searchProjects,
   type CheckoutStatus,
   type DeckInfo,
   type Job,
   type JobKind,
   type LinkSuggestion,
+  type LocalProject,
   type Pipeline,
 } from "../core/local";
 import {
@@ -243,8 +245,9 @@ function render(): void {
     );
     return;
   }
-  // The hub's needed unless the project's here, e.g., the deck is saved in it
-  if (!state.email && !(state.project && state.checkout && !state.picking)) {
+  // The hub's needed unless the project's here, or one here can be selected
+  const selecting = !state.project || state.picking;
+  if (!state.email && !(selecting ? state.localVersion : state.checkout)) {
     app.replaceChildren(renderSignIn());
     renderStatus();
     return;
@@ -252,7 +255,12 @@ function render(): void {
   const account = el("div", { class: "row top-row" }, [
     el("span", { class: "account muted", text: state.email ?? "" }),
     el("span", { class: "spacer" }),
-    button("Sign out", signOut, { class: "link" }),
+    state.email
+      ? button("Sign out", signOut, { class: "link" })
+      : button("Sign in", () => signIn(), {
+          class: "link",
+          title: "Sign in to the hub, for projects not on this machine",
+        }),
   ]);
   if (!state.project || state.picking) {
     const current = state.project;
@@ -397,10 +405,23 @@ function renderSignIn(): HTMLElement {
     ),
     el("p", {
       class: "muted",
-      text: state.localVersion
-        ? "Or save this deck in a project's folder to use it without signing in."
-        : "Or run 'calkit office install' to use projects on this machine.",
+      text:
+        state.localVersion && state.project
+          ? `${getProjectName(state.project)} isn't on this machine.`
+          : "Or run 'calkit office install' to use projects on this machine.",
     }),
+    ...(state.localVersion
+      ? [
+          button(
+            "Select another project",
+            () => {
+              state.picking = true;
+              render();
+            },
+            { class: "link" },
+          ),
+        ]
+      : []),
     el("div", { id: "status" }),
   ]);
 }
@@ -425,54 +446,89 @@ function signIn(
   });
 }
 
+/** Projects to select from: this machine's, then, if signed in, the hub's. */
 function renderProjectPicker(): HTMLElement {
-  const list = el("div", { class: "list" });
-  const message = el("div", { class: "empty", text: "Loading" });
   const search = el("input", {
     type: "search",
     placeholder: "Search projects",
   });
-  const load = async () => {
-    message.textContent = "Loading";
-    message.hidden = false;
-    list.replaceChildren();
-    try {
-      const projects = await state.client.listProjects(search.value.trim());
-      message.hidden = projects.length > 0;
-      message.textContent = "No projects";
-      list.replaceChildren(
-        ...projects.map((p) =>
-          listItem(
-            p.title || p.name,
-            `${p.owner_account_name}/${p.name}`,
-            async () => {
-              state.project = getProjectRef(p);
-              state.picking = false;
-              state.recorded = getLinkProject(state.project);
-              await state.host.setProject(state.recorded);
-              await findCheckout();
-              render();
-            },
-          ),
-        ),
-      );
-    } catch (e) {
-      message.hidden = true;
-      list.replaceChildren(
-        el("div", { class: "error list-item", text: errorMessage(e) }),
-      );
-    }
+  const select = async (project: LinkProject) => {
+    state.project = { owner: project.owner, name: project.name };
+    state.picking = false;
+    state.recorded = project;
+    await state.host.setProject(project);
+    await findCheckout();
+    render();
   };
-  search.addEventListener(
-    "input",
-    debounce(() => void load()),
-  );
-  void load();
+  const getItem = (project: LinkProject, title: string | null) =>
+    listItem(
+      title || project.name,
+      getProjectName(project),
+      () => void select(project),
+    );
+  let here: Promise<LocalProject[]> | null = null;
+  const sections: HTMLElement[] = [];
+  const loads: Array<() => Promise<void>> = [];
+  const addSection = (
+    label: string,
+    getItems: () => Promise<HTMLElement[]>,
+  ) => {
+    const list = el("div", { class: "list" });
+    const message = el("div", { class: "empty", text: "Loading" });
+    let nLoads = 0;
+    sections.push(
+      el("div", { class: "section-label", text: label }),
+      message,
+      list,
+    );
+    loads.push(async () => {
+      const load = ++nLoads;
+      let items: HTMLElement[];
+      let empty = "No projects";
+      try {
+        items = await getItems();
+      } catch (e) {
+        items = [];
+        empty = errorMessage(e);
+      }
+      // Unless searched for something else since
+      if (load === nLoads) {
+        message.hidden = items.length > 0;
+        message.textContent = empty;
+        list.replaceChildren(...items);
+      }
+    });
+  };
+  if (state.localVersion) {
+    addSection("On this machine", async () => {
+      here ??= state.link.listProjects();
+      return searchProjects(await here, search.value).map((p) =>
+        getItem({ hub: p.hub, owner: p.owner, name: p.name }, p.title),
+      );
+    });
+  }
+  if (state.email) {
+    const hub = new URL(state.client.hub.webUrl).host.toLowerCase();
+    addSection(`On ${hub}`, async () => {
+      const found = await state.client.listProjects(search.value.trim());
+      const shown = new Set(
+        (await (here ?? Promise.resolve([])).catch(() => []))
+          .filter((p) => p.hub === hub)
+          .map(getProjectName),
+      );
+      return found
+        .map((p) => ({ project: { hub, ...getProjectRef(p) }, title: p.title }))
+        .filter((p) => !shown.has(getProjectName(p.project)))
+        .map((p) => getItem(p.project, p.title));
+    });
+  }
+  const load = () => loads.forEach((run) => void run());
+  search.addEventListener("input", debounce(load));
+  load();
   return el("div", { class: "panel" }, [
     el("div", { class: "section-label", text: "Select project" }),
     search,
-    message,
-    list,
+    ...sections,
   ]);
 }
 
@@ -915,6 +971,15 @@ function getLocalPreview(files: ProjectFiles, fig: Figure): HTMLElement {
  * the add-in.
  */
 function getLinkProject(project: ProjectRef): LinkProject {
+  // One on this machine may be on another hub than the one serving this
+  const { recorded, checkout } = state;
+  if (
+    checkout &&
+    recorded?.hub &&
+    getProjectName(recorded) === getProjectName(project)
+  ) {
+    return recorded;
+  }
   const page =
     state.deck?.project === getProjectName(project) && state.deck.hub_url
       ? state.deck.hub_url

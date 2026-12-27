@@ -5,6 +5,7 @@ import {
   LocalLink,
   LocalLinkError,
   parseProjectName,
+  searchProjects,
   type Job,
 } from "./local";
 
@@ -27,6 +28,19 @@ describe("local", () => {
     expect(path).toBe("/p");
     expect(sent.type).toBe("checkouts.get");
     expect(sent.project).toBe("a/b");
+  });
+
+  it("search projects here by title, owner, and name", () => {
+    const projects = [
+      { owner: "alice", name: "wake", title: "Turbine wakes", hub: "h" },
+      { owner: "bob", name: "array", title: null, hub: "h" },
+    ];
+    const search = (text: string) =>
+      searchProjects(projects, text).map((p) => p.name);
+    expect(search("")).toEqual(["wake", "array"]);
+    expect(search(" TURBINE alice/ ")).toEqual(["wake"]);
+    expect(search("bob")).toEqual(["array"]);
+    expect(search("bob wake")).toEqual([]);
   });
 
   it("say why a request failed", async () => {

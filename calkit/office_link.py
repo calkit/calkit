@@ -42,6 +42,7 @@ DISCARD_BYTES = 64 * 1024
 # The requests answered here, and those answered alongside others, as in
 # ``calkit.browser_link``
 REQUEST_TYPES = (
+    "office.projects",
     "office.deck",
     "office.readFile",
     "office.source",
@@ -66,6 +67,7 @@ BROWSER_LINK_REQUEST_TYPES = (
 )
 JOB_KINDS = ("run", "save")
 CONCURRENT_REQUEST_TYPES = (
+    "office.projects",
     "office.deck",
     "office.readFile",
     "office.source",
@@ -418,6 +420,8 @@ def get_reply(msg: dict) -> dict:
     replies are, with those of its requests the add-in sends answered by
     it, and these here:
 
+    - ``office.projects``: the ``projects`` on this machine that have an
+      owner, as ``calkit.list_projects`` gives them.
     - ``office.deck``: what's known about a deck from its ``url``, as
       ``get_deck`` says.
     - ``office.readFile``: a file at ``path`` in a ``project``'s checkout,
@@ -454,7 +458,14 @@ def get_reply(msg: dict) -> dict:
             "error": f"Unknown request type {kind!r}",
         }
     try:
-        if kind == "office.deck":
+        if kind == "office.projects":
+            # One without an owner can't be named in a link
+            result = {
+                "projects": [
+                    p for p in calkit.list_projects() if p["owner"] is not None
+                ]
+            }
+        elif kind == "office.deck":
             result = get_deck(msg.get("url"))
         elif kind == "office.readFile":
             result = read_file(

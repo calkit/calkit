@@ -85,6 +85,12 @@ export class LocalLinkError extends Error {
   }
 }
 
+/** A project on this machine, with the host of the hub it's on. */
+export interface LocalProject extends ProjectRef {
+  title: string | null;
+  hub: string;
+}
+
 /** A request to the link, answered as the browser extension's host answers. */
 export class LocalLink {
   private readonly url: string;
@@ -143,6 +149,13 @@ export class LocalLink {
     } catch {
       return null;
     }
+  }
+
+  async listProjects(): Promise<LocalProject[]> {
+    const result = await this.request<{ projects: LocalProject[] }>(
+      "office.projects",
+    );
+    return result.projects;
   }
 
   getDeck(url: string): Promise<DeckInfo> {
@@ -325,6 +338,18 @@ export function parseProjectName(
     return null;
   }
   return { owner: parts[0], name: parts[1] };
+}
+
+/** The projects whose title or `owner/name` has every word searched for. */
+export function searchProjects(
+  projects: LocalProject[],
+  search: string,
+): LocalProject[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  return projects.filter((p) => {
+    const text = `${p.title ?? ""} ${getProjectName(p)}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }
 
 /** The last line a running job printed, to show what it's doing. */

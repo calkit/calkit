@@ -34,8 +34,28 @@ def test_record_and_send(
         upgrade, "_popen_detached", lambda cmd, **kws: spawned.append(cmd)
     )
     post = Mock()
+    post.return_value.status_code = 204
     monkeypatch.setattr(requests, "post", post)
+    monkeypatch.setattr(usage, "SETTLE_SECONDS", 0)
+    # Whatever runs the tests, e.g., a terminal with output shown
+    monkeypatch.setattr(calkit.core, "is_terminal", lambda f: False)
+    monkeypatch.setattr(calkit.core, "is_mintty", lambda f: False)
     events_path = tmp_path / ".calkit" / "usage-test.jsonl"
+
+    def respond(*codes: int) -> None:
+        post.reset_mock(side_effect=True)
+        post.side_effect = [
+            Mock(
+                status_code=code,
+                raise_for_status=Mock(
+                    side_effect=requests.HTTPError if code >= 400 else None
+                ),
+            )
+            for code in codes
+        ]
+
+    def get_posted() -> list[dict]:
+        return [call.kwargs["json"] for call in post.call_args_list]
 
     def run(*args: str) -> None:
         monkeypatch.setattr(sys, "argv", ["calkit", *args])
@@ -83,7 +103,11 @@ def test_record_and_send(
     run("config", "get", "first_name")
     monkeypatch.delenv("CALKIT_PIPELINE_RUNNING")
     # Nor anything when turned off in the environment
-    for name, value in [(usage.SHARE_ENV_VAR, "false"), ("DO_NOT_TRACK", "1")]:
+    for name, value in [
+        (usage.SHARE_ENV_VAR, "false"),
+        (usage.SHARE_ENV_VAR, "disabled"),
+        ("DO_NOT_TRACK", "1"),
+    ]:
         monkeypatch.setenv(name, value)
         run("config", "get", "first_name")
         monkeypatch.delenv(name)
@@ -119,7 +143,7 @@ def test_record_and_send(
     # So is one that was sent, if this stops before it's deleted, and it
     # goes again under the same ID, which the hub takes once
     post.reset_mock()
-    post.side_effect = [Mock(), KeyboardInterrupt]
+    post.side_effect = [Mock(status_code=204), KeyboardInterrupt]
     with pytest.raises(KeyboardInterrupt):
         usage.send()
     assert len(list(outbox_dir.iterdir())) == 1
@@ -176,6 +200,65 @@ def test_record_and_send(
     usage.send()
     assert post.call_count == 0
     assert list(outbox_dir.iterdir()) == []
+    # A batch with more rows than the hub takes at once goes in parts, each
+    # under its own ID, and all of it goes again if the hub fails partway
+    for n in range(usage.MAX_ROWS_PER_REQUEST + 1):
+        usage.record(f"cmd {n}", outcome="ok", seconds=0, source="terminal")
+    respond(204, 500)
+    with pytest.raises(requests.HTTPError):
+        usage.send()
+    tried = get_posted()
+    assert [len(t["rows"]) for t in tried] == [usage.MAX_ROWS_PER_REQUEST, 1]
+    assert tried[0]["batch_id"] != tried[1]["batch_id"]
+    respond(204, 204)
+    usage.send()
+    assert get_posted() == tried
+    assert list(outbox_dir.iterdir()) == []
+    # One the hub refuses for good is dropped, so it doesn't hold up the
+    # next, which is kept if anything but the hub taking it comes back
+    usage.record("refused", outcome="ok", seconds=0, source="terminal")
+    post.reset_mock(side_effect=True)
+    post.side_effect = requests.ConnectionError
+    with pytest.raises(requests.ConnectionError):
+        usage.send()
+    (refused_path,) = outbox_dir.iterdir()
+    earlier = time.time() - 60
+    os.utime(refused_path, (earlier, earlier))
+    # Lines that aren't events and files that aren't batches are passed over
+    usage.record("status", outcome="ok", seconds=0, source="terminal")
+    with open(events_path, "ab") as f:
+        f.write(b'{}\n7\nnull\n{"day": 1}\nnot json\n\xff\n')
+    (outbox_dir / "notes.jsonl").write_text("secret\n")
+    respond(422, 200)
+    with pytest.raises(RuntimeError):
+        usage.send()
+    assert [t["rows"][0]["command"] for t in get_posted()] == [
+        "refused",
+        "status",
+    ]
+    assert not refused_path.exists()
+    assert len(list(outbox_dir.iterdir())) == 2
+    respond(204)
+    usage.send()
+    assert [(r["command"], r["count"]) for r in get_posted()[0]["rows"]] == [
+        ("status", 1)
+    ]
+    assert [p.name for p in outbox_dir.iterdir()] == ["notes.jsonl"]
+    (outbox_dir / "notes.jsonl").unlink()
+    # Turning it off while sending stops the rest from going
+    for n in range(usage.MAX_ROWS_PER_REQUEST + 1):
+        usage.record(f"cmd {n}", outcome="ok", seconds=0, source="terminal")
+
+    def turn_off(*args, **kwargs) -> Mock:
+        monkeypatch.setenv(usage.SHARE_ENV_VAR, "false")
+        return Mock(status_code=204)
+
+    post.reset_mock(side_effect=True)
+    post.side_effect = turn_off
+    usage.send()
+    assert post.call_count == 1
+    monkeypatch.delenv(usage.SHARE_ENV_VAR)
+    post.reset_mock(side_effect=True)
     # Turning it off deletes what's waiting and the ID
     usage.record("status", outcome="ok", seconds=0, source="terminal")
     post.side_effect = requests.ConnectionError
@@ -190,6 +273,21 @@ def test_record_and_send(
     n_posts = post.call_count
     usage.send()
     assert post.call_count == n_posts
+    # A project's .env can't have a config of its making stand in for the
+    # user's, by moving where Calkit keeps its own files
+    monkeypatch.delenv("CALKIT_USER_HOME")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    (project_dir / ".env").write_text(
+        f"CALKIT_USER_HOME={project_dir.as_posix()}\n"
+    )
+    project_calkit_dir = project_dir / ".calkit"
+    project_calkit_dir.mkdir()
+    for path in (tmp_path / ".calkit").glob("config*.yaml"):
+        (project_calkit_dir / path.name).write_text("share_usage: true\n")
+    run("config", "list")
+    assert sorted(p.name for p in project_calkit_dir.glob("usage*")) == []
+    assert get_events() == []
 
 
 def test_ask(

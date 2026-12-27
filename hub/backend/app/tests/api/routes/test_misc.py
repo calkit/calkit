@@ -601,6 +601,15 @@ def test_get_hub_stats(
             "Used CLI",
             {"distinct_id": "cli:2", "client": "cli", "time": now_ts - 60},
         ),
+        # Another client's isn't a CLI user or someone using the hub
+        (
+            "Used browser-ext",
+            {
+                "distinct_id": "browser-ext:0",
+                "client": "browser-ext",
+                "time": now_ts - 60,
+            },
+        ),
         (
             "Clicked",
             {"distinct_id": "$device:old", "time": now_ts - 40 * 86400},

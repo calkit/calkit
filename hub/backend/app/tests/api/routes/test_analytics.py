@@ -1,11 +1,13 @@
 """Tests for app.api.routes.analytics endpoints."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from mixpanel import MixpanelException
 
 from app import cache, mixpanel
 from app.api.routes import analytics
@@ -180,41 +182,59 @@ def test_usage(client: TestClient) -> None:
             headers={"cf-connecting-ip": ip},
         )
 
-    with patch.object(mixpanel.mp, "track") as mp_track:
+    with patch.object(mixpanel, "BufferedConsumer") as consumer_cls:
+        consumer = consumer_cls.return_value
+
+        def get_sent() -> list[dict]:
+            sent = [
+                json.loads(call.args[1])
+                for call in consumer.send.call_args_list
+            ]
+            consumer.send.reset_mock()
+            return sent
+
+        # Recorded together, before answering
         assert post().status_code == 204
-        assert mp_track.call_count == 2
-        call = mp_track.call_args_list[0]
-        assert call.args == ("cli:" + "0" * 32,)
-        assert call.kwargs["event_name"] == "Used CLI"
-        assert call.kwargs["properties"] == body["rows"][0] | {
-            "version": "0.50.0",
-            "platform": "darwin",
-            "client": "cli",
-            "$ip": "0",
-        }
-        mp_track.reset_mock()
+        assert consumer_cls.call_args.kwargs["request_timeout"]
+        consumer.flush.assert_called_once()
+        sent = get_sent()
+        assert [event["event"] for event in sent] == ["Used CLI"] * 2
+        props = sent[0]["properties"]
+        assert props["distinct_id"] == "cli:" + "0" * 32
+        assert {k: props[k] for k in body["rows"][0]} == body["rows"][0]
+        assert props["version"] == "0.50.0"
+        assert props["platform"] == "darwin"
+        assert props["client"] == "cli"
+        assert props["$ip"] == "0"
         # Another of Calkit's clients can send its own, with no source
         ext_row = {k: v for k, v in body["rows"][1].items() if k != "source"}
         assert post(client="browser-ext", rows=[ext_row]).status_code == 204
-        call = mp_track.call_args
-        assert call.args == ("browser-ext:" + "0" * 32,)
-        assert call.kwargs["event_name"] == "Used browser-ext"
-        assert call.kwargs["properties"]["client"] == "browser-ext"
-        assert post(client="a/b").status_code == 422
-        mp_track.reset_mock()
+        sent = get_sent()
+        assert [event["event"] for event in sent] == ["Used browser-ext"]
+        props = sent[0]["properties"]
+        assert props["distinct_id"] == "browser-ext:" + "0" * 32
+        assert props["client"] == "browser-ext"
+        assert "source" not in props
         # A batch sent again, e.g., by a sender that never heard back, is
         # taken once, and another install's with the same ID is its own
         if cache.get_client() is not None:
             batch_id = uuid.uuid4().hex
             for _ in range(2):
                 assert post(batch_id=batch_id).status_code == 204
-            assert mp_track.call_count == 2
+            assert len(get_sent()) == 2
             assert (
                 post(batch_id=batch_id, install_id="1" * 32).status_code == 204
             )
-            assert mp_track.call_count == 4
-            mp_track.reset_mock()
-        assert post(batch_id="not-an-id").status_code == 422
+            assert len(get_sent()) == 2
+        # One that couldn't be recorded is refused, so it's sent again, and
+        # then taken
+        batch_id = uuid.uuid4().hex
+        consumer.flush.side_effect = MixpanelException
+        assert post(batch_id=batch_id).status_code == 502
+        consumer.flush.side_effect = None
+        get_sent()
+        assert post(batch_id=batch_id).status_code == 204
+        assert len(get_sent()) == 2
         # Anything that could hold more than Calkit's own names is refused
         row = body["rows"][0]
         for bad_row in [
@@ -223,15 +243,46 @@ def test_usage(client: TestClient) -> None:
             row | {"outcome": "Traceback"},
             row | {"stage_kinds": ["a/b"]},
             row | {"count": 0},
+            row | {"seconds": 1e10},
         ]:
             assert post(rows=[bad_row]).status_code == 422
-        assert post(rows=[row] * 101).status_code == 422
-        assert post(install_id="alice@example.com").status_code == 422
-        mp_track.assert_not_called()
+        for bad_post in [
+            {"rows": []},
+            {"rows": [row] * (analytics.MAX_USAGE_ROWS + 1)},
+            {"install_id": "alice@example.com"},
+            {"batch_id": "not-an-id"},
+            {"client": "CLI"},
+            {"client": "someone-else"},
+            {"version": "0.50.0 /home/alice"},
+            {"platform": "<script>"},
+        ]:
+            assert post(**bad_post).status_code == 422
+        for bad_body in ['{"rows": [{"seconds": NaN}]}', "not json"]:
+            res = client.post("/usage", content=bad_body)
+            assert res.status_code == 422
+        res = client.post(
+            "/usage", content=b" " * (analytics.MAX_USAGE_BODY_BYTES + 1)
+        )
+        assert res.status_code == 413
+        assert get_sent() == []
         with patch.object(settings, "MIXPANEL_TOKEN", ""):
             assert post().status_code == 204
-        mp_track.assert_not_called()
+        assert get_sent() == []
         if cache.get_client() is not None:
+            # Its allowance is apart from page views', and one address can
+            # only send for so many installs in a day
             with patch.object(analytics, "RATE_LIMIT_REQUESTS", 1):
-                assert post(ip="1.2.3.6", rows=[]).status_code == 204
-                assert post(ip="1.2.3.6", rows=[]).status_code == 429
+                assert post(ip="1.2.3.6").status_code == 204
+                assert post(ip="1.2.3.6").status_code == 429
+                res = client.post(
+                    "/pageviews",
+                    content="{}",
+                    headers={"cf-connecting-ip": "1.2.3.6"},
+                )
+                assert res.status_code == 422
+            with patch.object(analytics, "MAX_USAGE_INSTALLS_PER_IP", 1):
+                assert post(ip="1.2.3.7").status_code == 204
+                assert post(ip="1.2.3.7").status_code == 204
+                res = post(ip="1.2.3.7", install_id="2" * 32)
+                assert res.status_code == 429
+            get_sent()

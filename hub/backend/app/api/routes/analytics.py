@@ -20,11 +20,12 @@ from fastapi import (
     Request,
     Response,
 )
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from app import cache, mixpanel
 from app.config import settings
-from app.core import utcnow
+from app.core import logger, utcnow
 
 router = APIRouter()
 
@@ -116,8 +117,9 @@ def _is_bot(signals: SignalsIn, user_agent: str) -> bool:
     return signals.webdriver or bool(_BOT_UA_RE.search(user_agent))
 
 
-def _rate_limited(ip: str) -> bool:
-    """Whether this address has used up its allowance.
+def _rate_limited(ip: str, bucket: str = "pageviews") -> bool:
+    """Whether this address has used up its allowance, which each kind of
+    request, i.e., ``bucket``, has its own.
 
     Counted in the shared cache so the limit holds across API workers. If the
     cache is unavailable the request goes through: analytics is not worth
@@ -127,7 +129,7 @@ def _rate_limited(ip: str) -> bool:
     client = cache.get_client()
     if client is None:
         return False
-    key = f"pageviews:{ip}"
+    key = f"{bucket}:{ip}"
     try:
         count = client.incr(key)
         if count == 1:
@@ -201,6 +203,16 @@ async def post_pageviews(
 # How long a batch of usage is remembered, so one sent again isn't counted
 # twice; longer than a sender keeps one it couldn't send
 USAGE_BATCH_TTL_SECONDS = 45 * 24 * 60 * 60
+# How long a batch is held while it's being recorded, so one that never
+# finished, e.g., in a restart, can be sent again
+USAGE_BATCH_CLAIM_SECONDS = 5 * 60
+# What Mixpanel takes in one request, so a post is recorded whole or not at
+# all
+MAX_USAGE_ROWS = 50
+MAX_USAGE_BODY_BYTES = 256 * 1024
+# How many installs one address can send for in a day, e.g., a campus
+# behind one address, which bounds how far made-up ones can inflate the count
+MAX_USAGE_INSTALLS_PER_IP = 200
 
 # A command or stage kind, which Calkit names, so it can't hold much else
 UsageName = Annotated[
@@ -222,63 +234,109 @@ class UsageRow(BaseModel):
     source: UsageName | None = None
     count: int = Field(ge=1, le=100_000)
     # Altogether
-    seconds: float = Field(ge=0)
+    seconds: float = Field(ge=0, le=1e9, allow_inf_nan=False)
     # In the pipeline, for 'calkit run'
-    stage_kinds: list[UsageName] = Field(default=[], max_length=50)
+    stage_kinds: list[UsageName] = Field(default=[], max_length=200)
 
 
 class UsagePost(BaseModel):
     # Made up by the client, so it says installs apart but not whose they are
     install_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    # Which of Calkit's clients, e.g., cli. Not a literal, so the
-    # extensions can send theirs here too.
-    client: UsageName = "cli"
-    version: str = Field(max_length=50)
-    platform: str = Field(max_length=20)
+    # Which of Calkit's clients. Only the CLI sends so far; the hub is
+    # deployed ahead of them, so one can be added before it's sent.
+    client: Literal["cli", "vscode-ext", "browser-ext"] = "cli"
+    # E.g., 0.50.1.dev3+g1a2b3c4
+    version: str = Field(
+        pattern=r"^[0-9A-Za-z][0-9A-Za-z.+!-]*$", max_length=50
+    )
+    # An OS name, e.g., darwin
+    platform: str = Field(pattern=r"^[a-z0-9][a-z0-9_.-]*$", max_length=40)
     # The same whenever the same rows are sent again, so they count once
     batch_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
-    rows: list[UsageRow] = Field(max_length=100)
+    rows: list[UsageRow] = Field(min_length=1, max_length=MAX_USAGE_ROWS)
 
 
 @router.post("/usage", status_code=204, include_in_schema=False)
-def post_usage(
-    req: UsagePost, request: Request, background_tasks: BackgroundTasks
-) -> Response:
+async def post_usage(request: Request) -> Response:
     """Record what an install of one of Calkit's clients was used for.
 
     Only sent by people who turned it on there. Unauthenticated, so it isn't
-    linked to an account.
+    linked to an account. Recorded before answering, unlike page views, so
+    a sender that gets anything but a 204 keeps its batch and sends it
+    again, and the body is parsed by hand to cap its size first.
     """
 
-    def seen_before() -> bool:
-        # Whether this batch was already taken, e.g., one sent again by a
-        # sender that never heard back. If the cache is unavailable it
-        # goes through, as a request does in _rate_limited.
-        cache_client = cache.get_client()
-        if cache_client is None or req.batch_id is None:
+    def too_many_installs(ip: str, install_id: str) -> bool:
+        # If the cache is unavailable it goes through, as in _rate_limited
+        if cache_client is None:
             return False
+        key = cache.make_key("usage-installs", utcnow().date().isoformat(), ip)
         try:
-            return not cache_client.set(
-                f"usage-batch:{req.install_id}:{req.batch_id}",
-                1,
-                nx=True,
-                ex=USAGE_BATCH_TTL_SECONDS,
-            )
+            if cache_client.sadd(key, install_id):
+                cache_client.expire(key, 2 * 24 * 60 * 60)
+            return bool(cache_client.scard(key) > MAX_USAGE_INSTALLS_PER_IP)
         except Exception:
             return False
 
     if not settings.MIXPANEL_TOKEN:
         return Response(status_code=204)
-    if _rate_limited(_client_ip(request)):
+    ip = _client_ip(request)
+    if _rate_limited(ip, bucket="usage"):
         raise HTTPException(429, "Too many requests")
-    if seen_before():
-        return Response(status_code=204)
-    background_tasks.add_task(
-        mixpanel.track_usage,
-        install_id=req.install_id,
-        client=req.client,
-        version=req.version,
-        platform=req.platform,
-        rows=[row.model_dump(mode="json") for row in req.rows],
-    )
+    content_length = request.headers.get("content-length")
+    if (
+        content_length
+        and content_length.isdigit()
+        and int(content_length) > MAX_USAGE_BODY_BYTES
+    ):
+        raise HTTPException(413, "Batch too large")
+    body = await request.body()
+    if len(body) > MAX_USAGE_BODY_BYTES:
+        raise HTTPException(413, "Batch too large")
+    try:
+        req = UsagePost.model_validate_json(body)
+    except ValidationError:
+        raise HTTPException(422, "Invalid usage batch")
+    cache_client = cache.get_client()
+    if too_many_installs(ip, req.install_id):
+        raise HTTPException(429, "Too many requests")
+    # A batch already taken, e.g., one sent again by a sender that never
+    # heard back, isn't recorded again. It's held only briefly until it's
+    # recorded, so a failure here doesn't make the next try look like a
+    # repeat. If the cache is unavailable it goes through.
+    batch_key = None
+    if cache_client is not None and req.batch_id is not None:
+        batch_key = cache.make_key("usage-batch", req.install_id, req.batch_id)
+        try:
+            if not cache_client.set(
+                batch_key, 1, nx=True, ex=USAGE_BATCH_CLAIM_SECONDS
+            ):
+                return Response(status_code=204)
+        except Exception:
+            batch_key = None
+    try:
+        await run_in_threadpool(
+            mixpanel.track_usage,
+            install_id=req.install_id,
+            client=req.client,
+            version=req.version,
+            platform=req.platform,
+            rows=[
+                row.model_dump(mode="json", exclude_none=True)
+                for row in req.rows
+            ],
+        )
+    except Exception as e:
+        logger.warning(f"Could not record usage: {e}")
+        if cache_client is not None and batch_key is not None:
+            try:
+                cache_client.delete(batch_key)
+            except Exception:
+                pass
+        raise HTTPException(502, "Could not record usage")
+    if cache_client is not None and batch_key is not None:
+        try:
+            cache_client.set(batch_key, 1, ex=USAGE_BATCH_TTL_SECONDS)
+        except Exception:
+            pass
     return Response(status_code=204)

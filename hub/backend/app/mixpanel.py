@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import requests
-from mixpanel import Mixpanel
+from mixpanel import BufferedConsumer, Mixpanel
 
 from app import cache
 from app.config import settings
@@ -45,8 +45,10 @@ def get_usage(days: int = 30) -> Usage | None:
     event export, since the Query API can't count unique people across all
     events without a saved report. Anonymous page views are kept apart as
     visits, since their IDs change daily, and only those the hub judged
-    human count. Events from automated browsers are left out. None when
-    reading isn't configured or fails.
+    human count. Events from automated browsers are left out. What
+    Calkit's clients share, e.g., the CLI, isn't use of the hub, so the
+    CLI's is kept apart by install. None when reading isn't configured or
+    fails.
     """
     username = settings.MIXPANEL_SERVICE_ACCOUNT_USERNAME
     secret = settings.MIXPANEL_SERVICE_ACCOUNT_SECRET
@@ -248,9 +250,16 @@ def track_usage(
     """How often an install of one of Calkit's clients, e.g., the CLI, used
     each command in a day, from someone who turned on sharing usage there,
     whose ID is random and isn't linked to an account.
+
+    Sent together, and raises if that fails, so the caller can have them
+    sent again.
     """
+    # Its own, since one that holds events isn't safe to share, and with a
+    # timeout, since the caller waits on this
+    consumer = BufferedConsumer(request_timeout=10, retry_limit=1)
+    usage_mp = Mixpanel(settings.MIXPANEL_TOKEN, consumer=consumer)
     for row in rows:
-        mp.track(
+        usage_mp.track(
             f"{client}:{install_id}",
             event_name="Used CLI" if client == "cli" else f"Used {client}",
             properties=row
@@ -262,6 +271,7 @@ def track_usage(
                 "$ip": "0",
             },
         )
+    consumer.flush()
 
 
 def user_created_new_token(user: User, scope: str | None, expires_days: int):

@@ -90,6 +90,7 @@ def _run_recorded(app: typer.Typer, args: list[str]) -> None:
     import time
 
     from calkit import usage
+    from calkit.core import get_user_home
 
     found: list[str] = []
     narrowed = _only_invoked(app, args, found=found)
@@ -103,6 +104,7 @@ def _run_recorded(app: typer.Typer, args: list[str]) -> None:
         and "-h" not in own_args
     )
     source = usage.get_source()
+    user_home = get_user_home()
     started = time.monotonic()
     outcome: usage.Outcome = "ok"
     try:
@@ -115,7 +117,10 @@ def _run_recorded(app: typer.Typer, args: list[str]) -> None:
             outcome = "error"
         raise
     finally:
-        if counted:
+        # Not if the project's .env moved where Calkit keeps its own files,
+        # which would have a config of the project's making stand in for
+        # the user's
+        if counted and get_user_home() == user_home:
             usage.record(
                 " ".join(found),
                 outcome=outcome,

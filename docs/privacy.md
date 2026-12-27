@@ -213,17 +213,18 @@ whichever hub you use, a count of:
   and whether it succeeded, failed, or was interrupted.
 - How long they took, altogether.
 - Whether they were run from a terminal, VS Code, the browser extension,
-  a coding agent, or CI.
-- For `calkit run`, the kinds of stages in the pipeline,
-  e.g., `python-script`.
+  a coding agent, CI, or something else.
+- For commands that run the pipeline, e.g., `calkit run`,
+  the kinds of stages in it, e.g., `python-script`.
 - A few things done from the browser extension through Calkit on your
   computer, e.g., opening a terminal on Overleaf.
 
 With those go the day, Calkit's version, your operating system's name,
-and a random ID made for this,
-which tells one installation apart from another.
-The ID isn't linked to your account, and your IP address isn't passed on to
-our analytics provider.
+and two random IDs made for this:
+one for the installation, which tells it apart from another,
+and one for each batch sent, so a batch sent twice is counted once.
+Neither ID is linked to your account, and your IP address isn't passed on
+to our analytics provider.
 It never includes a command's arguments, or the names or contents of your
 files, projects, or stages, or error messages.
 

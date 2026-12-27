@@ -708,8 +708,7 @@ def _is_distinctive(text: str) -> bool:
 
 
 def find_retyped_values(
-    tex_source: str,
-    filepath: str,
+    numbers: list[dict[str, Any]],
     project_values: dict[str, str] | None = None,
     json_to_latex_sources: set[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -724,10 +723,9 @@ def find_retyped_values(
 
     Parameters
     ----------
-    tex_source : str
-        The contents of the LaTeX file to scan.
-    filepath : str
-        The path of the LaTeX file, for reporting.
+    numbers : list[dict[str, Any]]
+        The numbers typed into a document, as ``find_typed_numbers`` gives
+        them.
     project_values : dict[str, str] | None
         Value as it is written in a results file, mapped to where it came
         from, e.g., ``{"0.42": "results/drag.json:DragCoefficient"}``.
@@ -745,18 +743,18 @@ def find_retyped_values(
         - file: the filepath
         - line: 1-indexed line number
         - column: 1-indexed column number
-        - context: the line the value is on
+        - context: the part of its line around it
         - reason: why it was flagged
         - suggestion: how to make it come from the pipeline
     """
-    if not project_values:
-        return []
-    masked_source = _mask_exclusion_zones(tex_source)
-    lines = tex_source.splitlines()
+    values = project_values or {}
     findings: list[dict[str, Any]] = []
-    for text, source in project_values.items():
-        # Checked for first, since a project can have many values
-        if not _is_distinctive(text) or text not in masked_source:
+    for number in numbers:
+        # As a results file writes it, signed only if the value is
+        signed = ("-" if number["negative"] else "") + number["text"]
+        text = signed if signed in values else number["text"]
+        source = values.get(text)
+        if source is None or not _is_distinctive(text):
             continue
         if source in (json_to_latex_sources or set()):
             suggestion = (
@@ -771,33 +769,18 @@ def find_retyped_values(
                 "\\usepackage{calkit}, instead of typing the number, so the "
                 "paper follows the analysis when it changes."
             )
-        # Bounded so 0.42 doesn't match inside 10.425 or 0.4251, while a
-        # value ending a sentence still does
-        pattern = r"(?<![\d.])" + re.escape(text) + r"(?!\d)(?!\.\d)"
-        for match in re.finditer(pattern, masked_source):
-            start = match.start()
-            preceding = tex_source[:start]
-            line_idx = preceding.count("\n")
-            col_idx = len(preceding) - preceding.rfind("\n") - 1
-            if line_idx < len(lines) and _IGNORE_RE.search(lines[line_idx]):
-                continue
-            findings.append(
-                {
-                    "value": text,
-                    "source": source,
-                    "file": filepath,
-                    "line": line_idx + 1,
-                    "column": col_idx + 1,
-                    "context": (
-                        lines[line_idx].strip()
-                        if line_idx < len(lines)
-                        else ""
-                    ),
-                    "reason": (f"the project computes this value in {source}"),
-                    "suggestion": suggestion,
-                }
-            )
-    findings.sort(key=lambda f: (f["line"], f["column"]))
+        findings.append(
+            {
+                "value": text,
+                "source": source,
+                "file": number["file"],
+                "line": number["line"],
+                "column": number["column"] + (text != signed),
+                "context": number["context"],
+                "reason": f"the project computes this value in {source}",
+                "suggestion": suggestion,
+            }
+        )
     return findings
 
 
@@ -814,13 +797,11 @@ _RESULT_LIKE_PATTERNS = [
     # Plain decimals, e.g., 0.42
     r"(\b\d+\.\d+\b)",
 ]
-#: A number in a sentence that cites somebody is usually theirs, not this
-#: project's, and there is nothing to trace it to
-_CITE_RE = re.compile(r"\\[a-zA-Z]*cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\])*\{")
 # A line saying its numbers aren't results, e.g., ones from a datasheet
 _IGNORE_RE = re.compile(r"(?<!\\)%.*calkit:\s*ignore\b")
-# The same in Markdown, where a citation is a key after @, as opposed to a
-# cross-reference, e.g., @fig-orbit
+# The same in Markdown, and a citation there, which is a key after @, as
+# opposed to a cross-reference, e.g., @fig-orbit; a number in a sentence
+# that cites somebody is usually theirs, with nothing to trace it to
 _MD_IGNORE_RE = re.compile(r"<!--.*calkit:\s*ignore\b")
 _MD_CITE_RE = re.compile(
     r"(?<![\w.])@(?!(?:fig|tbl|sec|eq|lst|thm|lem|cor|prp|cnj|def|exm|exr|"
@@ -848,12 +829,11 @@ def _get_context(line: str, start: int, length: int) -> str:
 
 
 def find_unattributed_numbers(
-    tex_source: str,
-    filepath: str,
+    numbers: list[dict[str, Any]],
     project_values: dict[str, str] | None = None,
-    markdown: bool = False,
 ) -> list[dict[str, Any]]:
-    """Result-like numbers in a document with nothing recorded behind them.
+    """Result-like numbers in a LaTeX document with nothing recorded behind
+    them.
 
     Weaker than :func:`find_retyped_values`, and offered as something to
     look over rather than something to fix: most numbers in a paper are
@@ -863,19 +843,55 @@ def find_unattributed_numbers(
     for no gain. What this is good for is the number that *is* a result
     and was never templated in.
 
-    ``project_values`` are values the project computes; anything matching
-    one is left to :func:`find_retyped_values`, which has more to say
-    about it. With ``markdown``, the source is Markdown, e.g., Quarto's,
-    rather than LaTeX.
+    ``numbers`` are those typed into the document, as
+    ``find_typed_numbers`` gives them, of which decimals, percentages,
+    values with an uncertainty, and those in scientific notation look like
+    results. ``project_values`` are values the project computes; anything
+    matching one is left to :func:`find_retyped_values`, which has more to
+    say about it.
     """
     known = set(project_values or {})
-    if markdown:
-        masked_source = _mask_markdown_zones(tex_source)
-        ignore_re, cite_re = _MD_IGNORE_RE, _MD_CITE_RE
-    else:
-        masked_source = _mask_exclusion_zones(tex_source)
-        ignore_re, cite_re = _IGNORE_RE, _CITE_RE
-    lines = tex_source.splitlines()
+    findings: list[dict[str, Any]] = []
+    for number in numbers:
+        # An uncertainty is reported with its value
+        if number.get("uncertainty") or number["follows_name"]:
+            continue
+        if number["integer"] and not (number["percent"] or number["pair"]):
+            continue
+        # A percentage or a value with its uncertainty is told apart from a
+        # project value by more than its digits
+        signed = ("-" if number["negative"] else "") + number["text"]
+        if not (number["percent"] or number["pair"]) and (
+            signed in known or number["text"] in known
+        ):
+            continue
+        finding = {
+            "value": number["pair"]
+            or number["text"] + ("%" if number["percent"] else ""),
+            "file": number["file"],
+            "line": number["line"],
+            "column": number["column"],
+            "context": number["context"],
+            "cited": number.get("cited", False),
+        }
+        if number.get("cited_keys"):
+            finding["cited_keys"] = number["cited_keys"]
+        findings.append(finding)
+    return findings
+
+
+def find_unattributed_markdown_numbers(
+    source: str,
+    filepath: str,
+    project_values: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Result-like numbers in Markdown, e.g., Quarto's, with nothing
+    recorded behind them, as :func:`find_unattributed_numbers` finds them
+    in LaTeX.
+    """
+    known = set(project_values or {})
+    masked_source = _mask_markdown_zones(source)
+    lines = source.splitlines()
     findings: list[dict[str, Any]] = []
     matched: list[tuple[int, int]] = []
     for pattern in _RESULT_LIKE_PATTERNS:
@@ -889,12 +905,12 @@ def find_unattributed_numbers(
             text = match.group(1).strip()
             if text.replace(" ", "") in {v.replace(" ", "") for v in known}:
                 continue
-            preceding = tex_source[:start]
+            preceding = source[:start]
             if _VERSION_RE.search(preceding):
                 continue
             line_idx = preceding.count("\n")
             line = lines[line_idx] if line_idx < len(lines) else ""
-            if ignore_re.search(line):
+            if _MD_IGNORE_RE.search(line):
                 continue
             column = len(preceding) - preceding.rfind("\n")
             findings.append(
@@ -904,7 +920,7 @@ def find_unattributed_numbers(
                     "line": line_idx + 1,
                     "column": column,
                     "context": _get_context(line, column - 1, end - start),
-                    "cited": bool(cite_re.search(line)),
+                    "cited": bool(_MD_CITE_RE.search(line)),
                 }
             )
     findings.sort(key=lambda f: (f["line"], f["column"]))
@@ -1164,29 +1180,51 @@ def find_literals_in_project(
     instead, which is the copy-paste that goes stale. ``unattributed`` are
     result-like numbers with nothing recorded behind them, which is a
     weaker signal offered as something to look over.
+
+    LaTeX documents are read with :func:`find_document_numbers`, as
+    :func:`check_document_values` reads them, so both agree on where a
+    typed number is.
     """
+
+    def is_generated(rel: str) -> bool:
+        path = os.path.abspath(os.path.join(wdir, rel))
+        return any(
+            path == g or path.startswith(g.rstrip(os.sep) + os.sep)
+            for g in generated
+        )
+
     sources = _tex_sources(wdir, ck_info, stages)
     generated = _generated_paths(wdir, stages)
     values, via_json_to_latex = _project_values(wdir, stages, sources)
-    out: dict[str, list[dict]] = {"retyped": [], "unattributed": []}
+    numbers: list[dict[str, Any]] = []
+    read: set[str] = set()
+    for document in get_latex_documents(wdir, ck_info, stages):
+        found, document_sources, _ = find_document_numbers(
+            document, wdir, ck_info
+        )
+        numbers += [n for n in found if n["file"] not in read]
+        read.update(document_sources)
+    # What a LaTeX stage reads that its document doesn't input by name
     for path in sorted(sources):
-        if any(
-            path == g or path.startswith(g.rstrip(os.sep) + os.sep)
-            for g in generated
-        ):
+        rel = os.path.relpath(path, wdir).replace(os.sep, "/")
+        if rel in read:
             continue
         try:
-            with open(path, encoding="utf-8", errors="replace") as f:
+            with open(
+                path, encoding="utf-8", errors="replace", newline=""
+            ) as f:
                 content = f.read()
         except OSError:
             continue
-        rel = os.path.relpath(path, wdir).replace(os.sep, "/")
-        out["retyped"] += find_retyped_values(
-            content, rel, values, via_json_to_latex
+        numbers += _with_cited_keys(
+            find_typed_numbers(content, rel, main=False), content, False
         )
-        out["unattributed"] += _with_cited_keys(
-            find_unattributed_numbers(content, rel, values), content, False
-        )
+    numbers = [n for n in numbers if not is_generated(n["file"])]
+    numbers.sort(key=lambda n: (n["file"], n["line"], n["column"]))
+    out: dict[str, list[dict]] = {
+        "retyped": find_retyped_values(numbers, values, via_json_to_latex),
+        "unattributed": find_unattributed_numbers(numbers, values),
+    }
     for path in sorted(_markdown_sources(wdir, ck_info)):
         rel = os.path.relpath(path, wdir).replace(os.sep, "/")
         try:
@@ -1195,7 +1233,7 @@ def find_literals_in_project(
             continue
         for content, cell in parts:
             for finding in _with_cited_keys(
-                find_unattributed_numbers(content, rel, values, markdown=True),
+                find_unattributed_markdown_numbers(content, rel, values),
                 content,
                 True,
             ):
@@ -1477,7 +1515,7 @@ def check_reproducibility(
     res["unattributed_numbers"] = literals["unattributed"]
     res["typed_document_values"] = [
         number.model_dump(mode="json")
-        for document in get_latex_documents(wdir, ck_info)
+        for document in get_latex_documents(wdir, ck_info, stages)
         for number in check_document_values(
             document, wdir=wdir, ck_info=ck_info
         ).numbers
@@ -1716,8 +1754,14 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         # Layout and definitions
         r"\\(?:setcounter|addtocounter|setlength|addtolength|linespread|"
         r"fontsize|scalebox|resizebox|raisebox|rule|kern|hskip|vskip|"
-        r"renewcommand|newcommand|providecommand|sisetup|"
+        r"renewcommand|sisetup|"
         r"pdfmapline)\*?\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}\s*)*",
+        # A new command's name and arguments, but not its body, which may
+        # be text
+        r"\\(?:newcommand|providecommand)\*?\s*"
+        r"(?:\{\s*\\[A-Za-z@]+\s*\}|\\[A-Za-z@]+)\s*(?:\[[^\]]*\]\s*)*",
+        # A command's parameters, e.g., #1
+        r"#+\d",
         r"\\def\b[^\n]*",
         r"\\def\s*\\?[A-Za-z@]+\s*(?:\{[^{}]*\})?",
         r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
@@ -1805,6 +1849,8 @@ def find_typed_numbers(
         - suffix: any letters directly after the number, e.g., ``s`` in
           ``200s``
         - constraint: an inequality or preposition, if one precedes it
+        - follows_name: whether a name or 'version' precedes it, e.g.,
+          Python 3.13
         - pair: the value and uncertainty it's part of, if any
         - uncertainty: whether it's the uncertainty in a pair
         - file, line, column: where it is, 1-indexed
@@ -1894,6 +1940,9 @@ def find_typed_numbers(
                 "suffix": suffix_match.group() if suffix_match else "",
                 "constraint": constraint,
                 "superscript": superscript,
+                "follows_name": bool(
+                    _VERSION_RE.search(tex_source[max(0, start - 80) : start])
+                ),
                 "pair": None,
                 "start": start - 1 if negative else start,
                 "end": match.end(),
@@ -2057,11 +2106,16 @@ def get_pipeline_values(
     return values, unbuilt
 
 
-def get_latex_documents(wdir: str, ck_info: dict) -> list[str]:
+def get_latex_documents(
+    wdir: str, ck_info: dict, stages: dict | None = None
+) -> list[str]:
     """The LaTeX documents in a project, relative to ``wdir``: those its
     publications are built from, e.g., ``paper/main.tex`` for a publication
     at ``paper/main.pdf`` that a LaTeX stage builds from it, and those its
     other LaTeX stages build.
+
+    With the compiled pipeline's ``stages``, those a stage builds with
+    ``calkit latex build`` count too, for a pipeline written as DVC's.
     """
     from calkit.references.check import get_source_path
 
@@ -2078,8 +2132,8 @@ def get_latex_documents(wdir: str, ck_info: dict) -> list[str]:
             os.path.join(wdir, source)
         ):
             documents.append(source)
-    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
-    for stage in stages.values():
+    ck_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for stage in ck_stages.values():
         if not isinstance(stage, dict) or stage.get("kind") != "latex":
             continue
         target = posixpath.normpath(
@@ -2089,7 +2143,120 @@ def get_latex_documents(wdir: str, ck_info: dict) -> list[str]:
         )
         if os.path.isfile(os.path.join(wdir, target)):
             documents.append(target)
+    built = _tex_sources(wdir, ck_info, stages) if stages else set()
+    for path in sorted(built):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                if "\\documentclass" not in f.read():
+                    continue
+        except OSError:
+            continue
+        documents.append(os.path.relpath(path, wdir).replace(os.sep, "/"))
     return list(dict.fromkeys(documents))
+
+
+def find_document_numbers(
+    document: str,
+    wdir: str,
+    ck_info: dict,
+    ignore_small_integers: bool = False,
+    ignore_math_integers: bool = False,
+) -> tuple[list[dict[str, Any]], list[str], int]:
+    """The numbers typed into a LaTeX document and the files it inputs,
+    includes, or imports, unless the pipeline writes them.
+
+    Parameters
+    ----------
+    document : str
+        The document, relative to ``wdir``, with forward slashes.
+    wdir : str
+        The project's working directory.
+    ck_info : dict
+        The project's calkit.yaml.
+    ignore_small_integers : bool
+        Whether to skip integers from 1 to 9.
+    ignore_math_integers : bool
+        Whether to skip integers inside math mode.
+
+    Returns
+    -------
+    tuple[list[dict[str, Any]], list[str], int]
+        The numbers, as ``find_typed_numbers`` gives them, each marked
+        ``cited`` when its sentence cites a reference; the files read,
+        the document first; and how many times they read a value with
+        ``\\ckvalue`` or ``\\ckrefval``.
+    """
+    from calkit.latex import COMPONENTS_DIR
+    from calkit.pipeline import stages_by_output
+
+    # Files the pipeline writes, e.g., a table, are its values already
+    generated = set(stages_by_output(ck_info=ck_info, wdir=wdir))
+    # The document and what it inputs, relative to its folder, as TeX reads
+    # them from there, except that \import and \subimport name a folder
+    # their file, and what it inputs, is read from first
+    doc_dir = posixpath.dirname(document)
+    sources: list[str] = []
+    n_read = 0
+    pending = [(document, doc_dir)]
+    while pending:
+        path, folder = pending.pop(0)
+        if path in sources or not os.path.isfile(os.path.join(wdir, path)):
+            continue
+        sources.append(path)
+        with open(
+            os.path.join(wdir, path), encoding="utf-8", errors="replace"
+        ) as f:
+            content = re.sub(r"(?<!\\)%.*$", "", f.read(), flags=re.M)
+        n_read += len(re.findall(r"\\ck(?:value|refval)\b", content))
+        children: list[tuple[str, list[str]]] = []
+        for m in re.finditer(
+            r"\\(?:input|include|subfile)\s*\{([^}]*)\}", content
+        ):
+            children.append((m.group(1), [folder, doc_dir]))
+        for m in re.finditer(
+            r"\\(sub)?(?:import|inputfrom|includefrom)\*?\s*"
+            r"\{([^}]*)\}\s*\{([^}]*)\}",
+            content,
+        ):
+            base = folder if m.group(1) else doc_dir
+            children.append(
+                (m.group(3), [posixpath.join(base, m.group(2).strip())])
+            )
+        for name, folders in children:
+            name = name.strip()
+            if not posixpath.splitext(name)[1]:
+                name += ".tex"
+            for child_folder in dict.fromkeys(folders):
+                child = posixpath.normpath(posixpath.join(child_folder, name))
+                if os.path.isfile(os.path.join(wdir, child)):
+                    break
+            else:
+                continue
+            if child in generated or COMPONENTS_DIR in child.split("/"):
+                continue
+            # What an imported file inputs is read from its folder too
+            pending.append(
+                (child, folder if len(folders) > 1 else child_folder)
+            )
+    numbers: list[dict[str, Any]] = []
+    for path in sources:
+        # Line endings as they are, so a number's span is where it is
+        with open(
+            os.path.join(wdir, path),
+            encoding="utf-8",
+            errors="replace",
+            newline="",
+        ) as f:
+            content = f.read()
+        found = find_typed_numbers(
+            content,
+            path,
+            main=path == document,
+            ignore_small_integers=ignore_small_integers,
+            ignore_math_integers=ignore_math_integers,
+        )
+        numbers += _with_cited_keys(found, content, False)
+    return numbers, sources, n_read
 
 
 def check_document_values(
@@ -2132,8 +2299,7 @@ def check_document_values(
     import math
 
     from calkit.browser_link import get_printed_numbers
-    from calkit.latex import COMPONENTS_DIR, read_ck_usage
-    from calkit.pipeline import stages_by_output
+    from calkit.latex import read_ck_usage
 
     def get_format(number: dict, value: float, by_figures: bool) -> str:
         """The ``\\ckvalue`` format that shows a value as typed."""
@@ -2205,189 +2371,124 @@ def check_document_values(
     ]
     ordered = sorted(values, key=lambda v: abs(v.value))
     magnitudes = [abs(v.value) for v in ordered]
-    # Files the pipeline writes, e.g., a table, are its values already
-    generated = set(stages_by_output(ck_info=ck_info, wdir=wdir))
-    # The document and what it inputs, relative to its folder, as TeX reads
-    # them from there, except that \import and \subimport name a folder
-    # their file, and what it inputs, is read from first
-    doc_dir = posixpath.dirname(document)
-    sources: list[str] = []
-    n_read = 0
-    pending = [(document, doc_dir)]
-    while pending:
-        path, folder = pending.pop(0)
-        if path in sources or not os.path.isfile(os.path.join(wdir, path)):
-            continue
-        sources.append(path)
-        with open(
-            os.path.join(wdir, path), encoding="utf-8", errors="replace"
-        ) as f:
-            content = re.sub(r"(?<!\\)%.*$", "", f.read(), flags=re.M)
-        n_read += len(re.findall(r"\\ck(?:value|refval)\b", content))
-        children: list[tuple[str, list[str]]] = []
-        for m in re.finditer(
-            r"\\(?:input|include|subfile)\s*\{([^}]*)\}", content
-        ):
-            children.append((m.group(1), [folder, doc_dir]))
-        for m in re.finditer(
-            r"\\(sub)?(?:import|inputfrom|includefrom)\*?\s*"
-            r"\{([^}]*)\}\s*\{([^}]*)\}",
-            content,
-        ):
-            base = folder if m.group(1) else doc_dir
-            children.append(
-                (m.group(3), [posixpath.join(base, m.group(2).strip())])
-            )
-        for name, folders in children:
-            name = name.strip()
-            if not posixpath.splitext(name)[1]:
-                name += ".tex"
-            for child_folder in dict.fromkeys(folders):
-                child = posixpath.normpath(posixpath.join(child_folder, name))
-                if os.path.isfile(os.path.join(wdir, child)):
-                    break
-            else:
-                continue
-            if child in generated or COMPONENTS_DIR in child.split("/"):
-                continue
-            # What an imported file inputs is read from its folder too
-            pending.append(
-                (child, folder if len(folders) > 1 else child_folder)
-            )
+    found, sources, n_read = find_document_numbers(
+        document,
+        wdir,
+        ck_info,
+        ignore_small_integers=ignore_small_integers,
+        ignore_math_integers=ignore_math_integers,
+    )
     numbers: list[TypedNumber] = []
-    for path in sources:
-        # Line endings as they are, so a number's span is where it is
-        with open(
-            os.path.join(wdir, path),
-            encoding="utf-8",
-            errors="replace",
-            newline="",
-        ) as f:
-            content = f.read()
-        found = find_typed_numbers(
-            content,
-            path,
-            main=path == document,
-            ignore_small_integers=ignore_small_integers,
-            ignore_math_integers=ignore_math_integers,
-        )
-        _with_cited_keys(found, content, False)
-        for number in found:
-            target = abs(number["value"])
-            status, shown = "no-source", None
-            suggestions: list[str] = []
-            candidates: list[PipelineValue] = []
-            by_figures = False
-            # An uncertainty is often shown to one or two figures, e.g., 0.05
-            # or 220, which is too coarse to match on its own, but not
-            # beside its value, from the same file
-            partner = numbers[-1] if numbers else None
-            if (
-                number.get("uncertainty")
-                and partner is not None
-                and partner.status == "matches"
-                and (partner.file, partner.pair) == (path, number["pair"])
-                and target > 0
-            ):
-                for unit in (number["unit"], number["figures_unit"]):
-                    candidates = [
-                        v
-                        for v in find_near(number, unit / 2 * (1 + 1e-9))
-                        if v.path == partner.candidates[0].path
-                    ]
-                    if candidates:
-                        status = "matches"
-                        by_figures = unit != number["unit"]
-                        break
-            if target > 0 and not candidates and not number["constraint"]:
-                if number["superscript"] or (
-                    number["integer"] and target < 10
-                ):
-                    candidates = find_near(number, max(target, 1) * 1e-12)
-                    if candidates:
-                        status = "matches"
-                tolerance = number["unit"] / 2 * (1 + 1e-9)
-                if (
-                    not candidates
-                    and tolerance / target <= MAX_MATCH_TOLERANCE
-                ):
-                    candidates = find_near(number, tolerance)
-                # Zeros ending an integer may be rounding, which is more of
-                # a guess, so it has to be shown more precisely
-                figures_tolerance = number["figures_unit"] / 2 * (1 + 1e-9)
-                if not candidates and (
-                    figures_tolerance / target <= MAX_MISMATCH_ERROR
-                    and figures_tolerance > tolerance
-                ):
-                    candidates = find_near(number, figures_tolerance)
-                    by_figures = bool(candidates)
+    for number in found:
+        target = abs(number["value"])
+        status, shown = "no-source", None
+        suggestions: list[str] = []
+        candidates: list[PipelineValue] = []
+        by_figures = False
+        # An uncertainty is often shown to one or two figures, e.g., 0.05
+        # or 220, which is too coarse to match on its own, but not
+        # beside its value, from the same file
+        partner = numbers[-1] if numbers else None
+        if (
+            number.get("uncertainty")
+            and partner is not None
+            and partner.status == "matches"
+            and (partner.file, partner.pair)
+            == (number["file"], number["pair"])
+            and target > 0
+        ):
+            for unit in (number["unit"], number["figures_unit"]):
+                candidates = [
+                    v
+                    for v in find_near(number, unit / 2 * (1 + 1e-9))
+                    if v.path == partner.candidates[0].path
+                ]
                 if candidates:
                     status = "matches"
-                elif tolerance / target <= MAX_MATCH_TOLERANCE:
-                    candidates = [
-                        v
-                        for v in find_near(number, 3 * tolerance)
-                        if abs(abs(v.value) - target) / target
-                        <= MAX_MISMATCH_ERROR
-                    ]
-                    if candidates:
-                        status = "mismatch"
-            # Printed by a notebook, which is more of a guess, so it has to be
-            # shown precisely
-            shown_error = number["unit"] / 2 * (1 + 1e-9)
-            in_notebooks = [
-                v
-                for v in printed
-                if not candidates
-                and not number["constraint"]
-                and target > 0
-                and shown_error / target <= MAX_MISMATCH_ERROR
-                and abs(abs(v.value) - target) <= shown_error
-                and not (number["negative"] and v.value > 0)
-            ]
+                    by_figures = unit != number["unit"]
+                    break
+        if target > 0 and not candidates and not number["constraint"]:
+            if number["superscript"] or (number["integer"] and target < 10):
+                candidates = find_near(number, max(target, 1) * 1e-12)
+                if candidates:
+                    status = "matches"
+            tolerance = number["unit"] / 2 * (1 + 1e-9)
+            if not candidates and tolerance / target <= MAX_MATCH_TOLERANCE:
+                candidates = find_near(number, tolerance)
+            # Zeros ending an integer may be rounding, which is more of
+            # a guess, so it has to be shown more precisely
+            figures_tolerance = number["figures_unit"] / 2 * (1 + 1e-9)
+            if not candidates and (
+                figures_tolerance / target <= MAX_MISMATCH_ERROR
+                and figures_tolerance > tolerance
+            ):
+                candidates = find_near(number, figures_tolerance)
+                by_figures = bool(candidates)
             if candidates:
-                best = candidates[0]
-                shown = (
-                    number["text"]
-                    if by_figures
-                    else get_shown(number, best.value)
-                )
-                suggestions = [
-                    f"\\ckvalue[{get_format(number, v.value, by_figures)}]"
-                    f"{{{v.path}}}{{{v.key}}}"
-                    for v in candidates
+                status = "matches"
+            elif tolerance / target <= MAX_MATCH_TOLERANCE:
+                candidates = [
+                    v
+                    for v in find_near(number, 3 * tolerance)
+                    if abs(abs(v.value) - target) / target
+                    <= MAX_MISMATCH_ERROR
                 ]
-            numbers.append(
-                TypedNumber(
-                    file=number["file"],
-                    line=number["line"],
-                    column=number["column"],
-                    text=("-" if number["negative"] else "") + number["text"],
-                    status=status,
-                    context=number["context"],
-                    percent=number["percent"],
-                    pair=number["pair"],
-                    cited=number.get("cited", False),
-                    suffix=number["suffix"],
-                    constraint=number["constraint"],
-                    value=number["value"],
-                    candidates=candidates,
-                    shown=shown,
-                    suggestions=suggestions,
-                    suggestion=suggestions[0] if suggestions else None,
-                    printed=in_notebooks,
-                    format=(
-                        get_format(number, in_notebooks[0].value, False)
-                        if in_notebooks
-                        else ""
-                    ),
-                    start=number["start"],
-                    end=number["end"],
-                    full_end=number["full_end"],
-                    unit=number["unit"],
-                    uncertainty=number.get("uncertainty", False),
-                )
+                if candidates:
+                    status = "mismatch"
+        # Printed by a notebook, which is more of a guess, so it has to be
+        # shown precisely
+        shown_error = number["unit"] / 2 * (1 + 1e-9)
+        in_notebooks = [
+            v
+            for v in printed
+            if not candidates
+            and not number["constraint"]
+            and target > 0
+            and shown_error / target <= MAX_MISMATCH_ERROR
+            and abs(abs(v.value) - target) <= shown_error
+            and not (number["negative"] and v.value > 0)
+        ]
+        if candidates:
+            best = candidates[0]
+            shown = (
+                number["text"] if by_figures else get_shown(number, best.value)
             )
+            suggestions = [
+                f"\\ckvalue[{get_format(number, v.value, by_figures)}]"
+                f"{{{v.path}}}{{{v.key}}}"
+                for v in candidates
+            ]
+        numbers.append(
+            TypedNumber(
+                file=number["file"],
+                line=number["line"],
+                column=number["column"],
+                text=("-" if number["negative"] else "") + number["text"],
+                status=status,
+                context=number["context"],
+                percent=number["percent"],
+                pair=number["pair"],
+                cited=number.get("cited", False),
+                suffix=number["suffix"],
+                constraint=number["constraint"],
+                value=number["value"],
+                candidates=candidates,
+                shown=shown,
+                suggestions=suggestions,
+                suggestion=suggestions[0] if suggestions else None,
+                printed=in_notebooks,
+                format=(
+                    get_format(number, in_notebooks[0].value, False)
+                    if in_notebooks
+                    else ""
+                ),
+                start=number["start"],
+                end=number["end"],
+                full_end=number["full_end"],
+                unit=number["unit"],
+                uncertainty=number.get("uncertainty", False),
+            )
+        )
     return DocumentValuesCheck(
         document=document,
         sources=sources,

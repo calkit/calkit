@@ -10,12 +10,19 @@ from calkit.reproducibility import (
     ReproCheck,
     check_document_values,
     check_reproducibility,
+    find_document_numbers,
     find_literals_in_project,
     find_retyped_values,
     find_scripts_not_in_pipeline,
     find_typed_numbers,
+    find_unattributed_markdown_numbers,
     find_unattributed_numbers,
     fix_document_values,
+)
+
+# Cases the browser extension's finder of typed numbers is tested against too
+TYPED_NUMBERS_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "..", "test", "typed-numbers.json"
 )
 
 
@@ -380,7 +387,9 @@ def test_find_retyped_values(tmp_dir):
     def values(tex, project_values=None):
         return [
             (f["value"], f["line"], f["column"])
-            for f in find_retyped_values(tex, "main.tex", project_values)
+            for f in find_retyped_values(
+                find_typed_numbers(tex, "main.tex", main=False), project_values
+            )
         ]
 
     project = {"0.42": "results.json:Cd", "1.25e-05": "results.json:Nu"}
@@ -431,7 +440,10 @@ def test_find_retyped_values(tmp_dir):
     assert values("The drag coefficient is 0.42.") == []
     # A finding names where the value came from, so the fix is obvious
     findings = find_retyped_values(
-        "line one\nand then 0.42 here\n", "paper/main.tex", project
+        find_typed_numbers(
+            "line one\nand then 0.42 here\n", "paper/main.tex", main=False
+        ),
+        project,
     )
     assert len(findings) == 1
     assert findings[0]["source"] == "results.json:Cd"
@@ -444,7 +456,9 @@ def test_find_retyped_values(tmp_dir):
     assert "\\ckvalue{results.json}{Cd}" in findings[0]["suggestion"]
     assert "json-to-latex" not in findings[0]["suggestion"]
     findings = find_retyped_values(
-        "and then 0.42 here", "main.tex", project, {"results.json:Cd"}
+        find_typed_numbers("and then 0.42 here", "main.tex", main=False),
+        project,
+        {"results.json:Cd"},
     )
     assert "json-to-latex" in findings[0]["suggestion"]
     # Calkit's own commands are masked, whatever their paths and options
@@ -550,21 +564,33 @@ def test_find_retyped_values(tmp_dir):
     assert "\\ckvalue{results/drag.json}{cases.a.cp}" in suggestions[3]
 
 
-def test_find_unattributed_numbers():
+def test_find_unattributed_numbers(tmp_dir):
     def values(tex, project_values=None):
+        with open("main.tex", "w") as f:
+            f.write(tex)
+        numbers, _, _ = find_document_numbers("main.tex", ".", {})
         return [
             (f["value"], f["line"], f["cited"])
-            for f in find_unattributed_numbers(tex, "main.tex", project_values)
+            for f in find_unattributed_numbers(numbers, project_values)
         ]
 
     tex = (
         "The deficit was 0.47.\n"
         "Smith~\\cite{smith} reports 0.52.\n"
         "The pump draws 1.25 kW. % calkit: ignore, from its datasheet\n"
+        "Python 3.13 fit 25\\% of 40 cases.\n"
     )
-    assert values(tex) == [("0.47", 1, False), ("0.52", 2, True)]
-    # One the project computes is left to find_retyped_values
-    assert values(tex, {"0.47": "results.json:Deficit"}) == [("0.52", 2, True)]
+    # Not a version after a name, or a whole number that isn't a percentage
+    assert values(tex) == [
+        ("0.47", 1, False),
+        ("0.52", 2, True),
+        ("25%", 4, False),
+    ]
+    # One the project computes is left to find_retyped_values, but a
+    # percentage isn't one for having a value's digits
+    assert values(
+        tex, {"0.47": "results.json:Deficit", "25": "results.json:N"}
+    ) == [("0.52", 2, True), ("25%", 4, False)]
 
 
 def test_find_typed_numbers() -> None:
@@ -654,6 +680,33 @@ def test_find_typed_numbers() -> None:
     assert texts("$12$ and 12", ignore_math_integers=True) == [
         ("12", 1, False, None)
     ]
+
+
+def test_find_typed_numbers_shared_cases(tmp_dir) -> None:
+    with open(TYPED_NUMBERS_PATH, encoding="utf-8") as f:
+        cases = json.load(f)
+    # What the browser extension's finder is tested against too
+    for case in cases["numbers"]:
+        found = [
+            ("-" if n["negative"] else "") + n["text"]
+            for n in find_typed_numbers(case["tex"], "main.tex", main=False)
+        ]
+        assert found == case.get("both", case.get("check")), case["tex"]
+    # Whether a value a document can read is matched to a typed number
+    for case in cases["matches"]:
+        with open("results.json", "w") as f:
+            json.dump({"other": 987654.25, "value": case["value"]}, f)
+        with open("main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{calkit}\n"
+                "\\begin{document}\nRead \\ckvalue{results.json}{other}.\n"
+                f"The value was {case['typed']} here.\n"
+                "\\end{document}\n"
+            )
+        (number,) = check_document_values("main.tex", ck_info={}).numbers
+        assert (number.status == "matches") == case.get(
+            "both", case.get("check")
+        ), case
 
 
 def test_find_typed_numbers_ranges_math_and_names() -> None:
@@ -883,7 +936,7 @@ def test_find_unattributed_numbers_markdown():
     def values(md):
         return [
             (f["value"], f["line"], f["cited"])
-            for f in find_unattributed_numbers(md, "index.qmd", markdown=True)
+            for f in find_unattributed_markdown_numbers(md, "index.qmd")
         ]
 
     md = (
@@ -913,7 +966,7 @@ def test_find_unattributed_numbers_markdown():
     ]
     # A long line, e.g., a Markdown paragraph, is shown around the number
     long = "Words " * 40 + "the score is 0.93 here " + "and more " * 40
-    (finding,) = find_unattributed_numbers(long, "index.md", markdown=True)
+    (finding,) = find_unattributed_markdown_numbers(long, "index.md")
     assert finding["context"].startswith("…")
     assert finding["context"].endswith("…")
     assert "the score is 0.93 here" in finding["context"]

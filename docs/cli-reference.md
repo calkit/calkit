@@ -4289,7 +4289,7 @@ Options:
 | `--no-github`                           | boolean | no       | False   | Do not create a release on GitHub.                                                                                                     |
 | `--no-push-tags`                        | boolean | no       | False   | Do not push Git tags to remote repository.                                                                                             |
 | `--publish-drafts`                      | boolean | no       | False   | Publish every release drafted with 'calkit new release --to github --draft', e.g., after merging their records. Takes no release name. |
-| `--github-latest`, `--no-github-latest` | boolean | no       |         | Whether GitHub draft is published as repo's latest release. Only project release is by default.                                        |
+| `--github-latest`, `--no-github-latest` | boolean | no       |         | Whether GitHub draft is published as repo's latest release, in place of what it was drafted with. Only project release is by default.  |
 | `--verbose`, `-v`                       | boolean | no       | False   | Print verbose output when publishing.                                                                                                  |
 
 <a id="subcommand-update-vscode-config"></a>

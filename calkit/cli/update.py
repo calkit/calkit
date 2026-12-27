@@ -159,7 +159,8 @@ def update_release(
             "--github-latest/--no-github-latest",
             help=(
                 "Whether GitHub draft is published as repo's latest "
-                "release. Only project release is by default."
+                "release, in place of what it was drafted with. Only "
+                "project release is by default."
             ),
         ),
     ] = None,
@@ -279,7 +280,9 @@ def update_release(
                     description=draft.get("description"),
                     embed_kit=bool(draft.get("includes_kit")),
                     include_pipeline=bool(draft.get("includes_pipeline")),
-                    make_latest=github_latest,
+                    make_latest=draft.get("github_latest")
+                    if github_latest is None
+                    else github_latest,
                     verbose=verbose,
                 )
             except Exception as e:

@@ -1017,6 +1017,9 @@ class Release(Model):
     # published once it's merged. An archival service says whether its own
     # drafts are published.
     draft: bool = False
+    # Whether one drafted for GitHub becomes the repo's latest release when
+    # it's published. Only a project release does unless this says.
+    github_latest: bool | None = None
 
 
 class StaticHtmlApp(Model):

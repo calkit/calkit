@@ -469,7 +469,18 @@ shifted.
 
 The copy is updated whenever values are: after each run, by
 `calkit update markdown`, and when the file is built into a PDF.
-In it:
+`calkit save` updates it too, so both files are saved together,
+and `calkit status` lists files whose copies are out of date.
+A file that only includes text can be a `markdown` stage's `target_path`,
+with no code blocks.
+
+Edit the text in the file it's from, not the copy.
+If the copy was edited since it was last committed or updated,
+Calkit stops and says so rather than undoing the edit.
+Make the edit in the other file instead,
+then delete the text between the markers to have it filled in again.
+
+In the copy:
 
 - Relative links and images point at the same files from the including
   file, e.g., `figures/plot.png` in the README is `../figures/plot.png` in
@@ -492,6 +503,30 @@ its inputs, as are the results files and images of what it includes, so
 editing the README rebuilds the paper.
 `calkit update markdown --check` fails if a copy is out of date.
 Markers in fenced code are examples and are left alone.
+
+### Including a documentation page
+
+<!-- TODO: needs human review -->
+
+A README is often made from the project's documentation,
+where links are to other pages of the site.
+Give the site's address with `site-url`:
+
+```md
+<!-- calkit include path=docs/installation.md section=installation shift-headings=1 site-url=https://docs.example.org -->
+<!-- /calkit include -->
+```
+
+- Links and images point at the site, e.g., `config.md#proxies` at
+  `https://docs.example.org/config#proxies`,
+  so they also work where the project's files aren't,
+  e.g., on PyPI.
+  Those that start with `/` are from the site's root.
+- MkDocs admonitions, e.g., `!!! note`, become GitHub alerts.
+
+The site is taken to be built from the folder the included file is in;
+if it's in a subfolder, name the site's with `site-dir`,
+e.g., `site-dir=docs`.
 
 ## Running
 

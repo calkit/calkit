@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -2514,10 +2515,10 @@ def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
             }
         }
     }
-    with pytest.raises(ValueError, match="declares no stages"):
-        expand_ck_info(ck_info)
-    del ck_info["pipeline"]["stages"]["readme"]
+    # A file that only includes text needs no stages of its own
     stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
+    assert list(stages) == ["paper/pdf"]
+    del ck_info["pipeline"]["stages"]["readme"]
     assert stages["paper/pdf"]["inputs"] == [
         "results.json",
         "figures/plot.png",
@@ -2644,3 +2645,146 @@ def test_get_shown_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             )
             assert (local_dir / "markdown-values.json").is_file()
             assert (local_dir / ".gitignore").read_text() == "*\n"
+
+
+def test_includes_from_site(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        convert_admonitions,
+        link_to_site,
+        set_includes,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "docs/guide").mkdir(parents=True)
+    (tmp_path / "docs/guide/start.md").write_text(
+        "# Start\n\n"
+        "[Same](other.md#part), [up](../index.md), [index](sub/index.md),\n"
+        "[root](/api.md), [out](../../src/a.py), [here](#start),\n"
+        "[url](https://example.org/a.md), `[code](a.md)`,\n"
+        "![Plot](../img/plot.png) <img src='/img/logo.png'>\n\n"
+        "```md\n# [Code](a.md)\n\n!!! note\n    Code.\n```\n\n"
+        "<!-- prettier-ignore -->\n"
+        '!!! warning "Careful"\n    One.\n\n    - Two\n\n'
+        "!!! abstract\n    Unknown.\n"
+    )
+    marker = (
+        "<!-- calkit include path=docs/guide/start.md section=start "
+        "site-url=https://example.org/docs/ site-dir=docs -->\n"
+    )
+    new, _ = set_includes(marker + "<!-- /calkit include -->\n", "README.md")
+    assert new == (
+        marker + "\n"
+        "[Same](https://example.org/docs/guide/other#part), "
+        "[up](https://example.org/docs), "
+        "[index](https://example.org/docs/guide/sub),\n"
+        "[root](https://example.org/docs/api), [out](src/a.py), "
+        "[here](#start),\n"
+        "[url](https://example.org/a.md), `[code](a.md)`,\n"
+        "![Plot](https://example.org/docs/img/plot.png) "
+        "<img src='https://example.org/docs/img/logo.png'>\n\n"
+        "```md\n# [Code](a.md)\n\n!!! note\n    Code.\n```\n\n"
+        "<!-- prettier-ignore -->\n"
+        "> [!WARNING]\n> **Careful**\n>\n> One.\n>\n> - Two\n\n"
+        "!!! abstract\n    Unknown.\n\n"
+        "<!-- /calkit include -->\n"
+    )
+    assert set_includes(new, "README.md") == (new, False)
+    # Prettier keeps an alert as it is only with a comment before it
+    assert convert_admonitions("Text.\n\n!!! tip\n    A.\n\nB.\n") == (
+        "Text.\n\n<!-- prettier-ignore -->\n> [!TIP]\n> A.\n\nB.\n"
+    )
+    # The site's folder is the file's own by default, or can be the project
+    assert link_to_site("[a](b.md) [c](../d.md)", "docs", "docs", "u") == (
+        "[a](u/b) [c](../d.md)"
+    )
+    assert link_to_site("[a](b.md) [c](../d.md)", "docs", ".", "u") == (
+        "[a](u/docs/b) [c](u/d)"
+    )
+    for attrs, match in [
+        ("site-url=example.org", "must start with"),
+        ("site-dir=docs", "with 'site-url='"),
+        ("site-url=https://example.org site-dir=src", "not in 'site-dir'"),
+        ("site-url", "needs a value"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=match):
+            set_includes(
+                f"<!-- calkit include path=docs/guide/start.md {attrs} -->\n"
+                "<!-- /calkit include -->\n",
+                "README.md",
+            )
+
+
+def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
+    from calkit.markdown import (
+        MarkdownParseError,
+        fill,
+        get_stale_includes,
+        write_filled,
+    )
+
+    def update() -> str:
+        text = readme.read_text()
+        new_text = fill(text, "README.md")
+        if new_text != text:
+            write_filled(new_text, "README.md")
+        return new_text
+
+    def git(*args: str) -> None:
+        subprocess.check_call(["git", *args])
+
+    monkeypatch.chdir(tmp_path)
+    readme = tmp_path / "README.md"
+    source = tmp_path / "a.md"
+    (tmp_path / "r.json").write_text('{"v": 7}')
+    value = "<!-- ckvalue r.json v -->{}<!-- /ckvalue -->"
+    source.write_text(f"One {value.format(0)}.\n")
+    start = "<!-- calkit include path=a.md -->\n"
+    end = "<!-- /calkit include -->\n"
+    # Text marked as an include for the first time is replaced
+    readme.write_text(start + "Old copy.\n" + end)
+    assert f"One {value.format(7)}." in update()
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "Start")
+    # A copy that's as committed, or as last filled in, is only out of date,
+    # including on another machine, which has no record of filling it
+    source.write_text("Two.\n")
+    assert "Two." in update()
+    source.write_text("Three.\n")
+    assert "Three." in update()
+    git("checkout", "-q", "README.md")
+    (tmp_path / ".calkit/local/markdown-includes.json").unlink()
+    assert "Three." in update()
+    # One a formatter wrapped, or whose value changed, isn't edited
+    source.write_text(f"A long line of text {value.format(0)}.\n")
+    update()
+    text = readme.read_text()
+    readme.write_text(text.replace("line of", "line\nof").replace("7", "8"))
+    source.write_text("Four.\n")
+    assert "Four." in update()
+    ck_info = {
+        "pipeline": {
+            "stages": {"r": {"kind": "markdown", "target_path": "README.md"}}
+        }
+    }
+    assert get_stale_includes(ck_info) == {}
+    source.write_text("Five.\n")
+    assert get_stale_includes(ck_info) == {"README.md": None}
+    # One someone edited is left alone, saying where to edit instead
+    text = readme.read_text().replace("Four", "Mine")
+    readme.write_text(text)
+    with pytest.raises(MarkdownParseError, match="README.md:1.*'a.md' was"):
+        update()
+    assert readme.read_text() == text
+    assert "edited here" in (get_stale_includes(ck_info)["README.md"] or "")
+    # Making the same edit there resolves it, as does deleting the text
+    source.write_text("Mine.\n")
+    assert update() == text
+    source.write_text("Six.\n")
+    readme.write_text(start + end)
+    assert "Six." in update()
+    # What a merge left is resolved by filling it
+    readme.write_text(text.replace("Mine", "<<<<<<< ours"))
+    (tmp_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n")
+    assert "Six." in update()

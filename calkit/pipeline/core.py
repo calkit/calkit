@@ -218,6 +218,9 @@ class PipelineStatus(BaseModel):
     switches: dict[str, str | None] = Field(default_factory=dict)
     # Stages that can't run on this machine, with why
     gated_stages: dict[str, str] = Field(default_factory=dict)
+    # Markdown files whose text included from others is out of date, with why
+    # a run couldn't update it, if it couldn't
+    stale_includes: dict[str, str | None] = Field(default_factory=dict)
     # DVC's data status, when asked for, computed alongside the stage status
     # so it reuses that index and those hashes; not part of the output
     dvc_data_status: dict | None = Field(default=None, exclude=True)
@@ -2299,6 +2302,10 @@ def get_status(
         }
         if not has_pipeline and not has_subprojects:
             return PipelineStatus.model_validate(result)
+        if not targets:
+            result["stale_includes"] = calkit.markdown.get_stale_includes(
+                ck_info
+            )
         # Environment checking and status filtering both read stages and
         # environments straight off this dict, so markdown stages have to
         # become ordinary ones before either runs.
@@ -2933,6 +2940,7 @@ def get_status(
             ignored_files_in_inputs=ignored_files_in_inputs,
             switches=result.get("switches", {}),
             gated_stages=result.get("gated_stages", {}),
+            stale_includes=result.get("stale_includes", {}),
             dvc_data_status=dvc_data_status,
             storage_problems=storage_problems,
         )

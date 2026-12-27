@@ -371,18 +371,12 @@ def from_markdown(
     with open(md_path, encoding="utf-8") as f:
         text = f.read()
     try:
-        new_text, _ = calkit.markdown.set_includes(text, md_path)
-        new_text, _ = calkit.markdown.set_values(
-            new_text, md_path, results=results
-        )
+        new_text = calkit.markdown.fill(text, md_path, results=results)
     except calkit.markdown.MarkdownParseError as e:
         raise_error(str(e))
-    # What's included may differ only until its values are filled
-    changed = new_text != text
+    if new_text != text:
+        calkit.markdown.write_filled(new_text, md_path)
     text = new_text
-    if changed:
-        with open(md_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
     for output in outputs:
         if output.endswith(".tex"):
             to_latex(output)

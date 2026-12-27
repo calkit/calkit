@@ -30,8 +30,10 @@ from __future__ import annotations
 
 import os
 import re
+import textwrap
 import unicodedata
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -1674,13 +1676,19 @@ def expand_ck_info(
         envs = extract_environments(blocks, md_path)
         specs = extract_stages(blocks, md_path)
         image_sources = extract_image_sources(blocks, md_path)
-        if not specs and not image_sources and md_stage.pdf is None:
+        if (
+            not specs
+            and not image_sources
+            and md_stage.pdf is None
+            and not has_includes(read_path)
+        ):
             raise ValueError(
                 f"Markdown stage '{stage_name}' declares no stages; "
                 "annotate a code block with 'calkit stage name=<name>' "
                 "to define one, give an image's Google source, e.g., with "
-                "'calkit google-drawings-export', or build the file into a "
-                "PDF with 'pdf'"
+                "'calkit google-drawings-export', include another file's "
+                "text with 'calkit include', or build the file into a PDF "
+                "with 'pdf'"
             )
         # A file declaring exactly one environment shouldn't have to name
         # it on every block.
@@ -3913,6 +3921,8 @@ _INCLUDE_ATTRS = (
     "heading",
     "with-heading",
     "shift-headings",
+    "site-url",
+    "site-dir",
 )
 _VALUES_BLOCK_TOKEN_RE = re.compile(
     _VALUES_RE.pattern.replace("(?P<attrs>", "(?P<battrs>")
@@ -3969,6 +3979,12 @@ class _Include:
     heading: str | None
     with_heading: bool
     shift_headings: int
+    # Where the site the file is a page of is published, and the folder it's
+    # built from
+    site_url: str | None
+    site_dir: str
+    # Its opening marker
+    marker: str
     # 0-indexed lines of its opening and closing markers
     start: int
     end: int
@@ -4210,6 +4226,43 @@ def _scan_includes(text: str, path: str, line_offset: int = 0) -> _IncludeScan:
                     path=path,
                     line=line_number,
                 )
+            site = {}
+            for key in ("site-url", "site-dir"):
+                value = attrs.get(key)
+                if value is not None and not isinstance(value, str):
+                    raise MarkdownParseError(
+                        f"'{key}' needs a value, e.g., "
+                        "'site-url=https://docs.example.org site-dir=docs'",
+                        path=path,
+                        line=line_number,
+                    )
+                site[key] = value
+            site_url = site["site-url"]
+            if site_url is not None and not re.match(r"https?://", site_url):
+                raise MarkdownParseError(
+                    "'site-url' must start with 'https://' or 'http://', "
+                    f"got: {site_url}",
+                    path=path,
+                    line=line_number,
+                )
+            if site["site-dir"] is not None and site_url is None:
+                raise MarkdownParseError(
+                    "'site-dir' is for linking to a site, with 'site-url='",
+                    path=path,
+                    line=line_number,
+                )
+            site_dir = Path(
+                os.path.normpath(
+                    site["site-dir"] or os.path.dirname(source) or "."
+                )
+            ).as_posix()
+            if site_dir != "." and not source.startswith(site_dir + "/"):
+                raise MarkdownParseError(
+                    f"Included file '{source}' is not in 'site-dir' "
+                    f"'{site_dir}'",
+                    path=path,
+                    line=line_number,
+                )
             include = _Include(
                 path=source,
                 fragment=parts.get("fragment"),
@@ -4217,6 +4270,9 @@ def _scan_includes(text: str, path: str, line_offset: int = 0) -> _IncludeScan:
                 heading=parts.get("heading"),
                 with_heading=with_heading,
                 shift_headings=shift,
+                site_url=site_url,
+                site_dir=site_dir,
+                marker=" ".join(line.split()),
                 start=i,
                 end=i,
             )
@@ -4339,6 +4395,38 @@ def _strip_include_markers(text: str) -> str:
     )
 
 
+def _map_links(text: str, get_dest: Callable[[str], str]) -> str:
+    """Replace where each link and image in Markdown text points, inline, in
+    reference definitions, and in HTML, outside code."""
+
+    def map_in(line: str, regex: re.Pattern) -> str:
+        spans = [m.span() for m in _CODE_SPAN_RE.finditer(line)]
+        out = []
+        last = 0
+        for m in regex.finditer(line):
+            if any(start <= m.start() < end for start, end in spans):
+                continue
+            start, end = m.span("dest")
+            dest = m.group("dest")
+            if dest.startswith("<") and dest.endswith(">"):
+                dest = f"<{get_dest(dest[1:-1])}>"
+            else:
+                dest = get_dest(dest)
+            out.append(line[last:start] + dest)
+            last = end
+        return "".join(out) + line[last:]
+
+    lines = text.splitlines(keepends=True)
+    fenced = _get_fenced(lines)
+    for i, line in enumerate(lines):
+        if fenced[i]:
+            continue
+        for regex in (_LINK_DEST_RE, _LINK_DEF_DEST_RE, _HTML_DEST_RE):
+            line = map_in(line, regex)
+        lines[i] = line
+    return "".join(lines)
+
+
 def rewrite_links(text: str, from_dir: str, to_dir: str) -> str:
     """Point the relative links and images in Markdown text, written from
     ``from_dir``, at the same files from ``to_dir``, both from the project
@@ -4361,53 +4449,130 @@ def rewrite_links(text: str, from_dir: str, to_dir: str) -> str:
             n += 1
         return "/".join([".."] * (len(start_parts) - n) + parts[n:]) or "."
 
-    def rebase(dest: str) -> str:
-        angled = dest.startswith("<") and dest.endswith(">")
-        url = dest[1:-1] if angled else dest
+    def rebase(url: str) -> str:
         if (
             not url
             or url.startswith(("/", "#", "\\"))
             or _URL_SCHEME_RE.match(url)
             or os.path.isabs(url)
         ):
-            return dest
+            return url
         split = re.search(r"[?#]", url)
         local = url[: split.start()] if split else url
         rest = url[split.start() :] if split else ""
         if not local:
-            return dest
+            return url
         joined = os.path.normpath(os.path.join(from_dir, local))
         new = get_relative_path(Path(joined).as_posix(), to_dir)
         if local.endswith("/") and not new.endswith("/"):
             new += "/"
-        new += rest
-        return f"<{new}>" if angled else new
-
-    def rebase_in(line: str, regex: re.Pattern) -> str:
-        spans = [m.span() for m in _CODE_SPAN_RE.finditer(line)]
-        out = []
-        last = 0
-        for m in regex.finditer(line):
-            if any(start <= m.start() < end for start, end in spans):
-                continue
-            start, end = m.span("dest")
-            out.append(line[last:start] + rebase(m.group("dest")))
-            last = end
-        return "".join(out) + line[last:]
+        return new + rest
 
     from_dir = Path(os.path.normpath(from_dir or ".")).as_posix()
     to_dir = Path(os.path.normpath(to_dir or ".")).as_posix()
     if from_dir == to_dir:
         return text
-    lines = text.splitlines(keepends=True)
+    return _map_links(text, rebase)
+
+
+def link_to_site(text: str, from_dir: str, site_dir: str, url: str) -> str:
+    """Point the links and images in a site's Markdown page, in
+    ``from_dir``, at the site published at ``url`` from the files in
+    ``site_dir``, e.g., ``compute.md#gpus`` at ``<url>/compute#gpus``.
+
+    A path starting with ``/`` is from the site's root. Links to files that
+    aren't part of the site are left alone.
+    """
+
+    def get_site_url(dest: str) -> str:
+        if (
+            not dest
+            or dest.startswith(("#", "?", "\\", "//"))
+            or _URL_SCHEME_RE.match(dest)
+        ):
+            return dest
+        split = re.search(r"[?#]", dest)
+        local = dest[: split.start()] if split else dest
+        rest = dest[split.start() :] if split else ""
+        path = (
+            os.path.join(site_dir, local.lstrip("/"))
+            if local.startswith("/")
+            else os.path.join(from_dir, local)
+        )
+        path = Path(os.path.normpath(path)).as_posix()
+        if site_dir != ".":
+            if path != site_dir and not path.startswith(site_dir + "/"):
+                return dest
+            path = path[len(site_dir) + 1 :]
+        elif path == ".." or path.startswith("../"):
+            return dest
+        # A page is published without its extension, and an index as its
+        # folder
+        if path.endswith(".md"):
+            path = path.removesuffix(".md")
+            if path == "index" or path.endswith("/index"):
+                path = path.removesuffix("index").rstrip("/")
+        elif path == ".":
+            path = ""
+        return url.rstrip("/") + ("/" + path if path else "") + rest
+
+    return _map_links(text, get_site_url)
+
+
+# What each MkDocs admonition is as a GitHub alert
+_ALERTS = {
+    "note": "NOTE",
+    "info": "NOTE",
+    "tip": "TIP",
+    "important": "IMPORTANT",
+    "warning": "WARNING",
+    "danger": "CAUTION",
+    "caution": "CAUTION",
+}
+_ADMONITION_RE = re.compile(
+    r"^!!!\s+(?P<kind>\w+)[ \t]*(?:\"(?P<title>[^\"]*)\")?\s*$"
+)
+_PRETTIER_IGNORE = "<!-- prettier-ignore -->"
+
+
+def convert_admonitions(text: str) -> str:
+    """Convert MkDocs admonitions, e.g., ``!!! note``, which GitHub shows as
+    they're written, into GitHub alerts, e.g., ``> [!NOTE]``.
+
+    A kind GitHub has no alert for is left alone. Each alert has a comment
+    before it to keep Prettier from joining its first two lines.
+    """
+    lines = text.splitlines()
     fenced = _get_fenced(lines)
-    for i, line in enumerate(lines):
-        if fenced[i]:
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        m = None if fenced[i] else _ADMONITION_RE.match(lines[i])
+        kind = None if m is None else _ALERTS.get(m.group("kind").lower())
+        if m is None or kind is None:
+            out.append(lines[i])
+            i += 1
             continue
-        for regex in (_LINK_DEST_RE, _LINK_DEF_DEST_RE, _HTML_DEST_RE):
-            line = rebase_in(line, regex)
-        lines[i] = line
-    return "".join(lines)
+        i += 1
+        body = []
+        while i < len(lines) and (
+            not lines[i].strip() or lines[i].startswith((" ", "\t"))
+        ):
+            body.append(lines[i])
+            i += 1
+        while body and not body[-1].strip():
+            body.pop()
+            i -= 1
+        while out and not out[-1].strip():
+            out.pop()
+        if not out or out[-1].strip() != _PRETTIER_IGNORE:
+            out += ["", _PRETTIER_IGNORE] if out else [_PRETTIER_IGNORE]
+        out.append(f"> [!{kind}]")
+        if m.group("title"):
+            out += [f"> **{m.group('title')}**", ">"]
+        body = textwrap.dedent("\n".join(body)).split("\n")
+        out += [f"> {line}".rstrip() for line in body]
+    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
 
 
 def shift_headings(text: str, n: int) -> str:
@@ -4569,7 +4734,13 @@ def _resolve_includes(
             + body
             + "<!-- /calkit values -->\n" * max(n_open, 0)
         )
-        body = rewrite_links(body, os.path.dirname(include.path), md_dir)
+        source_dir = os.path.dirname(include.path)
+        if include.site_url is not None:
+            body = link_to_site(
+                body, source_dir, include.site_dir, include.site_url
+            )
+            body = convert_admonitions(body)
+        body = rewrite_links(body, source_dir, md_dir)
         body = shift_headings(body, include.shift_headings)
         # Set apart by blank lines, or pandoc reads a marker right after a
         # paragraph as part of it, and with it what's included
@@ -4606,9 +4777,13 @@ def set_includes(
     a results file's is. The copy is that text with includes in it
     resolved, its fragment and include markers removed, its relative links
     pointed at the same files from this file's directory, its headings
-    shifted by ``shift-headings``, and a blank line before and after it. Value markers are kept, to be filled here; a
-    fragment in a ``calkit values`` block is copied into one for the same
-    file. Markers in fenced code are examples and are left alone.
+    shifted by ``shift-headings``, and a blank line before and after it.
+    With ``site-url``, the file is a page of a site published there from the
+    files in ``site-dir``, by default its own folder, so its links point at
+    the site, and its admonitions become GitHub alerts. Value markers are
+    kept, to be filled here; a fragment in a ``calkit values`` block is
+    copied into one for the same file. Markers in fenced code are examples
+    and are left alone.
 
     Returns the new text and whether anything changed. A missing file or
     fragment, a cycle, or a marker that can't be read raises
@@ -4619,3 +4794,199 @@ def set_includes(
         text, path, wdir=wdir, stack=[(path, None)], read_paths=[]
     )
     return new_text, new_text != text
+
+
+def has_includes(fpath: str) -> bool:
+    """Whether the Markdown file at ``fpath`` includes any other's text."""
+    with open(fpath, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    return any(
+        _INCLUDE_RE.match(line) and not fenced
+        for line, fenced in zip(lines, _get_fenced(lines))
+    )
+
+
+# Hashes of what each include has been filled with, to tell a copy someone
+# edited from one that's only out of date
+INCLUDES_FPATH = os.path.join(".calkit", "local", "markdown-includes.json")
+# Enough that switching branches doesn't make an earlier copy look edited
+MAX_INCLUDE_HASHES = 50
+
+
+def _get_include_hashes(
+    text: str, path: str
+) -> dict[str, tuple[str, _Include]]:
+    """A hash of what each include in Markdown text holds, empty if it holds
+    nothing, and the include, by its marker, numbered if repeated.
+
+    Values, which are filled in separately, and what a formatter changes,
+    i.e., spacing and the width of a table's rules, don't count.
+    """
+    import hashlib
+
+    lines = text.splitlines(keepends=True)
+    hashes: dict[str, tuple[str, _Include]] = {}
+    for include in _scan_includes(text, path).includes:
+        body = "".join(lines[include.start + 1 : include.end])
+        body = _ANY_VALUE_RE.sub(
+            lambda m: re.sub(r"-->.*?<!--", "--><!--", m.group(), flags=re.S),
+            body,
+        )
+        body = " ".join(re.sub(r"-{3,}", "---", body).split())
+        key = include.marker
+        n = 1
+        while key in hashes:
+            n += 1
+            key = f"{include.marker} {n}"
+        hashes[key] = (
+            hashlib.sha256(body.encode()).hexdigest() if body else "",
+            include,
+        )
+    return hashes
+
+
+def _read_include_hashes(wdir: str | None) -> dict[str, dict[str, list[str]]]:
+    import json
+
+    try:
+        with open(
+            os.path.join(wdir or ".", INCLUDES_FPATH), encoding="utf-8"
+        ) as f:
+            recorded = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return recorded if isinstance(recorded, dict) else {}
+
+
+def _check_includes_not_edited(
+    text: str, new_text: str, markdown_path: str, wdir: str | None
+) -> None:
+    """Raise ``MarkdownParseError`` if updating Markdown text's includes to
+    ``new_text`` would lose an edit made to one, rather than to the file it's
+    from.
+
+    That's one that holds neither what it did in the last commit nor
+    anything Calkit has filled it with here. An empty one, or one marked
+    since the last commit, has nothing to lose, and one a merge is changing
+    is resolved by filling it.
+    """
+    import calkit.git
+    import calkit.merge
+
+    path = Path(markdown_path).as_posix()
+    new_hashes = _get_include_hashes(new_text, path)
+    recorded = _read_include_hashes(wdir).get(path) or {}
+    suspects = {
+        key: (value, include)
+        for key, (value, include) in _get_include_hashes(text, path).items()
+        if value
+        and value != new_hashes[key][0]
+        and value not in recorded.get(key, [])
+    }
+    if not suspects:
+        return
+    committed: dict[str, tuple[str, _Include]] = {}
+    try:
+        repo = calkit.git.get_repo(wdir)
+        if calkit.merge.get_operation(repo) is not None:
+            return
+        repo_path = os.path.relpath(
+            os.path.realpath(os.path.join(wdir or ".", path)),
+            os.path.realpath(str(repo.working_dir)),
+        )
+        content = calkit.git.read_at_ref(
+            repo, "HEAD", Path(repo_path).as_posix()
+        )
+        if content is not None:
+            committed = _get_include_hashes(content.decode("utf-8"), path)
+    except Exception:
+        # Not in Git, or its last version can't be read, so only what was
+        # recorded says
+        pass
+    for key, (value, include) in suspects.items():
+        if key not in committed and key not in recorded:
+            continue
+        if key in committed and committed[key][0] == value:
+            continue
+        raise MarkdownParseError(
+            f"Text included from '{include.path}' was edited here, which "
+            f"updating it would undo; edit '{include.path}' instead, then "
+            "delete the text here to have it filled in again",
+            path=path,
+            line=include.start + 1,
+        )
+
+
+def fill(
+    text: str,
+    markdown_path: str,
+    wdir: str | None = None,
+    results: dict[str, str] | None = None,
+    data: dict[str, Any] | None = None,
+) -> str:
+    """Bring the includes in a Markdown file's text into line with the files
+    they name, and then its values into line with their results files.
+
+    See ``set_includes`` and ``set_values``. Raises ``MarkdownParseError`` if
+    that would lose an edit made to included text.
+    """
+    new_text, changed = set_includes(text, markdown_path, wdir=wdir)
+    if changed:
+        _check_includes_not_edited(text, new_text, markdown_path, wdir)
+    new_text, _ = set_values(
+        new_text, markdown_path, wdir=wdir, results=results, data=data
+    )
+    return new_text
+
+
+def write_filled(text: str, markdown_path: str) -> None:
+    """Write a Markdown file ``fill`` changed, recording what its includes
+    hold so a later edit to one can be told from it."""
+    import json
+
+    from calkit.core import ensure_local_dir
+
+    with open(markdown_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    path = Path(markdown_path).as_posix()
+    hashes = _get_include_hashes(text, path)
+    if not hashes:
+        return
+    recorded = _read_include_hashes(None)
+    entry = recorded.get(path) or {}
+    recorded[path] = {
+        key: [
+            value,
+            *(h for h in entry.get(key, []) if h != value),
+        ][:MAX_INCLUDE_HASHES]
+        for key, (value, _) in hashes.items()
+    }
+    try:
+        ensure_local_dir()
+        with open(INCLUDES_FPATH, "w", encoding="utf-8") as f:
+            json.dump(recorded, f, sort_keys=True)
+    except OSError:
+        pass
+
+
+def get_stale_includes(ck_info: dict) -> dict[str, str | None]:
+    """Markdown stages' files whose included text a run would update, with
+    why it can't for any it couldn't."""
+    stale: dict[str, str | None] = {}
+    for path in sorted(set(get_markdown_stages(ck_info).values())):
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            new_text, changed = set_includes(text, path)
+            if not changed:
+                continue
+            _check_includes_not_edited(text, new_text, path, None)
+            hashes = _get_include_hashes(text, path)
+            new_hashes = _get_include_hashes(new_text, path)
+            if any(hashes[key][0] != new_hashes[key][0] for key in hashes):
+                stale[path] = None
+        except OSError:
+            continue
+        except MarkdownParseError as e:
+            stale[path] = str(e)
+    return stale

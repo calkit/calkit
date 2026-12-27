@@ -568,7 +568,7 @@ def update_markdown(
     What each include holds, e.g., between
     '<!-- calkit include path=README.md section=results -->' and
     '<!-- /calkit include -->', is rewritten from the section, fragment, or
-    whole file it names.
+    whole file it names, unless it was edited there, which that would undo.
     Each value marker's text, e.g., the 0.29 in
     '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is
     rewritten from the JSON, YAML, or TOML results file and key it names.
@@ -630,14 +630,11 @@ def update_markdown(
                     f"was imported from {source}"
                 )
         try:
-            new_text, _ = calkit.markdown.set_includes(text, path)
-            new_text, _ = calkit.markdown.set_values(
-                new_text, path, results=results, data=refvals
+            new_text = calkit.markdown.fill(
+                text, path, results=results, data=refvals
             )
         except calkit.markdown.MarkdownParseError as e:
             raise_error(str(e))
-        # What's included may differ only until its values are filled, so
-        # this compares what the file would say once both are
         if new_text == text:
             continue
         stale.append(path)
@@ -660,8 +657,7 @@ def update_markdown(
             verb = "is" if what == "included text" else "are"
             typer.echo(f"{what.capitalize()} in {path} {verb} out of date")
             continue
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(new_text)
+        calkit.markdown.write_filled(new_text, path)
         typer.echo(f"Updated {what} in {path}")
     for problem in problems:
         warn(problem)

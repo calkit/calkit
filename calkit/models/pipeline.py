@@ -616,6 +616,7 @@ class Stage(Model):
         "map-paths",
         "marimo-html-wasm",
         "markdown",
+        "markdown-includes",
         "markdown-pdf",
         "procedure",
         "questions-to-latex",
@@ -5026,12 +5027,52 @@ class MarkdownPdf(Model):
     )
 
 
+class _MarkdownIncludesStage(Stage):
+    """Fills in what a Markdown file includes from others: what a Markdown
+    stage compiles to when its file has includes, rather than a kind to
+    write.
+
+    It depends on the parts of the files it includes, and has no outputs,
+    since the file it writes to is also written by hand, and by a run, with
+    the values and output of its other stages, which may not have run yet.
+    """
+
+    # Left out of the schema and docs, since no one writes it
+    internal: ClassVar[bool] = True
+    kind: Literal["markdown-includes"] = "markdown-includes"
+    target_path: RelativeChildPathString = Field(
+        description="Path to the Markdown file."
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        path = shlex.quote(self.target_path)
+        return f"calkit update markdown {path} --allow-missing"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts
+        import calkit.markdown
+
+        # A file another stage writes is an input as a whole
+        return [
+            calkit.file_parts.get_path(path, part)
+            for path, part in calkit.markdown.get_included_parts(
+                os.path.join(project_dir or ".", self.target_path),
+                self.target_path,
+            )
+            if path not in self.inputs
+        ]
+
+
 class _MarkdownPdfStage(Stage):
     """A Markdown file built into a PDF with pandoc and LaTeX: what a
     Markdown stage's ``pdf`` compiles to, rather than a kind to write.
 
-    Value markers are filled from their results files, and each is linked
-    to the question on the project's hub whose evidence cites it. The
+    Includes are filled from the files they name, which it depends on, and
+    value markers from their results files, each linked to the question on
+    the project's hub whose evidence cites it. The
     template gets the Calkit version and the project's URL as the
     ``calkit-version``, ``project-url``, and ``project`` variables.
     """
@@ -5232,6 +5273,7 @@ class Pipeline(Model):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarkdownStage
+                | SkipJsonSchema[_MarkdownIncludesStage]
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
             ),

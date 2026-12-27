@@ -481,7 +481,9 @@ Stale stages:
 ```
 
 and `calkit run` fills it in.
+Text that what's included includes itself is an input too.
 Edits to the rest of the other file don't make it stale.
+If there's no such section or fragment, compiling the pipeline is an error.
 A file that only includes text needs no code blocks,
 and one built into a PDF is filled in by the stage that builds it.
 

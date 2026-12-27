@@ -289,7 +289,7 @@ def test_compile_time_inputs(tmp_path):
         repo, {"config.yaml.dvc": "outs:\n- path: config.yaml\n"}, "use DVC"
     )
     assert statuses()["sim"].status == "up-to-date"
-    # Nor can what a Markdown file includes from another
+    # Nor can a part with a name this version doesn't know
     included = file_parts.get_path("README.md", "section=install")
     dvc_yaml["stages"]["sim"]["deps"] = [included]
     dvc_lock["stages"]["sim"]["deps"] = [{"path": included, "md5": "0"}]

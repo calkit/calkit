@@ -4642,7 +4642,9 @@ def test_run_offers_git_install(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail() -> None:
         raise error
 
-    monkeypatch.setattr("calkit.cli._only_invoked", lambda app, args: fail)
+    monkeypatch.setattr(
+        "calkit.cli._only_invoked", lambda app, args, found: fail
+    )
     monkeypatch.setattr(sys, "argv", ["calkit", "config", "github-ssh"])
     # Where it can be installed, it's offered, then the command runs again,
     # unless Git still doesn't run, which would only offer it again
@@ -8533,6 +8535,94 @@ def test_run_fails_naming_every_markdown_whose_values_cant_be_written(tmp_dir):
         assert f.read().strip() == "good"
     with open("b-good.md") as f:
         assert "-->7<!-- /calkit value -->" in f.read()
+
+
+def test_run_fills_markdown_includes(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("r.json", "w") as f:
+        json.dump({"v": 7}, f)
+    with open("README.md", "w") as f:
+        f.write(
+            "# Project\n\n"
+            "<!-- calkit fragment name=result -->\n"
+            "The value is <!-- ckvalue r.json v -->0<!-- /ckvalue -->.\n"
+            "<!-- /calkit fragment -->\n"
+        )
+    os.makedirs("docs")
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "```sh calkit stage name=echo environment=_system\n"
+            "echo hi\n"
+            "```\n\n"
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "notes": {"kind": "markdown", "target_path": "docs/notes.md"}
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    # The included text is filled in, and then its values
+    with open("docs/notes.md") as f:
+        assert (
+            "<!-- calkit include path=README.md fragment=result -->\n\n"
+            "The value is <!-- ckvalue r.json v -->7<!-- /ckvalue -->.\n\n"
+            "<!-- /calkit include -->\n"
+        ) in f.read()
+    # Filling it in is a stage of its own, with the file's stage's name
+
+    def get_stale_stages() -> dict:
+        out = subprocess.check_output(["calkit", "status", "--json"])
+        status = json.loads(out)["pipeline"]
+        assert not status["errors"]
+        return status["stale_stages"]
+
+    assert get_stale_stages() == {}
+    with open("README.md") as f:
+        readme = f.read()
+    with open("README.md", "w") as f:
+        f.write(readme.replace("# Project", "# My project"))
+    assert get_stale_stages() == {}
+    with open("README.md", "w") as f:
+        f.write(readme.replace("The value", "The new value"))
+    assert list(get_stale_stages()) == ["notes"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "README.md (fragment=result)" in out
+    subprocess.check_call(["calkit", "run", "notes"])
+    assert get_stale_stages() == {}
+    with open("docs/notes.md") as f:
+        filled = f.read()
+    assert "The new value is <!-- ckvalue r.json v -->7<" in filled
+    # A copy that was edited is left alone, and fails the run
+    with open("docs/notes.md", "w") as f:
+        f.write(filled.replace("The new", "My"))
+    with open("README.md", "w") as f:
+        f.write(readme)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode != 0
+    assert "Text included from 'README.md' was edited" in res.stderr
+    with open("docs/notes.md") as f:
+        assert "My value" in f.read()
+    # A file with nothing but includes needs no code blocks
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    subprocess.check_call(["calkit", "run"])
+    with open("docs/notes.md") as f:
+        assert "The value is <!-- ckvalue r.json v -->7<" in f.read()
+    assert get_stale_stages() == {}
 
 
 def test_run_untracks_git_tracked_outputs(tmp_dir):

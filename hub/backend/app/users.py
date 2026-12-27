@@ -17,6 +17,7 @@ from sqlmodel import Session, col, func, select
 
 import app.stripe
 import calkit.google
+import calkit.presentations
 from app import utcnow
 from app.config import settings
 from app.core import (
@@ -1300,9 +1301,12 @@ def put_google_slides_figure(
     presentation_id: str,
     path: str,
     content: bytes,
+    project: str | None = None,
 ) -> dict[str, Any]:
     """Put the latest version of a project figure in a Google Slides
-    presentation, returning what ``calkit.google.Client.put_figure`` does.
+    presentation, linked to the ``project`` the caller names, e.g.,
+    'calkit://calkit.io/alice/wake', returning what
+    ``calkit.google.Client.put_figure`` does.
 
     The client is made only once the figure is known to be one Slides can
     show, since making it can refresh the Google token.
@@ -1313,7 +1317,14 @@ def put_google_slides_figure(
         raise HTTPException(422, str(e))
     client = get_client()
     with host_google_images({path: content}, "presentation") as urls:
-        return dict(client.put_figure(presentation_id, path, urls[path]))
+        return dict(
+            client.put_figure(
+                presentation_id,
+                path,
+                urls[path],
+                calkit.presentations.parse_project_uri(project),
+            )
+        )
 
 
 def raise_google_error(e: calkit.google.GoogleError) -> NoReturn:

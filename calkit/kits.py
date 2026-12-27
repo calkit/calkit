@@ -748,7 +748,7 @@ def build(
         with open(".dvc/config") as dvc_config_file:
             overrides[".dvc/config"] = scrub_dvc_config(dvc_config_file.read())
     # Keep the stage run records for the calkit's stages, without the ID of
-    # the machine they ran on
+    # the machine they ran on, or the email of who marked one up to date
     runs_path = ".calkit/stage-runs.json"
     if os.path.isfile(runs_path):
         with open(runs_path) as runs_file:
@@ -757,8 +757,15 @@ def build(
             k: v for k, v in runs.items() if k in (lock.get("stages") or {})
         }
         for run in runs.values():
-            if isinstance(run.get("system"), dict):
-                run["system"].pop("machine_id", None)
+            for ran in [run, run.get("last_run") or {}]:
+                if isinstance(ran.get("system"), dict):
+                    ran["system"].pop("machine_id", None)
+            for attestation in [
+                run.get("attestation") or {},
+                *(run.get("earlier_attestations") or []),
+            ]:
+                if isinstance(attestation.get("by"), dict):
+                    attestation["by"].pop("email", None)
         overrides[runs_path] = json.dumps(runs, indent=2) + "\n"
     # Leave out the DVC cache, besides directory listings, since files come
     # in the workspace; what describes this machine; and anything in .calkit
@@ -1067,6 +1074,28 @@ def write_copy(
     with open(dest_path, "wb") as f:
         f.write(embed(data, path, kit))
     return kit, manifest
+
+
+def describe_attestation(kit: EmbeddedKit) -> str | None:
+    """Who marked what a kit goes with up to date without running its stage,
+    when, and why, or ``None`` if it was run.
+    """
+    import calkit.pipeline
+
+    try:
+        locked = read_project_yaml(kit.kit, "dvc.lock").get("stages") or {}
+        runs = read_project_yaml(kit.kit, ".calkit/stage-runs.json")
+        made_by = calkit.pipeline.get_lock_stage_for_output(
+            kit.manifest.artifact.path, {"stages": locked}
+        )
+    # Those from before runs were kept have none
+    except (KitError, KeyError):
+        return None
+    if made_by is None:
+        return None
+    return calkit.pipeline.describe_attestation(
+        calkit.pipeline.get_recorded_run(made_by, locked, runs) or {}
+    )
 
 
 def read(path: str) -> EmbeddedKit | None:

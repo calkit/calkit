@@ -33,7 +33,7 @@ format: ## Automatically format files and regenerate what's generated.
 DATA_STAGES := find-calkit-projects find-calkit-papers traction
 
 # The examples run-pipeline.yml runs, as its EXAMPLES lists them
-EXAMPLES := latex-word markdown markdown-python myst quarto subprojects
+EXAMPLES := latex-word markdown markdown-python myst powerpoint quarto subprojects
 
 # The examples the branch could make stale, chosen as run-pipeline.yml
 # does: all of them if it changes Calkit itself, apart from its tests,
@@ -125,7 +125,7 @@ sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
 	@echo "🚀 Generating docs references"
 	@uv run python scripts/generate-docs-references.py
 	@echo "🚀 Syncing documentation"
-	@uv run python scripts/sync-docs.py
+	@uv run calkit update markdown README.md
 
 .PHONY: unreleased
 unreleased: ## List each product's commits since its last release.

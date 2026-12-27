@@ -1053,6 +1053,88 @@ data = pd.read_csv("data.csv")
     assert "sys" not in deps
 
 
+def test_detect_python_dependencies_local_modules(tmp_dir):
+    os.makedirs("scripts/pkg")
+    os.makedirs("scripts/lib")
+    os.makedirs("scripts/wandb")
+    os.makedirs("src")
+    for path in [
+        "scripts/utils.py",
+        "scripts/pkg/__init__.py",
+        "scripts/lib/tools.py",
+        "src/shared.py",
+        "requests.py",
+    ]:
+        with open(path, "w") as f:
+            f.write("")
+    script_content = """
+import sys
+
+sys.path.append("src")
+
+import numpy
+import pkg.missing
+import requests
+import shared
+import utils
+import wandb
+from lib import tools
+from lib.tools import load
+from utils import plot
+"""
+    with open("scripts/plot.py", "w") as f:
+        f.write(script_content)
+    # The root's requests.py isn't on the script's path, and a folder with no
+    # modules in it, e.g., wandb's output, doesn't hide the package
+    deps = detect_python_dependencies(script_path="scripts/plot.py")
+    assert deps == ["numpy", "requests", "wandb"]
+    # A notebook finds modules in its own folder too
+    notebook = {
+        "cells": [
+            {"cell_type": "code", "source": "import utils\nimport numpy"}
+        ]
+    }
+    with open("scripts/nb.ipynb", "w") as f:
+        json.dump(notebook, f)
+    deps = detect_dependencies_from_notebook("scripts/nb.ipynb", "python")
+    assert deps == ["numpy"]
+
+
+def test_detect_python_dependencies_namespace_dirs(tmp_dir):
+    os.makedirs("scripts/lib/sub")
+    os.makedirs("scripts/lib2")
+    os.makedirs("scripts/wandb")
+    for path in ["scripts/lib/sub/m.py", "scripts/lib2/m.py"]:
+        with open(path, "w") as f:
+            f.write("")
+    # A folder with modules in it is a package without an __init__.py, but
+    # an empty one doesn't hide an installed package, however it's imported
+    script_content = """
+import lib2
+from lib.sub import *
+from lib2 import *
+from numpy import *
+from wandb import *
+"""
+    with open("scripts/plot.py", "w") as f:
+        f.write(script_content)
+    deps = detect_python_dependencies(script_path="scripts/plot.py")
+    assert deps == ["numpy", "wandb"]
+
+
+def test_detect_dependencies_from_notebook_sys_path(tmp_dir):
+    os.makedirs("nb/lib")
+    with open("nb/lib/helpers.py", "w") as f:
+        f.write("")
+    # Relative sys.path entries are relative to the notebook's folder
+    source = "import sys\nsys.path.append('lib')\nimport helpers\nimport numpy"
+    notebook = {"cells": [{"cell_type": "code", "source": source}]}
+    with open("nb/nb.ipynb", "w") as f:
+        json.dump(notebook, f)
+    deps = detect_dependencies_from_notebook("nb/nb.ipynb", "python")
+    assert deps == ["numpy"]
+
+
 def test_detect_python_dependencies_from_code():
     """Test detection of Python dependencies from code string."""
     code = """

@@ -53,8 +53,10 @@ to be fully understood.
 
 <!-- TODO: needs human review -->
 
-## Keeping everything up to date
+## Using things in multiple places
 
+The same figure, value, or text is often needed in more than one place,
+e.g., a paper, a talk, and a document shared with collaborators.
 What brings a file up to date depends on where it comes from
 and how it's connected to others.
 To tell which of these something is, ask where it can be edited.
@@ -88,12 +90,41 @@ is only edited in Google Drawings, so it's an import.
 A stage exports it to a PNG, which is how it's kept up to date,
 and an include shows the PNG in the Markdown file.
 
-These combine in larger documents too.
-A drawing's PNG is imported and included in a paper,
-the paper's folder is synced with Overleaf,
-and a stage builds its PDF.
-So it's the paper that's synced, and the figure is included in it:
-the paper's text can be edited on Overleaf, but the figure can't.
+<!-- TODO: needs human review -->
+
+### Example: one figure in three documents
+
+Say a script makes `figures/power.png`,
+which is shown in a paper on Overleaf, a talk in Google Slides,
+and a report in Google Docs.
+The figure is made once, by a stage, and each document includes it:
+
+|            | How the document is connected                                             | How it includes the figure                                          | Bring up to date with            |
+| ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------- |
+| **Paper**  | `paper` is synced with Overleaf, and a stage builds `paper/main.pdf`      | `\ckfigure{figures/power.png}` in `paper/main.tex`                  | `calkit run`, then `calkit sync` |
+| **Talk**   | It's imported from Google Slides, by a stage that exports `talk/talk.pdf` | An image on a slide, with the figure listed in the stage's `inputs` | `calkit run`                     |
+| **Report** | `docs/report.md` is synced with a Google Docs document                    | `![Power](../figures/power.png)` in `docs/report.md`                | `calkit run`, then `calkit sync` |
+
+After editing the script, two commands update all of them:
+
+```sh
+# Remake the figure, build the paper, and update and export the talk
+calkit run
+# Send the new figure to Overleaf and Google Docs
+calkit sync
+```
+
+Collaborators can edit the text in any of the three.
+`calkit sync` brings in edits to the paper and the report,
+and `calkit run` exports the talk again if its slides were edited.
+The figure can't be edited in any of them, only by changing the script,
+since a copy replaced in a document is put back the next time it's
+refreshed.
+
+If the figure were a drawing in Google Drawings instead,
+it would be imported by a stage that exports it to `figures/power.png`,
+and edited there rather than in a script.
+Nothing about the three documents would change.
 
 ### Stages
 

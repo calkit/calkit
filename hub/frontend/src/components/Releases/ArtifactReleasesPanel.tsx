@@ -68,7 +68,9 @@ const ArtifactReleasesPanel = ({
   // Only releases that specifically target this artifact's path -- not
   // whole-project releases, which would otherwise flood every artifact's panel
   // (e.g. after importing many project releases from GitHub).
-  const matching = (releasesQuery.data ?? []).filter((r) => r.path === path)
+  const matching = (releasesQuery.data ?? []).filter((r) =>
+    [r.path].flat().includes(path),
+  )
   // Only hub (Calkit-hosted) releases can be shared via a link; external ones
   // live on a third-party venue.
   const shareable = matching.filter((r) => r.source === "hub")

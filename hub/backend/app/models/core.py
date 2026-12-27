@@ -2441,6 +2441,8 @@ class LatexComponents(BaseModel):
     values: str | None = None
     # Project paths to copy into _calkit, each at the same path under it
     copies: list[str] = []
+    # Fragments of files, by the path to write each to under _calkit
+    fragments: dict[str, str] = {}
     problems: list[str] = []
 
 

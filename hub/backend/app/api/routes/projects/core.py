@@ -7222,7 +7222,7 @@ def get_project_publication_components(
     included_paths: list[str] = []
     for document in documents:
         _, ck_components = calkit.latex.read_ck_usage(
-            document, read=read_source
+            document, read=read_source, root=""
         )
         for c in ck_components:
             # Values quoted from references come from calkit.yaml, which
@@ -7405,6 +7405,8 @@ def post_project_latex_components(
         return tree.is_symlink(rel) and not tree.is_safe_symlink(rel)
 
     def read_text(rel: str) -> str:
+        if rel in sources:
+            return sources[rel]
         data = app.projects.read_project_file(
             project=project,
             tree=tree,
@@ -7415,7 +7417,9 @@ def post_project_latex_components(
         )
         return data.decode("utf-8")
 
-    loads, components = calkit.latex.read_ck_usage(tex_path, read=read)
+    loads, components = calkit.latex.read_ck_usage(
+        tex_path, read=read, root=""
+    )
     if not loads:
         return LatexComponents(loads_calkit=False)
     plan = calkit.latex.plan_ck_components(
@@ -7433,6 +7437,11 @@ def post_project_latex_components(
         style=calkit.resources.read_text("latex", calkit.latex.STYLE_FNAME),
         values=plan.values,
         copies=[rel for rel, here in plan.files.items() if here],
+        fragments={
+            rel: text
+            for rel, text in plan.fragments.items()
+            if text is not None
+        },
         problems=plan.problems,
     )
 

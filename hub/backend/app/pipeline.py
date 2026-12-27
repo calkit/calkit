@@ -465,9 +465,6 @@ def _file_part_md5(
         except ValueError as e:
             logger.warning(f"Could not read part of a file: {e}")
             return ""
-    # A part of another file with a name this version doesn't know
-    if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
-        return None
     if source not in sources:
         sources[source] = (
             _safe_yaml_load(tree.read_bytes(source))

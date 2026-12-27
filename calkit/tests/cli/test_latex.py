@@ -415,10 +415,24 @@ def test_build_ck_components(tmp_dir):
             "edit?x=\\%20]{figures/plot} % a comment\n"
             "\\ckfigure{figures/not-yet.png}\n"
             "\\ckinclude{results/count}\n"
+            # A fragment, which can be part of a sentence, and hold others,
+            # after which a whole file is still included whole
+            "Fragment: \\begin{ckfragment}{here}here\\end{ckfragment}.\n"
+            "Included: \\ckinclude[fragment=claim]{paper/notes.tex}.\n"
+            "Again: \\ckinclude[fragment=here]{paper/main.tex}.\n"
+            "Unmarked: \\ckinclude[fragment=nope]{paper/notes.tex}.\n"
             "\\cktable[rows=2]{results/runs.csv}\n"
             "\\resizebox{3cm}{!}{\\cktable[rows=1]{results/runs.csv}}\n"
             "\\cktable[rows=all]{results/runs.csv}\n"
             "\\end{document}\n"
+        )
+    with open("paper/notes.tex", "w") as f:
+        f.write(
+            "Not included.\n\\begin{ckfragment}{claim}\n"
+            "with \\begin{ckfragment}{inner}error\\end{ckfragment}\n"
+            "\\ckvalue[.3f]{results/metrics.json}{rmse}"
+            "\\ckinclude{results/count}\n"
+            "\\end{ckfragment}\n"
         )
     # Components can be mapped in without building
     out = subprocess.run(
@@ -529,6 +543,8 @@ def test_build_ck_components(tmp_dir):
         pdf.close()
     assert all_text.count("First 2 rows of results/runs.csv") == 1
     assert all_text.count("First row of results/runs.csv") == 1
+    assert "Fragment: here. Included: with error 0.123" in all_text
+    assert "Again: here. Unmarked: ??." in all_text
     assert all_text.count("r4 4") == 1
     # A bookmark shows the value as it is, rather than the command
     pdf = pypdfium2.PdfDocument("paper/main.pdf")

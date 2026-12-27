@@ -79,6 +79,10 @@ StageInput = (
     | PathInput
     | InputsFromStageOutputs
 )
+# Those that are parts of files
+PartInput = (
+    FilePartInput | PythonObjectInput | FragmentInput | MarkdownIncludeInput
+)
 # What a stage's 'outputs' can list
 StageOutput = str | PathOutput | ListFile
 
@@ -1002,6 +1006,12 @@ class Stage(Model):
         does. None for most kinds."""
         return []
 
+    @property
+    def part_inputs(self) -> list[PartInput]:
+        """The parts of files among its inputs, including any found when it's
+        preprocessed."""
+        return [i for i in self.inputs if isinstance(i, PART_INPUTS)]
+
     def get_input_parts(
         self, is_output: Callable[[str], bool], items: list[dict]
     ) -> dict[str, list[str]]:
@@ -1016,9 +1026,7 @@ class Stage(Model):
         import calkit.file_parts as file_parts
 
         deps: dict[str, list[str]] = {}
-        for i in self.inputs:
-            if not isinstance(i, PART_INPUTS):
-                continue
+        for i in self.part_inputs:
             source = posixpath.normpath(
                 posixpath.join(self.wdir or "", i.path)
             )
@@ -2053,6 +2061,9 @@ class LatexStage(Stage):
     # preprocess
     _component_paths: list[str] = PrivateAttr(default_factory=list)
     _copied_paths: list[str] = PrivateAttr(default_factory=list)
+    # The fragments of files kept in Git it includes, which it depends on
+    # rather than the whole files
+    _fragments: list[FragmentInput] = PrivateAttr(default_factory=list)
     _loads_calkit: bool = PrivateAttr(default=False)
 
     def preprocess(
@@ -2104,6 +2115,7 @@ class LatexStage(Stage):
             )
         paths = []
         copied = []
+        self._fragments = []
         for c in components:
             named, _ = calkit.latex.component_path(c, lambda p: True)
             if named is None:
@@ -2115,14 +2127,27 @@ class LatexStage(Stage):
             rel, _ = calkit.latex.component_path(c, is_input)
             if rel is None:
                 continue
-            paths.append(rel)
-            if (
-                c.kind != "value"
-                and exists(rel)
-                and not exists(rel + ".dvc")
-                and not is_output(rel)
+            in_git = (
+                exists(rel) and not exists(rel + ".dvc") and not is_output(rel)
+            )
+            copy_path = calkit.latex.get_copy_path(c, rel)
+            if c.fragment is None or not in_git:
+                paths.append(rel)
+            # One that isn't marked yet prints as ?? too
+            elif calkit.latex.has_fragment(
+                os.path.join(project_dir or "", rel), c.fragment
             ):
-                copied.append(rel)
+                self._fragments.append(
+                    FragmentInput(
+                        kind="fragment",
+                        path=self.path_from_wdir(rel),
+                        name=c.fragment,
+                    )
+                )
+            else:
+                continue
+            if c.kind != "value" and in_git:
+                copied.append(copy_path)
         # What it includes plainly, e.g., with \includegraphics, is as much
         # an input, e.g., a figure a stage exports, except the component
         # copies, which come after, so the order doesn't depend on whether
@@ -2157,6 +2182,10 @@ class LatexStage(Stage):
         return calkit.latex.find_google_figures(
             posixpath.join(self.wdir or "", self.target_path), wdir=project_dir
         )
+
+    @property
+    def part_inputs(self) -> list[PartInput]:
+        return super().part_inputs + self._fragments
 
     @property
     def component_copies(self) -> list[str]:
@@ -5795,7 +5824,7 @@ class Pipeline(Model):
                 ck_info, project_dir=project_dir
             )
             parts |= dict.fromkeys(stage._file_parts)
-            if not any(isinstance(i, PART_INPUTS) for i in stage.inputs):
+            if not stage.part_inputs:
                 continue
             if is_output is None:
                 checks = [

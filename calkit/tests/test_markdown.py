@@ -2538,7 +2538,7 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
         return calkit.pipeline.to_dvc(ck_info=ck_info, write=True)[name]
 
     def read_part(path: str, part: str) -> str:
-        return (tmp_path / get_path(path, f"*include:{part}")).read_text()
+        return (tmp_path / get_path(path, part)).read_text()
 
     monkeypatch.chdir(tmp_path)
     subprocess.check_call(["git", "init", "-q"])
@@ -2572,7 +2572,7 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
     # It depends on only the part it includes, or the whole of a file another
     # stage writes, so it runs after that
     assert stage["deps"] == [
-        get_path("a.md", "*include:section=one"),
+        get_path("a.md", "section=one"),
         "made/b.md",
     ]
     before = read_part("a.md", "section=one")
@@ -2598,8 +2598,8 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
         "# How, exactly?\n\nLike so.\n"
     )
     assert compile_stage()["deps"] == [
-        get_path("a.md", "*include:section=one"),
-        get_path("c.md", "*include:heading=How, exactly?"),
+        get_path("a.md", "section=one"),
+        get_path("c.md", "heading=How, exactly?"),
         "made/b.md",
     ]
     before = read_part("a.md", "section=one")
@@ -2617,7 +2617,7 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
         compile_stage()
     (tmp_path / "a.md").unlink()
     compile_stage()
-    assert not (tmp_path / get_path("a.md", "*include:section=one")).exists()
+    assert not (tmp_path / get_path("a.md", "section=one")).exists()
     # Two that differ only by case are the same file on some machines, and a
     # long heading can't name one, so all of each file is an input
     (tmp_path / "a.md").write_text(

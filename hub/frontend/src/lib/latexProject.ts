@@ -532,8 +532,9 @@ export function loadsCalkit(texts: Iterable<string>): boolean {
 }
 
 // What the document at `texPath` needs beside it for calkit.sty's commands:
-// calkit.sty itself, _calkit/values.tex, and a copy of each figure or table
-// it includes, fetched like any other project file. `sources` is the
+// calkit.sty itself, _calkit/values.tex, any fragments of files it includes,
+// and a copy of each figure or table, fetched like any other project file.
+// `sources` is the
 // editor's text, which may not be committed. Copies already fetched are
 // reused from `fetched`, by project path.
 export async function loadCalkitComponents(
@@ -583,6 +584,14 @@ export async function loadCalkitComponents(
       generated: true,
     },
   ]
+  for (const [rel, text] of Object.entries(body.fragments ?? {})) {
+    files.push({
+      path: beside(`_calkit/${rel}`),
+      kind: "text",
+      text,
+      generated: true,
+    })
+  }
   for (const rel of body.copies ?? []) {
     const file = fetched.get(rel)
     if (file) files.push(file)

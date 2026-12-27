@@ -39,9 +39,9 @@ A range of any text file's lines, compared as text, is ``*lines:<range>``,
 e.g., ``*lines:12-40``, and the lines between a fragment's markers are
 ``*fragment:<name>``. Keys can't otherwise start with ``*``.
 
-What one Markdown file includes from another is ``*include:<part>``, with
-the part named as the include names it, e.g., ``*include:section=install``,
-or ``*include:*`` for all of the file; see
+What a Markdown file includes from another is named as the include names it,
+e.g., ``section=install``, or ``all`` for all of the file, or, from a file
+with keys of its own, ``*include:section=install`` or ``*include:*``; see
 ``calkit.markdown.read_include_part``.
 """
 
@@ -72,9 +72,13 @@ WHOLE_FILE = "*"
 LINES = "*lines:"
 # What starts the section for a fragment, i.e., the lines between its markers
 FRAGMENT = "*fragment:"
-# What starts the section for what one Markdown file includes from another
+# What starts the section for what a Markdown file includes from one whose
+# sections are otherwise keys
 INCLUDE = "*include:"
+# The section for all of a file a Markdown one includes, without keys
+INCLUDE_ALL = "all"
 MARKDOWN_SUFFIXES = (".md", ".markdown")
+TEX_SUFFIX = ".tex"
 # A key a stage names in calkit.yaml, told apart from the parts of it Calkit
 # itself has stages depend on, which don't hold just what the file does
 KEY = "*key:"
@@ -127,17 +131,35 @@ def get_input_section(source: str, key: str) -> str:
     return KEY + key
 
 
-def is_from_source(source: str, section: str) -> bool:
-    """Whether a part holds what its file does under a key, or in some of
-    its lines, so it can be worked out from the file alone, i.e., any but
-    the parts of a ``calkit.yaml`` Calkit has stages depend on, and those
-    earlier versions named otherwise."""
-    if section.startswith("*"):
-        return True
+def has_keys(source: str) -> bool:
+    """Whether a file's sections are its keys, or the names it defines."""
     suffix = posixpath.splitext(source)[1].lower()
-    return posixpath.basename(source) != CALKIT_YAML and (
-        suffix in (PYTHON_SUFFIX, *DATA_SUFFIXES)
-    )
+    return suffix in (PYTHON_SUFFIX, *DATA_SUFFIXES)
+
+
+def get_include_section(source: str, part: str) -> str:
+    """The section for a part of a file a Markdown one includes, e.g.,
+    ``section=install``, or ``*`` for all of it."""
+    if has_keys(source):
+        return INCLUDE + part
+    return INCLUDE_ALL if part == WHOLE_FILE else part
+
+
+def get_include_part(source: str, section: str) -> str | None:
+    """The part of a file a Markdown one includes that a section is for, or
+    ``None`` if it's for something else."""
+    if section.startswith(INCLUDE):
+        return section.removeprefix(INCLUDE)
+    if section.startswith("*") or has_keys(source):
+        return None
+    return WHOLE_FILE if section == INCLUDE_ALL else section
+
+
+def is_from_source(source: str, section: str) -> bool:
+    """Whether a part holds what its file does, so it can be worked out from
+    the file alone, i.e., any but the parts of a ``calkit.yaml`` Calkit has
+    stages depend on."""
+    return section.startswith("*") or posixpath.basename(source) != CALKIT_YAML
 
 
 def get_lines_key(lines: int | str) -> str:
@@ -198,6 +220,11 @@ _FRAGMENT_MARKER_RE = re.compile(
     r"^\s*(?:#+|%+|//+|--+|!+|;+|/\*+|<!--)\s*(?P<end>/?)calkit fragment\b"
     r"(?P<attrs>.*?)\s*(?:\*/|-->)?\s*$"
 )
+# calkit.sty's environment for marking one in LaTeX
+_TEX_FRAGMENT_RE = re.compile(
+    r"\\begin\s*\{ckfragment\}\s*\{(?P<name>[^{}]*)\}"
+    r"|\\end\s*\{ckfragment\}"
+)
 
 
 def read_fragments(text: str, source: str) -> dict[str, list[str]]:
@@ -210,6 +237,8 @@ def read_fragments(text: str, source: str) -> dict[str, list[str]]:
     Fragments can be nested, and their markers aren't part of any. Raises
     ``ValueError`` if a marker can't be read, or a fragment isn't ended or
     is marked twice.
+
+    In LaTeX, they can be ``ckfragment`` environments instead.
     """
     import calkit.markdown
     from calkit.markdown import check_name, parse_attrs
@@ -255,7 +284,93 @@ def read_fragments(text: str, source: str) -> dict[str, list[str]]:
             f"{source}: fragment '{names[-1]}' is not ended; add a "
             "'/calkit fragment' comment after its last line"
         )
+    if source.lower().endswith(TEX_SUFFIX):
+        for name, lines in read_tex_fragments(text, source).items():
+            if name in fragments:
+                raise ValueError(
+                    f"{source}: fragment '{name}' is marked twice; names "
+                    "must be unique in a file"
+                )
+            fragments[name] = lines
     return fragments
+
+
+def read_tex_fragments(text: str, source: str) -> dict[str, list[str]]:
+    """The lines of each ``ckfragment`` environment in a LaTeX file's text, by
+    name, e.g.::
+
+        \\begin{ckfragment}{fit}
+        ...
+        \\end{ckfragment}
+
+    One can also start or end within a line. As in ``read_fragments``, the
+    commands of those nested in it aren't part of it.
+    """
+    from calkit.markdown import check_name
+
+    def blank(m: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", m.group())
+
+    # What isn't run is blanked, so everything else stays where it is
+    code = re.sub(r"(?<!\\)(?:\\\\)*%[^\n]*", blank, text)
+    code = re.sub(
+        r"\\begin\{(verbatim\*?|Verbatim|lstlisting|minted|comment)\}"
+        r".*?\\end\{\1\}",
+        blank,
+        code,
+        flags=re.DOTALL,
+    )
+    fragments: dict[str, list[str]] = {}
+    # Each open one's name, line, and what's been read of it
+    opened: list[tuple[str, int, list[str]]] = []
+    position = 0
+    for m in _TEX_FRAGMENT_RE.finditer(code):
+        n = code.count("\n", 0, m.start()) + 1
+        # Commands alone on a line take the whole line with them
+        start = code.rfind("\n", 0, m.start()) + 1
+        end = code.find("\n", m.end()) + 1 or len(code)
+        if code[start : m.start()].strip() or code[m.end() : end].strip():
+            start, end = m.span()
+        for _, _, read in opened:
+            read.append(text[position:start])
+        position = end
+        name = m.group("name")
+        if name is None:
+            if not opened:
+                raise ValueError(
+                    f"{source}:{n}: \\end{{ckfragment}} ends no fragment"
+                )
+            name, _, read = opened.pop()
+            fragments[name] = "".join(read).removesuffix("\n").split("\n")
+            continue
+        name = name.strip()
+        check_name(name, "Fragment", source, n)
+        if name in fragments or any(name == other for other, _, _ in opened):
+            raise ValueError(
+                f"{source}:{n}: fragment '{name}' is already marked; names "
+                "must be unique in a file"
+            )
+        opened.append((name, n, []))
+    if opened:
+        name, n, _ = opened[-1]
+        raise ValueError(
+            f"{source}:{n}: fragment '{name}' is not ended; add "
+            "\\end{ckfragment} after it"
+        )
+    return fragments
+
+
+def get_fragment(
+    fragments: dict[str, list[str]], source: str, name: str
+) -> list[str]:
+    """The lines of a file's fragment, raising ``ValueError``, saying which
+    there are, if there's none by that name."""
+    if name not in fragments:
+        known = ", ".join(sorted(fragments)) or "none"
+        raise ValueError(
+            f"{source} has no fragment '{name}' (fragments: {known})"
+        )
+    return fragments[name]
 
 
 def find_moved_lines(text: str, key: str, old: list[str]) -> str | None:
@@ -918,22 +1033,17 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
                 ) from None
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
-        if key.startswith((FRAGMENT, INCLUDE)):
+        included = get_include_part(source, key)
+        if included is not None or key.startswith(FRAGMENT):
             try:
-                if key.startswith(INCLUDE):
+                if included is not None:
                     return calkit.markdown.read_include_part(
-                        read_text(), source, key.removeprefix(INCLUDE)
+                        read_text(), source, included
                     )
                 fragments = get_fragments()
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
-            name = key.removeprefix(FRAGMENT)
-            if name not in fragments:
-                known = ", ".join(sorted(fragments)) or "none"
-                raise ValueError(
-                    f"{source} has no fragment '{name}' (fragments: {known})"
-                )
-            return fragments[name]
+            return get_fragment(fragments, source, key.removeprefix(FRAGMENT))
         get = get_reader()
         key = key.removeprefix(KEY)
         try:
@@ -1174,7 +1284,7 @@ def describe(paths: list[str]) -> list[str]:
         if source not in grouped:
             grouped[source] = (len(out), {})
             out.append(source)
-        if section in (WHOLE_FILE, INCLUDE + WHOLE_FILE):
+        if WHOLE_FILE in (section, get_include_part(source, section)):
             continue
         items = grouped[source][1].setdefault(section, [])
         if item is not None and item not in items:

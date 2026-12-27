@@ -1015,6 +1015,11 @@ _CK_REFVAL_RE = re.compile(
     r"\\ckrefval\s*(?:\[(?P<option>[^\]]*)\])?\s*\{(?P<first>[^}]*)\}"
     r"\s*\{(?P<second>[^}]*)\}"
 )
+# calkit.sty's environment for marking a fragment \ckinclude can include
+_CK_FRAGMENT_RE = re.compile(r"\\begin\s*\{ckfragment\}")
+# Where the fragments documents include go in _calkit, each at
+# <file's path>/<name>.tex
+FRAGMENTS_DIR = "fragments"
 _PACKAGE_RE = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"
 )
@@ -1054,6 +1059,8 @@ class CkComponent:
     # quoted from a reference by its citation key, since TeX can't name the
     # file its values are written to
     label: str | None = None
+    # For an include, the fragment of the file it's of, if not all of it
+    fragment: str | None = None
 
 
 def ref_component(key: str, name: str, format: str = "") -> CkComponent:
@@ -1082,14 +1089,40 @@ def _read_leniently(path: str) -> str | None:
     return p.read_text(encoding="utf-8", errors="replace")
 
 
+def find_project_root(folder: str) -> str:
+    """The folder with the ``calkit.yaml`` a folder's documents belong to, or
+    the folder itself if there's none.
+    """
+    root = os.path.abspath(folder or ".")
+    while not os.path.isfile(os.path.join(root, "calkit.yaml")):
+        parent = os.path.dirname(root)
+        if parent == root:
+            return os.path.abspath(folder or ".")
+        root = parent
+    return root
+
+
+def get_copy_path(component: CkComponent, path: str) -> str:
+    """Where a component goes in ``_calkit``, given its file's project path:
+    the same path, unless it's only a fragment of the file.
+    """
+    if component.fragment is None:
+        return path
+    return posixpath.join(FRAGMENTS_DIR, path, f"{component.fragment}.tex")
+
+
 def read_ck_usage(
-    document: str, read: Callable[[str], str | None] = _read_leniently
+    document: str,
+    read: Callable[[str], str | None] = _read_leniently,
+    root: str | None = None,
 ) -> tuple[bool, list[CkComponent]]:
     """Whether a document loads calkit.sty, and the components it includes
     with its commands, including in the files it inputs, in order and
-    without repeats.
+    without repeats, followed by those in the fragments it includes.
 
-    Files are read with ``read``, e.g., from the hub's copy of a repo.
+    Files are read with ``read``, e.g., from the hub's copy of a repo, in
+    which case ``root`` is the project's folder as ``read`` takes it. It's
+    the one the document is in by default.
 
     Commands in a document that doesn't load calkit.sty can't compile, so
     they aren't components. Nor are commands in a macro's definition, whose
@@ -1104,6 +1137,62 @@ def read_ck_usage(
     )
     if not loads:
         return False, []
+    components = dict.fromkeys(_find_ck_components(text))
+    queue = [c for c in components if c.fragment is not None]
+    if queue and root is None:
+        root = find_project_root(os.path.dirname(document))
+    while queue:
+        fragment_text = _read_ck_fragment(
+            queue.pop(0), lambda p: read(posixpath.join(root or "", p))
+        )
+        for c in _find_ck_components(_strip_comments(fragment_text or "")):
+            if c not in components:
+                components[c] = None
+                if c.fragment is not None:
+                    queue.append(c)
+    return True, list(components)
+
+
+def _read_ck_fragment(
+    component: CkComponent, read: Callable[[str], str | None]
+) -> str | None:
+    """The text of the fragment a component includes, reading project paths
+    with ``read``, or ``None`` if it can't be read.
+    """
+    path, _ = component_path(component, lambda p: read(p) is not None)
+    text = read(path) if path is not None else None
+    if path is None or text is None:
+        return None
+    try:
+        return get_fragment_text(text, path, str(component.fragment))
+    except ValueError:
+        return None
+
+
+def get_fragment_text(text: str, path: str, name: str) -> str:
+    """A fragment of the LaTeX file at ``path``, from that file's text.
+    Raises ``ValueError`` if there's no such fragment, or it can't be read.
+    """
+    from calkit.file_parts import get_fragment, read_fragments
+
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n")
+    return (
+        "\n".join(get_fragment(read_fragments(text, path), path, name)) + "\n"
+    )
+
+
+def has_fragment(path: str, name: str) -> bool:
+    """Whether the LaTeX file at ``path`` has a fragment by that name."""
+    try:
+        get_fragment_text(_read_leniently(path) or "", path, name)
+    except ValueError:
+        return False
+    return True
+
+
+def _find_ck_components(text: str) -> list[CkComponent]:
+    """The components calkit.sty's commands include in text without comments,
+    in order."""
     found: list[tuple[int, CkComponent]] = []
     for match in _CK_COMMAND_RE.finditer(text):
         kind, option, first = match.group("kind", "option", "first")
@@ -1114,6 +1203,11 @@ def read_ck_usage(
             component = CkComponent(
                 kind, first.strip(), second.strip(), option.strip()
             )
+        elif kind == "include":
+            fragment = parse_options(option).get("fragment") or None
+            if fragment is not None and "#" in fragment:
+                continue
+            component = CkComponent(kind, first.strip(), fragment=fragment)
         else:
             component = CkComponent(kind, first.strip())
         found.append((match.start(), component))
@@ -1130,7 +1224,7 @@ def read_ck_usage(
             )
         )
     found.sort(key=lambda item: item[0])
-    return True, list(dict.fromkeys(c for _, c in found))
+    return [c for _, c in found]
 
 
 def split_options(option: str) -> list[str]:
@@ -1150,6 +1244,25 @@ def split_options(option: str) -> list[str]:
     return parts + [current]
 
 
+def parse_options(option: str) -> dict[str, str]:
+    """A ``key=value`` option list's values by key, without the braces around
+    one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``, e.g., in a
+    URL.
+    """
+    options = {}
+    for part in split_options(option):
+        key, sep, value = part.partition("=")
+        if not key.strip():
+            continue
+        value = value.strip()
+        if value.startswith("{") and value.endswith("}"):
+            value = value[1:-1].strip()
+        options[key.strip()] = (
+            value.replace("\\#", "#").replace("\\%", "%") if sep else ""
+        )
+    return options
+
+
 def find_google_figures(
     document: str, wdir: str | None = None
 ) -> list[calkit.google.Figure]:
@@ -1161,24 +1274,6 @@ def find_google_figures(
     They're found again only when one of those files has changed.
     """
     import calkit.google
-
-    def parse_options(option: str) -> dict[str, str]:
-        """A ``key=value`` option list's values by key, without the braces
-        around one, and with ``\\#`` and ``\\%`` read as ``#`` and ``%``,
-        e.g., in a URL.
-        """
-        options = {}
-        for part in split_options(option):
-            key, sep, value = part.partition("=")
-            if not key.strip():
-                continue
-            value = value.strip()
-            if value.startswith("{") and value.endswith("}"):
-                value = value[1:-1].strip()
-            options[key.strip()] = (
-                value.replace("\\#", "#").replace("\\%", "%") if sep else ""
-            )
-        return options
 
     def find(record: Callable[[str], None]) -> list[calkit.google.Figure]:
         def read(path: str) -> str | None:
@@ -1392,9 +1487,9 @@ def load_package(document: str) -> bool:
         "calkit" in (name.strip() for name in m.group(1).split(","))
         for m in _PACKAGE_RE.finditer(text)
     )
-    if loads or (
-        _CK_COMMAND_RE.search(text) is None
-        and _CK_REFVAL_RE.search(text) is None
+    if loads or not any(
+        command.search(text)
+        for command in (_CK_COMMAND_RE, _CK_REFVAL_RE, _CK_FRAGMENT_RE)
     ):
         return False
     # Read as written, so its line endings are kept, and left alone if it
@@ -1642,13 +1737,16 @@ def _within_project(path: str, root: str) -> bool:
 class CkMapping:
     """What goes in a ``_calkit`` folder for the components documents
     include: the project files copied in, each with whether it's there to
-    copy rather than only stored with DVC, the text of ``values.tex``, and
-    what couldn't be brought in.
+    copy rather than only stored with DVC, the text of ``values.tex``, what
+    couldn't be brought in, and the fragments of files, by their paths in
+    ``_calkit``, each ``None`` if its file is only stored with DVC, so one
+    brought in before is kept.
     """
 
     files: dict[str, bool]
     values: str
     problems: list[str]
+    fragments: dict[str, str | None] = field(default_factory=dict)
 
 
 # A Python format spec calkit.sty formats a number with, as it matches one
@@ -1694,6 +1792,9 @@ def plan_ck_components(
         return rel, problem, rel is not None
 
     files: dict[str, bool] = {}
+    fragments: dict[str, str | None] = {}
+    # The fragments each one includes, which mustn't lead back to it
+    inner: dict[str, set[str]] = {}
     problems: list[str] = []
     lines = ["%% Written by Calkit from what the documents here include.\n"]
     if link_base:
@@ -1732,12 +1833,46 @@ def plan_ck_components(
             except Exception as e:
                 problems.append(f"{rel}: {e}")
             continue
-        files[rel] = files.get(rel, False) or here
+        if c.fragment is not None:
+            text = None
+            if here:
+                try:
+                    text = get_fragment_text(read_text(rel), rel, c.fragment)
+                except Exception as e:
+                    problems.append(str(e))
+                    continue
+            copy_path = get_copy_path(c, rel)
+            fragments[copy_path] = text
+            inner[copy_path] = {
+                get_copy_path(other, find(other)[0] or other.path)
+                for other in _find_ck_components(_strip_comments(text or ""))
+                if other.fragment is not None
+            }
+        else:
+            files[rel] = files.get(rel, False) or here
         # Where TeX finds one named without an extension, and nothing for one
         # named in full, so values.tex is the same whether or not the file
         # could be copied
         if rel != c.path:
             lines.append(f"\\cksetfile{{{c.path}}}{{{rel}}}\n")
+    # TeX would include one that includes itself until it ran out of memory
+    for copy_path in list(fragments):
+        reached: set[str] = set()
+        queue = list(inner[copy_path])
+        while queue:
+            other_path = queue.pop()
+            if other_path not in reached:
+                reached.add(other_path)
+                queue += inner.get(other_path, ())
+        if copy_path in reached:
+            del fragments[copy_path]
+            path, _, name = copy_path.removeprefix(
+                FRAGMENTS_DIR + "/"
+            ).rpartition("/")
+            problems.append(
+                f"Fragment '{name.removesuffix('.tex')}' of {path} includes "
+                "itself"
+            )
     loaded: dict[str, Any] = {}
     # Formats are applied by calkit.sty, so a value is written once however
     # many ways it's formatted
@@ -1807,7 +1942,12 @@ def plan_ck_components(
         lines.append(
             f"\\cksetvalue{{{name}}}{{{c.key}}}{{{kind}}}{{{text}}}\n"
         )
-    return CkMapping(files=files, values="".join(lines), problems=problems)
+    return CkMapping(
+        files=files,
+        values="".join(lines),
+        problems=problems,
+        fragments=fragments,
+    )
 
 
 def map_ck_components(
@@ -1910,13 +2050,7 @@ def map_ck_components(
             return f.read()
 
     # Component paths are relative to the project, wherever the document is
-    root = os.path.abspath(folder or ".")
-    while not os.path.isfile(os.path.join(root, "calkit.yaml")):
-        parent = os.path.dirname(root)
-        if parent == root:
-            root = os.path.abspath(folder or ".")
-            break
-        root = parent
+    root = find_project_root(folder)
     # Components link to the project on its hub, when calkit.yaml says whose
     # it is, since a Git remote differs between clones
     link_base = None
@@ -1955,7 +2089,7 @@ def map_ck_components(
         link_base=link_base,
     )
     problems = list(plan.problems)
-    kept = set(_CALKIT_OWN_FILES) | set(plan.files)
+    kept = set(_CALKIT_OWN_FILES) | set(plan.files) | set(plan.fragments)
     for name in _CALKIT_OWN_FILES:
         can_write(os.path.join(out, name))
     _write_if_changed(
@@ -1994,6 +2128,12 @@ def map_ck_components(
                 _make_writable(dest)
                 shutil.copyfile(src, dest)
                 os.utime(dest, ns=(src_stat.st_atime_ns, src_stat.st_mtime_ns))
+    for rel, text in plan.fragments.items():
+        dest = os.path.join(out, rel)
+        if not can_write(dest):
+            problems.append(f"{rel} would be written through a link")
+        elif text is not None:
+            _write_if_changed(dest, text)
     _write_if_changed(os.path.join(out, VALUES_FNAME), plan.values)
     for dirpath, _, filenames in os.walk(out, topdown=False):
         for name in filenames:
@@ -2049,7 +2189,7 @@ def expand_ck_components(
         path = os.path.join(data_root, rel)
         return os.path.isfile(path) and _within_project(path, data_root)
 
-    def replace(match: re.Match[str]) -> str:
+    def replace(match: re.Match[str], within: tuple[str, ...] = ()) -> str:
         kind, option, first, second = match.group(
             "kind", "option", "first", "second"
         )
@@ -2078,6 +2218,28 @@ def expand_ck_components(
             except Exception:
                 return match.group(0)
             return render_table(rows, option or "", first.strip())
+        fragment = (
+            parse_options(option or "").get("fragment")
+            if kind == "include"
+            else None
+        )
+        if fragment:
+            copy_path = get_copy_path(
+                CkComponent(kind, rel, fragment=fragment), rel
+            )
+            text = _read_leniently(os.path.join(data_root, rel)) or ""
+            try:
+                text = get_fragment_text(text, rel, fragment)
+            except ValueError:
+                return match.group(0)
+            if copy_path in within:
+                return match.group(0)
+            # What it includes is expanded too, since it isn't in a source
+            # rewritten below
+            return _CK_COMMAND_RE.sub(
+                lambda m: replace(m, (*within, copy_path)),
+                _strip_comments_joined(text),
+            ).strip()
         if kind in ("table", "include"):
             return _read_leniently(os.path.join(data_root, rel)) or ""
         try:
@@ -2979,6 +3141,9 @@ def detex(text: str, marks: bool = False) -> str:
         return re.sub(r"[{}^~]", "", out).strip()
 
     text = _strip_comments_joined(text)
+    # A fragment's name isn't printed
+    text = re.sub(_CK_FRAGMENT_RE.pattern + r"\s*\{[^}]*\}\s*", "", text)
+    text = re.sub(r"\s*\\end\s*\{ckfragment\}", "", text)
     # Line breaks first, so the word after one isn't taken for a command
     text = text.replace("\\\\", " ")
     # Escaped characters print as themselves, held aside from the math and

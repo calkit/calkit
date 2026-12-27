@@ -289,16 +289,13 @@ Copy.
     lines[3] = "Is <!-- ckvalue r.json v --><!-- /ckvalue -->."
     del lines[5]
     included = "\n".join(lines) + "\n"
-    assert get("*include:fragment=a") == included
-    assert (
-        get("*include:*")
-        == get("*include:section=top")
-        == ("# Top\n" + included)
-    )
+    assert get("fragment=a") == "\n" + included + "\n"
+    top = "\n# Top\n" + included + "\n"
+    assert get("all") == get("section=top") == top
     assert file_parts.describe(
         [
-            file_parts.get_path("a.md", "*include:section=top"),
-            file_parts.get_path("b.md", "*include:*"),
+            file_parts.get_path("a.md", "section=top"),
+            file_parts.get_path("b.md", "all"),
         ]
     ) == ["a.md (section=top)", "b.md"]
 
@@ -760,3 +757,39 @@ def test_write_lines(tmp_dir, capsys):
         f.write("% Run\n% By hand\ntilt = 0;\nyaw = 0;\n")
     file_parts.write_from_sources(parts)
     assert "which a stage depends on" not in capsys.readouterr().err
+
+
+def test_read_tex_fragments():
+    text = (
+        "Before \\begin{ckfragment}{inline}five\\end{ckfragment}, and\n"
+        "% \\begin{ckfragment}{commented}\n"
+        "\\begin{verbatim}\n\\begin{ckfragment}{shown}\n\\end{verbatim}\n"
+        "  \\begin{ckfragment}{outer} % the abstract\n"
+        "One. 5\\% % a comment\n"
+        "\\begin{ckfragment}{inner}\n\nTwo.\n\\end{ckfragment}\n"
+        "Three.\n"
+        "\\end{ckfragment}\n"
+        "% calkit fragment name=rows\na & b \\\\\n% /calkit fragment\n"
+    )
+    assert file_parts.read_fragments(text, "a.tex") == {
+        "inline": ["five"],
+        "inner": ["", "Two."],
+        "outer": ["One. 5\\% % a comment", "", "Two.", "Three."],
+        "rows": ["a & b \\\\"],
+    }
+    # It's only a command in LaTeX
+    assert "inline" not in file_parts.read_fragments(text, "a.txt")
+    begin, end = "\\begin{ckfragment}{a}\n", "\\end{ckfragment}\n"
+    for bad, message in [
+        (end, "a.tex:1: .* ends no fragment"),
+        ("\n" + begin, "a.tex:2: fragment 'a' is not ended"),
+        ((begin + end) * 2, "a.tex:3: fragment 'a' is already marked"),
+        (begin + begin + end * 2, "a.tex:2: fragment 'a' is already marked"),
+        ("\\begin{ckfragment}{../a}\n" + end, "name '../a' is not valid"),
+        (
+            begin + end + "% calkit fragment name=a\n% /calkit fragment\n",
+            "'a' is marked twice",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            file_parts.read_fragments(bad, "a.tex")

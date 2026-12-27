@@ -4660,6 +4660,16 @@ def _get_included_lines(
     return heading.line + (not include.with_heading), end
 
 
+def _set_apart(text: str) -> str:
+    """Text to include with a blank line before and after it, or pandoc reads
+    a marker right after a paragraph as part of it, and with it what's
+    included."""
+    if not text.strip():
+        return text
+    text = ("" if text.startswith("\n") else "\n") + text
+    return text + ("" if text.endswith("\n\n") else "\n")
+
+
 def _wrap_in_values(
     text: str, scan: _IncludeScan, start: int, end: int
 ) -> str:
@@ -4763,12 +4773,7 @@ def _resolve_includes(
             body = convert_admonitions(body)
         body = rewrite_links(body, source_dir, md_dir)
         body = shift_headings(body, include.shift_headings)
-        # Set apart by blank lines, or pandoc reads a marker right after a
-        # paragraph as part of it, and with it what's included
-        if body.strip():
-            body = ("" if body.startswith("\n") else "\n") + body
-            body += "" if body.endswith("\n\n") else "\n"
-        bodies.append(body)
+        bodies.append(_set_apart(body))
     # From the last, so earlier lines stay where they were
     for include, new_body in reversed(list(zip(scan.includes, bodies))):
         if new_body is not None:
@@ -5024,7 +5029,13 @@ def read_include_part(text: str, path: str, part: str) -> str:
             or not any(r.match(lines[n].rstrip("\r\n")) for r in markers)
         )
     )
-    return _blank_values(_wrap_in_values(body, scan, start, end))
+    if body and not body.endswith("\n"):
+        body += "\n"
+    # As it's shown in a file at the project's root, which v0.57.1 has stages
+    # depend on, so they stay up to date
+    body = _wrap_in_values(body, scan, start, end)
+    body = rewrite_links(body, os.path.dirname(path), "")
+    return _blank_values(_set_apart(body))
 
 
 def read_fragments(text: str, path: str) -> dict[str, list[str]]:

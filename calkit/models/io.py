@@ -412,7 +412,8 @@ class FragmentInput(Model):
     The markers are comments in the file's own language, each on a line of
     its own, e.g., ``# calkit fragment name=fit`` before the lines and
     ``# /calkit fragment`` after them, so the fragment follows the lines as
-    the rest of the file changes. It's compared as text.
+    the rest of the file changes. In LaTeX, a ``ckfragment`` environment can
+    mark them instead. It's compared as text.
 
     If another stage makes the file, this stage depends on all of it, since
     it has to run after that one.
@@ -459,9 +460,9 @@ class MarkdownIncludeInput(Model):
     @property
     def keys(self) -> list[str]:
         """The sections of the file to depend on, as the parts name them."""
-        from calkit.file_parts import INCLUDE
+        from calkit.file_parts import get_include_section
 
-        return [INCLUDE + self.part]
+        return [get_include_section(self.path, self.part)]
 
 
 # Inputs that are parts of files

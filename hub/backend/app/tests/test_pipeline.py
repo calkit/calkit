@@ -225,7 +225,7 @@ def test_compile_time_inputs(tmp_path):
         "docs/a.md": "# A\n\n## Install\n\nRun it.\n\n## Use\n\nUse it.\n",
     }
     # Including what one Markdown file includes from another
-    install = "*include:section=install"
+    install = "section=install"
     included = file_parts.get_path("docs/a.md", install)
     files["run.m"] = (
         "% calkit fragment name=k\nk = 1;\n% /calkit fragment\nx = 1;\n"
@@ -299,12 +299,12 @@ def test_compile_time_inputs(tmp_path):
         repo, {"config.yaml.dvc": "outs:\n- path: config.yaml\n"}, "use DVC"
     )
     assert statuses()["sim"].status == "up-to-date"
-    # Nor can a part with a name this version doesn't know
+    # A section that isn't in a file included from is gone
     included = file_parts.get_path("README.md", "section=install")
     dvc_yaml["stages"]["sim"]["deps"] = [included]
     dvc_lock["stages"]["sim"]["deps"] = [{"path": included, "md5": "0"}]
-    _commit(repo, {"README.md": "a: 1\n"}, "add README")
-    assert statuses()["sim"].status == "up-to-date"
+    _commit(repo, {"README.md": "# Usage\n"}, "add README")
+    assert statuses()["sim"].modified_inputs == [included]
 
 
 def test_modified_command(tmp_path):

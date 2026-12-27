@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/12/06 v0.4 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/27 v0.5 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -507,18 +507,30 @@
 % Inputs TeX a stage generated. Outside a float, what it marks a caption
 % with is put back after, since it isn't in a group of its own; one would
 % scope what the file defines, too.
+% With \ck@fragment set, it's only that fragment of the file, which Calkit
+% writes to a file of its own. It's cleared before the file is read, so
+% it doesn't apply to what that includes.
+\let\ck@fragment\@empty
 \newcommand\ck@include[2]{%
   \edef\ck@p{\ck@path{#2}}%
-  \IfFileExists{\ck@dir/\ck@p}%
+  \ifx\ck@fragment\@empty
+    \let\ck@copy\ck@p
+    \def\ck@what{#2}%
+  \else
+    \edef\ck@copy{fragments/\ck@p/\ck@fragment.tex}%
+    \edef\ck@what{fragment \ck@fragment\space of \ck@p}%
+    \let\ck@fragment\@empty
+  \fi
+  \IfFileExists{\ck@dir/\ck@copy}%
     {\ifdefined\@captype
-      \ck@markcaption{#1?path=\ck@p}\input{\ck@dir/\ck@p}%
+      \ck@markcaption{#1?path=\ck@p}\input{\ck@dir/\ck@copy}%
     \else
       \let\ck@savedcaptionlink\ck@captionlink
       \edef\ck@captionlink{#1?path=\ck@p}%
-      \input{\ck@dir/\ck@p}%
+      \input{\ck@dir/\ck@copy}%
       \let\ck@captionlink\ck@savedcaptionlink
     \fi}%
-    {\ck@missing{#2}}}
+    {\ck@missing{\ck@what}}}
 % \cktable[options]{path}: a table a stage generated, as TeX, or as a CSV
 % or TSV file, which is laid out with the options: format=<format> for
 % every number, as \ckvalue's, formats={<format>, ...} for each column's,
@@ -532,5 +544,15 @@
     {\ifdefined\@captype\ck@markcaption{tables?path=#2}\fi
       \ck@table{#1}{#2}}%
     {\ck@include{tables}{#2}}}
-% \ckinclude{path}: any other TeX a stage generated
-\newcommand\ckinclude[1]{\ck@include{files}{#1}}
+% \ckinclude[fragment=<name>]{path}: any other TeX in the project, e.g., that
+% a stage generated, or only a fragment of it. The space TeX reads at the
+% end of a file is dropped after a fragment, which can be part of a sentence.
+\define@key{ck@include}{fragment}{\def\ck@fragment{#1}}
+\newcommand\ckinclude[2][]{%
+  \let\ck@fragment\@empty
+  \setkeys{ck@include}{#1}%
+  \ck@include{files}{#2}%
+  \if\relax\detokenize{#1}\relax\else\ifhmode\unskip\fi\fi}
+% \begin{ckfragment}{name}: a fragment another document, or this one, can
+% include, which prints as it would without being marked
+\newenvironment{ckfragment}[1]{\ignorespaces}{\ifhmode\unskip\fi}

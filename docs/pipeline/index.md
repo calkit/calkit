@@ -216,6 +216,9 @@ They're compared as text, so any change to them, even to a comment,
 reruns the stage.
 The markers stay with the lines as the rest of the file changes.
 Fragments can be nested, and names must be unique in a file.
+In LaTeX, they can be marked with a
+[`ckfragment` environment](../latex.md#including-part-of-another-document)
+instead, and included in other documents.
 A Markdown file's fragments can also be
 [included in other Markdown files](markdown.md#including-text-from-other-files).
 
@@ -1628,7 +1631,8 @@ rather than all of the file.
 The markers are comments in the file's own language, each on a line of
 its own, e.g., `# calkit fragment name=fit` before the lines and
 `# /calkit fragment` after them, so the fragment follows the lines as
-the rest of the file changes. It's compared as text.
+the rest of the file changes. In LaTeX, a `ckfragment` environment can
+mark them instead. It's compared as text.
 
 If another stage makes the file, this stage depends on all of it, since
 it has to run after that one.

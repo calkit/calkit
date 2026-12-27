@@ -2346,7 +2346,7 @@
     },
     "FragmentInput": {
       "additionalProperties": false,
-      "description": "Lines marked as a fragment of a text file, which a stage depends on\nrather than all of the file.\n\nThe markers are comments in the file's own language, each on a line of\nits own, e.g., ``# calkit fragment name=fit`` before the lines and\n``# /calkit fragment`` after them, so the fragment follows the lines as\nthe rest of the file changes. It's compared as text.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
+      "description": "Lines marked as a fragment of a text file, which a stage depends on\nrather than all of the file.\n\nThe markers are comments in the file's own language, each on a line of\nits own, e.g., ``# calkit fragment name=fit`` before the lines and\n``# /calkit fragment`` after them, so the fragment follows the lines as\nthe rest of the file changes. In LaTeX, a ``ckfragment`` environment can\nmark them instead. It's compared as text.\n\nIf another stage makes the file, this stage depends on all of it, since\nit has to run after that one.",
       "properties": {
         "kind": {
           "const": "fragment",

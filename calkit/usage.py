@@ -1,8 +1,9 @@
 """Sharing which commands are used, for those who opt in.
 
-Off unless turned on with ``calkit config set share_usage true`` or by
-answering yes when asked while setting Calkit up. Commands are noted in a file
-on this machine, and about once a day what's there goes to calkit.io as counts.
+Off unless turned on with ``calkit config set share_usage true``, which
+setting Calkit up mentions once and never asks for. Commands are noted in a
+file on this machine, and about once a day what's there goes to calkit.io as
+counts.
 ``docs/privacy.md`` says exactly what's sent, so keep it in step with this.
 """
 
@@ -352,28 +353,30 @@ def forget() -> None:
     shutil.rmtree(get_outbox_dir(), ignore_errors=True)
 
 
-def ask() -> None:
-    """Ask whether to share usage, once, when someone's at a terminal."""
+def show_note() -> None:
+    """Say that usage can be shared and how, once, to someone at a terminal
+    who hasn't chosen. It's never asked for.
+    """
     import typer
 
-    from calkit import config
+    import calkit
     from calkit.core import is_tty
 
     if get_choice() is not None or not is_tty() or get_source() != "terminal":
         return
+    state = read_state()
+    if state.get("noted"):
+        return
     typer.echo(
-        "Share anonymous usage counts to help improve Calkit? "
-        "Optional, and off unless you say yes.\n"
-        "Only which commands you run and how often, under a random ID not "
-        "linked to your account. Never arguments, files, or project names.\n"
-        "Used only to decide which features to improve or remove. "
-        "Never sold.\n"
-        "Details: https://docs.calkit.org/privacy/"
+        "Please consider sharing your anonymized usage data to help improve "
+        "Calkit (disabled by default, never sold):\n\n"
+        "    calkit config set share_usage true\n"
     )
-    choice = typer.confirm("Share usage?", default=False)
-    cfg = config.read()
-    cfg.share_usage = choice
-    cfg.write()
+    try:
+        os.makedirs(os.path.dirname(get_state_path()), exist_ok=True)
+        calkit.write_json(get_state_path(), state | {"noted": True})
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

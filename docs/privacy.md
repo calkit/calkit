@@ -202,9 +202,9 @@ It's used only to decide which features to improve and which to remove,
 as described [above](#how-usage-information-is-used),
 and like the rest of your data it's never sold or used for advertising.
 
-Calkit asks once, when you run `calkit hub login` or
-`calkit browser-link install` in a terminal,
-and allowing usage information on the hub doesn't turn it on.
+Calkit never asks: it mentions how to turn it on once,
+when you run `calkit hub login` or `calkit browser-link install`
+in a terminal, and allowing usage information on the hub doesn't turn it on.
 
 If you do, about once a day Calkit sends calkit.io,
 whichever hub you use, a count of:

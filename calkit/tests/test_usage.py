@@ -290,37 +290,43 @@ def test_record_and_send(
     assert get_events() == []
 
 
-def test_ask(
+def test_show_note(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     import typer
 
+    def confirm(*args, **kwargs) -> bool:
+        raise AssertionError("Sharing usage is never asked for")
+
     monkeypatch.setenv("CALKIT_USER_HOME", str(tmp_path))
-    monkeypatch.setattr(usage, "get_source", lambda: "terminal")
-    answers: list[bool] = []
-
-    def confirm(text: str, default: bool) -> bool:
-        assert default is False
-        return answers.pop()
-
     monkeypatch.setattr(typer, "confirm", confirm)
-    # Not without someone there to answer, or where something else runs it
+    monkeypatch.setattr(typer, "prompt", confirm)
+    # Not without someone there to read it, or where something else runs it
+    monkeypatch.setattr(usage, "get_source", lambda: "terminal")
     monkeypatch.setattr(calkit.core, "is_tty", lambda: False)
-    usage.ask()
+    usage.show_note()
     monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
     monkeypatch.setattr(usage, "get_source", lambda: "agent")
-    usage.ask()
-    assert usage.get_choice() is None
+    usage.show_note()
     assert not capsys.readouterr().out
-    # Either answer is kept, so it's only asked once
+    # It says how to turn it on, once, and changes nothing
     monkeypatch.setattr(usage, "get_source", lambda: "terminal")
-    for answer in [False, True]:
-        answers.append(answer)
-        usage.ask()
-        assert usage.get_choice() is answer
-        usage.ask()
+    usage.show_note()
+    out = capsys.readouterr().out
+    assert "calkit config set share_usage true" in out
+    assert "disabled by default" in out
+    assert usage.get_choice() is None
+    assert not usage.sharing_on()
+    usage.show_note()
+    assert not capsys.readouterr().out
+    # Nor to someone who's chosen, either way
+    for choice in [False, True]:
+        usage.forget()
         cfg = config.read()
-        cfg.share_usage = None
+        cfg.share_usage = choice
         cfg.write()
+        usage.show_note()
+        assert not capsys.readouterr().out
+        assert usage.get_choice() is choice

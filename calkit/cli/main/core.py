@@ -1477,12 +1477,6 @@ def get_status(
                 typer.echo("Always-run stages:")
                 for stage_name in pipeline_status.always_run_stage_names:
                     typer.echo(f"        {typer.style(stage_name, fg='cyan')}")
-        if pipeline_status and pipeline_status.stale_includes:
-            typer.echo("Out-of-date included text:")
-            for path, blocker in pipeline_status.stale_includes.items():
-                typer.echo(f"        {typer.style(path, fg='yellow')}")
-                if blocker is not None:
-                    warn(f"          {blocker}", prefix="")
         # Ignored files aren't carried to other machines by Git, so the stage
         # hashes its input differently there and looks stale, e.g., in CI
         if pipeline_status and pipeline_status.ignored_files_in_inputs:
@@ -2622,18 +2616,6 @@ def save(
     if not dry_run and not no_push and not _has_somewhere_to_push():
         connected = _offer_to_connect()
         no_push = not connected
-    # Text a file includes from another is saved as that file now has it
-    if not dry_run:
-        md_changed_paths, md_errors = _inject_markdown_values(
-            includes_only=True,
-            paths=None
-            if paths is None
-            else [Path(os.path.normpath(p)).as_posix() for p in paths],
-        )
-        for md_path in md_changed_paths:
-            typer.echo(f"Updated included text in {md_path}")
-        if md_errors:
-            raise_error("\n".join(md_errors))
     commit_paths = paths
     if not dry_run:
         moved = _offer_dvc_for_large_figures()
@@ -3740,10 +3722,7 @@ def _inject_markdown_stage_output(log_content: str) -> list[str]:
     return changed_stages
 
 
-def _inject_markdown_values(
-    includes_only: bool = False,
-    paths: list[str] | None = None,
-) -> tuple[list[str], list[str]]:
+def _inject_markdown_values() -> tuple[list[str], list[str]]:
     """Bring each Markdown file's includes into line with the files they
     name, and then its value markers into line with its results.
 
@@ -3751,8 +3730,7 @@ def _inject_markdown_values(
     results files are tracked outputs, so whatever they hold is what the
     prose should say. Returns the paths of the files that changed and an
     error message for each that couldn't be parsed, which doesn't stop
-    the rest from being written. With ``includes_only``, only files that
-    include another's text are read, and with ``paths``, only those.
+    the rest from being written.
     """
     import calkit.markdown
 
@@ -3764,10 +3742,6 @@ def _inject_markdown_values(
         set(calkit.markdown.get_markdown_stages(ck_info).values())
     ):
         if not os.path.isfile(md_path):
-            continue
-        if paths is not None and md_path not in paths:
-            continue
-        if includes_only and not calkit.markdown.has_includes(md_path):
             continue
         with open(md_path, encoding="utf-8") as f:
             text = f.read()

@@ -973,7 +973,8 @@ def get_stage_names(
     markdown_path: str, stage_name: str, pdf: bool = False
 ) -> list[str]:
     """Return the names of the pipeline stages a Markdown file declares,
-    and its PDF's if it builds one.
+    its PDF's if it builds one, and otherwise, if it includes text from
+    other files, the one that fills it in, which has the file's own name.
 
     Used to resolve a target naming the file as a whole (``calkit run
     README.md``) into the stages it stands for, since those are what DVC
@@ -990,6 +991,8 @@ def get_stage_names(
     ]
     if pdf:
         names.append(stage_name + STAGE_NAME_SEPARATOR + "pdf")
+    elif has_includes(markdown_path):
+        names.append(stage_name)
     return names
 
 
@@ -1839,6 +1842,44 @@ def expand_ck_info(
                 if md_cfg.get(key) is not None:
                     sub[key] = md_cfg[key]
             out_stages[pdf_name] = sub
+        elif has_includes(read_path):
+            # Filling in includes is done to the whole file, so it's the
+            # stage's own work, which building a PDF does as well
+            sub = {
+                "kind": "markdown-includes",
+                "environment": "_system",
+                "target_path": md_path,
+            }
+            for key in ("always_run", "frozen"):
+                if md_cfg.get(key) is not None:
+                    sub[key] = md_cfg[key]
+            out_stages[stage_name] = sub
+    # A file a stage writes isn't there to read a part of until it has run,
+    # so all of it is an input, which puts that stage first
+    made = {
+        Path(path).as_posix()
+        for stage in out_stages.values()
+        if isinstance(stage, dict)
+        for output in stage.get("outputs") or []
+        if isinstance(
+            path := output.get("path") if isinstance(output, dict) else output,
+            str,
+        )
+    }
+    for stage in out_stages.values():
+        if (
+            isinstance(stage, dict)
+            and stage.get("kind") == "markdown-includes"
+        ):
+            read_path = os.path.join(wdir or "", stage["target_path"])
+            stage["inputs"] = [
+                path
+                for path, _ in get_included_parts(
+                    read_path, stage["target_path"]
+                )
+                if path in made
+                or any(p.as_posix() in made for p in Path(path).parents)
+            ]
     return result
 
 
@@ -4820,19 +4861,24 @@ def _get_include_hashes(
     nothing, and the include, by its marker, numbered if repeated.
 
     Values, which are filled in separately, and what a formatter changes,
-    i.e., spacing and the width of a table's rules, don't count.
+    i.e., spacing and the width of a table's rules, don't count, apart from
+    spacing in code.
     """
     import hashlib
 
     lines = text.splitlines(keepends=True)
     hashes: dict[str, tuple[str, _Include]] = {}
     for include in _scan_includes(text, path).includes:
-        body = "".join(lines[include.start + 1 : include.end])
-        body = _ANY_VALUE_RE.sub(
-            lambda m: re.sub(r"-->.*?<!--", "--><!--", m.group(), flags=re.S),
-            body,
-        )
-        body = " ".join(re.sub(r"-{3,}", "---", body).split())
+        body_lines = lines[include.start + 1 : include.end]
+        # Prose can be wrapped anywhere, but code can't
+        pieces = []
+        for line, fenced in zip(body_lines, _get_fenced(body_lines)):
+            if fenced:
+                pieces.append("\n" + line.rstrip())
+                continue
+            line = re.sub(r"-{3,}", "---", _blank_values(line))
+            pieces += [" " + word for word in line.split()]
+        body = "".join(pieces).strip()
         key = include.marker
         n = 1
         while key in hashes:
@@ -4917,76 +4963,121 @@ def _check_includes_not_edited(
         )
 
 
-def fill(
-    text: str,
-    markdown_path: str,
-    wdir: str | None = None,
-    results: dict[str, str] | None = None,
-    data: dict[str, Any] | None = None,
+def get_included_parts(
+    fpath: str, markdown_path: str
+) -> list[tuple[str, str]]:
+    """The parts of other files the Markdown file at ``fpath`` includes, as
+    each file and which part of it, e.g., ``section=install``, or ``all``."""
+    with open(fpath, encoding="utf-8") as f:
+        text = f.read()
+    includes = _scan_includes(text, Path(markdown_path).as_posix()).includes
+    parts = [
+        (
+            i.path,
+            f"fragment={i.fragment}" if i.fragment else i.part or "all",
+        )
+        for i in includes
+    ]
+    return list(dict.fromkeys(parts))
+
+
+def get_included_text(
+    path: str, part: str, wdir: str | None = None
+) -> str | None:
+    """What a file including a part of the one at ``path`` shows, for a
+    stage to depend on, or None if there's no such part, which filling it in
+    says.
+
+    That's with its own includes filled in, and without the text of its
+    values, which are filled in by the file including it.
+    """
+    # A section's heading is part of it, though it may be left out
+    attrs = "" if part == "all" else f" {part}"
+    if part.startswith(("section=", "heading=")):
+        attrs += " with-heading=true"
+    text = (
+        f"<!-- calkit include path={format_attr_value(path)}{attrs} -->\n"
+        "<!-- /calkit include -->\n"
+    )
+    try:
+        text = _resolve_includes(
+            text, "included.md", wdir=wdir, stack=[], read_paths=[]
+        )
+    except (OSError, MarkdownParseError):
+        return None
+    return _blank_values("".join(text.splitlines(keepends=True)[1:-1]))
+
+
+def _blank_values(text: str) -> str:
+    """Markdown text with nothing in its value markers."""
+    return _ANY_VALUE_RE.sub(
+        lambda m: re.sub(r"-->.*?<!--", "--><!--", m.group(), flags=re.S),
+        text,
+    )
+
+
+def fill_includes(
+    text: str, markdown_path: str, wdir: str | None = None
 ) -> str:
     """Bring the includes in a Markdown file's text into line with the files
-    they name, and then its values into line with their results files.
-
-    See ``set_includes`` and ``set_values``. Raises ``MarkdownParseError`` if
-    that would lose an edit made to included text.
-    """
+    they name; see ``set_includes``. Raises ``MarkdownParseError`` if that
+    would lose an edit made to one."""
     new_text, changed = set_includes(text, markdown_path, wdir=wdir)
     if changed:
         _check_includes_not_edited(text, new_text, markdown_path, wdir)
-    new_text, _ = set_values(
-        new_text, markdown_path, wdir=wdir, results=results, data=data
-    )
+    else:
+        # E.g., an edit to a copy that was then made in the original too
+        _record_includes(text, markdown_path, wdir=wdir)
     return new_text
 
 
-def write_filled(text: str, markdown_path: str) -> None:
-    """Write a Markdown file ``fill`` changed, recording what its includes
-    hold so a later edit to one can be told from it."""
+def fill(
+    text: str,
+    markdown_path: str,
+    results: dict[str, str] | None = None,
+) -> str:
+    """Bring the includes in a Markdown file's text into line with the files
+    they name, and then its values into line with their results files; see
+    ``fill_includes`` and ``set_values``."""
+    text = fill_includes(text, markdown_path)
+    return set_values(text, markdown_path, results=results)[0]
+
+
+def _record_includes(
+    text: str, markdown_path: str, wdir: str | None = None
+) -> None:
+    """Record what a Markdown file's includes hold, so a later edit to one
+    can be told from it."""
     import json
 
     from calkit.core import ensure_local_dir
 
-    with open(markdown_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
     path = Path(markdown_path).as_posix()
     hashes = _get_include_hashes(text, path)
     if not hashes:
         return
-    recorded = _read_include_hashes(None)
-    entry = recorded.get(path) or {}
+    recorded = _read_include_hashes(wdir)
+    earlier = recorded.get(path) or {}
     recorded[path] = {
-        key: [
-            value,
-            *(h for h in entry.get(key, []) if h != value),
-        ][:MAX_INCLUDE_HASHES]
+        key: [value, *(h for h in earlier.get(key, []) if h != value)][
+            :MAX_INCLUDE_HASHES
+        ]
         for key, (value, _) in hashes.items()
     }
+    if recorded[path] == earlier:
+        return
     try:
-        ensure_local_dir()
-        with open(INCLUDES_FPATH, "w", encoding="utf-8") as f:
+        ensure_local_dir(wdir)
+        with open(
+            os.path.join(wdir or ".", INCLUDES_FPATH), "w", encoding="utf-8"
+        ) as f:
             json.dump(recorded, f, sort_keys=True)
     except OSError:
         pass
 
 
-def get_stale_includes(ck_info: dict) -> dict[str, str | None]:
-    """Markdown stages' files whose included text a run would update, with
-    why it can't for any it couldn't."""
-    stale: dict[str, str | None] = {}
-    for path in sorted(set(get_markdown_stages(ck_info).values())):
-        try:
-            with open(path, encoding="utf-8") as f:
-                text = f.read()
-            new_text, changed = set_includes(text, path)
-            if not changed:
-                continue
-            _check_includes_not_edited(text, new_text, path, None)
-            hashes = _get_include_hashes(text, path)
-            new_hashes = _get_include_hashes(new_text, path)
-            if any(hashes[key][0] != new_hashes[key][0] for key in hashes):
-                stale[path] = None
-        except OSError:
-            continue
-        except MarkdownParseError as e:
-            stale[path] = str(e)
-    return stale
+def write_filled(text: str, markdown_path: str) -> None:
+    """Write a Markdown file with its includes and values filled in."""
+    with open(markdown_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    _record_includes(text, markdown_path)

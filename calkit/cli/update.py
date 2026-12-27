@@ -561,6 +561,16 @@ def update_markdown(
             ),
         ),
     ] = False,
+    allow_missing: Annotated[
+        bool,
+        typer.Option(
+            "--allow-missing",
+            help=(
+                "Leave a file's values as they are if any can't be read, "
+                "e.g., from results not made yet."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Update Markdown files' values and included text, and check their
     imported images.
@@ -630,9 +640,14 @@ def update_markdown(
                     f"was imported from {source}"
                 )
         try:
-            new_text = calkit.markdown.fill(
-                text, path, results=results, data=refvals
-            )
+            new_text = calkit.markdown.fill_includes(text, path)
+            try:
+                new_text, _ = calkit.markdown.set_values(
+                    new_text, path, results=results, data=refvals
+                )
+            except calkit.markdown.MarkdownParseError:
+                if not allow_missing:
+                    raise
         except calkit.markdown.MarkdownParseError as e:
             raise_error(str(e))
         if new_text == text:

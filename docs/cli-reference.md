@@ -4381,9 +4381,10 @@ Arguments:
 
 Options:
 
-| Option    | Type    | Required | Default | Description                                                                                                                                                                      |
-| --------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check` | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, text that's no longer what it includes, or an imported image that doesn't match its import. |
+| Option            | Type    | Required | Default | Description                                                                                                                                                                      |
+| ----------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check`         | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, text that's no longer what it includes, or an imported image that doesn't match its import. |
+| `--allow-missing` | boolean | no       | False   | Leave a file's values as they are if any can't be read, e.g., from results not made yet.                                                                                         |
 
 <a id="subcommand-update-agent-skills"></a>
 

@@ -467,12 +467,26 @@ lower than `######`.
 Only ATX headings, the ones written with `#`, count as sections or are
 shifted.
 
-The copy is updated whenever values are: after each run, by
-`calkit update markdown`, and when the file is built into a PDF.
-`calkit save` updates it too, so both files are saved together,
-and `calkit status` lists files whose copies are out of date.
-A file that only includes text can be a `markdown` stage's `target_path`,
-with no code blocks.
+Calkit finds includes in the files of `markdown` stages.
+Filling them in is the stage itself, named as it is in `calkit.yaml`,
+alongside any the file's code blocks declare.
+It has no outputs, and what the file includes are its inputs,
+so when that text changes, `calkit status` lists the stage as stale:
+
+```
+Stale stages:
+        readme:
+          modified inputs:
+            docs/install.md (section=install)
+```
+
+and `calkit run` fills it in.
+Edits to the rest of the other file don't make it stale.
+A file that only includes text needs no code blocks,
+and one built into a PDF is filled in by the stage that builds it.
+
+`calkit update markdown` does the same without running anything,
+for any file it's given.
 
 Edit the text in the file it's from, not the copy.
 If the copy was edited since it was last committed or updated,

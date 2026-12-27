@@ -2481,7 +2481,7 @@ def test_includes(tmp_path, monkeypatch):
 
 
 def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
-    from calkit.markdown import expand_ck_info, get_markdown_stages
+    from calkit.markdown import expand_ck_info
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "docs").mkdir()
@@ -2515,10 +2515,11 @@ def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
             }
         }
     }
-    # A file that only includes text needs no stages of its own
+    # Filling in a file's includes is its stage's own work, unless building
+    # its PDF does that too
     stages = expand_ck_info(ck_info).ck_info["pipeline"]["stages"]
-    assert list(stages) == ["paper/pdf"]
-    del ck_info["pipeline"]["stages"]["readme"]
+    assert list(stages) == ["paper/pdf", "readme"]
+    assert stages["readme"]["kind"] == "markdown-includes"
     assert stages["paper/pdf"]["inputs"] == [
         "results.json",
         "figures/plot.png",
@@ -2527,8 +2528,68 @@ def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
         "notes/methods.md",
         "generated/table.md",
     ]
-    # Without a PDF, a markdown stage's includes are still filled by a run
-    assert get_markdown_stages(ck_info) == {"paper": "docs/paper.md"}
+
+
+def test_markdown_includes_stage(tmp_path, monkeypatch):
+    from calkit.markdown import get_included_text
+    from calkit.pipeline import translate_run_targets
+
+    def compile_stage(name: str = "readme") -> dict:
+        return calkit.pipeline.to_dvc(ck_info=ck_info, write=True)[name]
+
+    def read_part(section: str) -> str:
+        path = f".calkit/local/file-parts/a.md/{section}.json"
+        return (tmp_path / path).read_text()
+
+    monkeypatch.chdir(tmp_path)
+    subprocess.check_call(["git", "init", "-q"])
+    value = "<!-- ckvalue r.json v -->{}<!-- /ckvalue -->"
+    source = f"# A\n\nTop.\n\n## One\n\nIs {value}.\n\n## Two\n\nTwo.\n"
+    (tmp_path / "a.md").write_text(source.format(0))
+    readme = (
+        "<!-- calkit include path=a.md section=one -->\n"
+        "<!-- /calkit include -->\n"
+        "<!-- calkit include path=made/b.md -->\n<!-- /calkit include -->\n"
+    )
+    (tmp_path / "README.md").write_text(
+        readme + "```sh calkit stage name=make outputs=[made]\necho\n```\n"
+    )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "readme": {"kind": "markdown", "target_path": "README.md"}
+            }
+        }
+    }
+    # The markdown stage itself fills in includes, along with what its
+    # blocks declare, so naming it runs both
+    assert translate_run_targets(["readme"], ck_info=ck_info)[0] == [
+        "readme/make",
+        "readme",
+    ]
+    stage = compile_stage()
+    assert stage["cmd"] == "calkit update markdown README.md --allow-missing"
+    assert not stage.get("outs")
+    # It depends on only the part it includes, or the whole of a file another
+    # stage writes, so it runs after that
+    part = ".calkit/local/file-parts/a.md/section%3Done.json"
+    assert stage["deps"] == [part, "made/b.md"]
+    before = read_part("section%3Done")
+    assert "## One" in before
+    assert "Two" not in before
+    # Neither another section nor a value's text changes that part
+    (tmp_path / "a.md").write_text(source.format(1).replace("Two.", "Three."))
+    compile_stage()
+    assert read_part("section%3Done") == before
+    (tmp_path / "a.md").write_text(source.format(1).replace("Is", "Was"))
+    compile_stage()
+    assert "Was" in read_part("section%3Done")
+    # One that isn't there is for filling it in to say
+    (tmp_path / "a.md").write_text("# A\n")
+    compile_stage()
+    assert read_part("section%3Done") == "null\n"
+    assert get_included_text("a.md", "all") == "\n# A\n\n"
+    assert get_included_text("missing.md", "fragment=x") is None
 
 
 def test_section_includes(tmp_path, monkeypatch):
@@ -2719,7 +2780,6 @@ def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
     from calkit.markdown import (
         MarkdownParseError,
         fill,
-        get_stale_includes,
         write_filled,
     )
 
@@ -2763,28 +2823,27 @@ def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
     readme.write_text(text.replace("line of", "line\nof").replace("7", "8"))
     source.write_text("Four.\n")
     assert "Four." in update()
-    ck_info = {
-        "pipeline": {
-            "stages": {"r": {"kind": "markdown", "target_path": "README.md"}}
-        }
-    }
-    assert get_stale_includes(ck_info) == {}
-    source.write_text("Five.\n")
-    assert get_stale_includes(ck_info) == {"README.md": None}
+    source.write_text("Five.\n\n```sh\nif x\n  y\n```\n")
     # One someone edited is left alone, saying where to edit instead
     text = readme.read_text().replace("Four", "Mine")
     readme.write_text(text)
     with pytest.raises(MarkdownParseError, match="README.md:1.*'a.md' was"):
         update()
     assert readme.read_text() == text
-    assert "edited here" in (get_stale_includes(ck_info)["README.md"] or "")
     # Making the same edit there resolves it, as does deleting the text
     source.write_text("Mine.\n")
     assert update() == text
+    # Spacing matters in code
+    source.write_text("```sh\nif x\n  y\n```\n")
+    update()
+    text = readme.read_text()
+    readme.write_text(text.replace("  y", "y"))
     source.write_text("Six.\n")
+    with pytest.raises(MarkdownParseError, match="edited here"):
+        update()
     readme.write_text(start + end)
     assert "Six." in update()
     # What a merge left is resolved by filling it
-    readme.write_text(text.replace("Mine", "<<<<<<< ours"))
+    readme.write_text(text.replace("if x", "<<<<<<< ours"))
     (tmp_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n")
     assert "Six." in update()

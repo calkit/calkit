@@ -8575,47 +8575,52 @@ def test_run_fills_markdown_includes(tmp_dir):
             "The value is <!-- ckvalue r.json v -->7<!-- /ckvalue -->.\n\n"
             "<!-- /calkit include -->\n"
         ) in f.read()
-    # A file that only includes text needs no stages
+    # Filling it in is a stage of its own, with the file's stage's name
+
+    def get_stale_stages() -> dict:
+        out = subprocess.check_output(["calkit", "status", "--json"])
+        status = json.loads(out)["pipeline"]
+        assert not status["errors"]
+        return status["stale_stages"]
+
+    assert get_stale_stages() == {}
+    with open("README.md") as f:
+        readme = f.read()
+    with open("README.md", "w") as f:
+        f.write(readme.replace("# Project", "# My project"))
+    assert get_stale_stages() == {}
+    with open("README.md", "w") as f:
+        f.write(readme.replace("The value", "The new value"))
+    assert list(get_stale_stages()) == ["notes"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "README.md (fragment=result)" in out
+    subprocess.check_call(["calkit", "run", "notes"])
+    assert get_stale_stages() == {}
+    with open("docs/notes.md") as f:
+        filled = f.read()
+    assert "The new value is <!-- ckvalue r.json v -->7<" in filled
+    # A copy that was edited is left alone, and fails the run
+    with open("docs/notes.md", "w") as f:
+        f.write(filled.replace("The new", "My"))
+    with open("README.md", "w") as f:
+        f.write(readme)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode != 0
+    assert "Text included from 'README.md' was edited" in res.stderr
+    with open("docs/notes.md") as f:
+        assert "My value" in f.read()
+    # A file with nothing but includes needs no code blocks
     with open("docs/notes.md", "w") as f:
         f.write(
             "<!-- calkit include path=README.md fragment=result -->\n"
             "<!-- /calkit include -->\n"
         )
-
-    def get_stale_includes() -> dict:
-        out = subprocess.check_output(["calkit", "status", "--json"])
-        status = json.loads(out)["pipeline"]
-        assert not status["errors"]
-        return status["stale_includes"]
-
-    assert get_stale_includes() == {"docs/notes.md": None}
-    out = subprocess.check_output(["calkit", "status"], text=True)
-    assert "Out-of-date included text:\n        docs/notes.md" in out
     subprocess.check_call(["calkit", "run"])
-    assert get_stale_includes() == {}
-    # Saving brings it up to date too, in the same commit
-    with open("README.md") as f:
-        readme = f.read()
-    with open("README.md", "w") as f:
-        f.write(readme.replace("The value", "The new value"))
-    subprocess.check_call(["calkit", "save", "-am", "Edit", "--no-push"])
-    committed = subprocess.check_output(
-        ["git", "show", "HEAD:docs/notes.md"], text=True
-    )
-    assert "The new value is <!-- ckvalue r.json v -->7<" in committed
-    # But not if it was edited, which stops the save and fails the run
-    with open("docs/notes.md", "w") as f:
-        f.write(committed.replace("The new", "My"))
-    with open("README.md", "w") as f:
-        f.write(readme)
-    for cmd in (["save", "-am", "Edit", "--no-push"], ["run"]):
-        res = subprocess.run(
-            ["calkit", *cmd], capture_output=True, text=True, check=False
-        )
-        assert res.returncode != 0
-        assert "Text included from 'README.md' was edited" in res.stderr
     with open("docs/notes.md") as f:
-        assert "My value" in f.read()
+        assert "The value is <!-- ckvalue r.json v -->7<" in f.read()
+    assert get_stale_stages() == {}
 
 
 def test_run_untracks_git_tracked_outputs(tmp_dir):

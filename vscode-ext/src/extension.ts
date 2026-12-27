@@ -328,6 +328,24 @@ export function activate(context: vscode.ExtensionContext): {
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
   context.subscriptions.push(outputChannel);
+  // Tell Calkit what runs it, for those who share usage, which it does only
+  // if turned on there and not turned off here
+  process.env.CALKIT_CLIENT = "vscode";
+  // What it was set to outside VS Code, e.g., to turn sharing off, stays
+  const ownShareUsage = process.env.CALKIT_SHARE_USAGE;
+  const applyTelemetrySetting = () => {
+    if (!vscode.env.isTelemetryEnabled) {
+      process.env.CALKIT_SHARE_USAGE = "false";
+    } else if (ownShareUsage === undefined) {
+      delete process.env.CALKIT_SHARE_USAGE;
+    } else {
+      process.env.CALKIT_SHARE_USAGE = ownShareUsage;
+    }
+  };
+  applyTelemetrySetting();
+  context.subscriptions.push(
+    vscode.env.onDidChangeTelemetryEnabled(applyTelemetrySetting),
+  );
   // Before anything runs calkit, which VS Code may not have on PATH
   const addedDirs = missingInstallDirs(
     process.env,
@@ -3038,6 +3056,7 @@ async function promptCalkitInstallOrUpgrade(options: {
   const terminal = selected.powershell
     ? vscode.window.createTerminal({
         name: "Calkit Setup",
+        env: getTerminalEnv(),
         shellPath: "powershell.exe",
         shellArgs: [
           "-NoExit",
@@ -3047,7 +3066,10 @@ async function promptCalkitInstallOrUpgrade(options: {
           WINDOWS_INSTALL_SCRIPT,
         ],
       })
-    : vscode.window.createTerminal("Calkit Setup");
+    : vscode.window.createTerminal({
+        name: "Calkit Setup",
+        env: getTerminalEnv(),
+      });
   terminal.show(true);
   if (!selected.powershell) {
     terminal.sendText(selected.command, true);
@@ -5253,7 +5275,20 @@ function getOrCreateTerminal(name: string, cwd: string): vscode.Terminal {
   if (existing) {
     return existing;
   }
-  return vscode.window.createTerminal({ name, cwd });
+  return vscode.window.createTerminal({ name, cwd, env: getTerminalEnv() });
+}
+
+/**
+ * What tells Calkit, in a terminal the extension runs it in, that VS Code
+ * ran it and whether telemetry is off here, since a terminal doesn't get the
+ * extension's own environment.
+ */
+function getTerminalEnv(): Record<string, string> {
+  const env: Record<string, string> = { CALKIT_CLIENT: "vscode" };
+  if (process.env.CALKIT_SHARE_USAGE !== undefined) {
+    env.CALKIT_SHARE_USAGE = process.env.CALKIT_SHARE_USAGE;
+  }
+  return env;
 }
 
 // Save a file if it's open with unsaved changes, so a stage runs on what's

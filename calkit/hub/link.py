@@ -79,8 +79,6 @@ CRON_IDLE_EXIT_SECONDS = 900
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 # Workspaces the hub takes in a check-in
 MAX_CHECK_IN_WORKSPACES = 200
-# Folders in the home directory whose Calkit projects are workspaces
-WORKSPACE_ROOTS = ["calkit", "dev"]
 # How often to check whether Calkit was upgraded or a restart was asked for
 RESTART_CHECK_SECONDS = 30
 # The log is cut down to its last LOG_KEEP_BYTES past LOG_MAX_BYTES
@@ -825,7 +823,7 @@ def discover_workspaces(cfg: dict) -> list[dict]:
 
     home = config.get_user_home()
     candidates: list[tuple[str, str]] = []
-    for root_name in WORKSPACE_ROOTS:
+    for root_name in calkit.PROJECT_ROOTS:
         root = os.path.join(home, root_name)
         if os.path.isdir(root):
             for name in sorted(os.listdir(root)):
@@ -2723,7 +2721,9 @@ def new_workspace(wdir: str, branch: str) -> dict:
         raise ValueError(f"Invalid branch name '{branch}'")
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-.")
     home = config.get_user_home()
-    roots = [os.path.realpath(os.path.join(home, r)) for r in WORKSPACE_ROOTS]
+    roots = [
+        os.path.realpath(os.path.join(home, r)) for r in calkit.PROJECT_ROOTS
+    ]
     import git
 
     # Named after the main checkout when this is a worktree itself
@@ -3724,7 +3724,7 @@ class HubLink:
                 home = config.get_user_home()
                 roots = [
                     os.path.realpath(os.path.join(home, r))
-                    for r in WORKSPACE_ROOTS
+                    for r in calkit.PROJECT_ROOTS
                 ]
                 # From the file, which 'add-workspace' may have added to
                 saved = load_config() or {}

@@ -283,9 +283,12 @@ Whether such a deck's values are current isn't shown;
 
 ## Working with projects on this machine
 
-Calkit's PowerPoint add-in reads projects from the hub,
-and can also work with ones checked out on your machine,
-through a small link Calkit runs there.
+Calkit's PowerPoint add-in works with projects checked out on your
+machine, through a small link Calkit runs there,
+and reads any others from the hub, which you sign in to for those.
+A presentation saved in a project's folder uses that project.
+For one saved elsewhere, select from those `calkit list projects` shows,
+i.e., the ones directly in `~/calkit` or `~/dev`, or on the hub.
 Set it up once with:
 
 ```sh

@@ -2660,6 +2660,7 @@ List Calkit objects.
 | [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                                                                   |
 | [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                                                            |
 | [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                                                             |
+| [`projects`](#subcommand-list-ls-projects)                      | List projects on this machine, i.e., those directly in ~/calkit or ~/dev.                                                                 |
 | [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                                                                         |
 | [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                                                                      |
 | [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                                                                 |
@@ -3059,6 +3060,25 @@ Options:
 | `--kind`, `-k` | list[str] | no       |         | Filter stages by kind.  |
 | `--stale`      | boolean   | no       | False   | Show only stale stages. |
 | `--json`       | boolean   | no       | False   | Output result as JSON.  |
+
+<a id="subcommand-list-ls-projects"></a>
+
+#### `calkit list|ls projects`
+
+List projects on this machine, i.e., those directly in ~/calkit or ~/dev.
+
+Usage:
+
+```text
+calkit list|ls projects [OPTIONS]
+```
+
+Options:
+
+| Option   | Type    | Required | Default | Description                                                                                                                    |
+| -------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--hub`  | str     | no       |         | Also list your projects on the hub, and say which are cloned. Takes a URL to use another hub, e.g., https://staging.calkit.io. |
+| `--json` | boolean | no       | False   | Output result as JSON.                                                                                                         |
 
 <a id="subcommand-list-ls-subprojects"></a>
 

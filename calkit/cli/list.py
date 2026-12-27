@@ -7,7 +7,13 @@ from typing import Annotated, Literal
 import typer
 
 import calkit
-from calkit.cli import AliasGroup, echo_json, raise_error, warn
+from calkit.cli import (
+    AliasGroup,
+    OptionalValueCommand,
+    echo_json,
+    raise_error,
+    warn,
+)
 
 list_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
 
@@ -838,6 +844,66 @@ def list_stages(
         return
     for name in result:
         typer.echo(name)
+
+
+class _ListProjectsCommand(OptionalValueCommand):
+    # --hub alone uses the hub the command would anywhere else
+    optional_value_options = {"--hub": "default"}
+
+
+@list_app.command(name="projects", cls=_ListProjectsCommand)
+def list_projects(
+    hub: Annotated[
+        str | None,
+        typer.Option(
+            "--hub",
+            metavar="[URL]",
+            help=(
+                "Also list your projects on the hub, and say which are "
+                "cloned. Takes a URL to use another hub, e.g., "
+                "https://staging.calkit.io."
+            ),
+        ),
+    ] = None,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output result as JSON.")
+    ] = False,
+) -> None:
+    """List projects on this machine, i.e., those directly in ~/calkit or
+    ~/dev.
+    """
+    projects = calkit.list_projects(
+        warn=lambda text: warn(text, err=json_output)
+    )
+    if hub is not None:
+        from calkit.cli.hub.core import _use_hub
+
+        _use_hub(None if hub == "default" else hub)
+        try:
+            projects = calkit.hub.join_projects(projects)
+        except Exception as e:
+            raise_error(f"Failed to get projects from hub: {e}")
+    if json_output:
+        echo_json(projects)
+        return
+    for project in projects:
+        name = "/".join(p for p in (project["owner"], project["name"]) if p)
+        typer.echo(f"- project: {name}")
+        if project["title"]:
+            typer.echo(f"  title: {project['title']}")
+        typer.echo(f"  hub: {project['hub']}")
+        if hub is not None:
+            if not project["in_hub_projects"]:
+                status = "not in your hub projects"
+            else:
+                status = "cloned" if project["paths"] else "not cloned"
+            typer.echo(f"  status: {status}")
+        if len(project["paths"]) == 1:
+            typer.echo(f"  path: {project['paths'][0]}")
+        elif project["paths"]:
+            typer.echo("  paths:")
+            for path in project["paths"]:
+                typer.echo(f"    - {path}")
 
 
 @list_app.command(name="subprojects")

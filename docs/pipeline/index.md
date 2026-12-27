@@ -190,7 +190,10 @@ which works for a Python file too.
 A `python-object` input is a function, class, or variable in a
 **Python** file, named by `name`,
 along with whatever it uses from the same file.
-Comments, docstrings, and formatting don't count.
+Comments, docstrings, and formatting don't count,
+except docstrings other code could be reading,
+i.e., all of them in a file that uses, e.g., `__doc__` or `inspect.getdoc`,
+and those of decorated functions and classes based on others.
 Anything that runs when the file is imported counts for every object in it,
 since it could change what any of them does,
 e.g., setting Matplotlib's `rcParams`, a decorated function,
@@ -210,9 +213,13 @@ List everything the stage reads,
 since a change to something that isn't listed won't rerun it.
 Likewise, a Python object covers imports only as they're written,
 so if it imports one of the project's own modules, list that too.
+It also covers functions that set a variable it uses with `global`,
+but not ones that change what's in it, e.g., add to a list.
 
 The stage depends on all of the file if another stage makes it,
-or if two keys stages use from it only differ by case, e.g., `t` and `T`.
+if two keys stages use from it only differ by case, e.g., `t` and `T`,
+or if a value of an iterated stage used in the path or key has a character
+that can't go in a file name as it is, e.g., a space.
 
 ### Depending on another stage's outputs
 

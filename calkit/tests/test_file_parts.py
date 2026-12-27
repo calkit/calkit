@@ -320,7 +320,7 @@ def test_read_python_indirect_uses():
     # What 'run' does changes between each pair, without it, or anything it
     # names outright, being edited
     def get(text: str, key: str = "run") -> dict | str:
-        return file_parts.read_python(text.encode())(key)
+        return file_parts.read_python(text.encode(), "helpers")(key)
 
     registry = """
 CASES = {}
@@ -396,6 +396,50 @@ def run():
             "A",
             "B",
         ),
+        # Text other code is given or asks for
+        (
+            "import inspect\ndef f():\n    'A'\ndef run():\n"
+            "    return inspect.getdoc(f)",
+            "'A'",
+            "'B'",
+        ),
+        (
+            "from lib import S\nclass Q(S):\n    'A'\ndef run():\n"
+            "    return Q",
+            "'A'",
+            "'B'",
+        ),
+        (
+            "from lib import tool\n@tool\ndef run():\n    'A'\n    f()",
+            "'A'",
+            "'B'",
+        ),
+        # A variable set from inside another function
+        (
+            "X = None\ndef init():\n    global X\n    X = 1\n"
+            "def run():\n    return X",
+            "X = 1",
+            "X = 2",
+        ),
+        # Names looked up in the module
+        *[
+            (f"{start}def case_a():\n    return 1\n{end}", "1", "2")
+            for start, end in [
+                ("", "C = locals()\ndef run(n):\n    return C[n]()"),
+                (
+                    "import importlib\n",
+                    "def run(n):\n"
+                    "    m = importlib.import_module(__name__)\n"
+                    "    return getattr(m, n)()",
+                ),
+                (
+                    "",
+                    "def run(n):\n    import helpers\n"
+                    "    return getattr(helpers, n)()",
+                ),
+                ("", "def run(n):\n    return run.__globals__[n]()"),
+            ]
+        ],
         # None, True, and 1 aren't the same, though 1 == True
         ("run = 1", "1", "True"),
         ("run = None", "None", "'None'"),
@@ -408,6 +452,43 @@ def run():
     assert get("run = f'{1:.2f}' '' f'a' 'b'")["definitions"] == {
         "run": "sha256:ffa9f1286fdf20f2224a9629261126d2fb26ec609da17339eff429fc17dbfebb"
     }
+
+
+def test_read_python_order():
+    # Where a definition is only counts if it can matter
+    def get(text: str) -> str:
+        get_part = file_parts.read_source(text.encode(), "m.py")
+        return file_parts.get_text(get_part, "run")
+
+    run = "def run():\n    return os, json, A, B\n"
+    pieces = ["import os\n", "import json\n", "A = 1\n", "B = 2\n", run]
+    expected = get("".join(pieces))
+    assert get("".join(reversed(pieces))) == expected
+    pieces[3] = "B = A\n"
+    assert get("".join(pieces)) != expected
+
+
+def test_part_updater(tmp_dir):
+    updater = file_parts.PartUpdater()
+    part = os.path.abspath(file_parts.get_path("c.yaml", "a"))
+    assert updater.update(os.path.abspath("c.yaml")) is None
+    assert updater.update(part) == os.path.abspath("c.yaml")
+    for text in ["a: 1\n", "a: 23\n"]:
+        with open("c.yaml", "w") as f:
+            f.write(text)
+        assert updater.update(part) is None
+        with open(part) as f:
+            assert f.read().strip() == text.split()[1]
+    with open("c.yaml", "w") as f:
+        f.write("other: 1\n")
+    with pytest.raises(ValueError, match="doesn't have key 'a'"):
+        updater.update(part)
+    os.remove("c.yaml")
+    assert updater.update(part) is not None
+    assert not os.path.exists(part)
+    # Nor does Calkit's own part of a calkit.yaml have a file to read it from
+    own = os.path.abspath(file_parts.get_path("calkit.yaml", "questions"))
+    assert updater.update(own) is None
 
 
 def test_write_from_sources(tmp_dir, monkeypatch):
@@ -512,9 +593,27 @@ def test_calkit_yaml_parts(tmp_dir):
     assert get(ck_info, "procedures", "prep") == {"title": "Prep"}
     assert get(ck_info, "reference-values", "liu2025") == {"sigma": 0.3}
     assert get(ck_info, "reference-collections") == ["refs.bib"]
-    # A stage can name a key within it, or all of the questions
-    assert get(ck_info, "procedures.prep.title") == "Prep"
-    assert get(ck_info, "questions")[0] == "Bare?"
+    # A key a stage names is told apart from those, and read from the file
+    # like any other's, so order and how a value is written count
+    section = file_parts.get_input_section("sub/calkit.yaml", "procedures.a")
+    assert section == "*key:procedures.a"
+    assert file_parts.describe_key(section) == "procedures.a"
+    assert file_parts.is_from_source("calkit.yaml", section)
+    assert not file_parts.is_from_source("sub/calkit.yaml", "questions")
+    assert file_parts.get_input_section("calkit.yaml", "*") == "*"
+    texts = [
+        file_parts.get_text(
+            file_parts.read_source(text, "calkit.yaml"), section
+        )
+        for text in [
+            b"procedures: {a: {x: 1, y: 1e-5}} # One",
+            b"procedures:\n  a:\n    x: 1\n    y: 1e-5\n",
+            b"procedures: {a: {y: 1e-5, x: 1}}",
+            b"procedures: {a: {x: 1, y: 1.0e-5}}",
+        ]
+    ]
+    assert texts[0] == texts[1]
+    assert len(set(texts)) == 3
     # Data, not text: comments and formatting don't change a part, and
     # neither does the order keys are written in
     one = calkit.ryaml.load("a: 1  # A comment\nb:   [1, 2]\n")

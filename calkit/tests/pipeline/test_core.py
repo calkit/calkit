@@ -7137,6 +7137,35 @@ def test_artifact_status_at_ref(tmp_dir):
     assert state["status"] == "up to date"
     state = calkit.pipeline.artifact_status_at_ref("notes.csv", "HEAD")
     assert state["status"] == "not from the pipeline"
+    # Part of a file is worked out from the file at that commit
+    with open("config.yaml", "w") as f:
+        f.write("a: 1\nb: 1\n")
+    get_part = calkit.file_parts.read_source(b"a: 1\n", "config.yaml")
+    lock["stages"]["part"] = {
+        "cmd": "x",
+        "deps": [
+            {
+                "path": calkit.file_parts.get_path("config.yaml", "a"),
+                "md5": calkit.file_parts.get_md5(get_part, "a"),
+            }
+        ],
+        "outs": [{"path": "part.csv", "md5": md5("1\n")}],
+    }
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock, f)
+    reasons = {
+        "a: 1\nb: 2\n": [],
+        "a: 2\nb: 2\n": ["part: config.yaml (a) changed after it ran"],
+        "b: 2\n": ["part: config.yaml (a) changed after it ran"],
+    }
+    for text, expected in reasons.items():
+        with open("config.yaml", "w") as f:
+            f.write(text)
+        repo.git.add(all=True)
+        repo.git.commit("-m", "Edit the config")
+        state = calkit.pipeline.artifact_status_at_ref("part.csv", "HEAD")
+        assert state["reasons"] == expected
+        assert state["unverifiable"] == 0
     # A path two stages record as an output is current if it matches
     # either of them, since only one of them is its producer here
     pipeline["stages"]["export"]["cmd"] = "python scripts/export.py"
@@ -8711,7 +8740,7 @@ def test_file_part_inputs(tmp_dir):
         ),
         "../" + get_path("code/helpers.py", "load"),
         "../" + get_path("code/X.json", "*").replace("X", "${item.case}"),
-        "../" + get_path("calkit.yaml", "parameters.dt"),
+        "../" + get_path("calkit.yaml", "*key:parameters.dt"),
         "../" + get_path("code/run.m", "*lines:2"),
     }
     # One another stage makes is depended on whole, since it's made later
@@ -8777,7 +8806,12 @@ def test_file_part_inputs(tmp_dir):
     with open("config.yaml", "w") as f:
         f.write("turbine: {}\n")
     status = calkit.pipeline.get_status()
-    assert "config.yaml doesn't have key 'turbine.tilt'" in status.errors[0]
+    assert (
+        "config.yaml doesn't have key 'turbine.tilt', for stage 'sim'"
+        in status.errors[0]
+    )
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {tilt: 0}\ncases: {a: 1, b: 2}\n")
     inputs = ck_info["pipeline"]["stages"]["sim"]["inputs"]
     inputs[4]["key"] = "parameters.nope"
     with pytest.raises(ValueError, match="calkit.yaml doesn't have key"):
@@ -8871,6 +8905,100 @@ def test_file_part_inputs(tmp_dir):
         calkit.pipeline.to_dvc(
             {"pipeline": {"stages": {"s": stage}}}, write=False
         )
+
+
+def test_file_part_inputs_made_elsewhere(tmp_dir):
+    git.Repo.init()
+    for folder in ["sub", "other", "raw", "loose"]:
+        os.makedirs(folder)
+
+    def get_stage(*paths: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": "true",
+            "environment": "_system",
+            "inputs": [
+                {"kind": "file-part", "path": path, "key": "a"}
+                for path in paths
+            ],
+        } | kwargs
+
+    infos = {
+        ".": {
+            "subprojects": [{"path": "sub"}, {"path": "other"}],
+            "pipeline": {
+                "stages": {
+                    "use": get_stage(
+                        "sub/made.json",
+                        "sub/x-1.json",
+                        "sub/folder/a.json",
+                        "sub/own.json",
+                        "hand.json",
+                        "raw/out-3.json",
+                    ),
+                    "make": get_stage(outputs=["top.json"]),
+                }
+            },
+        },
+        "sub": {
+            "pipeline": {
+                "stages": {
+                    "make": get_stage(outputs=["made.json", "folder"]),
+                    "each": get_stage(
+                        outputs=["x-{n}.json"],
+                        iterate_over=[{"arg_name": "n", "values": [1, 2]}],
+                    ),
+                    "use": get_stage(
+                        "../top.json", "../other/o.json", "own.json"
+                    ),
+                }
+            }
+        },
+        "other": {
+            "pipeline": {"stages": {"make": get_stage(outputs=["o.json"])}}
+        },
+    }
+    for folder, info in infos.items():
+        with open(f"{folder}/calkit.yaml", "w") as f:
+            calkit.ryaml.dump(info, f)
+    # Written by hand, one in a folder that isn't a Calkit project
+    with open("dvc.yaml", "w") as f:
+        f.write("stages:\n  hand: {cmd: 'true', outs: [hand.json]}\n")
+    with open("raw/dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n  each:\n    matrix: {n: [3]}\n    cmd: 'true'\n"
+            "    outs: ['out-${item.n}.json': {cache: false}]\n"
+        )
+    # What a project makes is depended on whole, from any other, so DVC
+    # knows which has to run first
+    part = calkit.file_parts.get_path
+    for path in ["sub/own.json", "sub/unmade.json"]:
+        with open(path, "w") as f:
+            f.write('{"a": 1}')
+    for _ in range(2):
+        stages = calkit.pipeline.to_dvc(write=True)
+        assert stages["use"]["deps"] == [
+            "sub/made.json",
+            "sub/x-1.json",
+            "sub/folder/a.json",
+            part("sub/own.json", "a"),
+            "hand.json",
+            "raw/out-3.json",
+        ]
+        with open("sub/dvc.yaml") as f:
+            sub_stages = calkit.ryaml.load(f)["stages"]
+        assert sub_stages["use"]["deps"] == [
+            "../top.json",
+            "../other/o.json",
+            part("own.json", "a"),
+        ]
+    # Nothing outside a Git repo, or with a project that isn't valid, is
+    # an error here
+    with open("other/calkit.yaml", "w") as f:
+        f.write("pipeline: {stages: {bad: {kind: nope}}}\n")
+    is_output = calkit.pipeline.get_other_output_check("sub")
+    assert is_output("../top.json")
+    assert not is_output("../sub/own.json")
 
 
 def test_file_part_inputs_with_found_paths(tmp_dir):

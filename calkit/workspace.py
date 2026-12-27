@@ -62,6 +62,7 @@ from dataclasses import dataclass, replace
 import git
 
 import calkit
+import calkit.file_parts
 import calkit.git
 
 # Everything this module writes lives here, so cleanup is one namespace.
@@ -2127,6 +2128,10 @@ def hydrate_workspace_cache(
     workspace is missing crosses the wire, and it lands addressed by
     content so a second project or a second run reuses it.
     """
+    # What a job reads for a part of a file is the file
+    paths = list(
+        dict.fromkeys(calkit.file_parts.to_source(p, True) for p in paths)
+    )
     tracked = dvc_tracked_deps(paths, repo=repo)
     if not tracked:
         return

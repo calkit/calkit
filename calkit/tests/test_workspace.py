@@ -7,6 +7,7 @@ import sys
 import git
 import pytest
 
+import calkit.file_parts
 import calkit.workspace as ws
 
 # Not a Windows defect to fix later: the workspace shell is only ever
@@ -1359,6 +1360,13 @@ def test_hydrating_only_moves_what_git_cannot_carry(tmp_dir, monkeypatch):
     assert pushed, "nothing was pushed"
     assert "data/in.csv" in pushed[0]
     assert "script.py" not in pushed[0]
+    # A stage depending on part of a file reads the file
+    pushed.clear()
+    part = calkit.file_parts.get_path("data/in.csv", "*lines:1")
+    ws.hydrate_workspace_cache(
+        w, paths=[part], repo=repo, echo=lambda *a: None
+    )
+    assert pushed[0][-1] == "data/in.csv"
     # Nothing DVC-tracked means nothing to do at all
     pushed.clear()
     ws.hydrate_workspace_cache(

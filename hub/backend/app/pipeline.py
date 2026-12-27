@@ -440,7 +440,8 @@ def _file_part_md5(
     if parsed is None:
         return None
     source, section, item = parsed
-    if posixpath.basename(source) != calkit.file_parts.CALKIT_YAML:
+    source = posixpath.normpath(source)
+    if calkit.file_parts.is_from_source(source, section):
         if source not in part_readers:
             part_readers[source] = None
             if tree.is_file(source):
@@ -460,11 +461,10 @@ def _file_part_md5(
         if get_part is None:
             return ""
         try:
-            text = calkit.file_parts.dump(get_part(section), sort_keys=False)
+            return calkit.file_parts.get_md5(get_part, section)
         except ValueError as e:
             logger.warning(f"Could not read part of a file: {e}")
             return ""
-        return hashlib.md5(text.encode("utf-8")).hexdigest()
     if source not in sources:
         sources[source] = (
             _safe_yaml_load(tree.read_bytes(source))

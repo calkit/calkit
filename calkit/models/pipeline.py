@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import itertools
 import json
 import os
@@ -1016,14 +1017,15 @@ class Stage(Model):
                 posixpath.join(self.wdir or "", i.path)
             )
             for key in i.keys:
-                dep = file_parts.get_path(source, key)
+                section = file_parts.get_input_section(source, key)
+                dep = file_parts.get_path(source, section)
                 for name in re.findall(r"\{[\w.]+\}", source + key):
                     dep = dep.replace(urllib.parse.quote(name, safe=""), name)
                 parts: list[str] = []
                 for values in items:
                     item_source = fill_item_values(source, values)
                     part = file_parts.get_path(
-                        item_source, fill_item_values(key, values)
+                        item_source, fill_item_values(section, values)
                     )
                     # It, or a folder it's in
                     paths = itertools.accumulate(
@@ -5308,6 +5310,9 @@ class Pipeline(Model):
     )
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
+    # The first stage using each part of a file, set by the pipeline
+    # compiler, for saying which one names a part that isn't there
+    _part_stages: dict[str, str] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def set_stage_names(self) -> Pipeline:
@@ -5748,12 +5753,13 @@ class Pipeline(Model):
         """Work out the parts of files each stage reads, returning them
         all, each once."""
         import calkit.file_parts as file_parts
-        from calkit.pipeline import get_iteration_items
+        from calkit.pipeline import get_iteration_items, get_other_output_check
 
         is_output: Callable[[str], bool] | None = None
         parts: dict[str, None] = {}
         input_parts: list[tuple[Stage, dict[str, list[str]]]] = []
-        for stage in self.stages.values():
+        self._part_stages = {}
+        for name, stage in self.stages.items():
             stage._file_parts = stage.get_file_parts(
                 ck_info, project_dir=project_dir
             )
@@ -5761,7 +5767,13 @@ class Pipeline(Model):
             if not any(isinstance(i, PART_INPUTS) for i in stage.inputs):
                 continue
             if is_output is None:
-                is_output, _ = self.get_output_checks()
+                is_own_output, _ = self.get_output_checks()
+                is_other_output = get_other_output_check(project_dir)
+
+                @functools.cache
+                def is_output(path: str) -> bool:
+                    return is_own_output(path) or is_other_output(path)
+
             items: list[dict] = [{}]
             if stage.iterate_over:
                 items = list(
@@ -5770,9 +5782,10 @@ class Pipeline(Model):
                         params=ck_info.get("parameters"),
                     ).values()
                 )
-            input_parts.append(
-                (stage, stage.get_input_parts(is_output, items))
-            )
+            deps = stage.get_input_parts(is_output, items)
+            input_parts.append((stage, deps))
+            for part in itertools.chain.from_iterable(deps.values()):
+                self._part_stages.setdefault(part, name)
         # Parts whose paths only differ by case, e.g., for 't' and 'T', are
         # the same file on some machines, so their stages depend on the whole
         # of what they're from on all of them
@@ -5788,20 +5801,6 @@ class Pipeline(Model):
                 if dep not in with_parts._file_parts:
                     with_parts._file_parts.append(dep)
                 parts |= dict.fromkeys(made)
-                for part in made:
-                    source, key, _ = file_parts.parse_path(part) or (
-                        "",
-                        "",
-                        "",
-                    )
-                    if source == file_parts.CALKIT_YAML:
-                        # Its parts are otherwise empty if it has none
-                        try:
-                            file_parts.get_calkit_yaml_key(ck_info, key)
-                        except KeyError:
-                            raise ValueError(
-                                f"{source} doesn't have key '{key}'"
-                            ) from None
         return list(parts)
 
     def resolve_procedure_paths(self, procedures: dict) -> None:

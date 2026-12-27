@@ -1966,15 +1966,13 @@ def check_sign_offs(
                     path = f"{path} ({', '.join(shown)})"
             if change:
                 reasons.append(f"{path}: {change}")
-        for key in keys_read:
-            old, new = [
-                calkit.file_parts.dump(
-                    calkit.file_parts.get_calkit_yaml_data(info, key)
-                )
-                for info in (old_info, ck_info)
-            ]
-            if old != new:
-                reasons.append(f"{CALKIT_YAML}: {key} changed")
+        # All of it changes with every sign-off
+        keys_read.pop(calkit.file_parts.WHOLE_FILE, None)
+        for key in (
+            get_changed_parts(CALKIT_YAML, list(keys_read), since) or []
+        ):
+            shown_key = calkit.file_parts.describe_key(key)
+            reasons.append(f"{CALKIT_YAML}: {shown_key} changed")
         return reasons
 
     def check(sign_off: dict, field: str) -> SignOffCheck:

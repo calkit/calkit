@@ -216,8 +216,8 @@ def test_compile_time_inputs(tmp_path):
     _commit(repo, {"sub/calkit.yaml": json.dumps(sub_info)}, "edit sub")
     assert statuses()["sub"].modified_inputs == [f"../{pipeline}"]
     # Parts of other files a stage names as inputs are worked out the same
-    # way
-    config = file_parts.get_path("config.yaml", "tilt")
+    # way, including one a subproject's stage takes from its parent
+    config = "sub/" + file_parts.get_path("../config.yaml", "tilt")
     helper = file_parts.get_path("lib/helpers.py", "f")
     files = {
         "config.yaml": "tilt: 6\nplot: 1\n",

@@ -64,6 +64,9 @@ PIPELINE = "pipeline"
 WHOLE_FILE = "*"
 # What starts the section for a range of a file's lines
 LINES = "*lines:"
+# A key a stage names in calkit.yaml, told apart from the parts of it Calkit
+# itself has stages depend on, which don't hold just what the file does
+KEY = "*key:"
 DATA_SUFFIXES = (".yaml", ".yml", ".json", ".toml")
 PYTHON_SUFFIX = ".py"
 # The most values to read from a YAML file, counting each use of an anchor
@@ -106,6 +109,20 @@ def parse_path(path: str) -> tuple[str, str, str | None] | None:
     return prefix + source, section, item[0] if item else None
 
 
+def get_input_section(source: str, key: str) -> str:
+    """The section for a key a stage lists as an input."""
+    if posixpath.basename(source) != CALKIT_YAML or key.startswith("*"):
+        return key
+    return KEY + key
+
+
+def is_from_source(source: str, section: str) -> bool:
+    """Whether a part holds what its file does under a key, or in some of
+    its lines, so it can be worked out from the file alone, i.e., any but
+    the parts of a ``calkit.yaml`` Calkit has stages depend on."""
+    return posixpath.basename(source) != CALKIT_YAML or section.startswith("*")
+
+
 def get_lines_key(lines: int | str) -> str:
     """The section for a range of a file's lines, e.g., ``*lines:12-40`` for
     ``"12-40"``, or ``*lines:7`` for ``7``. Raises ``ValueError`` if it isn't
@@ -137,7 +154,7 @@ def describe_key(key: str) -> str:
     """A section as it's shown to people, e.g., ``lines 12-40``."""
     lines = parse_lines_key(key)
     if lines is None:
-        return key
+        return key.removeprefix(KEY)
     start, end = lines
     return f"line {start}" if start == end else f"lines {start}-{end}"
 
@@ -268,22 +285,7 @@ def get_calkit_yaml_data(
         return get_values_by_key(ck_info).get(str(item))
     if section == "reference-collections":
         return get_declared_collection_paths(ck_info)
-    if item is None and section not in ck_info:
-        try:
-            return get_calkit_yaml_key(ck_info, section)
-        except KeyError:
-            return None
     return ck_info.get(section)
-
-
-def get_calkit_yaml_key(ck_info: dict, key: str) -> Any:
-    """What a key a stage names in ``calkit.yaml`` holds. Raises
-    ``KeyError`` if it isn't there."""
-    from calkit.questions import resolve_key
-
-    return resolve_key(
-        ck_info, key, by_name=lambda node: {str(k): v for k, v in node.items()}
-    )
 
 
 def get_named_key(data: Any, key: str) -> Any:
@@ -416,17 +418,22 @@ def read_yaml(text: str) -> Any:
     return None if node is None else read(node)
 
 
-def read_python(content: bytes) -> Callable[[str], Any]:
+def read_python(
+    content: bytes, module_name: str | None = None
+) -> Callable[[str], Any]:
     """A function giving the code behind a module's function, class, or
     variable, by name, or all of it for ``WHOLE_FILE``, as checksums.
 
     Comments, formatting, and docstrings don't count, though a file that
-    reads ``__doc__`` keeps its docstrings. Code that runs whenever the file
+    reads docstrings keeps them, as does a decorated function or a class
+    based on another, since what it's passed to can read them, e.g., to make
+    a prompt or a command's help. Code that runs whenever the file
     is imported can change what anything in it does, so all of that counts
     for everything, in order. Only what can't do anything until it's used is
     left out when it isn't: plain functions and classes, variables set
     without calling anything, and imports, if something in the file uses
-    them. Imports are covered as written, not what they import.
+    them. Imports are covered as written, not what they import, unless that's
+    this module, named ``module_name``, by which anything in it can be used.
 
     The function raises ``KeyError`` for a name the file doesn't define at
     its top level.
@@ -439,11 +446,32 @@ def read_python(content: bytes) -> Callable[[str], Any]:
     nodes = list(ast.walk(module))
     reads_docstrings = any(
         isinstance(n, ast.Name)
-        and n.id == "__doc__"
+        and n.id in ("__doc__", "getdoc", "help")
         or isinstance(n, ast.Attribute)
-        and n.attr == "__doc__"
+        and n.attr in ("__doc__", "getdoc")
+        or isinstance(n, ast.alias)
+        and n.name in ("doctest", "getdoc")
         for n in nodes
     )
+
+    def passes_docstring(node: Any) -> bool:
+        """If making a definition gives its docstring to other code."""
+        if isinstance(node, function_types):
+            return not all(
+                isinstance(d, ast.Name)
+                and d.id in ("classmethod", "property", "staticmethod")
+                or isinstance(d, ast.Attribute)
+                and d.attr in ("deleter", "getter", "setter")
+                for d in node.decorator_list
+            )
+        if isinstance(node, ast.ClassDef):
+            return bool(node.decorator_list or node.keywords) or not all(
+                isinstance(b, ast.Name)
+                and isinstance(getattr(builtins, b.id, None), type)
+                for b in node.bases
+            )
+        return False
+
     if not reads_docstrings:
         # Along with any other text on its own, e.g., below an attribute
         for node in nodes:
@@ -451,8 +479,9 @@ def read_python(content: bytes) -> Callable[[str], Any]:
             if isinstance(body, list):
                 body[:] = [
                     n
-                    for n in body
-                    if not isinstance(n, ast.Expr)
+                    for i, n in enumerate(body)
+                    if (i == 0 and passes_docstring(node))
+                    or not isinstance(n, ast.Expr)
                     or not isinstance(n.value, ast.Constant)
                     or not isinstance(n.value.value, str)
                 ]
@@ -657,6 +686,15 @@ def read_python(content: bytes) -> Callable[[str], Any]:
             always.append(index)
         for name in names:
             definitions.setdefault(name, []).append(index)
+        # What sets a variable from inside a function goes into its value
+        for name in {
+            n
+            for child in ast.walk(node)
+            if isinstance(child, ast.Global)
+            for n in child.names
+        } - set(names):
+            definitions.setdefault(name, []).append(index)
+            bound.add(name)
         if not plain or any(counts[name] > 1 for name in names):
             continue
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -685,11 +723,31 @@ def read_python(content: bytes) -> Callable[[str], Any]:
         for child in ast.walk(node):
             if isinstance(child, ast.Name):
                 out.add(child.id)
-                if child.id in ("eval", "exec", "globals", "vars"):
+                if child.id in (
+                    "__import__",
+                    "eval",
+                    "exec",
+                    "getmembers",
+                    "globals",
+                    "import_module",
+                    "locals",
+                    "vars",
+                ):
                     return bound
             elif isinstance(child, ast.Attribute):
                 # As in sys.modules
-                if child.attr == "modules":
+                if child.attr in (
+                    "__dict__",
+                    "__globals__",
+                    "getmembers",
+                    "import_module",
+                    "modules",
+                ):
+                    return bound
+            elif isinstance(child, (ast.Import, ast.ImportFrom)):
+                imported = [a.name for a in child.names]
+                imported.append(getattr(child, "module", None) or "")
+                if module_name in {n.split(".")[-1] for n in imported}:
                     return bound
             elif isinstance(child, ast.Constant):
                 # An annotation, a name looked up by its text, or code
@@ -718,10 +776,12 @@ def read_python(content: bytes) -> Callable[[str], Any]:
             for name in uses[index]:
                 pending += definitions[name]
         return {
-            "definitions": {
-                ", ".join(bindings[i]): checksums[i]
-                for i in sorted(covered & unordered)
-            },
+            "definitions": dict(
+                sorted(
+                    (", ".join(bindings[i]), checksums[i])
+                    for i in covered & unordered
+                )
+            ),
             "in_order": [checksums[i] for i in sorted(covered - unordered)],
         }
 
@@ -729,8 +789,8 @@ def read_python(content: bytes) -> Callable[[str], Any]:
 
 
 def read_source(content: bytes, source: str) -> Callable[[str], Any]:
-    """A function giving what a part of a file other than ``calkit.yaml``
-    holds, by its key, worked out from the file's content. Both raise
+    """A function giving what a part of a file holds, by its key, worked out
+    from the file's content. Both raise
     ``ValueError``, saying what's wrong, if the file can't be read or has no
     such key."""
     from calkit.questions import parse_evidence_text
@@ -745,7 +805,8 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
     def get_reader() -> Callable[[str], Any]:
         try:
             if suffix == PYTHON_SUFFIX:
-                return read_python(content)
+                name = posixpath.splitext(posixpath.basename(source))[0]
+                return read_python(content, module_name=name)
             text = read_text()
             if suffix in (".yaml", ".yml"):
                 data = read_yaml(text)
@@ -760,7 +821,7 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
             try:
                 return get_lines(read_text(), key)
             except KeyError:
-                n = len(read_text().splitlines())
+                n = len(read_text().removesuffix("\n").split("\n"))
                 raise ValueError(
                     f"{source} has {n} lines, so doesn't have "
                     f"{describe_key(key)}"
@@ -768,6 +829,7 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
         get = get_reader()
+        key = key.removeprefix(KEY)
         try:
             return get(key)
         except KeyError:
@@ -787,13 +849,29 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
     return get_part
 
 
-def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
-    """Write parts of files other than ``calkit.yaml``, reading only files
-    that changed, as far as the file system says, since they were last made,
+def get_text(get_part: Callable[[str], Any], section: str) -> str:
+    """What's written for a part, given what reads its file."""
+    return dump(get_part(section), sort_keys=False)
+
+
+def get_md5(get_part: Callable[[str], Any], section: str) -> str:
+    """The checksum DVC records for a part, given what reads its file."""
+    text = get_text(get_part, section)
+    return hashlib.md5(text.encode("utf-8")).hexdigest()
+
+
+def write_from_sources(
+    parts: list[str],
+    wdir: str | None = None,
+    stages: dict[str, str] | None = None,
+) -> None:
+    """Write parts that hold what their files do, reading only files that
+    changed, as far as the file system says, since they were last made,
     or whose parts did.
 
     One whose file is missing is removed, so what depends on it is missing
-    an input, as it would be with the whole file.
+    an input, as it would be with the whole file. Raises ``ValueError`` if
+    one can't be read, naming the stage it's for if ``stages`` does.
     """
     from calkit import __version__
     from calkit.core import ensure_local_dir, write_if_changed
@@ -818,13 +896,10 @@ def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
             by_source.setdefault(parsed[0], []).append(part)
     ensure_local_dir(wdir)
 
-    def get_md5(text: bytes) -> str:
-        return hashlib.md5(text).hexdigest()
-
     def get_written_md5(part: str) -> str | None:
         try:
             with open(os.path.join(root, part), "rb") as f:
-                return get_md5(f.read())
+                return hashlib.md5(f.read()).hexdigest()
         except OSError:
             return None
 
@@ -856,16 +931,25 @@ def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
             continue
         with open(fpath, "rb") as source_file:
             content = source_file.read()
-        get_part = read_source(content, source)
         written = {}
-        for part in source_parts:
+        part = source_parts[0]
+        try:
+            get_part = read_source(content, source)
+            texts = {}
+            for part in source_parts:
+                _, key, _ = parse_path(part) or ("", WHOLE_FILE, None)
+                texts[part] = get_text(get_part, key)
+        except ValueError as e:
+            if part not in (stages or {}):
+                raise
+            raise ValueError(f"{e}, for stage '{stages[part]}'") from e
+        for part, text in texts.items():
             _, key, _ = parse_path(part) or ("", WHOLE_FILE, None)
             part_path = os.path.join(root, part)
             if parse_lines_key(key) is not None:
                 _warn_if_moved(part_path, content, source, key)
-            text = dump(get_part(key), sort_keys=False)
             write_if_changed(part_path, text)
-            written[part] = get_md5(text.encode("utf-8"))
+            written[part] = hashlib.md5(text.encode("utf-8")).hexdigest()
         sources[source] = state | {"parts": written}
     write_if_changed(
         state_path,
@@ -876,6 +960,41 @@ def write_from_sources(parts: list[str], wdir: str | None = None) -> None:
         )
         + "\n",
     )
+
+
+class PartUpdater:
+    """Keeps parts up to date with their files while a pipeline runs, which
+    can be long after it was compiled, reading each file again only once it
+    changes."""
+
+    def __init__(self) -> None:
+        self._readers: dict[str, tuple[Any, Callable[[str], Any]]] = {}
+
+    def update(self, path: str) -> str | None:
+        """Write a part again if its file changed, returning the file if
+        it isn't there, in which case the part is removed. Does nothing
+        with any other path. Raises ``ValueError`` if it can't be read."""
+        from calkit.core import write_if_changed
+
+        parsed = parse_path(path)
+        if parsed is None or not is_from_source(*parsed[:2]):
+            return None
+        source, section, _ = parsed
+        source = os.path.normpath(source)
+        try:
+            stat = os.stat(source)
+            state = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+            if self._readers.get(source, (None,))[0] != state:
+                with open(source, "rb") as f:
+                    content = f.read()
+                self._readers[source] = (state, read_source(content, source))
+        except FileNotFoundError:
+            if os.path.exists(path):
+                os.remove(path)
+            return source
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_if_changed(path, get_text(self._readers[source][1], section))
+        return None
 
 
 def _warn_if_moved(
@@ -905,23 +1024,35 @@ def _warn_if_moved(
         )
 
 
-def get_sources_to_pull() -> list[str]:
-    """The files parts come from that were missing when they were last
-    written, but are tracked with DVC, which doesn't know stages need them."""
+def is_tracked(source: str) -> bool:
+    """Whether a file, or a folder it's in, is tracked with DVC on its own,
+    rather than made by a stage."""
+    folder = source
+    while folder:
+        if os.path.isfile(folder + ".dvc"):
+            return True
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    return False
+
+
+def get_sources_to_pull(wdir: str | None = None) -> list[str]:
+    """The files a project's parts come from that were missing when they
+    were last written, but are tracked with DVC, which doesn't know stages
+    need them, relative to the project."""
+    root = wdir or "."
     try:
-        with open(STATE_PATH, encoding="utf-8") as f:
+        with open(os.path.join(root, STATE_PATH), encoding="utf-8") as f:
             sources = json.load(f).get("sources") or {}
     except (OSError, ValueError, AttributeError):
         return []
-    out = []
-    for source, state in sources.items():
-        folder = source
-        while state is None and folder:
-            if os.path.isfile(folder + ".dvc"):
-                out.append(source)
-                break
-            folder = posixpath.dirname(folder)
-    return out
+    return [
+        source
+        for source, state in sources.items()
+        if state is None and is_tracked(os.path.join(root, source))
+    ]
 
 
 def describe(paths: list[str]) -> list[str]:

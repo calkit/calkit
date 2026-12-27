@@ -201,9 +201,11 @@ def test_lines():
         assert get("*lines:2-3") == ["b = 2", "c = 3"]
         with pytest.raises(ValueError, match="has 3 lines, so doesn't have"):
             get("*lines:3-4")
-    # A file with keys still has to be readable
+    # Only a key needs the file to be valid
+    get = file_parts.read_source(b"x = [\n", "c.json")
+    assert get("*lines:1") == ["x = ["]
     with pytest.raises(ValueError, match="Can't read c.json"):
-        file_parts.read_source(b"x = [\n", "c.json")
+        get("x")
     with pytest.raises(ValueError, match="as text"):
         file_parts.read_source(b"\xff\xfe", "run.m")("*lines:1")
     # Lines a part had, found elsewhere
@@ -260,6 +262,12 @@ y = 2
             file_parts.read_fragments(bad, "a.R")
     with pytest.raises(ValueError, match="as text"):
         file_parts.read_source(b"\xff\xfe", "run.m")("*fragment:a")
+    # The rest of the file needn't be code this version of Python reads
+    get = file_parts.read_source(f"{text}not code!\n".encode(), "m.py")
+    assert get("*fragment:b") == ["y = 2"]
+    assert get("*lines:2") == ["x = 1"]
+    with pytest.raises(ValueError, match="Can't read m.py"):
+        get("x")
     # In a Markdown file, those in examples are left alone, and what another
     # file includes leaves out its values and what it includes itself
     text = """# Top

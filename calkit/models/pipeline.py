@@ -660,7 +660,8 @@ class Stage(Model):
         "makes it run once per period, e.g., once a day, a 'file-part' "
         "entry makes it depend on part of a file, a 'python-object' entry "
         "on a function, class, or variable in a Python file, a 'fragment' "
-        "entry on lines marked in a text file, and a 'list-file' entry names a file listing more of them.",
+        "entry on lines marked in a text file, and a 'list-file' entry names "
+        "a file listing more of them.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs

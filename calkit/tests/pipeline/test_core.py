@@ -9018,6 +9018,7 @@ def test_file_part_inputs_with_found_paths(tmp_dir):
     subprocess.check_call(["calkit", "init"])
     get_path = calkit.file_parts.get_path
     helper = {"kind": "python-object", "path": "helpers.py", "name": "f"}
+    fragment = {"kind": "fragment", "path": "other.py", "name": "x"}
     parts = {
         case: {"kind": "file-part", "path": "config.yaml", "key": case}
         for case in ["a", "b"]
@@ -9025,9 +9026,9 @@ def test_file_part_inputs_with_found_paths(tmp_dir):
     for path, text in [
         ("run.py", "import helpers\nimport other\n"),
         ("helpers.py", "def f():\n    return 1\n"),
-        ("other.py", "X = 1\n"),
+        ("other.py", "# calkit fragment name=x\nX = 1\n# /calkit fragment\n"),
         ("config.yaml", "a: 1\nb: 2\n"),
-        ("a.json", json.dumps([parts["a"], helper, "listed.csv"])),
+        ("a.json", json.dumps([parts["a"], helper, fragment, "listed.csv"])),
         ("b.json", json.dumps([parts["b"], "./helpers.py"])),
         ("listed.csv", ""),
     ]:
@@ -9068,7 +9069,7 @@ def test_file_part_inputs_with_found_paths(tmp_dir):
             helper_part,
             get_path("config.yaml", "a"),
             "listed.csv",
-            "other.py",
+            get_path("other.py", "*fragment:x"),
         ]
     )
     # But listing all of the file does

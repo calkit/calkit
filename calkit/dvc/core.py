@@ -446,7 +446,9 @@ def skip_stages(
                 kwargs.get("allow_missing", False), kwargs.get("upstream")
             )
         ):
-            files = ", ".join(os.path.relpath(p) for p in missing)
+            files = ", ".join(
+                Path(os.path.relpath(p)).as_posix() for p in missing
+            )
             if any(calkit.file_parts.is_tracked(p) for p in missing):
                 raise DvcException(
                     f"it needs {files}, which isn't on this machine; "

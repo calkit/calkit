@@ -14,6 +14,7 @@ from typing import Any, Union, cast, get_args, get_origin
 import typer
 from pydantic import BaseModel
 from pydantic.fields import PydanticUndefined
+from pydantic.json_schema import SkipJsonSchema
 from typer.core import TyperArgument, TyperCommand, TyperGroup, TyperOption
 
 from calkit.cli.main.core import app
@@ -459,6 +460,14 @@ def generate_cli_markdown() -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _is_internal(annotation: Any) -> bool:
+    """Whether a type is left out of the schema, so isn't one to write."""
+    return any(
+        isinstance(m, SkipJsonSchema)
+        for m in getattr(annotation, "__metadata__", ())
+    )
+
+
 def _annotation_to_text(annotation: Any) -> str:
     # Unwrap Annotated first, else pydantic's metadata (e.g. the repr of a
     # Discriminator) leaks into the table. Checked via __metadata__ rather
@@ -481,10 +490,10 @@ def _annotation_to_text(annotation: Any) -> str:
         return f"dict[{k}, {v}]"
     if str(origin).endswith("Literal"):
         return "Literal[" + ", ".join(repr(a) for a in args) + "]"
-    if str(origin).endswith("Union"):
-        return " | ".join(_annotation_to_text(a) for a in args)
-    if origin is types.UnionType:
-        return " | ".join(_annotation_to_text(a) for a in args)
+    if str(origin).endswith("Union") or origin is types.UnionType:
+        return " | ".join(
+            _annotation_to_text(a) for a in args if not _is_internal(a)
+        )
     txt = str(annotation).replace("typing.", "")
     txt = re.sub(r" at 0x[0-9a-fA-F]+", "", txt)
     return txt
@@ -607,7 +616,11 @@ def _render_field_type(ann: Any) -> str:
         return _render_field_type(ann.__origin__)
     origin = get_origin(ann)
     if origin is Union or isinstance(ann, types.UnionType):
-        non_none = [a for a in get_args(ann) if a is not type(None)]
+        non_none = [
+            a
+            for a in get_args(ann)
+            if a is not type(None) and not _is_internal(a)
+        ]
         if len(non_none) == 1:
             return _render_field_type(non_none[0])
         if len(non_none) > _MAX_UNION_MEMBERS:
@@ -731,6 +744,8 @@ def _models_in_annotation(annotation: Any) -> list[type[BaseModel]]:
     ``list[str | PathOutput] | None`` yields ``PathOutput``.
     """
     found: list[type[BaseModel]] = []
+    if _is_internal(annotation):
+        return found
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         found.append(annotation)
     for arg in get_args(annotation):

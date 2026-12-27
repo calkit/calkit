@@ -875,9 +875,9 @@ def read_python(
 
 def read_source(content: bytes, source: str) -> Callable[[str], Any]:
     """A function giving what a part of a file holds, by its key, worked out
-    from the file's content. Both raise
-    ``ValueError``, saying what's wrong, if the file can't be read or has no
-    such key."""
+    from the file's content, which raises ``ValueError``, saying what's
+    wrong, if the file can't be read or has no such key. Lines and fragments
+    only need it to be text."""
     import calkit.markdown
     from calkit.questions import parse_evidence_text
 
@@ -948,10 +948,6 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
         except Exception as e:
             raise ValueError(f"Can't read {source}: {e}") from e
 
-    # As before, a file that can't be read is an error straight away, unless
-    # only its lines are wanted, which any text file has
-    if suffix in (PYTHON_SUFFIX, *DATA_SUFFIXES):
-        get_reader()
     return get_part
 
 

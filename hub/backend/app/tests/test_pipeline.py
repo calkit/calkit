@@ -227,11 +227,15 @@ def test_compile_time_inputs(tmp_path):
     # Including what one Markdown file includes from another
     install = "*include:section=install"
     included = file_parts.get_path("docs/a.md", install)
+    files["run.m"] = (
+        "% calkit fragment name=k\nk = 1;\n% /calkit fragment\nx = 1;\n"
+    )
+    fragment = file_parts.get_path("run.m", "*fragment:k")
     _commit(repo, files, "add sources")
     dvc_yaml["stages"] = {
         "sim": {
             "cmd": "x",
-            "deps": [config, helper, included],
+            "deps": [config, helper, included, fragment],
             "outs": ["qa.tex"],
         }
     }
@@ -254,6 +258,7 @@ def test_compile_time_inputs(tmp_path):
                     (config, "config.yaml", "tilt"),
                     (helper, "lib/helpers.py", "f"),
                     (included, "docs/a.md", install),
+                    (fragment, "run.m", "*fragment:k"),
                 ]
             ],
             "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
@@ -266,6 +271,7 @@ def test_compile_time_inputs(tmp_path):
             "config.yaml": "# Deg\ntilt: 6\nplot: 2\n",
             "lib/helpers.py": "def f():  # One\n    return 1\n",
             "docs/a.md": files["docs/a.md"].replace("Use it.", "Try it."),
+            "run.m": "% Run\n" + files["run.m"].replace("x = 1", "x = 2"),
         },
         "edit what doesn't matter",
     )
@@ -274,6 +280,10 @@ def test_compile_time_inputs(tmp_path):
     _commit(repo, {"docs/a.md": edited}, "edit what's included")
     assert statuses()["sim"].modified_inputs == [included]
     _commit(repo, {"docs/a.md": files["docs/a.md"]}, "put it back")
+    edited = files["run.m"].replace("k = 1", "k = 2")
+    _commit(repo, {"run.m": edited}, "edit the fragment")
+    assert statuses()["sim"].modified_inputs == [fragment]
+    _commit(repo, {"run.m": files["run.m"]}, "put it back")
     _commit(repo, {"config.yaml": "tilt: 0\n"}, "edit tilt")
     assert statuses()["sim"].modified_inputs == [config]
     # One that's gone or can't be read isn't what the stage ran with, but

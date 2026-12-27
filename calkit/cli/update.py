@@ -7,6 +7,7 @@ import os
 import shutil
 from datetime import datetime, timezone
 from importlib import resources
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
@@ -1632,7 +1633,8 @@ def update_stage(
             attestation["date"].astimezone(timezone.utc).isoformat()
         )
         if not has_updates:
-            _mark_stages_reproduced(names, attestation)
+            if not _mark_stages_reproduced(names, attestation):
+                raise_error(f"{', '.join(names)} already up to date")
             return
     if len(names) > 1:
         raise_error("Only --mark-repro can be used with several stages.")
@@ -1679,20 +1681,20 @@ def update_stage(
         stage["outputs"] = outputs_list
     elif "outputs" in stage:
         del stage["outputs"]
-    with open("calkit.yaml", "rb") as f:
-        before = f.read()
+    before = Path("calkit.yaml").read_bytes()
     calkit.save_calkit_info(ck_info)
     if mark_repro is not None:
         try:
             _mark_stages_reproduced([name], attestation)
-        except typer.Exit:
-            with open("calkit.yaml", "wb") as f:
-                f.write(before)
+        except BaseException:
+            Path("calkit.yaml").write_bytes(before)
             raise
 
 
-def _mark_stages_reproduced(names: list[str], attestation: dict) -> None:
-    """Mark stages up to date without running them, saying what was."""
+def _mark_stages_reproduced(names: list[str], attestation: dict) -> bool:
+    """Mark stages up to date without running them, saying what was, and
+    return whether any weren't already.
+    """
     import git
 
     import calkit.file_parts
@@ -1732,12 +1734,15 @@ def _mark_stages_reproduced(names: list[str], attestation: dict) -> None:
             f"Left '{get_shown_name(stage_name)}' as it was, since it's missing "
             + ", ".join(paths)
         )
+    if not marked:
+        return bool(missing)
     try:
         _store_git_outputs(calkit.git.get_repo(), set(marked))
     except git.InvalidGitRepositoryError:
         pass
     except Exception as e:
         warn(f"Couldn't check where the stages' outputs are stored: {e}")
+    return True
 
 
 def _resolve_imported_from(source: str, date: str | None = None) -> dict:

@@ -154,6 +154,10 @@ def merge_runs(
     lock_sides = lock_sides or {}
 
     def later(a: dict, b: dict) -> dict:
+        # Marked up to date after that very run
+        for marked, run in [(a, b), (b, a)]:
+            if marked.get("attestation") and marked.get("last_run") == run:
+                return marked
         # Running a stage says more than marking it up to date does
         if bool(a.get("attestation")) != bool(b.get("attestation")):
             return b if a.get("attestation") else a

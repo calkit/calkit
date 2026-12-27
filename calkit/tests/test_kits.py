@@ -208,6 +208,31 @@ def test_build_read_unpack(kit_project, tmp_path):
     assert "Ada" in runs_text
     assert "ada@example.com" not in runs_text
     assert "machine_id" not in runs_text
+    # which describing the kit says too, if that's what made its files
+    with open("dvc.lock") as f:
+        locked = calkit.ryaml.load(f)["stages"]["make"]
+    with open(".calkit/stage-runs.json", "w") as f:
+        json.dump(
+            {
+                "make": {
+                    "attestation": word,
+                    "dvc_lock_hash": calkit.dvc.stage_lock_hash(locked),
+                }
+            },
+            f,
+        )
+    for kit_bytes, attested in [
+        (calkit.kits.build("figures/fig.png", up_to_date=True)[0], True),
+        (kit_1, False),
+    ]:
+        marked_path = str(tmp_path / "marked.png")
+        with open("figures/fig.png", "rb") as f:
+            marked_data = calkit.kits.embed(f.read(), marked_path, kit_bytes)
+        with open(marked_path, "wb") as f:
+            f.write(marked_data)
+        marked = calkit.kits.read(marked_path)
+        said = calkit.kits.describe_attestation(marked)
+        assert (said is not None and "by Ada: Ok." in said) == attested
     with open(".calkit/stage-runs.json", "w") as f:
         f.write(runs_json)
     # Data is left out once the calkit is full, or when asked, with its hash

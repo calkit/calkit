@@ -1268,13 +1268,17 @@ def get_recorded_run(
     import calkit.dvc
 
     run = stage_runs.get(stage_name)
-    if (
-        isinstance(run, dict)
-        and isinstance(lock_stages.get(stage_name), dict)
-        and run.get("dvc_lock_hash")
-        == calkit.dvc.stage_lock_hash(lock_stages[stage_name])
-    ):
-        return run
+    locked = lock_stages.get(stage_name)
+    if not isinstance(run, dict) or not isinstance(locked, dict):
+        return None
+    lock_hash = calkit.dvc.stage_lock_hash(locked)
+    # What it was marked up to date after is back if that's been undone
+    for record in [run, run.get("last_run")]:
+        if (
+            isinstance(record, dict)
+            and record.get("dvc_lock_hash") == lock_hash
+        ):
+            return record
     return None
 
 
@@ -1299,7 +1303,7 @@ def _detect_inputs_to_mark(stage_names: list[str], ck_info: dict) -> bool:
         # It reads code rather than running it, and its own inputs are only
         # that, so what makes them isn't run
         if calkit.dvc.run_dvc_command(
-            ["repro", "--quiet", "--single-item"]
+            ["repro", "--single-item"]
             + (["--force"] if recorded is None else [])
             + [detect_name]
         ):
@@ -1330,7 +1334,7 @@ def _detect_inputs_to_mark(stage_names: list[str], ck_info: dict) -> bool:
             "calkit_version": calkit.__version__,
         }
     os.makedirs(os.path.dirname(calkit.STAGE_RUNS_FPATH), exist_ok=True)
-    with open(calkit.STAGE_RUNS_FPATH, "w") as f:
+    with open(calkit.STAGE_RUNS_FPATH, "w", newline="\n") as f:
         json.dump(dict(sorted(runs.items())), f, indent=2)
         f.write("\n")
     return True
@@ -1361,18 +1365,23 @@ def mark_stages_reproduced(
     Returns the record for each stage or item marked, the outputs missing
     for each one left out, since there's nothing to vouch for, and those
     already up to date. Raises ``ValueError``, marking nothing, if one isn't
-    there or is missing inputs, if none could be marked, or if recording any
-    of them fails.
+    there or is missing inputs, if none have outputs here, or if recording
+    any of them fails.
     """
     import json
 
     import calkit.dvc
+    import calkit.dvc.zip
+    import calkit.markdown
     import calkit.notebooks
     from calkit.cli import warn
+    from calkit.models.iteration import fill_item_values
 
     if ck_info is None:
         ck_info = calkit.load_calkit_info()
-    stages = ck_info.get("pipeline", {}).get("stages", {})
+    # With the stages Markdown files declare
+    expanded = calkit.markdown.expand_ck_info(ck_info).ck_info
+    stages = expanded.get("pipeline", {}).get("stages", {})
     base_names = list(
         dict.fromkeys(
             # The one detecting a stage's inputs isn't one to vouch for
@@ -1404,14 +1413,44 @@ def mark_stages_reproduced(
         return status
 
     status = check_status()
+    # One that can't run here is still to match its environment, which only
+    # those that can have had checked
+    gated = {get_calkit_stage_name(n) for n in status.gated_stages}
+    gated &= set(base_names)
+    env_checks: dict[str, dict] = {}
+    if gated:
+        try:
+            env_checks = calkit.environments.check_all_in_pipeline(
+                ck_info=ck_info, targets=sorted(gated), docker_required=False
+            )
+        except Exception as e:
+            warn(f"Couldn't check environments: {e}")
+    unchecked = [n for n, c in env_checks.items() if not c.get("success")]
+    if unchecked:
+        warn(
+            f"Couldn't check environment {', '.join(unchecked)} here, so any "
+            "change to it will only be noticed where it can be"
+        )
     # Then compiled again with what was found
     if _detect_inputs_to_mark(
         [n for n in base_names if stages[n].get("detect_inputs")], ck_info
-    ):
+    ) or any(not c.get("cached") for c in env_checks.values()):
         status = check_status()
 
     def get_path(dvc_path: str) -> str:
         return Path(os.path.relpath(dvc_path)).as_posix()
+
+    def get_definition(stage_name: str) -> dict[str, Any]:
+        # With an item's values filled in
+        stage: dict[str, Any] = stages[get_calkit_stage_name(stage_name)]
+        item_name = get_shown_stage_name(stage_name).partition("@")[2]
+        if not item_name:
+            return stage
+        items = get_iteration_items(stage, params=expanded.get("parameters"))
+        filled: dict[str, Any] = fill_item_values(
+            stage, items.get(item_name) or {}
+        )
+        return filled
 
     def exists(path: str) -> bool:
         # An empty folder holds nothing to vouch for
@@ -1457,27 +1496,39 @@ def mark_stages_reproduced(
         ]
         to_mark = [n for n in selected if n not in current]
         if not to_mark:
-            raise ValueError(f"{', '.join(names)} already up to date")
+            return {}, {}, current
         # A notebook saved with its outputs from running all of it has what
         # the copies a run keeps would
         copies: dict[str, list[str]] = {}
+        job_logs: list[str] = []
         missing: dict[str, list[str]] = {}
         for stage_name in to_mark:
-            stage = stages[get_calkit_stage_name(stage_name)]
+            stage = get_definition(stage_name)
             out_paths = [
                 get_path(o.fs_path) for o in dvc_stages[stage_name].outs
             ]
             if stage.get("kind") == "jupyter-notebook":
-                copies[stage_name] = calkit.notebooks.get_outdated_copies(
-                    stage["notebook_path"], out_paths
+                copies[stage_name] = calkit.notebooks.get_copies_to_make(
+                    stage["notebook_path"],
+                    out_paths,
+                    has_cell_outputs=bool(stage.get("cell_outputs")),
                 )
             gone = [
                 p
                 for p in out_paths
                 if not exists(p) and p not in copies.get(stage_name, [])
             ]
+            # Calkit adds a scheduler job's log to its outputs, which one run
+            # some other way, e.g., before it was a stage, doesn't have
+            log_paths = [
+                p for p in gone if p.startswith(".calkit/scheduler/logs/")
+            ]
+            if len(log_paths) < len(out_paths):
+                gone = [p for p in gone if p not in log_paths]
             if gone:
                 missing[stage_name] = gone
+            else:
+                job_logs += log_paths
         to_mark = [n for n in to_mark if n not in missing]
         if not to_mark:
             raise ValueError(
@@ -1486,38 +1537,69 @@ def mark_stages_reproduced(
                 + ", ".join(p for gone in missing.values() for p in gone)
             )
         missing_inputs = []
+        # Including any in a folder that DVC tracks on their own
+        unpulled = [
+            path
+            for data in dvc_repo.index.stages
+            if data.is_data_source
+            for out in data.outs
+            if not os.path.exists(path := get_path(out.fs_path))
+        ]
         for stage_name in to_mark:
-            gone = [
-                path
-                for dep in dvc_stages[stage_name].deps
-                if not os.path.exists(path := get_path(dep.fs_path))
-            ]
-            if gone:
+            gone_inputs: list[str] = []
+            for dep in dvc_stages[stage_name].deps:
+                path = get_path(dep.fs_path)
+                if not os.path.exists(path):
+                    gone_inputs.append(path)
+                gone_inputs += [
+                    p for p in unpulled if p.startswith(path + "/")
+                ]
+            if gone_inputs:
                 missing_inputs.append(
                     f"{get_shown_stage_name(stage_name)} is missing "
-                    + ", ".join(calkit.file_parts.describe(gone))
+                    + ", ".join(calkit.file_parts.describe(gone_inputs))
+                    + (
+                        ", which describes an environment that couldn't be "
+                        "checked here; mark it where that can be"
+                        if unchecked
+                        and any(
+                            p.startswith(".calkit/env-locks/")
+                            for p in gone_inputs
+                        )
+                        else ""
+                    )
                 )
         if missing_inputs:
             raise ValueError("; ".join(missing_inputs))
         git_rev, git_dirty = _get_git_state()
-        # All are recorded or none are
-        before: dict[str, bytes | None] = {}
-        for path in [lock_path, calkit.STAGE_RUNS_FPATH]:
-            before[path] = None
-            if os.path.isfile(path):
-                with open(path, "rb") as f:
-                    before[path] = f.read()
+        # All are recorded or none are, with what Git has staged, since an
+        # output DVC stores is taken out of it
+        copies = {n: c for n, c in copies.items() if n in to_mark and c}
+        to_restore = [lock_path, calkit.STAGE_RUNS_FPATH]
+        to_restore += [p for paths in copies.values() for p in paths]
+        to_restore += job_logs
+        try:
+            to_restore.append(str(calkit.git.get_repo().index.path))
+        except Exception:
+            pass
+        before = {
+            path: Path(path).read_bytes() if os.path.isfile(path) else None
+            for path in to_restore
+        }
         try:
             for stage_name, copy_paths in copies.items():
-                if stage_name in to_mark and copy_paths:
-                    calkit.notebooks.save_executed_copies(
-                        stages[get_calkit_stage_name(stage_name)][
-                            "notebook_path"
-                        ],
-                        copy_paths,
+                calkit.notebooks.save_executed_copies(
+                    get_definition(stage_name)["notebook_path"], copy_paths
+                )
+            for path in job_logs:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", newline="\n") as f:
+                    f.write(
+                        "No log, since this was marked up to date rather "
+                        "than run\n"
                     )
             # DVC won't save an output Git tracks
-            for found in calkit.dvc.untrack_cached_stage_outputs(
+            for untracked in calkit.dvc.untrack_cached_stage_outputs(
                 {
                     n: {
                         "outs": [
@@ -1529,8 +1611,8 @@ def mark_stages_reproduced(
                 }
             ):
                 warn(
-                    f"Stopped tracking {found['path']} with Git, since stage "
-                    f"'{found['stage']}' stores it with DVC"
+                    f"Stopped tracking {untracked['path']} with Git, since "
+                    f"stage '{untracked['stage']}' stores it with DVC"
                 )
             # Kept out of the run cache, or DVC would later bring these
             # outputs back as if a run had made them
@@ -1546,7 +1628,7 @@ def mark_stages_reproduced(
                     get_shown_stage_name(stage_name)
                 )
                 overrode: dict[str, Any] = {}
-                previous = runs.get(stage_name)
+                previous = recorded[stage_name] or runs.get(stage_name)
                 if not isinstance(previous, dict):
                     previous = {}
                 if stage_name not in locked:
@@ -1573,7 +1655,7 @@ def mark_stages_reproduced(
                     ),
                     "calkit_version": calkit.__version__,
                 }
-                last_run = previous
+                last_run: Any = previous
                 if previous.get("attestation"):
                     record["earlier_attestations"] = [
                         *(previous.get("earlier_attestations") or []),
@@ -1586,17 +1668,37 @@ def mark_stages_reproduced(
             os.makedirs(
                 os.path.dirname(calkit.STAGE_RUNS_FPATH), exist_ok=True
             )
-            with open(calkit.STAGE_RUNS_FPATH, "w") as f:
+            with open(calkit.STAGE_RUNS_FPATH, "w", newline="\n") as f:
                 json.dump(dict(sorted(runs.items())), f, indent=2)
                 f.write("\n")
-        except Exception as e:
+        except BaseException as e:
             for path, content in before.items():
-                if content is not None:
-                    with open(path, "wb") as f:
-                        f.write(content)
-                elif os.path.isfile(path):
+                # Never written through a link to DVC's cache
+                if os.path.lexists(path):
                     os.remove(path)
-            raise ValueError(f"Couldn't record the stages: {e}")
+                if content is not None:
+                    Path(path).write_bytes(content)
+            # E.g., Ctrl+C, which hashing large outputs leaves time for
+            if not isinstance(e, Exception):
+                raise
+            raise ValueError(f"Couldn't record the stages: {e}") from e
+        # What's pushed of an output stored as a zip is the zip
+        to_zip = []
+        for stage_name in to_mark:
+            stage = get_definition(stage_name)
+            to_zip += [
+                posixpath.normpath(
+                    posixpath.join(stage.get("wdir") or ".", out["path"])
+                )
+                for out in stage.get("outputs") or []
+                if isinstance(out, dict) and out.get("storage") == "dvc-zip"
+            ]
+        # Checking status leaves what Git ignores and what's zipped to a run
+        try:
+            to_dvc(ck_info=ck_info, write=True)
+            calkit.dvc.zip.sync_some(to_zip, direction="to-zip")
+        except Exception as e:
+            warn(f"Couldn't set up how outputs are stored: {e}")
     calkit.environments.stage_calkit_files(
         extra_paths=[lock_path]
         + [

@@ -440,10 +440,12 @@ def describe_file(
         except Exception as e:
             warn(f"Couldn't compare with this project: {e}", err=as_json)
             changes = None
+        attested = calkit.kits.describe_attestation(kit)
         if as_json:
             echo_json(
                 {
                     "path": path,
+                    "attestation": attested,
                     "calkit": manifest.model_dump(
                         exclude_none=True, by_alias=True
                     ),
@@ -470,6 +472,8 @@ def describe_file(
         if hub_url:
             typer.echo(f"On hub: {hub_url}")
         typer.echo(f"Made by stage: {manifest.artifact.stage}")
+        if attested is not None:
+            typer.echo(attested)
         if not kit.artifact_unchanged:
             typer.echo(typer.style("Modified since kit was created", fg="red"))
         elif kit.matches_pipeline is False:

@@ -2643,8 +2643,12 @@ def check_stage_runs() -> None:
                 candidates.append(parent_runs.get(name))
             records = [r for r in candidates if isinstance(r, dict)]
             lock_hash = calkit.dvc.stage_lock_hash(locked)
+            # Undoing what one was marked up to date after brings its run back
             matching = [
-                r for r in records if r.get("dvc_lock_hash") == lock_hash
+                r
+                for record in records
+                for r in [record, record.get("last_run") or {}]
+                if r.get("dvc_lock_hash") == lock_hash
             ]
             if not records:
                 problems.append(f"Stage '{name}' has no recorded run")

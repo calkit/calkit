@@ -100,7 +100,12 @@ If a stage uses `detect_inputs`, its inputs are detected again first,
 which doesn't run it.
 A notebook run outside the pipeline, e.g., in Jupyter,
 can be marked if it was saved with the outputs of running all of its cells
-in order without an error.
+once, in order, without an error.
+Calkit can't tell if a cell was edited after it was run,
+so check that none were.
+If the notebook shows something other than the copy from its last run,
+you're asked to say which one you mean by removing the other,
+since either could be newer.
 
 Your Git name and email, the time, your reason,
 and what was out of date are recorded in `.calkit/stage-runs.json`,

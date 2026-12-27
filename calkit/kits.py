@@ -1076,6 +1076,28 @@ def write_copy(
     return kit, manifest
 
 
+def describe_attestation(kit: EmbeddedKit) -> str | None:
+    """Who marked what a kit goes with up to date without running its stage,
+    when, and why, or ``None`` if it was run.
+    """
+    import calkit.pipeline
+
+    try:
+        locked = read_project_yaml(kit.kit, "dvc.lock").get("stages") or {}
+        runs = read_project_yaml(kit.kit, ".calkit/stage-runs.json")
+        made_by = calkit.pipeline.get_lock_stage_for_output(
+            kit.manifest.artifact.path, {"stages": locked}
+        )
+    # Those from before runs were kept have none
+    except (KitError, KeyError):
+        return None
+    if made_by is None:
+        return None
+    return calkit.pipeline.describe_attestation(
+        calkit.pipeline.get_recorded_run(made_by, locked, runs) or {}
+    )
+
+
 def read(path: str) -> EmbeddedKit | None:
     """Read the kit embedded in a file, or None if it has none.
 

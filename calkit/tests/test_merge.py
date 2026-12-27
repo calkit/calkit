@@ -145,6 +145,13 @@ def test_merge_runs():
             lock_sides={"a": calkit.merge.BOTH},
         )
         assert merged["a"] == attested[0] and not conflicts
+    # as it is when both have that run, and one side's says so
+    marked = attested[0] | {"last_run": _run(e1, "2")}
+    for sides in [(marked, _run(e1, "2")), (_run(e1, "2"), marked)]:
+        merged, conflicts = calkit.merge.merge_runs(
+            {}, {"a": sides[0]}, {"a": sides[1]}
+        )
+        assert merged["a"] == marked and not conflicts
     # Without dvc.lock, one detecting inputs that ran on both sides reruns,
     # as its dvc.lock entry does, so its record agrees
     gen = ["s/detect-inputs", "s[x]"]

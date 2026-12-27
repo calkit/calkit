@@ -125,7 +125,7 @@ sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
 	@echo "🚀 Generating docs references"
 	@uv run python scripts/generate-docs-references.py
 	@echo "🚀 Syncing documentation"
-	@uv run python scripts/sync-docs.py
+	@uv run calkit update markdown README.md
 
 .PHONY: unreleased
 unreleased: ## List each product's commits since its last release.

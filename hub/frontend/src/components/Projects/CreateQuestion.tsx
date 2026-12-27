@@ -110,6 +110,7 @@ const CreateQuestion = ({ isOpen, onClose }: CreateQuestionProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -117,7 +118,6 @@ const CreateQuestion = ({ isOpen, onClose }: CreateQuestionProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

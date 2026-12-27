@@ -816,6 +816,29 @@ def test_xr_markdown(tmp_dir):
     with open("BROKEN.md") as f:
         assert f.read() == broken_before
     assert not os.path.isdir(".calkit/envs/broken")
+    # A page in a MyST project is built by a MyST stage, unless it declares
+    # stages of its own
+    os.makedirs("site")
+    with open("site/myst.yml", "w") as f:
+        f.write("version: 1\nproject:\n  id: x\n")
+    with open("site/index.md", "w") as f:
+        f.write("# Site\n")
+    result = subprocess.run(
+        ["calkit", "xr", "--dry-run", "--json", "site/index.md"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    stage = json.loads(result.stdout)["stage"]
+    assert (stage["name"], stage["stage"]["kind"]) == ("site", "myst")
+    with open("site/index.md", "w") as f:
+        f.write("```python calkit stage name=boom\nraise SystemExit(1)\n```\n")
+    result = subprocess.run(
+        ["calkit", "xr", "--dry-run", "--json", "site/index.md"],
+        capture_output=True,
+        text=True,
+    )
+    assert "myst" not in result.stdout
 
 
 def test_xr_markdown_no_record_failure(tmp_dir):

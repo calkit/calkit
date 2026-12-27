@@ -1,38 +1,55 @@
+/**
+ * A project's collaborators: who's in it, the invite links sent, access
+ * given to parts of it, e.g., by a request, and whether the public
+ * can comment or suggest changes.
+ */
 import {
   Badge,
   Box,
   Button,
+  Flex,
+  HStack,
   Heading,
+  IconButton,
   Menu,
   MenuButton,
   MenuItem,
   MenuList,
+  Select,
   SkeletonText,
   Table,
   TableContainer,
   Tbody,
   Td,
+  Text,
   Th,
   Thead,
   Tr,
   useDisclosure,
 } from "@chakra-ui/react"
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import type { AxiosError } from "axios"
 import { BsThreeDotsVertical } from "react-icons/bs"
-import { FiTrash } from "react-icons/fi"
+import { FiCopy, FiTrash } from "react-icons/fi"
 import { z } from "zod"
 
-import { ProjectsService } from "../../../../../client"
+import {
+  type AccessLinkPublic,
+  type PartAccessPublic,
+  ProjectsService,
+} from "../../../../../client"
 import Delete from "../../../../../components/Common/DeleteAlert"
-import Navbar from "../../../../../components/Common/Navbar"
 import AddCollaborator from "../../../../../components/Projects/AddCollaborator"
-import InviteLinks from "../../../../../components/Projects/InviteLinks"
+import TodoModal from "../../../../../components/Projects/TodoModal"
 import useAuth from "../../../../../hooks/useAuth"
+import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject from "../../../../../hooks/useProject"
+import { handleError } from "../../../../../lib/errors"
 
-const collaboratorsSearchSchema = z.object({
+const searchSchema = z.object({
   add_collaborator: z.boolean().optional(),
+  // Opens the invitation form
   create_invite: z.boolean().optional(),
 })
 
@@ -40,8 +57,283 @@ export const Route = createFileRoute(
   "/_layout/$accountName/$projectName/_layout/collaborators",
 )({
   component: Collaborators,
-  validateSearch: (search) => collaboratorsSearchSchema.parse(search),
+  validateSearch: (search) => searchSchema.parse(search),
 })
+
+const ACTIONS: Record<NonNullable<PartAccessPublic["action"]>, string> = {
+  view: "View",
+  comment: "Comment",
+  suggest: "Suggest",
+  edit: "Edit",
+}
+
+// What part of the project access is to, e.g., a document
+const getPartText = (part: PartAccessPublic) =>
+  part.target_kind === "project" || !part.target_path
+    ? "Whole project"
+    : part.target_path
+
+// Whether anyone who can read the project and signs in with GitHub may
+// comment or suggest changes without being asked
+function OpenToPublic() {
+  const { accountName, projectName } = Route.useParams()
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const { userHasWriteAccess, userHasAdminAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
+  const isPublic = Boolean(projectRequest.data?.is_public)
+  const canChange = userHasAdminAccess || (userHasWriteAccess && isPublic)
+  const mutation = useMutation({
+    mutationFn: (publicCollab: "off" | "comment" | "suggest") =>
+      ProjectsService.patchProject({
+        owner_name: accountName,
+        project_name: projectName,
+        projectPatch: { public_collab: publicCollab },
+      }),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["projects", accountName, projectName],
+        exact: true,
+      }),
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  if (!canChange) return null
+  const value =
+    mutation.isPending && mutation.variables
+      ? mutation.variables
+      : projectRequest.data?.public_collab ?? "suggest"
+  return (
+    <Box mt={8}>
+      <Heading size="md" mb={2}>
+        {isPublic ? "Open to public" : "Open to readers"}
+      </Heading>
+      <Select
+        size="sm"
+        maxW="200px"
+        value={value}
+        isDisabled={mutation.isPending}
+        onChange={(e) =>
+          mutation.mutate(e.target.value as "off" | "comment" | "suggest")
+        }
+      >
+        <option value="off">Off</option>
+        <option value="comment">Comments</option>
+        <option value="suggest">Suggestions</option>
+      </Select>
+      <Text color="ui.dim" fontSize="sm" mt={1}>
+        {value === "off"
+          ? "Only people sent a request or link can comment or suggest"
+          : value === "comment"
+            ? "GitHub sign-in needed; writers accept comments"
+            : "GitHub sign-in needed; changes go in their forks, as pull requests"}
+      </Text>
+    </Box>
+  )
+}
+
+// Invite links, and access given to parts of the project, e.g., through a
+// review request's link, for writers to copy or take back
+function Links() {
+  const { accountName, projectName } = Route.useParams()
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const linksKey = ["projects", accountName, projectName, "access-links"]
+  const partsKey = ["projects", accountName, projectName, "part-access"]
+  const linksQuery = useQuery({
+    queryKey: linksKey,
+    queryFn: () =>
+      ProjectsService.getProjectAccessLinks({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: userHasWriteAccess,
+  })
+  const partsQuery = useQuery({
+    queryKey: partsKey,
+    queryFn: () =>
+      ProjectsService.getProjectPartAccess({
+        owner_name: accountName,
+        project_name: projectName,
+      }).then((response) => response.data),
+    enabled: userHasWriteAccess,
+  })
+  const revokeMutation = useMutation({
+    mutationFn: (linkId: string) =>
+      ProjectsService.patchProjectAccessLink({
+        owner_name: accountName,
+        project_name: projectName,
+        link_id: linkId,
+        accessLinkPatch: { revoked: true },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: linksKey })
+      queryClient.invalidateQueries({ queryKey: partsKey })
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  const removeMutation = useMutation({
+    mutationFn: (partAccessId: string) =>
+      ProjectsService.deleteProjectPartAccess({
+        owner_name: accountName,
+        project_name: projectName,
+        part_access_id: partAccessId,
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: partsKey }),
+    onError: (err: AxiosError) => handleError(err, showToast),
+  })
+  if (!userHasWriteAccess) return null
+  const links = (linksQuery.data ?? []).filter((l) => !l.revoked)
+  const invites = links.filter((l) => l.role)
+  const partLinks = links.filter((l) => !l.role)
+  // Granted to people, since a link's are listed with it
+  const parts = (partsQuery.data ?? []).filter((p) => p.account_name)
+  const copy = async (url: string) => {
+    await navigator.clipboard.writeText(url)
+    showToast("Copied", "Link copied", "success")
+  }
+  const getLinkFor = (link: AccessLinkPublic) =>
+    link.recipient_name ??
+    link.recipient_email ??
+    (link.identity === "anyone" ? "Anyone with link" : "Anyone signed in")
+  const renderLinkActions = (link: AccessLinkPublic) => (
+    <HStack spacing={1} justify="flex-end">
+      {link.url && (
+        <IconButton
+          size="xs"
+          aria-label="Copy link"
+          title="Copy link"
+          icon={<FiCopy />}
+          onClick={() => copy(link.url!)}
+        />
+      )}
+      <Button
+        size="xs"
+        isLoading={
+          revokeMutation.isPending && revokeMutation.variables === link.id
+        }
+        onClick={() => revokeMutation.mutate(link.id)}
+      >
+        Revoke
+      </Button>
+    </HStack>
+  )
+  const getExpiry = (expires?: string | null) =>
+    expires ? new Date(expires).toLocaleDateString() : "Never"
+  return (
+    <>
+      <Box mt={8}>
+        <Heading size="md" mb={3}>
+          Invite links
+        </Heading>
+        {invites.length ? (
+          <TableContainer>
+            <Table size="sm">
+              <Thead>
+                <Tr>
+                  <Th>For</Th>
+                  <Th>Role</Th>
+                  <Th>Uses</Th>
+                  <Th>Expires</Th>
+                  <Th />
+                </Tr>
+              </Thead>
+              <Tbody>
+                {invites.map((link) => (
+                  <Tr key={link.id}>
+                    <Td>{getLinkFor(link)}</Td>
+                    <Td>
+                      <Badge>{link.role}</Badge>
+                    </Td>
+                    <Td>
+                      {link.use_count ?? 0}
+                      {link.max_uses ? `/${link.max_uses}` : ""}
+                    </Td>
+                    <Td>{getExpiry(link.expires)}</Td>
+                    <Td>{renderLinkActions(link)}</Td>
+                  </Tr>
+                ))}
+              </Tbody>
+            </Table>
+          </TableContainer>
+        ) : (
+          <Text color="ui.dim">No invite links</Text>
+        )}
+      </Box>
+      <Box mt={8}>
+        <Heading size="md" mb={3}>
+          Access to parts
+        </Heading>
+        {partLinks.length || parts.length ? (
+          <TableContainer>
+            <Table size="sm">
+              <Thead>
+                <Tr>
+                  <Th>For</Th>
+                  <Th>Access</Th>
+                  <Th>To-do</Th>
+                  <Th>Expires</Th>
+                  <Th />
+                </Tr>
+              </Thead>
+              <Tbody>
+                {partLinks.map((link) => (
+                  <Tr key={link.id}>
+                    <Td>{getLinkFor(link)}</Td>
+                    <Td>
+                      {(link.part_access ?? []).map((part) => (
+                        <Text key={part.id} fontSize="sm">
+                          {ACTIONS[part.action ?? "view"]} {getPartText(part)}
+                          {part.trusted ? " (trusted)" : ""}
+                        </Text>
+                      ))}
+                    </Td>
+                    <Td>{link.todo_number ? `#${link.todo_number}` : ""}</Td>
+                    <Td>{getExpiry(link.expires)}</Td>
+                    <Td>{renderLinkActions(link)}</Td>
+                  </Tr>
+                ))}
+                {parts.map((part) => (
+                  <Tr key={part.id}>
+                    <Td>{part.account_name}</Td>
+                    <Td>
+                      <Text fontSize="sm">
+                        {ACTIONS[part.action ?? "view"]} {getPartText(part)}
+                        {part.trusted ? " (trusted)" : ""}
+                      </Text>
+                    </Td>
+                    <Td>{part.todo_number ? `#${part.todo_number}` : ""}</Td>
+                    <Td>{getExpiry(part.expires)}</Td>
+                    <Td>
+                      <HStack justify="flex-end">
+                        <Button
+                          size="xs"
+                          isLoading={
+                            removeMutation.isPending &&
+                            removeMutation.variables === part.id
+                          }
+                          onClick={() => removeMutation.mutate(part.id)}
+                        >
+                          Remove
+                        </Button>
+                      </HStack>
+                    </Td>
+                  </Tr>
+                ))}
+              </Tbody>
+            </Table>
+          </TableContainer>
+        ) : (
+          <Text color="ui.dim">
+            None given; a request gives access to what it's about
+          </Text>
+        )}
+      </Box>
+    </>
+  )
+}
 
 interface ActionsMenuProps {
   ownerName: string
@@ -59,7 +351,6 @@ const ActionsMenu = ({
   disabled,
 }: ActionsMenuProps) => {
   const deleteModal = useDisclosure()
-
   return (
     <>
       <Menu>
@@ -98,7 +389,10 @@ function Collaborators() {
   const navigate = useNavigate({ from: Route.fullPath })
   const { user: currentUser } = useAuth()
   // Managing collaborators/invites is admin-only (the API enforces this too).
-  const { userHasAdminAccess } = useProject(accountName, projectName)
+  const { userHasAdminAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
   const { isPending, data: collaborators } = useQuery({
     queryKey: ["projects", accountName, projectName, "collaborators"],
     queryFn: () =>
@@ -107,26 +401,42 @@ function Collaborators() {
         project_name: projectName,
       }).then((response) => response.data),
   })
-
+  const setSearch = (key: "add_collaborator" | "create_invite", on: boolean) =>
+    navigate({ search: (prev) => ({ ...prev, [key]: on || undefined }) })
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>
       {userHasAdminAccess && (
-        <Navbar
-          type="collaborator"
-          addModalAs={AddCollaborator}
-          isOpen={!!add_collaborator}
-          onOpen={() =>
-            navigate({
-              search: (prev) => ({ ...prev, add_collaborator: true }),
-            })
-          }
-          onClose={() =>
-            navigate({
-              search: (prev) => ({ ...prev, add_collaborator: undefined }),
-            })
-          }
-        />
+        <Flex py={4} gap={3} wrap="wrap">
+          <Button
+            variant="primary"
+            size={{ base: "sm", md: "md" }}
+            onClick={() => setSearch("create_invite", true)}
+          >
+            Invite
+          </Button>
+          <Button
+            size={{ base: "sm", md: "md" }}
+            onClick={() => setSearch("add_collaborator", true)}
+          >
+            Add GitHub collaborator
+          </Button>
+          {/* Mounted when opened, so each invitation starts empty */}
+          {create_invite && (
+            <TodoModal
+              isOpen
+              onClose={() => setSearch("create_invite", false)}
+              ownerName={accountName}
+              projectName={projectName}
+              isPublic={Boolean(projectRequest.data?.is_public)}
+              invite
+            />
+          )}
+          <AddCollaborator
+            isOpen={!!add_collaborator}
+            onClose={() => setSearch("add_collaborator", false)}
+          />
+        </Flex>
       )}
       <TableContainer>
         <Table size={{ base: "sm", md: "md" }}>
@@ -189,23 +499,8 @@ function Collaborators() {
           )}
         </Table>
       </TableContainer>
-      {/* Invite links are an admin-only management feature; the list endpoint
-          requires admin, so don't render (or fire its query) for others. */}
-      {userHasAdminAccess && (
-        <InviteLinks
-          ownerName={accountName}
-          projectName={projectName}
-          isCreateOpen={!!create_invite}
-          onCreateOpen={() =>
-            navigate({ search: (prev) => ({ ...prev, create_invite: true }) })
-          }
-          onCreateClose={() =>
-            navigate({
-              search: (prev) => ({ ...prev, create_invite: undefined }),
-            })
-          }
-        />
-      )}
+      <Links />
+      <OpenToPublic />
     </Box>
   )
 }

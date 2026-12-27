@@ -99,8 +99,12 @@ describe("resolveHubByWebUrl", () => {
 });
 
 describe("visibleHubs", () => {
-  const names = (email: string | null, current = "production") =>
-    visibleHubs(email, current).map((hub) => hub.name);
+  const all = ["production", "staging", "local"];
+  const names = (
+    email: string | null,
+    current = "production",
+    permitted = all,
+  ) => visibleHubs(email, current, permitted).map((hub) => hub.name);
 
   test("offers staging only to the people who work on Calkit", () => {
     expect(names("petebachant@gmail.com")).toContain("staging");
@@ -113,11 +117,25 @@ describe("visibleHubs", () => {
     // Otherwise someone already on staging gets a picker that can't
     // represent where they are
     expect(names("someone@university.edu", "staging")).toContain("staging");
+    expect(names(null, "local", ["production"])).toContain("local");
   });
 
   test("leaves the other hubs alone", () => {
     expect(names(null)).toContain("production");
     expect(names(null)).toContain("local");
+  });
+
+  test("leaves out hubs the build can't reach", () => {
+    // The published build has no host permission for the development hubs
+    expect(
+      names("petebachant@gmail.com", "production", ["production"]),
+    ).toEqual(["production"]);
+    expect(names(null, "production", ["production", "local"])).toEqual([
+      "production",
+      "local",
+    ]);
+    // The default is offered even when its permission hasn't been granted
+    expect(names(null, "production", [])).toEqual(["production"]);
   });
 });
 

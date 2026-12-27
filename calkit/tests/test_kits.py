@@ -608,28 +608,33 @@ def test_untrusted_calkits(tmp_path):
     # Iterated stages match their locked outputs in matches_pipeline
     iter_manifest = make_manifest({})
     iter_manifest["artifact"]["stage"] = "each"
-    iter_kit = write_zip(
-        {
-            MANIFEST_NAME: (json.dumps(iter_manifest).encode(), False),
-            PROJECT_DIR + "dvc.yaml": (
-                b"stages:\n  each:\n    foreach: [1]\n    do:\n      cmd: echo\n",
-                False,
-            ),
-            PROJECT_DIR + "dvc.lock": (
-                (
-                    "stages:\n  each@1:\n    outs:\n"
-                    f"    - path: fig.png\n      md5: {hashlib.md5(png).hexdigest()}\n"
-                ).encode(),
-                False,
-            ),
-        }
-    )
-    iter_embedded = calkit.kits.EmbeddedKit(
-        kit=iter_kit,
-        artifact=png,
-        manifest=calkit.kits.Manifest.model_validate(iter_manifest),
-    )
-    assert iter_embedded.matches_pipeline is True
+    png_md5 = hashlib.md5(png).hexdigest()
+    for item_name, dvc_yaml in [
+        (
+            "each@1",
+            b"stages:\n  each:\n    foreach: [1]\n    do:\n      cmd: echo\n",
+        ),
+        ("each[1]", b"stages:\n  each[1]:\n    cmd: echo\n"),
+    ]:
+        iter_kit = write_zip(
+            {
+                MANIFEST_NAME: (json.dumps(iter_manifest).encode(), False),
+                PROJECT_DIR + "dvc.yaml": (dvc_yaml, False),
+                PROJECT_DIR + "dvc.lock": (
+                    (
+                        f"stages:\n  {item_name}:\n    outs:\n"
+                        f"    - path: fig.png\n      md5: {png_md5}\n"
+                    ).encode(),
+                    False,
+                ),
+            }
+        )
+        iter_embedded = calkit.kits.EmbeddedKit(
+            kit=iter_kit,
+            artifact=png,
+            manifest=calkit.kits.Manifest.model_validate(iter_manifest),
+        )
+        assert iter_embedded.matches_pipeline is True, item_name
     # A PDF saved again after its calkit was added no longer matches, and
     # its calkit can't be replaced without losing that change
     doc = pdfium.PdfDocument.new()

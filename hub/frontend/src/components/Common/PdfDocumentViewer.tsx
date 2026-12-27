@@ -20,9 +20,6 @@ import {
   Text,
   useColorModeValue,
 } from "@chakra-ui/react"
-import LoadingSpinner from "./LoadingSpinner"
-import Tooltip from "./Tooltip"
-import { safeHref } from "../../lib/strings"
 import mixpanel from "mixpanel-browser"
 import type { PDFDocumentProxy } from "pdfjs-dist"
 import {
@@ -36,6 +33,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { createPortal } from "react-dom"
 import {
   type IHighlight,
   type LTWH,
@@ -46,6 +44,9 @@ import {
   type Scaled,
   type ScaledPosition,
 } from "react-pdf-highlighter"
+import { safeHref } from "../../lib/strings"
+import LoadingSpinner from "./LoadingSpinner"
+import Tooltip from "./Tooltip"
 import "react-pdf-highlighter/dist/style.css"
 import {
   FiChevronDown,
@@ -94,6 +95,8 @@ export type OnSelectionFinished = (
 export interface OutlineNode {
   title: string
   pageNumber: number | null
+  // How far down its page it starts, from 0 to 1
+  offset: number
   items: OutlineNode[]
 }
 
@@ -114,6 +117,7 @@ async function resolveOutline(
     Promise.all(
       items.map(async (item) => {
         let pageNumber: number | null = null
+        let offset = 0
         try {
           let dest = item.dest
           if (typeof dest === "string") {
@@ -126,6 +130,15 @@ async function resolveOutline(
                 ? await pdfDocument.getPageIndex(ref)
                 : Number(ref)
             if (Number.isFinite(index)) pageNumber = index + 1
+            // An XYZ destination gives where on the page, from its bottom
+            if (pageNumber && dest[1]?.name === "XYZ" && dest[3] != null) {
+              const [, bottom, , top] = (await pdfDocument.getPage(pageNumber))
+                .view
+              offset = Math.min(
+                Math.max((top - dest[3]) / (top - bottom), 0),
+                1,
+              )
+            }
           }
         } catch {
           // Leave pageNumber null if the destination can't be resolved.
@@ -133,6 +146,7 @@ async function resolveOutline(
         return {
           title: item.title,
           pageNumber,
+          offset,
           items: item.items?.length ? await resolveNodes(item.items) : [],
         }
       }),
@@ -143,12 +157,10 @@ async function resolveOutline(
 
 function OutlineTree({
   nodes,
-  currentPage,
   onSelect,
 }: {
   nodes: OutlineNode[]
-  currentPage: number
-  onSelect: (pageNumber: number) => void
+  onSelect: (node: OutlineNode) => void
 }) {
   return (
     <>
@@ -165,9 +177,8 @@ function OutlineTree({
               py={0.5}
               noOfLines={2}
               cursor="pointer"
-              color={node.pageNumber === currentPage ? "ui.main" : undefined}
               _hover={{ color: "ui.main" }}
-              onClick={() => onSelect(node.pageNumber as number)}
+              onClick={() => onSelect(node)}
             >
               {node.title}
             </Box>
@@ -177,11 +188,7 @@ function OutlineTree({
             </Text>
           )}
           {node.items.length > 0 && (
-            <OutlineTree
-              nodes={node.items}
-              currentPage={currentPage}
-              onSelect={onSelect}
-            />
+            <OutlineTree nodes={node.items} onSelect={onSelect} />
           )}
         </Box>
       ))}
@@ -219,6 +226,15 @@ interface PdfDocumentViewerProps {
   // then shows `downloadDisabledHint`.
   allowDownload?: boolean
   downloadDisabledHint?: ReactNode
+  // Handles a link clicked in the document, returning whether it did, e.g.,
+  // to open the project's figure over the page rather than in a new tab
+  onLinkClick?: (href: string) => boolean
+  // Where to show the outline, e.g., beside the viewer, rather than behind a
+  // toolbar button
+  contentsContainer?: HTMLElement | null
+  // The outline's section to show, by title, and when another is picked
+  section?: string
+  onSectionChange?: (title: string) => void
 }
 
 const highlightSx = {
@@ -244,6 +260,10 @@ export default function PdfDocumentViewer({
   toolbarAction,
   allowDownload = true,
   downloadDisabledHint,
+  onLinkClick,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: PdfDocumentViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   // Gate rendering until the next animation frame. In React StrictMode dev,
@@ -271,6 +291,16 @@ export default function PdfDocumentViewer({
       display="flex"
       flexDirection="column"
       sx={highlightSx}
+      onClickCapture={(e) => {
+        // A modified click still opens a new tab
+        if (!onLinkClick || e.metaKey || e.ctrlKey || e.shiftKey) return
+        const link = (e.target as HTMLElement).closest?.("a[href]")
+        const href = link?.getAttribute("href")
+        if (href && onLinkClick(href)) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
     >
       {pdfReady && (
         <PdfLoader
@@ -310,6 +340,9 @@ export default function PdfDocumentViewer({
               toolbarAction={toolbarAction}
               allowDownload={allowDownload}
               downloadDisabledHint={downloadDisabledHint}
+              contentsContainer={contentsContainer}
+              section={section}
+              onSectionChange={onSectionChange}
             />
           )}
         </PdfLoader>
@@ -343,6 +376,9 @@ function PdfViewerInner({
   toolbarAction,
   allowDownload = true,
   downloadDisabledHint,
+  contentsContainer,
+  section,
+  onSectionChange,
 }: PdfViewerInnerProps) {
   const toolbarBg = useColorModeValue("ui.secondary", "ui.darkSlate")
   const borderColor = useColorModeValue("gray.200", "gray.600")
@@ -482,8 +518,9 @@ function PdfViewerInner({
   }, [containerRef])
 
   // Scroll a specific (1-based) page to the top of the scroll container.
+  // With an offset, that far down the page, from 0 to 1
   const goToPage = useCallback(
-    (target: number) => {
+    (target: number, offset = 0) => {
       const scrollEl = getScrollEl()
       const pages = getPdfPages()
       if (!scrollEl || pages.length === 0) return
@@ -491,8 +528,9 @@ function PdfViewerInner({
       const page = pages[clamped - 1]
       if (!page) return
       currentPageRef.current = clamped
+      const box = page.getBoundingClientRect()
       scrollEl.scrollTop +=
-        page.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top
+        box.top - scrollEl.getBoundingClientRect().top + offset * box.height
       setPageNav((prev) => ({ ...prev, current: clamped }))
     },
     [getPdfPages, getScrollEl],
@@ -825,12 +863,36 @@ function PdfViewerInner({
   }, [query, searchOpen, runSearch])
 
   const handleSectionSelect = useCallback(
-    (pageNumber: number) => {
+    (node: OutlineNode) => {
       mixpanel.track("Navigated PDF section", { source })
-      goToPage(pageNumber)
+      if (node.pageNumber) goToPage(node.pageNumber, node.offset)
+      onSectionChange?.(node.title)
     },
-    [goToPage, source],
+    [goToPage, source, onSectionChange],
   )
+  // The section a link names, once its pages are laid out
+  const shownSectionRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!section || shownSectionRef.current === section) return
+    const find = (nodes: OutlineNode[]): OutlineNode | undefined => {
+      for (const node of nodes) {
+        if (node.title === section) return node
+        const found = find(node.items)
+        if (found) return found
+      }
+    }
+    const node = find(outline)
+    if (!node?.pageNumber) return
+    let tries = 0
+    const timer = window.setInterval(() => {
+      if (getPdfPages().length >= (node.pageNumber ?? 1) || ++tries > 20) {
+        window.clearInterval(timer)
+        shownSectionRef.current = section
+        goToPage(node.pageNumber ?? 1, node.offset)
+      }
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [section, outline, getPdfPages, goToPage])
 
   const gotoMatch = useCallback(
     (delta: number) => {
@@ -1012,7 +1074,7 @@ function PdfViewerInner({
         borderTopRadius="lg"
         flexShrink={0}
       >
-        {outline.length > 0 && (
+        {outline.length > 0 && !contentsContainer && (
           <Tooltip label="Sections">
             <IconButton
               aria-label="Toggle sections"
@@ -1230,7 +1292,20 @@ function PdfViewerInner({
       </Flex>
 
       <Flex flex="1" minH={0}>
-        {outlineOpen && outline.length > 0 && (
+        {contentsContainer &&
+          outline.length > 0 &&
+          createPortal(
+            <Box w="220px">
+              <Text fontWeight="semibold" fontSize="sm" mb={1}>
+                Contents
+              </Text>
+              <Box ml={-2}>
+                <OutlineTree nodes={outline} onSelect={handleSectionSelect} />
+              </Box>
+            </Box>,
+            contentsContainer,
+          )}
+        {outlineOpen && !contentsContainer && outline.length > 0 && (
           <Box
             width="220px"
             flexShrink={0}
@@ -1241,11 +1316,7 @@ function PdfViewerInner({
             py={2}
             pr={1}
           >
-            <OutlineTree
-              nodes={outline}
-              currentPage={pageNav.current}
-              onSelect={handleSectionSelect}
-            />
+            <OutlineTree nodes={outline} onSelect={handleSectionSelect} />
           </Box>
         )}
         <Box position="relative" flex="1" minW={0} overflow="hidden">

@@ -147,9 +147,36 @@ def test_pdf_layout() -> None:
     }
     selection = layout.selection(scaled)
     assert selection is not None
-    (n, i), context = selection
+    (n, i), contexts = selection
     assert (n, i) == (1, hits[1][1])
-    assert "so the wake recovers" in context
+    assert "so the wake recovers" in contexts[-1]
+    # In two columns whose lines sit side by side, the selection's own
+    # column comes first, without the other's text
+    columns = pdftext.PdfLayout(
+        (
+            Path(__file__).parents[4]
+            / "test"
+            / "latex-comments"
+            / "columns.pdf"
+        ).read_bytes()
+    )
+    page = columns.pages[0]
+    word = "".join(page.chars).index("blade")
+    boxes = page.boxes[word : word + len("blade")]
+    rect = {
+        "x1": min(b[0] for b in boxes),
+        "x2": max(b[2] for b in boxes),
+        "y1": page.height - max(b[3] for b in boxes),
+        "y2": page.height - min(b[1] for b in boxes),
+        "width": page.width,
+        "height": page.height,
+        "pageNumber": 1,
+    }
+    got = columns.selection({"rects": [rect], "boundingRect": rect})
+    assert got is not None
+    _, contexts = got
+    assert "blade" in contexts[0] and "wake" not in contexts[0]
+    assert "wake" in contexts[-1]
     # Hyphenation and line breaks don't survive normalizing a selection
     assert (
         pdftext.normalize_selection("re-\ncovers  ﬁne’s") == "recovers fine's"

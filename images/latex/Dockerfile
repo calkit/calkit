@@ -45,9 +45,9 @@ RUN fmtutil-sys --all
 # Termes (ts1-qtmr) and fail the same way. Nothing can auto-install
 # either. tex-gyre is about 27 MB, most of it fonts no class asks for,
 # but tlmgr can't install part of a package.
-# sectsty and cite are what Calkit's own paper templates ask for, which
-# is what someone starting a project gets before they have asked for
-# anything.
+# sectsty and cite are what Calkit's own paper templates ask for, and
+# beamer and beamerposter its slide and poster templates, which is what
+# someone starting a project gets before they have asked for anything.
 # makeindex builds indexes, e.g., the Caltech thesis template's, and is
 # a compiled tool, so like biber it can't be fetched on demand; without
 # it latexmk stops before running biber. About 50 kB.
@@ -128,6 +128,8 @@ RUN tlmgr option repository "https://mirror.ctan.org/systems/texlive/tlnet" && \
             cm-super \
             sectsty \
             cite \
+            beamer \
+            beamerposter \
             dvipng \
             type1cm \
             underscore \

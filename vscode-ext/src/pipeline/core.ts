@@ -352,6 +352,132 @@ export function classifyStaleStage(
   };
 }
 
+// What compiling names the stage detecting a stage's inputs, after it;
+// mirrors DETECT_INPUTS_SUFFIX in calkit/pipeline/core.py
+const DETECT_INPUTS_SUFFIX = "/detect-inputs";
+
+// The stage one compiling made is for, with its item: ["S", "x"] for the
+// stage item "x" compiled to, "S[x]", ["S", undefined] for the one detecting
+// S's inputs, "S/detect-inputs", or undefined if it isn't one. A prefix,
+// e.g., a subproject's "sub:", is kept on the stage's name. Mirrors calkit's
+// `parse_generated_stage_name`.
+export function parseGeneratedStageName(
+  name: string,
+): [string, string | undefined] | undefined {
+  const prefix = name.slice(0, name.lastIndexOf(":") + 1);
+  const bare = name.slice(prefix.length);
+  // An item of DVC's own iterated stages, whatever its value ends with
+  if (bare.includes("@")) {
+    return undefined;
+  }
+  if (bare.endsWith(DETECT_INPUTS_SUFFIX) && bare !== DETECT_INPUTS_SUFFIX) {
+    return [prefix + bare.slice(0, -DETECT_INPUTS_SUFFIX.length), undefined];
+  }
+  // Stage names have no "[", and items can have one
+  const start = bare.indexOf("[");
+  if (start > 0 && bare.endsWith("]") && start < bare.length - 2) {
+    return [prefix + bare.slice(0, start), bare.slice(start + 1, -1)];
+  }
+  return undefined;
+}
+
+// The name a DVC stage is shown as: "S@x" for the stage item "x" compiled
+// to, "S" for the one detecting S's inputs, and any other's own name.
+// Mirrors calkit's `get_shown_stage_name`.
+export function getShownStageName(name: string): string {
+  const parsed = parseGeneratedStageName(name);
+  if (!parsed) {
+    return name;
+  }
+  const [stageName, itemName] = parsed;
+  return itemName === undefined ? stageName : `${stageName}@${itemName}`;
+}
+
+// The name in calkit.yaml of the stage a DVC stage is compiled from, e.g.,
+// "S" for "S@x", "S[x]", or "S/detect-inputs", which is how the sidebar
+// keys stages. Mirrors calkit's `get_calkit_stage_name`.
+export function getCalkitStageName(name: string): string {
+  return getShownStageName(name).split("@")[0];
+}
+
+// DVC stages as the sidebar shows them: the stages an iterated stage's
+// items compiled to as one stage iterating over them, and none for
+// detecting a stage's inputs, which `calkit status` counts toward it.
+export function foldDvcStages(
+  stages: Record<string, DvcStage>,
+): Record<string, DvcStage> {
+  const folded: Record<string, DvcStage> = {};
+  for (const [name, stage] of Object.entries(stages)) {
+    const parsed = parseGeneratedStageName(name);
+    if (!parsed) {
+      folded[name] = stage;
+      continue;
+    }
+    const [stageName, itemName] = parsed;
+    if (itemName === undefined) {
+      continue;
+    }
+    // Only its name is known of an item's values
+    const into = (folded[stageName] ??= { foreach: {}, do: {} });
+    const body = (into.do ??= {});
+    into.foreach = { ...into.foreach, [itemName]: { item: itemName } };
+    body.cmd ??= stage.cmd;
+    for (const key of ["deps", "outs"] as const) {
+      body[key] = [...(body[key] ?? []), ...(stage[key] ?? [])];
+    }
+  }
+  return folded;
+}
+
+function unionPaths(
+  a: string[] | undefined,
+  b: string[] | undefined,
+): string[] {
+  return [...new Set([...(a ?? []), ...(b ?? [])])];
+}
+
+// Merge the per-stage staleness detail from `calkit status --json` down to
+// base stage names. Iterated stages report one entry per item
+// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union
+// each item's modified paths/flags under "benchmark".
+export function collapseStaleStageDetails(
+  raw: Record<string, StaleStageDetail>,
+): Record<string, StaleStageDetail> {
+  const merged: Record<string, StaleStageDetail> = {};
+  for (const [key, detail] of Object.entries(raw)) {
+    const base = getCalkitStageName(key);
+    const existing = merged[base];
+    if (!existing) {
+      merged[base] = {
+        stale_outputs: [...(detail.stale_outputs ?? [])],
+        modified_inputs: [...(detail.modified_inputs ?? [])],
+        modified_outputs: [...(detail.modified_outputs ?? [])],
+        modified_command: !!detail.modified_command,
+        always_run: !!detail.always_run,
+        is_subproject: !!detail.is_subproject,
+      };
+      continue;
+    }
+    existing.stale_outputs = unionPaths(
+      existing.stale_outputs,
+      detail.stale_outputs,
+    );
+    existing.modified_inputs = unionPaths(
+      existing.modified_inputs,
+      detail.modified_inputs,
+    );
+    existing.modified_outputs = unionPaths(
+      existing.modified_outputs,
+      detail.modified_outputs,
+    );
+    existing.modified_command =
+      existing.modified_command || !!detail.modified_command;
+    existing.always_run = existing.always_run || !!detail.always_run;
+    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
+  }
+  return merged;
+}
+
 // Normalize a stage dep/out entry to its path string. Calkit writes these
 // as either a plain string or an object carrying a `path` (e.g. an out with
 // `cache: false`); the sidebar routes every input/output row through this

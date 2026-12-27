@@ -1,5 +1,6 @@
 """Tests for the sync CLI commands."""
 
+import subprocess
 from unittest.mock import MagicMock, patch
 
 from typer.testing import CliRunner
@@ -76,45 +77,61 @@ def test_sync_dvc_errors_when_not_initialized():
         assert "No DVC repository found" not in result.output
 
 
-def test_sync_all_runs_all_targets():
-    def mock_sync_git():
-        print("Mock syncing git")
+def test_sync_all(tmp_path, monkeypatch):
+    """Everything set up is synced in order, and one failure doesn't stop
+    what can still be done.
+    """
+    # Never this repo, which these would pull and push
+    monkeypatch.chdir(tmp_path)
+    for args in [
+        ["init", "-q", "-b", "main"],
+        ["commit", "-q", "--allow-empty", "-m", "Start"],
+        ["remote", "add", "origin", str(tmp_path / "missing.git")],
+        ["update-ref", "refs/remotes/origin/main", "HEAD"],
+        ["branch", "-q", "--set-upstream-to=origin/main"],
+    ]:
+        subprocess.run(["git", *args], check=True)
+    calls = []
 
-    def mock_sync_dvc():
-        print("Mock syncing dvc")
+    def record(name):
+        def func(*args, targets=None, paths=None, **kwargs):
+            calls.append((name, targets or paths))
+            if (name, targets) == ("pull", ["dvc"]):
+                raise RuntimeError("dvc is broken")
 
-    def mock_sync_overleaf():
-        print("Mock syncing overleaf")
+        return func
 
-    with patch("calkit.cli.sync.sync_git", mock_sync_git):
-        with patch("calkit.cli.sync.sync_dvc", mock_sync_dvc):
-            with patch("calkit.cli.overleaf.sync", mock_sync_overleaf):
-                result = runner.invoke(app, ["sync", "all"])
-                assert result.exit_code == 0
-                assert "Syncing git..." in result.output
-                assert "Mock syncing git" in result.output
-                assert "Syncing dvc..." in result.output
-                assert "Mock syncing dvc" in result.output
-                assert "Syncing overleaf..." in result.output
-                assert "Mock syncing overleaf" in result.output
-
-
-def test_sync_all_reports_target_failures():
-    def mock_sync_git():
-        print("Mock syncing git")
-
-    def mock_sync_dvc():
-        raise RuntimeError("dvc is broken")
-
-    with patch("calkit.cli.sync.sync_git", mock_sync_git):
-        with patch("calkit.cli.sync.sync_dvc", mock_sync_dvc):
-            with patch("calkit.cli.overleaf.sync"):
-                result = runner.invoke(app, ["sync", "all"])
-                assert result.exit_code == 1
-                assert "Syncing git..." in result.output
-                assert "Mock syncing git" in result.output
-                assert "Syncing dvc..." in result.output
-                assert "Failed to sync dvc: dvc is broken" in result.output
+    with (
+        patch("calkit.cli.main.core.pull", record("pull")),
+        patch("calkit.cli.main.core.push", record("push")),
+        patch("calkit.cli.overleaf.sync", record("overleaf")),
+        patch("calkit.cli.sync._has_dvc_remote", return_value=True),
+        patch(
+            "calkit.overleaf.get_sync_info", return_value={"a": {}, "b": {}}
+        ),
+    ):
+        # On its own, it's the same as 'sync all'
+        for args in [["sync"], ["sync", "all"]]:
+            calls.clear()
+            result = runner.invoke(app, args)
+            assert result.exit_code == 1
+            assert "Failed to sync DVC: dvc is broken" in result.output
+            assert calls == [
+                ("pull", ["git"]),
+                ("pull", ["dvc"]),
+                ("overleaf", None),
+                ("push", ["git"]),
+                ("push", ["dvc"]),
+            ]
+        # Only one folder, given as a file in it, which doesn't need DVC
+        calls.clear()
+        result = runner.invoke(app, ["sync", "a/main.tex"])
+        assert result.exit_code == 0, result.output
+        assert calls == [
+            ("pull", ["git"]),
+            ("overleaf", ["a"]),
+            ("push", ["git"]),
+        ]
 
 
 def test_sync_overleaf_is_accessible():

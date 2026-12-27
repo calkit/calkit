@@ -843,10 +843,17 @@ function ProjectPipeline() {
     navigate({
       search: (prev) => ({ ...prev, pipeline_editor_open: undefined }),
     })
-  // What the diagram actually draws. The compiled DVC stages are what the
-  // graph is built from, so they're what decides whether it's worth drawing;
-  // calkit.yaml stages are a subset for projects that define them there.
-  const stageCount = Object.keys(pipelineQuery.data?.dvc_stages ?? {}).length
+  // What the diagram actually draws, with a matrix stage's items counted
+  // once, so it decides whether it's worth drawing; calkit.yaml stages are a
+  // subset for projects that define them there.
+  const stageCount = new Set(
+    Array.from(
+      String(pipelineQuery.data?.mermaid ?? "").matchAll(
+        /^\tnode\d+\["([^"]*)"\]$/gm,
+      ),
+      (match) => match[1].split("@")[0],
+    ),
+  ).size
   // There is nothing to click when the diagram isn't drawn, so the hint that
   // says to click it goes with it.
   const isDiagramDrawn = stageCount <= MAX_READABLE_STAGES || show_diagram

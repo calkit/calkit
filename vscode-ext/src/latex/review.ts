@@ -87,7 +87,7 @@ export class PdfReviewProvider implements vscode.CustomReadonlyEditorProvider {
   ) {
     // Comments are in the source, so any change to it can change them
     const texWatcher = vscode.workspace.createFileSystemWatcher(
-      "**/*.{tex,md,markdown}",
+      "**/*.{tex,typ,md,markdown}",
     );
     let debounce: ReturnType<typeof setTimeout> | undefined;
     const refresh = (): void => {
@@ -183,9 +183,9 @@ export class PdfReviewProvider implements vscode.CustomReadonlyEditorProvider {
       const stem = v.pdf.replace(/\.pdf$/i, "");
       v.tex =
         documentStageSource(this.deps.getStages(v.pdf), v.pdf) ??
-        (fs.existsSync(path.join(this.root(), `${stem}.tex`))
-          ? `${stem}.tex`
-          : undefined);
+        [`${stem}.tex`, `${stem}.typ`].find((f) =>
+          fs.existsSync(path.join(this.root(), f)),
+        );
     }
     return v.tex;
   }

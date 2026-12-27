@@ -1014,13 +1014,16 @@ def commit_to_branch(
     from gitdb import IStream
 
     refuse_if_shared(repo)
-    if project.path:
-        # Paths in *files* are taken from the repo root
-        raise HTTPException(
-            409,
-            "Editing a project in a repo subfolder isn't supported on the hub "
-            "yet; push changes from your machine",
-        )
+    # Paths in *files* are relative to the project, which may be a folder of
+    # the repo
+    prefix = (project.path or "").strip("/")
+    in_repo: dict[str, str] = {}
+    for path, content in files.items():
+        rel = posixpath.normpath(path)
+        if posixpath.isabs(rel) or rel == ".." or rel.startswith("../"):
+            raise HTTPException(400, f"{path} is outside the project")
+        in_repo[posixpath.join(prefix, rel) if prefix else rel] = content
+    files = in_repo
     name, email = author
     with tempfile.TemporaryDirectory() as tmp:
         env = {

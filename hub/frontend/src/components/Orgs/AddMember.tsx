@@ -18,6 +18,7 @@ import { type SubmitHandler, useForm } from "react-hook-form"
 import type { AxiosError } from "axios"
 import { OrgsService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
+import { noAutofill } from "../../lib/autofill"
 import { handleError } from "../../lib/errors"
 
 interface AddMemberProps {
@@ -27,7 +28,7 @@ interface AddMemberProps {
 }
 
 type Form = {
-  username: string
+  identifier: string
   role: "read" | "write" | "admin" | "owner"
 }
 
@@ -41,14 +42,15 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
     formState: { errors, isSubmitting },
   } = useForm<Form>({
     mode: "onBlur",
-    defaultValues: { username: "", role: "write" },
+    defaultValues: { identifier: "", role: "write" },
   })
 
   const mutation = useMutation({
-    mutationFn: (data: Form) =>
-      OrgsService.addOrgMember({ org_name: orgName, orgMemberPost: data }).then(
-        (response) => response.data,
-      ),
+    mutationFn: ({ identifier, role }: Form) =>
+      OrgsService.addOrgMember({
+        org_name: orgName,
+        orgMemberPost: { username: identifier, role },
+      }).then((response) => response.data),
     onSuccess: () => {
       showToast("Success!", "Member added to org.", "success")
       reset()
@@ -74,12 +76,16 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
           <ModalHeader>Add org member</ModalHeader>
           <ModalCloseButton />
           <ModalBody pb={6}>
-            <FormControl isRequired isInvalid={!!errors.username}>
-              <FormLabel htmlFor="username">Username</FormLabel>
+            <FormControl isRequired isInvalid={!!errors.identifier}>
+              <FormLabel htmlFor="org-member-identifier">
+                User{"\u200b"}name
+              </FormLabel>
               <Input
-                autoComplete="off"
-                id="username"
-                {...register("username", { required: "Username is required" })}
+                id="org-member-identifier"
+                {...register("identifier", {
+                  required: "Username is required",
+                })}
+                {...noAutofill}
                 placeholder="Ex: someuser"
                 type="text"
               />
@@ -95,6 +101,7 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -102,7 +109,6 @@ const AddMember = ({ isOpen, onClose, orgName }: AddMemberProps) => {
             >
               Add
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

@@ -9,14 +9,14 @@ that produced them, for fast iteration and full transparency.**
 
 ## By the numbers
 
-- **<!-- ckvalue results/traction.json hub_project_owners -->38<!-- /ckvalue -->**
+- **<!-- ckvalue results/traction.json hub_project_owners -->39<!-- /ckvalue -->**
   researchers and groups with projects on [calkit.io](https://calkit.io)
 - **<!-- ckvalue results/traction.json papers_shipped -->5<!-- /ckvalue -->**
   reproducible publications shipped
-- **<!-- ckvalue results/traction.json releases_per_week_last_90_days -->9.4<!-- /ckvalue -->**
+- **<!-- ckvalue results/traction.json releases_per_week_last_90_days -->8.6<!-- /ckvalue -->**
   releases per week
 
-as of <!-- ckvalue results/traction.json date -->2026-12-17<!-- /ckvalue -->
+as of <!-- ckvalue results/traction.json date -->2026-12-26<!-- /ckvalue -->
 
 ## The problem
 

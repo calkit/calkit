@@ -17,7 +17,7 @@ import { decodeBase64Utf8 } from "./strings"
 // to the stage's wdir (which defaults to the project root). A publication
 // built by a non-latex stage has no LaTeX source to edit. Publications
 // without a stage definition fall back to the output-path heuristic,
-// e.g., paper.pdf -> paper.tex.
+// e.g., paper.pdf -> paper.tex, unless they're another format, e.g., .qmd.
 export function getLatexSourcePath(publication: Publication): string | null {
   const stage = publication.calkit_stage as
     | { kind?: string; target_path?: string; wdir?: string }
@@ -32,7 +32,8 @@ export function getLatexSourcePath(publication: Publication): string | null {
       ? `${wdir}/${stage.target_path}`
       : stage.target_path
   }
-  return publication.path ? publication.path.replace(/\.[^/.]+$/, ".tex") : null
+  if (!/\.(tex|pdf)$/i.test(publication.path ?? "")) return null
+  return publication.path.replace(/\.[^/.]+$/, ".tex")
 }
 
 export const TEXT_EXT = new Set([
@@ -48,9 +49,36 @@ export const TEXT_EXT = new Set([
   "cfg",
 ])
 const IMG_EXT = new Set(["png", "jpg", "jpeg", "pdf", "eps", "gif"])
+
+// Which files, by extension, a document's editor loads, and which of those
+// are text
+export interface FileKinds {
+  text: Set<string>
+  binary: Set<string>
+}
+
+const LATEX_KINDS: FileKinds = { text: TEXT_EXT, binary: IMG_EXT }
 const SKIP_PREFIXES = [".calkit/", ".git/", ".dvc/"]
 const MAX_FILES = 150
 const MAX_DEPTH = 5
+// How many files outside its folder a document's text can bring in
+const MAX_NAMED_OUTSIDE = 30
+// Text a renderer reads from outside a document's folder: bibliographies,
+// citation styles, and what the document includes, not data or notebooks
+const OUTSIDE_TEXT_EXT = new Set([
+  "bib",
+  "yml",
+  "yaml",
+  "csl",
+  "bst",
+  "qmd",
+  "md",
+  "markdown",
+  "tex",
+  "typ",
+  "sty",
+  "cls",
+])
 
 export interface ProjectFile {
   path: string
@@ -78,9 +106,9 @@ export function ext(p: string): string {
   return i < 0 ? "" : p.slice(i + 1).toLowerCase()
 }
 
-function relevant(name: string): boolean {
+function relevant(name: string, kinds: FileKinds): boolean {
   const e = ext(name)
-  return TEXT_EXT.has(e) || IMG_EXT.has(e)
+  return kinds.text.has(e) || kinds.binary.has(e)
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -159,12 +187,14 @@ async function getContents(
   ownerName: string,
   projectName: string,
   path: string,
+  ref?: string,
 ): Promise<GetProjectContentsResponse | null> {
   try {
     return await ProjectsService.getProjectContents({
       owner_name: ownerName,
       project_name: projectName,
       path: path || undefined,
+      ref,
     }).then((response) => response.data)
   } catch {
     return null
@@ -181,17 +211,22 @@ async function listDir(
   depth: number,
   acc: Map<string, string>,
   virtualDir: string = dir,
+  kinds: FileKinds = LATEX_KINDS,
+  ref?: string,
 ): Promise<void> {
   if (depth > MAX_DEPTH || acc.size >= MAX_FILES) {
     return
   }
-  const res = await getContents(ownerName, projectName, dir)
+  const res = await getContents(ownerName, projectName, dir, ref)
   if (!res) {
     return
   }
   for (const item of res.dir_items ?? []) {
     if (acc.size >= MAX_FILES) {
       break
+    }
+    if (SKIP_PREFIXES.some((p) => `${item.path}/`.startsWith(p))) {
+      continue
     }
     const virtualPath =
       virtualDir === dir
@@ -205,8 +240,10 @@ async function listDir(
         depth + 1,
         acc,
         virtualPath,
+        kinds,
+        ref,
       )
-    } else if (relevant(item.name)) {
+    } else if (relevant(item.name, kinds)) {
       acc.set(virtualPath, item.path)
     }
   }
@@ -219,12 +256,14 @@ async function expandDep(
   dep: string,
   acc: Map<string, string>,
   rules: MapPathsRule[],
+  kinds: FileKinds = LATEX_KINDS,
+  ref?: string,
 ): Promise<void> {
   if (SKIP_PREFIXES.some((p) => dep.startsWith(p)) || dep.startsWith(".")) {
     return
   }
   let readPath = dep
-  let res = await getContents(ownerName, projectName, dep)
+  let res = await getContents(ownerName, projectName, dep, ref)
   if (!res) {
     // A dep that isn't readable is often a map-paths destination, which only
     // exists after the pipeline has run — read the source it's copied from.
@@ -233,37 +272,48 @@ async function expandDep(
       return
     }
     readPath = src
-    res = await getContents(ownerName, projectName, src)
+    res = await getContents(ownerName, projectName, src, ref)
     if (!res) {
       return
     }
   }
   if (res.type === "dir") {
-    await listDir(ownerName, projectName, readPath, 0, acc, dep)
-  } else if (relevant(dep)) {
+    await listDir(ownerName, projectName, readPath, 0, acc, dep, kinds, ref)
+  } else if (relevant(dep, kinds)) {
     acc.set(dep, readPath)
   }
 }
 
-async function fetchOne(
+export async function fetchOne(
   ownerName: string,
   projectName: string,
   path: string,
   readPath: string = path,
+  kinds: FileKinds = LATEX_KINDS,
+  ref?: string,
 ): Promise<ProjectFile | null> {
-  const res = await getContents(ownerName, projectName, readPath)
+  const res = await getContents(ownerName, projectName, readPath, ref)
   if (!res) {
     return null
   }
   const generated = readPath !== path
-  if (TEXT_EXT.has(ext(path))) {
+  // A signed URL that expired answers with an error page, which must not
+  // become the file
+  const download = async (url: string) => {
+    const response = await fetch(url)
+    if (!response.ok) {
+      throw new Error(`${path} not downloaded (${response.status})`)
+    }
+    return response
+  }
+  if (kinds.text.has(ext(path))) {
     // Files over the API's inline-content size limit come back as a signed
     // URL with no `content` — fetch the text so large sources aren't empty.
     let text = ""
     if (res.content) {
       text = decodeBase64Utf8(res.content)
     } else if (res.url) {
-      text = await (await fetch(res.url)).text()
+      text = await (await download(res.url)).text()
     }
     return { path, kind: "text", text, generated }
   }
@@ -271,7 +321,7 @@ async function fetchOne(
   if (res.content) {
     bytes = base64ToBytes(res.content)
   } else if (res.url) {
-    bytes = new Uint8Array(await (await fetch(res.url)).arrayBuffer())
+    bytes = new Uint8Array(await (await download(res.url)).arrayBuffer())
   }
   if (!bytes) {
     return null
@@ -284,14 +334,17 @@ export async function loadLatexProject(
   projectName: string,
   texPath: string,
   deps?: string[] | null,
-  opts?: { fresh?: boolean },
+  // `ref` reads the project at a branch, tag, or commit rather than its head
+  opts?: { fresh?: boolean; kinds?: FileKinds; ref?: string },
 ): Promise<ProjectFile[]> {
+  const kinds = opts?.kinds ?? LATEX_KINDS
+  const ref = opts?.ref
   // The content endpoint serves a cached server-side clone (default TTL), so a
   // plain load can miss others' just-pushed commits. When refreshing (the
   // editor's "Pull updates"), force one ttl=0 read first to make the server
   // re-pull from origin; that warms the cache so the reads below see the latest
   // without each re-pulling.
-  if (opts?.fresh) {
+  if (opts?.fresh && !ref) {
     try {
       await ProjectsService.getProjectContents({
         owner_name: ownerName,
@@ -314,6 +367,7 @@ export async function loadLatexProject(
     const pipeline = await ProjectsService.getProjectPipeline({
       owner_name: ownerName,
       project_name: projectName,
+      ref,
     }).then((response) => response.data)
     if (pipeline?.calkit_yaml) {
       rules = parseMapPathsRules(pipeline.calkit_yaml)
@@ -325,7 +379,7 @@ export async function loadLatexProject(
   // directory), so they're never crowded out of the MAX_FILES budget by the
   // scans below.
   for (const dep of deps ?? []) {
-    await expandDep(ownerName, projectName, dep, paths, rules)
+    await expandDep(ownerName, projectName, dep, paths, rules, kinds, ref)
   }
   const dir = texPath.includes("/")
     ? texPath.slice(0, texPath.lastIndexOf("/"))
@@ -337,7 +391,15 @@ export async function loadLatexProject(
     const underDir =
       dir === "" || rule.dest === dir || rule.dest.startsWith(`${dir}/`)
     if (underDir && !paths.has(rule.dest)) {
-      await expandDep(ownerName, projectName, rule.dest, paths, rules)
+      await expandDep(
+        ownerName,
+        projectName,
+        rule.dest,
+        paths,
+        rules,
+        kinds,
+        ref,
+      )
     }
   }
   // Then always scan the .tex's own directory. A latex stage's deps are usually
@@ -345,10 +407,64 @@ export async function loadLatexProject(
   // style, and bib-style files it needs (e.g. a journal's jfm.cls). Those aren't
   // pipeline deps, and without them the in-browser compile dies with
   // "File `jfm.cls' not found".
-  await listDir(ownerName, projectName, dir, 0, paths)
+  // A document at the project's root, e.g., its README, would make that the
+  // whole repo, so there only the root's own files load, by starting the walk
+  // at its depth limit, plus the paths its text names. One in a folder also
+  // gets the files its text names outside that folder that a renderer
+  // reads, e.g., a bibliography at `../references.bib`.
+  const source = await fetchOne(
+    ownerName,
+    projectName,
+    texPath,
+    texPath,
+    kinds,
+    ref,
+  ).catch(() => null)
+  const named = new Set<string>()
+  if (dir === "") {
+    for (const path of source?.text?.match(/[\w.-]+(?:\/[\w.-]+)+/g) ?? []) {
+      named.add(path)
+    }
+  } else {
+    const outside = source?.text?.match(/(?:\.\.\/)+[\w.-]+(?:\/[\w.-]+)*/g)
+    for (const path of outside ?? []) {
+      const parts = dir.split("/")
+      const rest = path.split("/")
+      while (rest[0] === ".." && parts.length) {
+        rest.shift()
+        parts.pop()
+      }
+      // Not one that leaves the project, or that only code would read
+      const e = ext(path)
+      if (
+        rest[0] !== ".." &&
+        (kinds.binary.has(e) || OUTSIDE_TEXT_EXT.has(e)) &&
+        named.size < MAX_NAMED_OUTSIDE
+      ) {
+        named.add([...parts, ...rest].join("/"))
+      }
+    }
+  }
+  for (const path of named) {
+    if (relevant(path, kinds) && !paths.has(path)) {
+      await expandDep(ownerName, projectName, path, paths, rules, kinds, ref)
+    }
+  }
+  await listDir(
+    ownerName,
+    projectName,
+    dir,
+    dir === "" ? MAX_DEPTH : 0,
+    paths,
+    dir,
+    kinds,
+    ref,
+  )
   const files = await Promise.all(
     [...paths].map(([path, readPath]) =>
-      fetchOne(ownerName, projectName, path, readPath).catch(() => null),
+      fetchOne(ownerName, projectName, path, readPath, kinds, ref).catch(
+        () => null,
+      ),
     ),
   )
   // Only the project's own files go here. Anything missing from the in-browser
@@ -443,10 +559,14 @@ export async function loadCalkitComponents(
     (body.copies ?? [])
       .filter((rel) => !fetched.has(rel))
       .map(async (rel) => {
-        fetched.set(
+        // A failed read is tried again next time rather than kept
+        const file = await fetchOne(
+          ownerName,
+          projectName,
+          beside(`_calkit/${rel}`),
           rel,
-          await fetchOne(ownerName, projectName, beside(`_calkit/${rel}`), rel),
-        )
+        ).catch(() => null)
+        if (file) fetched.set(rel, file)
       }),
   )
   const files: ProjectFile[] = [

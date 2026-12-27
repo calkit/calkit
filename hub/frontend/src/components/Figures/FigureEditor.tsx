@@ -1050,6 +1050,7 @@ const FigureEditor = ({
           </Grid>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={requestClose}>Cancel</Button>
           <Button
             variant="primary"
             onClick={() => saveMutation.mutate()}
@@ -1059,7 +1060,6 @@ const FigureEditor = ({
           >
             Save to pipeline
           </Button>
-          <Button onClick={requestClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
       <DiscardChangesDialog

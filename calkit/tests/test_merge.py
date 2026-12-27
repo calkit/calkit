@@ -1,12 +1,18 @@
 """Tests for ``calkit.merge``."""
 
 import json
+import os
+import posixpath
+import shutil
 import subprocess
 
+import git
 import yaml
 
+import calkit
 import calkit.dvc
 import calkit.merge
+import calkit.pipeline
 from calkit.merge import BOTH, OURS, RERUN, THEIRS
 
 
@@ -59,6 +65,19 @@ def test_merge_stages():
             assert "a" not in merged
         else:
             assert merged["a"]["outs"][0]["md5"] == expected
+    # One detecting a stage's inputs changed on both sides isn't a choice:
+    # it reruns, since what it found comes from what the merge combined,
+    # while an item's own stage is a choice like any other
+    gen = ["s/detect-inputs", "s[x y]", "s[z]"]
+    base = {n: _entry("0") for n in ["t"] + gen}
+    ours = base | {n: _entry("1") for n in gen}
+    theirs = base | {n: _entry("2") for n in gen}
+    merged, sides, conflicts = calkit.merge.merge_stages(
+        base, ours, theirs, choices={}
+    )
+    assert conflicts == ["s[x y]", "s[z]"]
+    assert sides["s/detect-inputs"] == RERUN
+    assert list(merged) == ["t"]
 
 
 def test_merge_runs():
@@ -93,9 +112,18 @@ def test_merge_runs():
         base, ours, {}, {"a": e2}, {"a": THEIRS}
     )
     assert "a" not in merged
+    # Without dvc.lock, one detecting inputs that ran on both sides reruns,
+    # as its dvc.lock entry does, so its record agrees
+    gen = ["s/detect-inputs", "s[x]"]
+    base = {n: _run(e0, "1") for n in gen}
+    ours = {n: _run(e1, "2") for n in gen}
+    theirs = {n: _run(e2, "3") for n in gen}
+    merged, conflicts = calkit.merge.merge_runs(base, ours, theirs)
+    assert conflicts == ["s[x]"]
+    assert merged == {}
 
 
-def test_run_driver(tmp_path):
+def test_run_driver(tmp_path, capsys):
     def write(name: str, text: str) -> str:
         path = tmp_path / name
         path.write_text(text)
@@ -137,6 +165,21 @@ def test_run_driver(tmp_path):
     ours_side = text.split("<<<<<<< ours")[1].split("=======")[0]
     assert "md5: '1'" in ours_side and "md5: '2'" not in ours_side
     assert "md5: '2'" in text.split("=======")[1]
+    # Stages are named as they're shown, without those detecting inputs
+    gen = {"s[x]": _entry("0"), "s/detect-inputs": _entry("0")}
+    paths = [
+        write("base", lock(gen)),
+        write("ours", lock({n: _entry("1") for n in gen})),
+        write("theirs", lock({n: _entry("2") for n in gen})),
+    ]
+    assert (
+        calkit.merge.run_driver(paths[0], paths[1], paths[2], "dvc.lock") == 1
+    )
+    assert capsys.readouterr().out.strip().endswith("dvc.lock: s@x")
+    with open(paths[1]) as f:
+        text = f.read()
+    assert text.count("<<<<<<< ours") == 1
+    assert "s/detect-inputs" not in text
     # Run records too, keeping each one whole
     runs = [
         {"a": _run(_entry("0"), "1")},
@@ -164,6 +207,17 @@ def test_run_driver(tmp_path):
     )
     with open(paths[1]) as f:
         assert json.load(f) == {"a": runs[1]["a"], "b": runs[2]["b"]}
+    # A stage's detected inputs are never left in conflict: ours are kept
+    # until detection, which reruns, finds them again
+    found = [{"inputs": ["a.py"]}, {"inputs": ["b.py"]}, {"inputs": ["c.py"]}]
+    paths = [
+        write(n, json.dumps(r, indent=2))
+        for n, r in zip(["b", "o", "t"], found)
+    ]
+    path = "sub/.calkit/detected-inputs/s/x.json"
+    assert calkit.merge.run_driver(paths[0], paths[1], paths[2], path) == 0
+    with open(paths[1]) as f:
+        assert json.load(f) == found[1]
     # Anything it can't read gets Git's line-based merge
     paths = [
         write("b", "x\n-\ny\n"),
@@ -180,3 +234,157 @@ def test_run_driver(tmp_path):
         calkit.merge.run_driver(paths[0], paths[1], paths[2], "notes.txt") == 1
     )
     assert subprocess.call(["grep", "-q", "<<<<<<<", paths[1]]) == 0
+
+
+def test_resolve_conflicts(tmp_dir):
+    def write(path: str, text: str) -> None:
+        with open(path, "w", newline="\n") as f:
+            f.write(text)
+
+    def git_(*args: str, **kwargs) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args], capture_output=True, text=True, **kwargs
+        )
+
+    def commit(message: str, run: bool = True) -> None:
+        if run:
+            subprocess.check_call(["calkit", "run"])
+        subprocess.check_call(["git", "add", "-A"])
+        subprocess.check_call(["git", "commit", "-qm", message])
+
+    def read_json(path: str) -> dict:
+        with open(path) as f:
+            return json.load(f)
+
+    def get_stale() -> list[str]:
+        out = subprocess.check_output(
+            ["calkit", "status", "-c", "pipeline", "--json"]
+        )
+        return json.loads(out)["pipeline"]["stale_stage_names"]
+
+    def write_helper(a: str, b: str) -> None:
+        # Far enough apart for Git to combine edits to each
+        write("helper.py", f"{a}\n\n\n\n\n{b}\n")
+
+    subprocess.check_call(["calkit", "init"])
+    with open(".gitignore", "a") as f:
+        f.write("__pycache__/\n")
+    write_helper("A = 1", "B = 1")
+    write("extra_t.py", "A = 2\n")
+    write("extra_o.py", "B = 4\n")
+    for x in "ab":
+        write(
+            f"run_{x}.py",
+            "import helper\n\n"
+            f"with open('out-{x}.txt', 'w') as f:\n"
+            "    f.write(str(helper.A + helper.B))\n",
+        )
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "pipeline": {
+                    "stages": {
+                        "each": {
+                            "kind": "python-script",
+                            "script_path": "run_{x}.py",
+                            "environment": "_system",
+                            "detect_inputs": True,
+                            "iterate_over": [
+                                {"arg_name": "x", "values": ["a", "b"]}
+                            ],
+                            "outputs": [
+                                {"path": "out-{x}.txt", "storage": "git"}
+                            ],
+                        }
+                    }
+                }
+            },
+            f,
+        )
+    commit("Base")
+    found_dir = posixpath.join(calkit.pipeline.DETECTED_INPUTS_DIR, "each")
+    found_paths = [f"{found_dir}/{x}.json" for x in "ab"]
+    assert read_json(found_paths[0]) == {"inputs": ["helper.py"]}
+    # Git merges detected inputs with Calkit's driver, in subprojects and
+    # stages' folders too
+    attrs = git_(
+        "check-attr",
+        "merge",
+        found_paths[0],
+        posixpath.join("sub", calkit.pipeline.DETECTED_INPUTS_DIR, "x.json"),
+    )
+    assert attrs.stdout.count("merge: calkit") == 2, attrs.stdout
+    # What one side changed is just taken
+    main = git_("branch", "--show-current").stdout.strip()
+    subprocess.check_call(["git", "checkout", "-qb", "one"])
+    write_helper("A = 2", "B = 1")
+    commit("One")
+    subprocess.check_call(["git", "checkout", "-q", main])
+    write("notes.txt", "notes\n")
+    commit("Notes", run=False)
+    assert git_("merge", "--no-edit", "one").returncode == 0
+    assert get_stale() == []
+    # When both sides change what the items read, so detection found
+    # different inputs on each, only the items people choose for conflict
+    subprocess.check_call(["git", "checkout", "-qb", "other"])
+    write_helper("from extra_t import A", "B = 1")
+    commit("Theirs")
+    subprocess.check_call(["git", "checkout", "-q", main])
+    write_helper("A = 2", "from extra_o import B")
+    commit("Ours")
+    ours_found = read_json(found_paths[0])
+    assert ours_found == {"inputs": ["extra_o.py", "helper.py"]}
+    repo = git.Repo(".")
+    # Without Calkit on PATH, what was found is left for it to resolve
+    git_dir = os.path.dirname(shutil.which("git") or "/usr/bin/git")
+    path = os.pathsep.join([git_dir, "/bin", "/usr/bin"])
+    if shutil.which("calkit", path=path) is None:
+        env = os.environ | {"PATH": path}
+        assert git_("merge", "other", env=env).returncode != 0
+        assert set(found_paths) <= set(calkit.merge.get_unmerged_paths(repo))
+        calkit.merge.resolve_conflicts(repo, prefer=calkit.merge.OURS)
+        assert not set(found_paths) & set(
+            calkit.merge.get_unmerged_paths(repo)
+        )
+        assert read_json(found_paths[0]) == ours_found
+        subprocess.check_call(["git", "merge", "--abort"])
+    assert git_("merge", "other").returncode != 0
+    unmerged = calkit.merge.get_unmerged_paths(repo)
+    assert "helper.py" not in unmerged
+    assert not set(found_paths) & set(unmerged)
+    for found_path in found_paths:
+        assert read_json(found_path) == ours_found
+    asked = []
+
+    def choose(name: str, info: dict) -> str:
+        asked.append(name)
+        return {"each@a": OURS, "each@b": THEIRS}[name]
+
+    result = calkit.merge.resolve_conflicts(repo, choose=choose)
+    assert asked == ["each@a", "each@b"]
+    assert result["choices"] == {"each@a": OURS, "each@b": THEIRS}
+    assert result["unmerged"] == []
+    # Detection is rerun, so the next run finds the inputs again, and the
+    # items run with them
+    lock = calkit.dvc.read_lock_stages()
+    with open(calkit.STAGE_RUNS_FPATH) as f:
+        runs = json.load(f)
+    assert "each/detect-inputs" not in lock
+    assert "each/detect-inputs" not in runs
+    for n in ["each[a]", "each[b]"]:
+        assert runs[n]["dvc_lock_hash"] == calkit.dvc.stage_lock_hash(lock[n])
+    for x, text in [("a", "6"), ("b", "3")]:
+        with open(f"out-{x}.txt") as f:
+            assert f.read() == text
+    stale = get_stale()
+    assert {"each@a", "each@b"} <= set(stale), stale
+    subprocess.check_call(["git", "commit", "-qm", "Merge"])
+    subprocess.check_call(["calkit", "run"])
+    for found_path in found_paths:
+        assert read_json(found_path) == {
+            "inputs": ["extra_o.py", "extra_t.py", "helper.py"]
+        }
+    for x in "ab":
+        with open(f"out-{x}.txt") as f:
+            assert f.read() == "6"
+    assert get_stale() == []

@@ -174,6 +174,7 @@ const AddUser = ({ isOpen, onClose }: AddUserProps) => {
             </Flex>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -181,7 +182,6 @@ const AddUser = ({ isOpen, onClose }: AddUserProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

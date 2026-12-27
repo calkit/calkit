@@ -196,14 +196,21 @@ function NewProjectForm({
         // template would overwrite the work the user came here to clean up.
         template: fromTemplate ? data.template || null : null,
         keep_template_history:
-          fromTemplate && Boolean(data.keep_template_history),
+          fromTemplate &&
+          !selectedTemplate?.subdir &&
+          Boolean(data.keep_template_history),
         // Only sent for the one source that can supply a title of its own
         overleaf_project_url: fromOverleaf
           ? data.overleaf_project_url || null
           : null,
       }
+      // A folder's project is named for the folder, unless its calkit.yaml
+      // names it, which the API reads
+      const folderName = post.path?.replace(/\/+$/, "").split("/").at(-1)
       const gitName = String(post.git_repo_url).split("/").at(-1)
-      if (gitName) {
+      if (folderName && folderName !== ".") {
+        post.name = folderName.toLowerCase()
+      } else if (gitName) {
         post.name = gitName.toLowerCase().replace(/\.git$/, "")
       }
       return ProjectsService.postProject({ projectPost: post }).then(
@@ -454,7 +461,8 @@ function NewProjectForm({
           ) : null}
         </FormControl>
       ) : null}
-      {fromTemplate ? (
+      {/* One kept in a folder of its repo has no history of its own */}
+      {fromTemplate && !selectedTemplate?.subdir ? (
         <FormControl mb={4}>
           <Checkbox {...register("keep_template_history")} colorScheme="teal">
             Keep the template's commit history

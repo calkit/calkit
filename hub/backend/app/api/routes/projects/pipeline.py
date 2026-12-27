@@ -59,7 +59,7 @@ from app.api.routes.projects.core import (
     _validate_ck_stage,
 )
 from app.api.routes.projects.figures import _clean_rel_path
-from app.core import logger, ryaml, utcnow
+from app.core import get_cli_env, logger, ryaml, utcnow
 from app.dvc import run_dvc_command
 from app.git import (
     _make_git_auth_env,
@@ -679,6 +679,7 @@ def post_project_stage_from_script_or_notebook(
                 [sys.executable, "-m", "calkit", "add", *uploaded],
                 cwd=wdir,
                 stdin=subprocess.DEVNULL,
+                env=get_cli_env(),
             )
             _push_dvc_cache_to_storage(
                 repo_dir=wdir,

@@ -2951,9 +2951,21 @@ def get_stage_status(stale: list, has_run: bool) -> dict:
 def get_printed_numbers(wdir: str) -> list[dict]:
     """Numbers the pipeline's notebooks printed, by notebook and cell, from
     their saved outputs, or the copy the pipeline ran if they're saved
-    without, which a number typed into a document may have been copied from.
+    without, which a number typed into a document may have been copied
+    from, then those they set variables to, which one may repeat.
     """
     import calkit.notebooks
+
+    def read_notebook(path: str) -> dict | None:
+        fpath = os.path.join(wdir, path)
+        try:
+            if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
+                return None
+            with open(fpath, encoding="utf-8") as f:
+                nb = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return nb if isinstance(nb, dict) else None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -2971,25 +2983,23 @@ def get_printed_numbers(wdir: str) -> list[dict]:
         executed = calkit.notebooks.get_executed_notebook_path(
             stage["notebook_path"], "notebook"
         )
+        where = {"notebook": notebook, "stage": name}
         for path in (
             notebook,
             os.path.join(stage.get("wdir") or "", executed),
         ):
-            fpath = os.path.join(wdir, path)
-            try:
-                if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
-                    continue
-                with open(fpath, encoding="utf-8") as f:
-                    printed = calkit.notebooks.find_printed_numbers(
-                        json.load(f)
-                    )
-            except (OSError, ValueError):
-                continue
+            printed = calkit.notebooks.find_printed_numbers(
+                read_notebook(path) or {}
+            )
             if printed:
-                found += [
-                    {"notebook": notebook, "stage": name} | p for p in printed
-                ]
+                found += [where | p for p in printed]
                 break
+        found += [
+            where | a
+            for a in calkit.notebooks.find_assigned_numbers(
+                read_notebook(notebook) or {}
+            )
+        ]
     return found
 
 

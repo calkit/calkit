@@ -1652,7 +1652,7 @@ class CkMapping:
 
 
 # A Python format spec calkit.sty formats a number with, as it matches one
-_TEX_SPEC_RE = re.compile(r",?(?:\.\d+)?[defgmr]?")
+_TEX_SPEC_RE = re.compile(r"[+-]?,?(?:\.\d+)?(?:[defgmr]|\\%)?")
 
 
 def plan_ck_components(
@@ -2130,13 +2130,17 @@ LOCAL_DOCX_MERGES_DIR = os.path.join(LOCAL_DIR, "docx-merges")
 # Where TeX4ht builds a Word export's source; machine-local, like the diffs
 DOCX_BUILD_DIR = os.path.join(LOCAL_DIR, "latex-docx-build")
 # Word bookmark names: 40 chars max, letters/digits/underscores
-_INCLUDE_RE = re.compile(
-    r"^\s*\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
+# Commands that bring in another file, including the import package's, which
+# take a folder and a file
+_INCLUDE = (
+    r"\\(?:input|include|subfile|"
+    r"(?P<imp>(?:sub)?(?:import|inputfrom|includefrom))\*?)"
+    r"\s*\{(?P<first>[^}]*)\}"
+    r"(?(imp)\s*\{(?P<second>[^}]*)\})"
 )
+_INCLUDE_RE = re.compile(r"^\s*" + _INCLUDE)
 # An include anywhere in a line, e.g., after text
-_INLINE_INCLUDE_RE = re.compile(
-    r"\\(input|include|subfile|import)\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?"
-)
+_INLINE_INCLUDE_RE = re.compile(_INCLUDE)
 _BLOCK_START_RE = re.compile(
     r"^\s*\\(begin|end|section|subsection|subsubsection|chapter|part|item|"
     r"caption|maketitle|documentclass)\b"
@@ -2500,12 +2504,11 @@ def flatten(
     seen: set[str] = set()
 
     def visit(path: Path, base: Path) -> None:
-        rel = path.as_posix()
-        key = os.path.normpath(rel)
-        text = None if key in seen else read(rel)
+        rel = posixpath.normpath(path.as_posix())
+        text = None if rel in seen else read(rel)
         if text is None:
             return
-        seen.add(key)
+        seen.add(rel)
         texts = text.split("\n")
         raw = get_typst_raw_flags(texts) if typst else []
         for i, line in enumerate(texts, 1):
@@ -2532,15 +2535,24 @@ def flatten(
             for m in matches:
                 if line[pos : m.start()].strip():
                     out.append(SourceLine(rel, i, line[pos : m.start()]))
-                cmd, a, b = m.groups()
-                target = Path(b) if cmd == "import" and b else Path(a)
-                start = base / a if cmd == "import" else base
-                child = start / target
-                if child.suffix == "":
-                    child = child.with_suffix(".tex")
-                # TeX reads \input paths from where it compiles, and only
-                # \import moves that to the imported file's folder
-                visit(child, child.parent if cmd == "import" else base)
+                imp = m.group("imp")
+                first = m.group("first")
+                second = m.group("second")
+                if imp:
+                    # The sub forms start from the importing file's folder,
+                    # the others from where TeX compiles
+                    folder = base if imp.startswith("sub") else main.parent
+                    start = folder / first
+                    name = second
+                else:
+                    start, name = base, first
+                if name:
+                    child = start / name
+                    if child.suffix == "":
+                        child = child.with_suffix(".tex")
+                    # TeX reads \input paths from where it compiles, and
+                    # only an import moves that to the imported folder
+                    visit(child, start if imp else base)
                 pos = m.end()
             if line[pos:].strip():
                 out.append(SourceLine(rel, i, line[pos:]))

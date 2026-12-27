@@ -13024,21 +13024,17 @@
           "type": "boolean"
         },
         "kind": {
-          "enum": [
-            "project",
-            "publication",
-            "dataset",
-            "figure",
-            "presentation",
-            "software",
-            "model"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
-        "path": {
           "anyOf": [
             {
+              "enum": [
+                "project",
+                "publication",
+                "dataset",
+                "figure",
+                "presentation",
+                "software",
+                "model"
+              ],
               "type": "string"
             },
             {
@@ -13046,6 +13042,26 @@
             }
           ],
           "default": null,
+          "description": "What kind of artifact is being released, e.g., project, dataset, figure, publication.",
+          "title": "Kind"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A list if more than one path was released.",
           "title": "Path"
         },
         "publisher": {
@@ -13087,6 +13103,19 @@
           "default": null,
           "title": "Stored Path"
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Title given to the release where it's published, if one was given. Otherwise it's titled from what's released and its name.",
+          "title": "Title"
+        },
         "url": {
           "anyOf": [
             {
@@ -13100,9 +13129,6 @@
           "title": "Url"
         }
       },
-      "required": [
-        "kind"
-      ],
       "title": "Release",
       "type": "object"
     },

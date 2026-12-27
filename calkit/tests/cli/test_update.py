@@ -2415,7 +2415,7 @@ def test_update_stage_mark_repro_made_elsewhere(tmp_dir):
 
     def write(path: str, text: str) -> None:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "w") as f:
+        with open(path, "w", newline="\n") as f:
             f.write(text)
 
     def mark(*args: str) -> subprocess.CompletedProcess:

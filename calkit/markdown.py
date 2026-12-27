@@ -4968,6 +4968,8 @@ def get_included_parts(
 ) -> list[tuple[str, str]]:
     """The parts of other files the Markdown file at ``fpath`` includes, as
     each file and which part of it, e.g., ``section=install``, or ``all``."""
+    if not os.path.isfile(fpath):
+        return []
     with open(fpath, encoding="utf-8") as f:
         text = f.read()
     includes = _scan_includes(text, Path(markdown_path).as_posix()).includes

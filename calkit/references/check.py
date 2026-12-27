@@ -171,6 +171,14 @@ _MD_SKIP_RE = re.compile(
     re.S,
 )
 _MD_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+# Typst's citations, e.g., @key, #cite(<key>), or #cite(label("key")),
+# where @ references a label the document defines too, e.g., <fig-fit>
+_TYPST_CITE_RE = re.compile(
+    # Not a package in an import, e.g., "@preview/charged-ieee:0.1.4"
+    r"(?<![\w.@\"/])@([\w][\w:.-]*[\w]|\w)(?![\w:.-]*/)"
+    r"|\bcite\(\s*(?:<([\w:.-]+)>|label\(\s*\"([^\"\n]+)\"\s*\))"
+)
+_TYPST_LABEL_RE = re.compile(r"<([\w][\w:.-]*)>")
 
 # A PDF's reference list: its heading, what ends it, and how its entries
 # start, numbered, e.g., [1] or 1., or else author first, e.g., Smith, J.
@@ -482,13 +490,16 @@ def _fold_name(value: str | None) -> str:
 def _join_lines(lines: list[Any]) -> tuple[str, list[int]]:
     """A flattened document as one text, citations being free to span
     lines, with each line's offset into it."""
-    from calkit.latex import _strip_comments, is_markdown
+    import calkit.typst
+    from calkit.latex import _strip_comments, is_markdown, is_typst
 
     texts: list[str] = []
     fence: str | None = None
     for i, line in enumerate(lines):
         text = line.text
-        if not is_markdown(line.path):
+        if is_typst(line.path):
+            text = calkit.typst._strip_comments(text)
+        elif not is_markdown(line.path):
             # A commented citation is not one
             text = _strip_comments(text)
         else:
@@ -543,13 +554,14 @@ def find_cited_keys(
     """
     import bisect
 
-    from calkit.latex import is_markdown
+    from calkit.latex import is_markdown, is_typst
 
     if not lines:
         return {}
     text, starts = _join_lines(lines)
     # flatten inputs nothing into Markdown, so a document is one or other
     markdown = is_markdown(lines[0].path)
+    typst = is_typst(lines[0].path)
     if markdown:
         # Blank what doesn't render as text, keeping offsets
         text = _MD_SKIP_RE.sub(
@@ -561,7 +573,13 @@ def find_cited_keys(
         return f"{line.path}:{line.lineno}"
 
     found: list[tuple[int, str]] = []
-    for match in _CITE_COMMAND_RE.finditer(text):
+    if typst:
+        labels = set(_TYPST_LABEL_RE.findall(text))
+        for match in _TYPST_CITE_RE.finditer(text):
+            key = next(g for g in match.groups() if g)
+            if match.group(1) is None or key not in labels:
+                found.append((match.start(), key))
+    for match in [] if typst else _CITE_COMMAND_RE.finditer(text):
         if match.group(1) == "nocite" and not include_nocite:
             continue
         multi = match.group(1) in _MULTICITE_COMMANDS
@@ -649,7 +667,7 @@ def get_named_collection_paths(
     import bisect
     import posixpath
 
-    from calkit.latex import is_markdown
+    from calkit.latex import is_markdown, is_typst
 
     base = Path(wdir or ".")
     named: list[tuple[str, str]] = []
@@ -678,6 +696,19 @@ def get_named_collection_paths(
             values = value if isinstance(value, list) else [value]
             named += [(str(v), document) for v in values if v]
         parents = [posixpath.dirname(document), ""]
+    elif is_typst(document):
+        import calkit.typst
+
+        # Each named relative to the file naming it, as Typst reads it
+        for path in dict.fromkeys(ln.path for ln in lines):
+            text = "\n".join(ln.text for ln in lines if ln.path == path)
+            named += [
+                (p, document)
+                for p in calkit.typst.extract_read_paths(
+                    text, path, functions=("bibliography",)
+                )
+            ]
+        parents = [""]
     else:
         # Joined, since a declaration's arguments can span lines
         text, starts = _join_lines(lines)
@@ -691,7 +722,9 @@ def get_named_collection_paths(
         if not name or "#" in name or "\\" in name:
             continue
         names = [name]
-        if not is_markdown(document) and not name.endswith(".bib"):
+        if not (
+            is_markdown(document) or is_typst(document)
+        ) and not name.endswith(".bib"):
             names = [name + ".bib", name]
         folders = list(dict.fromkeys(parents + [posixpath.dirname(named_in)]))
         candidates = [
@@ -1116,8 +1149,9 @@ def get_source_path(path: str, wdir: str | Path | None = None) -> str:
     """The document a path's citations are read from.
 
     A PDF's are read from the source it's built from: the document of the
-    ``latex`` or ``markdown`` stage that outputs it, or else a ``.tex`` or
-    Markdown file beside it with the same name. Any other path is its own.
+    ``latex``, ``typst``, or ``markdown`` stage that outputs it, or else a
+    ``.tex``, Typst, or Markdown file beside it with the same name. Any
+    other path is its own.
 
     Parameters
     ----------
@@ -1139,7 +1173,7 @@ def get_source_path(path: str, wdir: str | Path | None = None) -> str:
     import posixpath
 
     import calkit
-    from calkit.models.pipeline import LatexStage
+    from calkit.models.pipeline import LatexStage, TypstStage
 
     if not path.lower().endswith(".pdf"):
         return path
@@ -1151,10 +1185,14 @@ def get_source_path(path: str, wdir: str | Path | None = None) -> str:
             continue
         target = str(stage["target_path"])
         pdf = stage.get("pdf")
-        if stage.get("kind") == "latex":
+        if stage.get("kind") in ("latex", "typst"):
             # Paths are relative to the stage's working directory
             try:
-                built = LatexStage.model_validate(stage).pdf_path
+                built = (
+                    LatexStage.model_validate(stage).pdf_path
+                    if stage["kind"] == "latex"
+                    else TypstStage.model_validate(stage).resolved_output_path
+                )
             except ValueError:
                 continue
             stage_wdir = stage.get("wdir") or ""
@@ -1169,12 +1207,12 @@ def get_source_path(path: str, wdir: str | Path | None = None) -> str:
         if posixpath.normpath(built) == want:
             return posixpath.normpath(target)
     stem = posixpath.splitext(path)[0]
-    for ext in (".tex", ".md", ".markdown"):
+    for ext in (".tex", ".typ", ".md", ".markdown"):
         if (Path(wdir or ".") / (stem + ext)).is_file():
             return stem + ext
     raise FileNotFoundError(
-        f"No stage builds {path}, and there's no .tex or Markdown file "
-        "beside it to read citations from"
+        f"No stage builds {path}, and there's no .tex, Typst, or Markdown "
+        "file beside it to read citations from"
     )
 
 

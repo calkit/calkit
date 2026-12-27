@@ -306,21 +306,29 @@ jobs:
             fi
           done
           exit "$fail"
-      # Every paper template Calkit ships has to build, since that is what
+      # Every LaTeX template Calkit ships has to build, since that is what
       # someone gets before they have asked for anything. JFM also needs
       # txfonts' metrics, which report as a font error rather than a
       # missing file, so nothing would fetch it on demand; the same goes
       # for tex-gyre's, which its text-companion symbols need.
-      - name: Build each paper template
+      - name: Build each LaTeX template
         run: |
           set -euxo pipefail
           work="$(mktemp -d)"
           fail=0
+          shopt -s nullglob
           for t in calkit/templates/latex/*/; do
             name="$(basename "$t")"
             mkdir -p "$work/$name"
             cp "$t"* "$work/$name/"
-            mv "$work/$name/paper.tex" "$work/$name/main.tex"
+            # Each has one .tex, named for what it is, e.g., slides.tex
+            src=("$work/$name"/*.tex)
+            if [ "${#src[@]}" -ne 1 ]; then
+              echo "$name: FAILED (expected one .tex, found ${#src[@]})"
+              fail=1
+              continue
+            fi
+            mv "${src[0]}" "$work/$name/main.tex"
             if docker run --rm --user "$(id -u):$(id -g)" \
                 -v "$work/$name":/work -w /work calkit/latex:pr \
                 latexmk -pdf -interaction=nonstopmode main.tex \

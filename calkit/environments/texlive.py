@@ -100,6 +100,20 @@ DEFAULT_LOCK_PLATFORMS = [
     "windows",
     "x86_64-linux",
 ]
+# Pandoc, for Markdown built into PDFs, from its own releases, with each file's
+# SHA-256 from GitHub's API, since pandoc publishes no checksums. Its
+# default is the one in Calkit's LaTeX image.
+DEFAULT_PANDOC_VERSION = "3.12"
+PANDOC_RELEASE_API = "https://api.github.com/repos/jgm/pandoc/releases/tags/{}"
+# The end of the name of each platform's pandoc build: a universal Mac
+# needs both, and Linux builds are static, so they run on musl too
+PANDOC_ASSETS = {
+    "x86_64-linux": ["linux-amd64.tar.gz"],
+    "x86_64-linuxmusl": ["linux-amd64.tar.gz"],
+    "aarch64-linux": ["linux-arm64.tar.gz"],
+    "universal-darwin": ["arm64-macOS.zip", "x86_64-macOS.zip"],
+    "windows": ["windows-x86_64.zip"],
+}
 # Every platform TeX Live builds binaries for, which is how a package that
 # only holds one platform's files is told apart from one with a dot in its
 # name, e.g., 'texlive.infra'
@@ -234,6 +248,11 @@ def calc_spec_hash(env: dict) -> str:
         "platforms": get_lock_platforms(env),
         "lock_format": LOCK_FORMAT_VERSION,
     }
+    # Only when there is one, so locks from before pandoc stay current, and
+    # true rather than the default it means, so a new default doesn't
+    # relock it
+    if env.get("pandoc"):
+        spec["pandoc"] = str(env["pandoc"])
     content = json.dumps(spec, sort_keys=True)
     return "sha256:" + hashlib.sha256(content.encode()).hexdigest()
 
@@ -493,7 +512,7 @@ def create_lock(env: dict, added: list[str] | None = None) -> dict:
         p for p in set(added or []) if p in tlpdb and p not in spec_packages
     )
     names = resolve_packages(tlpdb, spec_packages + added, platforms)
-    return {
+    lock = {
         "lock_format": LOCK_FORMAT_VERSION,
         "spec_hash": calc_spec_hash(env),
         "release": release,
@@ -502,6 +521,53 @@ def create_lock(env: dict, added: list[str] | None = None) -> dict:
         "added": added,
         "packages": {n: get_lock_entry(tlpdb, n) for n in names},
     }
+    if env.get("pandoc"):
+        lock["pandoc"] = lock_pandoc(get_pandoc_version(env), platforms)
+    return lock
+
+
+def get_pandoc_version(env: dict) -> str:
+    """Return the pandoc version an environment asks for, Calkit's default
+    for ``true``, which its lock then pins.
+    """
+    pandoc = env.get("pandoc")
+    return DEFAULT_PANDOC_VERSION if pandoc is True else str(pandoc)
+
+
+def lock_pandoc(version: str, platforms: list[str]) -> dict:
+    """Pin a pandoc release's builds for some platforms, with their
+    SHA-256, from GitHub's API.
+    """
+    import requests
+
+    def fetch() -> dict:
+        response = requests.get(
+            PANDOC_RELEASE_API.format(version),
+            headers={"Accept": "application/vnd.github+json"},
+            timeout=30,
+        )
+        if response.status_code == 404:
+            raise ValueError(f"Pandoc {version} isn't a pandoc release")
+        response.raise_for_status()
+        release: dict = response.json()
+        return release
+
+    assets = {a["name"]: a for a in fetch_with_retries(fetch)["assets"]}
+    files = {}
+    for platform in platforms:
+        for suffix in PANDOC_ASSETS.get(platform, []):
+            name = f"pandoc-{version}-{suffix}"
+            asset = assets.get(name)
+            digest = (asset or {}).get("digest") or ""
+            if asset is None or not digest.startswith("sha256:"):
+                raise ValueError(
+                    f"Pandoc {version} has no checksummed {suffix} build"
+                )
+            files[suffix] = {
+                "url": asset["browser_download_url"],
+                "sha256": digest.removeprefix("sha256:"),
+            }
+    return {"version": version, "files": files}
 
 
 def read_lock(lock_fpath: str) -> dict | None:
@@ -733,6 +799,9 @@ def calc_view_hash(lock: dict, platform: str) -> str:
     key = [VIEW_FORMAT_VERSION, platform] + sorted(
         f"{name}:{info['revision']}" for name, info in packages.items()
     )
+    # Only when there is one, so environments from before pandoc are reused
+    if lock.get("pandoc"):
+        key.append(f"pandoc:{lock['pandoc']['version']}")
     return hashlib.md5(json.dumps(key).encode()).hexdigest()
 
 
@@ -785,6 +854,99 @@ def link_file(src: str, dst: str) -> None:
         os.link(src, dst)
     except OSError:
         shutil.copy2(src, dst)
+
+
+def get_pandoc_asset(platform: str) -> str:
+    """Return the end of the name of this machine's pandoc build."""
+    import platform as platform_mod
+
+    suffixes = PANDOC_ASSETS.get(platform)
+    if not suffixes:
+        raise ValueError(f"Pandoc has no build for {platform}")
+    if platform == "universal-darwin":
+        arm = platform_mod.machine().lower() in ("arm64", "aarch64")
+        return suffixes[0] if arm else suffixes[1]
+    return suffixes[0]
+
+
+def install_pandoc(pandoc: dict, platform: str) -> str:
+    """Download a locked pandoc build into the store, once, checking its
+    SHA-256, and return the program's path.
+    """
+    import tarfile
+    import tempfile
+    import zipfile
+
+    import requests
+
+    suffix = get_pandoc_asset(platform)
+    info = pandoc["files"].get(suffix)
+    if info is None:
+        raise ValueError(f"Pandoc isn't locked for {suffix}; relock")
+    name = "pandoc.exe" if suffix.startswith("windows") else "pandoc"
+    dest_dir = os.path.join(get_store_dir(), "pandoc", info["sha256"][:16])
+    program = os.path.join(dest_dir, name)
+    if os.path.isfile(os.path.join(dest_dir, COMPLETE_MARKER)):
+        return program
+    print(
+        f"Downloading pandoc {pandoc['version']} ({suffix})", file=sys.stderr
+    )
+
+    def fetch() -> bytes:
+        response = requests.get(info["url"], timeout=300)
+        response.raise_for_status()
+        return response.content
+
+    content = fetch_with_retries(fetch)
+    if hashlib.sha256(content).hexdigest() != info["sha256"]:
+        raise ValueError(f"Pandoc download doesn't match its lock: {suffix}")
+    # Only the program, wherever the archive keeps it
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = os.path.join(tmp, "pandoc")
+        with open(archive, "wb") as f:
+            f.write(content)
+        if suffix.endswith(".zip"):
+            with zipfile.ZipFile(archive) as zf:
+                members = [
+                    m for m in zf.namelist() if m.split("/")[-1] == name
+                ]
+                if not members:
+                    raise ValueError(f"No {name} in pandoc's {suffix}")
+                data = zf.read(members[0])
+        else:
+            with tarfile.open(archive, "r:gz") as tf:
+                found = [
+                    m
+                    for m in tf.getmembers()
+                    if m.isfile() and m.name.split("/")[-1] == name
+                ]
+                if not found:
+                    raise ValueError(f"No {name} in pandoc's {suffix}")
+                src = tf.extractfile(found[0])
+                assert src is not None
+                data = src.read()
+    os.makedirs(dest_dir, exist_ok=True)
+    tmp_program = f"{program}.{os.getpid()}.tmp"
+    with open(tmp_program, "wb") as f:
+        f.write(data)
+    os.chmod(tmp_program, 0o755)
+    os.replace(tmp_program, program)
+    with open(os.path.join(dest_dir, COMPLETE_MARKER), "w"):
+        pass
+    return program
+
+
+def link_pandoc(lock: dict, view_dir: str, platform: str) -> None:
+    """Put a lock's pandoc among an environment's programs, if it has one
+    and it isn't there yet.
+    """
+    if not lock.get("pandoc"):
+        return
+    name = "pandoc.exe" if platform == "windows" else "pandoc"
+    dst = os.path.join(view_dir, "bin", platform, name)
+    if os.path.isfile(dst):
+        return
+    link_file(install_pandoc(lock["pandoc"], platform), dst)
 
 
 def get_thin_program_fpath(fpath: str) -> str:
@@ -1341,7 +1503,23 @@ def check(
     """
     lock_fpath = get_lock_fpath(env_name, env, wdir=wdir)
     lock = read_lock(lock_fpath)
-    if lock is None or lock.get("spec_hash") != calc_spec_hash(env):
+    spec_hash = calc_spec_hash(env)
+    # Only pandoc changed, so the packages' revisions are kept
+    old_pandoc = (lock or {}).get("pandoc") or {}
+    if lock is not None and lock.get("spec_hash") != spec_hash:
+        if any(
+            calc_spec_hash(env | {"pandoc": p}) == lock.get("spec_hash")
+            for p in [None, True, old_pandoc.get("version")]
+        ):
+            with get_lock_mutex(lock_fpath):
+                lock = dict(lock, spec_hash=spec_hash)
+                lock.pop("pandoc", None)
+                if env.get("pandoc"):
+                    lock["pandoc"] = lock_pandoc(
+                        get_pandoc_version(env), lock["platforms"]
+                    )
+                write_lock(lock, lock_fpath)
+    if lock is None or lock.get("spec_hash") != spec_hash:
         print(f"Locking TeX Live environment '{env_name}'", file=sys.stderr)
         lock = relock(env_name, env, wdir=wdir)
     platform = get_platform()
@@ -1360,6 +1538,7 @@ def check(
             verbose=verbose,
         )
         assemble_view(lock, platform, verbose=verbose)
+    link_pandoc(lock, view_dir, platform)
     return view_dir
 
 
@@ -1383,6 +1562,7 @@ def warm(env: dict, verbose: bool = False) -> str:
             verbose=verbose,
         )
         assemble_view(lock, platform, verbose=verbose)
+    link_pandoc(lock, view_dir, platform)
     return view_dir
 
 

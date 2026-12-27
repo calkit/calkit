@@ -1,6 +1,8 @@
 """Tests for publication routes: the Overleaf import and its components."""
 
+import hashlib
 import io
+import json
 import os
 import uuid
 import zipfile
@@ -438,6 +440,38 @@ def test_get_project_publication_components(
         assert by_path["figures/gen.png"]["via"] == "included"
         # One that's already an input is listed once
         assert by_path["data/table.csv"]["via"] == "input"
+        # What Calkit writes for other formats, and the files a page's build
+        # puts beside it, aren't listed, and code written by hand is authored
+        for rel in [
+            "_extensions/calkit/calkit.lua",
+            "sub/_extensions/calkit/_extension.yml",
+            "calkit.typ",
+            "_plugins/calkit.mjs",
+            "paper_files/libs/quarto.js",
+            "filter.lua",
+            "_quarto.yml",
+        ]:
+            os.makedirs(
+                os.path.dirname(os.path.join(wdir, "paper", rel)),
+                exist_ok=True,
+            )
+            with open(os.path.join(wdir, "paper", rel), "w") as f:
+                f.write("x")
+        resp = client.get(
+            f"{URL}/components",
+            params={"path": "paper/paper.pdf"},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        by_path = {item["path"]: item for item in resp.json()["items"]}
+        assert not any(
+            "_extensions/calkit/" in p
+            or p.endswith(("calkit.typ", "calkit.mjs"))
+            or p.startswith("paper/paper_files/")
+            for p in by_path
+        )
+        for authored in ["paper/filter.lua", "paper/_quarto.yml"]:
+            assert by_path[authored]["kind"] == "authored", authored
         # A path leaving the project is refused
         resp = client.get(
             f"{URL}/components",
@@ -669,3 +703,564 @@ def test_post_project_latex_components(
             "copies": [],
             "problems": [],
         }
+
+
+def test_post_project_quarto_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    report = (
+        "---\ntitle: R\n---\n\n"
+        "Fit {{< ckvalue results/m.json x .1f >}}.\n\n"
+        '::: {#fig-plot .ckfigure src="figures/plot.png"}\nPlot\n:::\n\n'
+        '::: {#fig-stored .ckfigure src="figures/stored.png"}\nStored\n:::\n'
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "site/_quarto.yml": b"project:\n  type: default\n",
+        "site/report.qmd": report.encode(),
+        "site/nb/fit.ipynb": b"{}",
+        "site/nb/fit.html": b"<html></html>",
+        "site/report.html": b"<html></html>",
+    }
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    dvc_outs = {"figures/stored.png": {"md5": "a" * 32, "size": 3}}
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value=dvc_outs,
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(sources: dict[str, str] | None = None) -> dict[str, Any]:
+            resp = client.post(
+                "/projects/o/p/quarto-components",
+                json={"path": "site/report.qmd", "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+            assert resp.status_code == 200, resp.text
+            return resp.json()
+
+        # The extension goes in the document's Quarto project, and what its
+        # values and components read is named for the caller to fetch,
+        # including a figure stored with DVC
+        body = post()
+        assert sorted(body["extension"]) == [
+            "site/_extensions/calkit/_extension.yml",
+            "site/_extensions/calkit/calkit.lua",
+            "site/_extensions/calkit/provenance.js",
+            "site/_extensions/calkit/provenance.lua",
+        ]
+        assert body["files"] == [
+            "calkit.yaml",
+            "results/m.json",
+            "figures/plot.png",
+            "figures/stored.png",
+        ]
+        assert body["problems"] == []
+        assert (
+            body["provenance_path"]
+            == ".calkit/local/provenance/site/report.qmd.json"
+        )
+        assert set(body["provenance"]["components"]) == {
+            "figures/plot.png",
+            "figures/stored.png",
+        }
+        assert "results/m.json:x" in body["provenance"]["values"]
+        # The editor's unsaved text is read instead, and counted as the
+        # document, so it doesn't show as changed
+        text = "{{< ckvalue results/missing.json y >}}\n"
+        body = post({"site/report.qmd": text})
+        assert body["files"] == ["calkit.yaml"]
+        assert body["problems"] == [
+            "results/missing.json is not in the project yet"
+        ]
+        assert (
+            body["provenance"]["source_sha1"]
+            == hashlib.sha1(text.encode()).hexdigest()
+        )
+        # Values read through a declared result name, and quoted from a
+        # reference, written as the CLI would before rendering
+        text = "{{< ckvalue fit x >}} and {{< ckrefval liu2025 sigma >}}.\n"
+        body = post({"site/report.qmd": text})
+        assert body["problems"] == []
+        quoted = (
+            ".calkit/local/file-parts/calkit.yaml/reference-values/"
+            "liu2025.json"
+        )
+        assert json.loads(body["extension"][quoted]) == {"sigma": 0.25}
+        assert body["files"] == ["calkit.yaml", "results/m.json"]
+        # Notebooks it embeds outputs from, relative to it or, with a slash
+        # first, to its Quarto project
+        text = (
+            "{{< embed nb/fit.ipynb#fig-a >}}\n\n"
+            "{{< embed /nb/fit.ipynb#fig-b >}}\n\n"
+            "{{< embed gone.ipynb#fig-c >}}\n"
+        )
+        body = post({"site/report.qmd": text})
+        assert body["files"] == [
+            "calkit.yaml",
+            "site/nb/fit.ipynb",
+            "site/nb/fit.html",
+        ]
+        assert body["problems"] == [
+            "site/gone.ipynb is not in the project yet"
+        ]
+        # A document showing nothing from the project needs only the
+        # extension
+        body = post({"site/report.qmd": "Just text.\n"})
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]
+        # Code cells get the page it was rendered to, for their outputs
+        body = post({"site/report.qmd": "```{r}\nplot(1)\n```\n"})
+        assert body["files"] == ["calkit.yaml", "site/report.html"]
+
+
+def test_post_project_typst_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    paper = (
+        '#import "calkit.typ": *\n'
+        '#include "intro.typ"\n'
+        'Fit #ckvalue("fit", "x", format: ".1f").\n'
+        '#ckfigure("figures/plot.png") <fig-plot>\n'
+        '#ckfigure("figures/stored.png") <fig-stored>\n'
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "paper/paper.typ": paper.encode(),
+        "paper/intro.typ": b'#cktable("results/fits.csv")\n',
+        "results/fits.csv": b"a,b\n1,2\n",
+        "paper/nest.typ": b'#include "parts/deep.typ"\n',
+        "paper/parts/deep.typ": b'#ckfigure("figures/plot.png")\n',
+    }
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    dvc_outs = {"figures/stored.png": {"md5": "a" * 32, "size": 3}}
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value=dvc_outs,
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(
+            sources: dict[str, str] | None = None,
+            path: str = "paper/paper.typ",
+            status: int = 200,
+        ) -> dict[str, Any]:
+            resp = client.post(
+                "/projects/o/p/typst-components",
+                json={"path": path, "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+            assert resp.status_code == status, resp.text
+            return resp.json()
+
+        # Calkit's library goes beside the document, and what it and the
+        # files it includes read is named for the caller to fetch,
+        # including a figure stored with DVC
+        body = post()
+        assert list(body["written"]) == ["paper/calkit.typ"]
+        assert body["written"]["paper/calkit.typ"].startswith(
+            "// Written by Calkit"
+        )
+        assert body["files"] == [
+            "calkit.yaml",
+            "paper/intro.typ",
+            "results/m.json",
+            "figures/plot.png",
+            "figures/stored.png",
+            "results/fits.csv",
+        ]
+        assert body["problems"] == []
+        assert set(body["provenance"]["components"]) == {
+            "figures/plot.png",
+            "figures/stored.png",
+            "results/fits.csv",
+        }
+        assert "results/m.json:x" in body["provenance"]["values"]
+        # The editor's unsaved text is read instead, with values quoted
+        # from references written as the pipeline would
+        text = (
+            '#ckvalue("results/missing.json", "y")\n'
+            '#ckrefval("liu2025", "sigma")\n'
+        )
+        body = post({"paper/paper.typ": text})
+        quoted = (
+            ".calkit/local/file-parts/calkit.yaml/reference-values/"
+            "liu2025.json"
+        )
+        assert json.loads(body["written"][quoted]) == {"sigma": 0.25}
+        assert body["files"] == ["calkit.yaml"]
+        assert body["missing"] == ["results/missing.json"]
+        assert body["problems"] == [
+            "results/missing.json is not in the project yet"
+        ]
+        # Files included by those it includes are read from the project,
+        # or the editor's unsaved text, not the server's folder
+        body = post({"paper/paper.typ": '#include "nest.typ"\n'})
+        assert body["files"] == [
+            "calkit.yaml",
+            "paper/nest.typ",
+            "paper/parts/deep.typ",
+            "figures/plot.png",
+        ]
+        body = post(
+            {
+                "paper/paper.typ": '#include "a.typ"\n',
+                "paper/a.typ": '#include "b.typ"\n',
+                "paper/b.typ": '#ckfigure("figures/plot.png")\n',
+            }
+        )
+        assert body["files"] == ["calkit.yaml", "figures/plot.png"]
+        assert set(body["provenance"]["components"]) == {"figures/plot.png"}
+        # The library goes wherever a file imports it from, too
+        body = post(
+            {
+                "paper/paper.typ": '#import "/calkit.typ": *\n'
+                '#include "parts/x.typ"\n',
+                "paper/parts/x.typ": '#import "calkit.typ": *\n',
+            }
+        )
+        assert sorted(body["written"]) == [
+            "calkit.typ",
+            "paper/calkit.typ",
+            "paper/parts/calkit.typ",
+        ]
+        # A document showing nothing from the project needs only the
+        # library
+        body = post({"paper/paper.typ": "Just text.\n"})
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]
+        post(path="paper/paper.md", status=422)
+        # A path named many times is listed once, and more unsaved text
+        # than an editor sends is refused
+        body = post({"paper/paper.typ": '#ckfigure("figures/x.png")\n' * 50})
+        assert body["missing"] == ["figures/x.png"]
+        assert len(body["problems"]) == 1
+        post({f"paper/{i}.typ": "" for i in range(201)}, status=422)
+        post({"paper/paper.typ": "x" * 8_000_001}, status=422)
+
+
+def test_post_project_myst_components(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    paper = (
+        "# Paper\n\n"
+        "Fit {ckvalue}`results/m.json x .1f`, "
+        "and {ckvalue}`results/m.json nope`.\n\n"
+        ":::{ckfigure} figures/plot.png\n:label: fig-plot\nPlot\n:::\n"
+    )
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "paper/myst.yml": b"version: 1\nproject:\n  title: P\n",
+        "paper/index.md": paper.encode(),
+        "results/broken.yaml": b"a: [1, 2\n",
+    }
+    ck_info = {
+        "name": "p",
+        "results": [{"name": "fit", "path": "results/m.json"}],
+        "references": [
+            {
+                "path": "refs.bib",
+                "values": {"liu2025": {"sigma": {"value": 0.25}}},
+            }
+        ],
+    }
+    repo, _ = _make_repo(tmp_path, files, ck_info)
+    fake_project = SimpleNamespace(
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value={},
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+
+        def post(path: str, sources: dict[str, str] | None = None) -> Any:
+            return client.post(
+                "/projects/o/p/myst-components",
+                json={"path": path, "sources": sources or {}},
+                headers=normal_user_token_headers,
+            )
+
+        # The plugin goes beside myst.yml, values are formatted here, one
+        # that can't be is a problem rather than a failure, and what the
+        # plugin reads is named for the caller to fetch
+        resp = post("paper/index.md")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert sorted(body["plugin"]) == [
+            "paper/_plugins/calkit.css",
+            "paper/_plugins/calkit.mjs",
+        ]
+        assert body["files"] == [
+            "calkit.yaml",
+            "results/m.json",
+            "figures/plot.png",
+        ]
+        assert body["problems"] == [
+            "paper/index.md:3: 'results/m.json' has no key 'nope'"
+        ]
+        roles = body["provenance"]["roles"]["ckvalue"]
+        assert roles["results/m.json x .1f"]["text"] == "1.5"
+        assert "results/m.json nope" not in roles
+        assert set(body["provenance"]["components"]) == {"figures/plot.png"}
+        # Values read through a declared result name, and quoted from a
+        # reference, which the CLI writes before building
+        text = "{ckvalue}`fit x` and {ckrefval}`liu2025 sigma`.\n"
+        body = post("paper/index.md", {"paper/index.md": text}).json()
+        assert body["problems"] == []
+        roles = body["provenance"]["roles"]
+        assert roles["ckvalue"]["fit x"]["text"] == "1.5"
+        assert roles["ckrefval"]["liu2025 sigma"]["text"] == "0.25"
+        # The editor's unsaved text is read instead
+        body = post(
+            "paper/index.md", {"paper/index.md": "Just text.\n"}
+        ).json()
+        assert body["provenance"] is None
+        assert body["files"] == ["calkit.yaml"]
+        # A results file that doesn't parse, or provenance that can't be
+        # worked out, is a problem rather than a failure
+        text = "{ckvalue}`results/broken.yaml a`\n"
+        resp = post("paper/index.md", {"paper/index.md": text})
+        assert resp.status_code == 200, resp.text
+        (problem,) = resp.json()["problems"]
+        assert problem.startswith("paper/index.md:1: ")
+        with patch(
+            "app.api.routes.projects.core.calkit.quarto."
+            "get_provenance_records",
+            side_effect=ValueError("bad"),
+        ):
+            resp = post("paper/index.md")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["provenance"] is None
+        assert (
+            "Can't tell where components came from: bad"
+            in (resp.json()["problems"])
+        )
+        # Only Markdown, for now
+        assert post("paper/nb.ipynb").status_code == 422
+
+
+def test_post_project_components_odd_calkit_yaml(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    files = {
+        "results/m.json": b'{"x": 1.5}',
+        "figures/plot.png": b"png",
+        "plot.py": b"print(1)\n",
+        "site/report.qmd": (
+            b"{{< ckvalue results/m.json x >}}\n\n"
+            b'::: {.ckfigure src="figures/plot.png"}\nPlot\n:::\n'
+        ),
+        "paper/paper.typ": (
+            b'#ckvalue("results/m.json", "x")\n#ckfigure("figures/plot.png")\n'
+        ),
+        "paper/index.md": (
+            b"{ckvalue}`results/m.json x`\n\n:::{ckfigure} figures/plot.png\n"
+            b":::\n"
+        ),
+    }
+    stage = {"kind": "python-script", "script_path": "plot.py"}
+    # Shapes calkit.yaml doesn't allow, which people write by hand
+    shapes: list[dict[str, Any]] = [
+        {"pipeline": ["plot"]},
+        {"pipeline": {"stages": ["plot"]}},
+        {"pipeline": {"stages": {"plot": stage | {"target_path": 5}}}},
+        {"pipeline": {"stages": {"plot": stage | {"wdir": ["site"]}}}},
+        {"results": 5},
+        {"results": [{"name": ["fit"], "path": "results/m.json"}]},
+        {"references": 5},
+    ]
+    for ck_info in shapes:
+        repo, _ = _make_repo(tmp_path, files, {"name": "p"} | ck_info)
+        fake_project = SimpleNamespace(
+            path=None,
+            owner_account_name="o",
+            address="p",
+            name="p",
+            id=uuid.uuid4(),
+            owner_github_name="o",
+            git_repo_url="https://github.com/o/p",
+        )
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=fake_project,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "dvc_outputs_from_tree",
+                return_value={},
+            ),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "get_storage_locations_for_project",
+                return_value=[],
+            ),
+        ):
+            for kind, path in [
+                ("quarto", "site/report.qmd"),
+                ("typst", "paper/paper.typ"),
+                ("myst", "paper/index.md"),
+            ]:
+                resp = client.post(
+                    f"/projects/o/p/{kind}-components",
+                    json={"path": path},
+                    headers=normal_user_token_headers,
+                )
+                assert resp.status_code == 200, (ck_info, kind, resp.text)
+                assert "figures/plot.png" in resp.json()["files"]
+
+
+def test_post_project_components_in_repo_folder(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    lock = (
+        "schema: '2.0'\nstages:\n  plot:\n    cmd: python plot.py\n"
+        "    deps:\n    - path: plot.py\n      md5: " + "a" * 32 + "\n"
+        "    outs:\n    - path: figures/plot.png\n      md5: "
+        + "b" * 32
+        + "\n"
+    )
+    files = {
+        "sub/calkit.yaml": (
+            b"name: sub\npipeline:\n  stages:\n    plot:\n"
+            b"      kind: python-script\n      script_path: plot.py\n"
+            b"      outputs: [figures/plot.png]\n"
+        ),
+        "sub/dvc.yaml": (
+            b"stages:\n  plot:\n    cmd: python plot.py\n    deps: [plot.py]\n"
+            b"    outs: [figures/plot.png]\n"
+        ),
+        "sub/dvc.lock": lock.encode(),
+        "sub/plot.py": b"print(1)\n",
+        "sub/figures/plot.png": b"png",
+        "sub/paper/paper.typ": b'#ckfigure("figures/plot.png")\n',
+    }
+    repo, _ = _make_repo(tmp_path, files, {"name": "root"})
+    fake_project = SimpleNamespace(
+        path="sub",
+        owner_account_name="o",
+        address="sub",
+        name="sub",
+        id=uuid.uuid4(),
+        owner_github_name="o",
+        git_repo_url="https://github.com/o/p",
+    )
+    with (
+        patch(
+            "app.api.routes.projects.core.app.projects.get_project",
+            return_value=fake_project,
+        ),
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch(
+            "app.api.routes.projects.core.app.projects.dvc_outputs_from_tree",
+            return_value={},
+        ),
+        patch(
+            "app.api.routes.projects.core.app.projects."
+            "get_storage_locations_for_project",
+            return_value=[],
+        ),
+    ):
+        resp = client.post(
+            "/projects/o/p/typst-components",
+            json={"path": "paper/paper.typ"},
+            headers=normal_user_token_headers,
+        )
+    assert resp.status_code == 200, resp.text
+    # Paths are the project's, and links to files on GitHub are the repo's
+    assert resp.json()["files"] == ["calkit.yaml", "figures/plot.png"]
+    sha = repo.head.commit.hexsha
+    provenance = json.dumps(resp.json()["provenance"])
+    assert f"https://github.com/o/p/blob/{sha}/sub/plot.py" in provenance

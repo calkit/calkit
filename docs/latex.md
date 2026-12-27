@@ -170,10 +170,11 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
 \cktable{tables/summary.tex}
 ```
 
+<!-- TODO: needs human review -->
+
 - `\ckvalue[format]{path}{key}` prints a value from a JSON, YAML, or TOML
   file.
   Keys are separated by dots to reach into nested values, e.g., `fit.slope`.
-  <!-- TODO: needs human review -->
   For a value saved from a notebook cell, use the notebook's path,
   e.g., `\ckvalue[.3f]{fit-rates.ipynb}{k_25}`.
   See [saving values from cells](notebooks.md#saving-values-figures-and-tables-from-cells)
@@ -266,6 +267,8 @@ The options are:
   an empty one keeping the file's.
   One with a comma goes in braces.
 - `colspec`: the `tabular` column spec, e.g., `lrr`.
+- `rows`: how many rows to show, 100 by default, or `all`,
+  with a note under the table when it's cut short.
 
 Rules are `booktabs`' if the document loads it, else `\hline`.
 Calkit writes the table's cells to `_calkit/values.tex`,
@@ -289,10 +292,16 @@ or siunitx options:
 | `.2m`                                  | Scientific notation, as math | 0.000123456 → 1.23 × 10⁻⁴ |
 | `d`                                    | Whole number                 | 42.7 → 43                 |
 | `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
+| `.1\%`                                 | Percentage                   | 0.3087 → 30.9%            |
+| `+.3f`, `+.0\%`, etc.                  | Sign shown for positive too  | 0.13 → +0.130             |
 | `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
+
+<!-- TODO: needs human review -->
 
 As in Python, digits are only grouped with a comma,
 and `g` switches to scientific notation for very large or small numbers.
+A format not in the table, e.g., `.2q`, prints the number unformatted,
+with a warning when Calkit brings the document's components in.
 Unlike Python, it keeps zeros left by rounding, e.g., 2.501 → 2.50.
 
 <!-- TODO: needs human review -->
@@ -320,13 +329,22 @@ Like `r`, it isn't one of Python's types.
 Unlike `e`, it can't be padded to a width, since math isn't laid out in
 characters.
 
+<!-- TODO: needs human review -->
+
+A percentage is written `\%` in the format, e.g.,
+`\ckvalue[.0\%]{results/shares.json}{pacific}`, since `%` starts a comment
+in LaTeX.
+As in Python, the value is multiplied by 100 and written to fixed places
+with a percent sign, e.g., 0.3087 → 31% with `.0\%`,
+so a share the pipeline writes as a fraction needn't be converted.
+Elsewhere, e.g., in Markdown, Quarto, and question answers, it's written
+`.0%`, as in Python.
+
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.
 To set a default for the whole document, use `\sisetup`, e.g.,
 `\sisetup{round-mode=figures, round-precision=3}`.
 A value that isn't a number, e.g., a name, prints as it is.
-Since `%` starts a comment in LaTeX, a percentage is easiest written to the
-results file by the pipeline.
 
 `\ckvalue` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.
@@ -651,6 +669,10 @@ The metadata a thread can have:
   that the thread is about, and `occ`, which occurrence of that text it is.
   Without a highlight, a thread is about the whole paragraph.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
+<!-- TODO: needs human review -->
+- `assignee`: the one person who should address it,
+by email or Calkit account name, e.g., from a comment assigned in Word or
+Google Docs.
 <!-- TODO: needs human review -->
 - `overleaf`: the ID of the Overleaf comment thread it's kept in step with,
   set by the [browser extension](browser-ext/index.md#comments-on-the-pdf).

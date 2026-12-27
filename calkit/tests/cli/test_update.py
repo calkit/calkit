@@ -1175,6 +1175,11 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     def update(*args: str):
         return runner.invoke(update_app, ["path-storage", *args])
 
+    def last_commit() -> tuple[str, list[str]]:
+        out = git("show", "--pretty=%s", "--name-only", "--no-renames")
+        subject, *paths = [line for line in out.splitlines() if line]
+        return subject, sorted(paths)
+
     def outputs() -> list:
         stage = calkit.load_calkit_info()["pipeline"]["stages"]["make"]
         return list(stage["outputs"])
@@ -1244,6 +1249,8 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert not git("ls-files", "--", "figs").strip()
     # A Git-stored output moves to DVC without its stage rerunning, and its
     # storage goes back to the default rather than being spelled out
+    shutil.copy("out.txt", "my copy.txt")
+    git("add", "my copy.txt")
     result = update("out.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert outputs() == ["out.txt", "other.txt"]
@@ -1252,16 +1259,22 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert "up to date" in subprocess.check_output(
         ["dvc", "status", "make"], text=True
     )
-    git("add", "-A")
-    git("commit", "-qm", "To DVC")
+    # What it changed is committed, including the ignore rule, but nothing
+    # else that's staged, even a copy Git would call a rename
+    assert last_commit() == (
+        "Move out.txt to DVC",
+        [".gitignore", "calkit.yaml", "dvc.yaml", "out.txt"],
+    )
+    assert git("status", "--porcelain").splitlines() == ['A  "my copy.txt"']
+    git("commit", "-qm", "Copy")
     # A stage's outputs are relative to its working directory
     result = update("sub/out.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
     stage = calkit.load_calkit_info()["pipeline"]["stages"]["sub"]
     assert list(stage["outputs"]) == ["out.txt"]
     assert not git("ls-files", "--", "sub/out.txt").strip()
-    git("add", "-A")
-    git("commit", "-qm", "Sub to DVC")
+    assert last_commit()[0] == "Move sub/out.txt to DVC"
+    assert not git("status", "--porcelain").strip()
     # Back to Git, with outputs and a file added on its own, which leaves
     # none of them ignored or still tracked by DVC
     result = update("out.txt", "other.txt", "data.csv", "--to", "git")
@@ -1270,20 +1283,32 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     for path in ["out.txt", "other.txt", "data.csv"]:
         assert git("ls-files", "--", path).strip() == path
     assert not os.path.isfile("data.csv.dvc")
-    git("commit", "-qam", "To Git")
+    subject, committed = last_commit()
+    assert subject == "Move 3 paths to Git"
+    assert {"out.txt", "other.txt", "data.csv", "data.csv.dvc"} <= set(
+        committed
+    )
+    assert not git("status", "--porcelain").strip()
     # And the file on its own back to DVC
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert os.path.isfile("data.csv.dvc")
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qam", "To DVC again")
+    assert last_commit() == (
+        "Move data.csv to DVC",
+        [".gitignore", "data.csv", "data.csv.dvc"],
+    )
     # A file tracked by both is repaired rather than skipped
     git("add", "-f", "data.csv")
     git("commit", "-qm", "Track it twice")
     result = update("data.csv", "--to", "dvc")
     assert result.exit_code == 0, result.output
     assert not git("ls-files", "--", "data.csv").strip()
-    git("commit", "-qm", "Repair")
+    assert last_commit() == ("Move data.csv to DVC", ["data.csv"])
+    # Which leaves nothing to commit the next time
+    result = update("data.csv", "--to", "dvc")
+    assert result.exit_code == 0, result.output
+    assert "No changes to commit" in result.output
     # A .gitignore with changes of its own isn't staged, since that would
     # commit them too, and when DVC's autostage, which 'calkit add' turned
     # on, stages it anyway, that's said
@@ -1293,6 +1318,30 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     assert result.exit_code == 0, result.output
     assert "check them before committing" in result.output
     assert "/notes.txt" in open(".gitignore").read()
+    assert last_commit() == (
+        "Move notes.txt to DVC",
+        ["notes.txt", "notes.txt.dvc"],
+    )
+    assert "# Mine" not in git("show", "HEAD:.gitignore")
+    git("commit", "-qam", "Ignore")
+    # Left staged if asked, or during a merge, which a commit would end
+    head = git("rev-parse", "HEAD")
+    result = update("out.txt", "--to", "dvc", "--no-commit")
+    assert result.exit_code == 0, result.output
+    assert "Commit calkit.yaml and dvc.yaml" in result.output
+    assert git("rev-parse", "HEAD") == head
+    assert "D  out.txt" in git("status", "--porcelain").splitlines()
+    git("commit", "-qam", "To DVC by hand")
+    git("checkout", "-qb", "other")
+    git("commit", "-q", "--allow-empty", "-m", "Other")
+    git("checkout", "-q", "-")
+    git("merge", "-q", "--no-ff", "--no-commit", "other")
+    head = git("rev-parse", "HEAD")
+    result = update("data.csv", "--to", "git")
+    assert result.exit_code == 0, result.output
+    assert "merge is in progress" in result.output
+    assert git("rev-parse", "HEAD") == head
+    git("commit", "-qm", "Merge other")
     # A path a stage's kind implies, here a LaTeX PDF, is set where that
     # stage declares it; recording it in DVC is refused while the stage is
     # out of date, since that would pass it off as current
@@ -1357,8 +1406,17 @@ def test_update_path_storage(tmp_dir, tmp_path_factory):
     subprocess.check_call(["calkit", "run"])
     git("add", "-A")
     git("commit", "-qm", "Set up")
+    with open("../top.txt", "w") as f:
+        f.write("x")
+    git("add", "../top.txt")
     result = update("out.txt", "notes.txt", "--to", "dvc")
     assert result.exit_code == 0, result.output
+    subject, committed = last_commit()
+    assert subject == "Move 2 paths to DVC"
+    assert {"proj/out.txt", "proj/notes.txt.dvc", "proj/.gitignore"} <= set(
+        committed
+    )
+    assert git("diff", "--staged", "--name-only").split() == ["top.txt"]
     assert not git("ls-files", "--", "out.txt", "notes.txt").strip()
     assert git("ls-files", "--", "notes.txt.dvc").strip() == "notes.txt.dvc"
     result = update("out.txt", "notes.txt", "--to", "git")
@@ -2201,6 +2259,87 @@ def test_update_stage_mark_repro_failures(tmp_dir):
         },
     )
     assert "Failed to check environments" in mark("a").stderr
+
+
+def test_update_stage_mark_repro_detected_inputs(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    repo = git.Repo()
+
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def write_script(case: str, *paths: str) -> None:
+        reads = " + ".join(f"open('{p}').read()" for p in paths)
+        write(
+            f"src/{case}.py", f"open('out/{case}.txt', 'w').write({reads})\n"
+        )
+
+    def mark(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "update", "stage", *args, "--mark-repro", "Same."],
+            capture_output=True,
+            text=True,
+        )
+
+    def get_stale() -> list[str]:
+        return calkit.pipeline.get_status().stale_stage_names
+
+    def get_deps(name: str) -> list[str]:
+        with open("dvc.yaml") as f:
+            return calkit.ryaml.load(f)["stages"][name]["deps"]
+
+    # It can't run here, which is when someone's word is most needed
+    fit = {
+        "kind": "python-script",
+        "script_path": "src/{case}.py",
+        "environment": "_system",
+        "requirements": ["no-such-app-ck"],
+        "iterate_over": [{"arg_name": "case", "values": ["a", "b"]}],
+        "detect_inputs": True,
+        "outputs": [{"path": "out/{case}.txt", "storage": "git"}],
+    }
+    write("calkit.yaml", json.dumps({"pipeline": {"stages": {"fit": fit}}}))
+    for case in ["a", "b"]:
+        write(f"{case}.csv", "1\n")
+        write_script(case, f"{case}.csv")
+        write(f"out/{case}.txt", "made elsewhere\n")
+    # Items are named as they're shown
+    res = mark("fit@a")
+    assert res.returncode == 0, res.stderr
+    assert "Marked 'fit@a' up to date, never run here" in res.stdout
+    assert get_stale() == ["fit@b"]
+    res = mark("fit")
+    assert "'fit@a' was already up to date" in res.stdout
+    assert "Marked 'fit@b' up to date" in res.stdout
+    assert get_stale() == []
+    assert "a.csv" in get_deps("fit[a]")
+    with open("out/a.txt") as f:
+        assert f.read() == "made elsewhere\n"
+    # Finding their inputs did run, so that isn't on anyone's word
+    runs = calkit.read_stage_runs()
+    assert "attestation" not in runs["fit/detect-inputs"]
+    assert "attestation" in runs["fit[a]"]
+    out = subprocess.check_output(["calkit", "check", "stage-runs"], text=True)
+    assert "Stage 'fit@a': Marked up to date" in out
+    assert "besides 2 marked" in out
+    staged = repo.git.diff("--cached", "--name-only").split()
+    assert ".calkit/detected-inputs/fit/a.json" in staged
+    # What a changed script now reads is part of what's vouched for
+    write("new.csv", "")
+    write_script("a", "a.csv", "new.csv")
+    assert "fit@a" in get_stale()
+    res = mark("fit@a")
+    assert "despite changes to" in res.stdout and "src/a.py" in res.stdout
+    assert get_stale() == []
+    assert "new.csv" in get_deps("fit[a]")
+    write("new.csv", "2\n")
+    assert get_stale() == ["fit@a"]
+    # Only the stage itself can be vouched for
+    res = mark("fit/detect-inputs")
+    assert res.returncode != 0 and "not found" in res.stderr
+    assert "has no item 'c'" in mark("fit@c").stderr
 
 
 def test_update_stage_mark_repro_history(tmp_dir):

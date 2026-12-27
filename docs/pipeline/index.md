@@ -153,8 +153,164 @@ inputs:
   - from_stage_outputs: collect-data
 ```
 
+<!-- TODO: needs human review -->
+
+That includes outputs the stage
+[lists in files](#inputs-and-outputs-listed-in-files).
+For an iterated stage, it's the outputs of every item.
+To depend on one item's, name it as `calkit run` does:
+
+```yaml
+inputs:
+  - from_stage_outputs: postprocess@Baseline
+```
+
+An iterated stage can name the item with its own values,
+so each of its items depends only on the matching one:
+
+```yaml
+plot:
+  kind: python-script
+  script_path: scripts/plot.py
+  args: ["{case}"]
+  environment: py
+  iterate_over:
+    - arg_name: case
+      values: [Baseline, Sensitivity]
+  inputs:
+    - from_stage_outputs: postprocess@{case}
+  outputs:
+    - figures/{case}.png
+```
+
 The full set of properties for each of these objects is listed under
 [nested parameter types](#nested-parameter-types).
+
+### Detecting inputs
+
+<!-- TODO: needs human review -->
+
+Instead of listing everything a script reads,
+a stage can have Calkit detect it:
+
+```yaml
+pipeline:
+  stages:
+    collect-data:
+      kind: matlab-script
+      script_path: scripts/collect_data.m
+      environment: matlab
+      detect_inputs: true
+```
+
+Before the stage runs, Calkit finds the files it reads,
+e.g., the functions a MATLAB script calls,
+or the modules a Python script imports and the files it opens,
+and the stage depends on them as if they were listed under `inputs`.
+The project's own code is followed too,
+e.g., the modules those modules import,
+the scripts an R, Julia, or shell script sources or includes,
+or the ones a shell command runs.
+
+What it finds is written to `.calkit/detected-inputs/collect-data.json`,
+which is kept in Git,
+so `calkit status` can tell whether the stage is out of date
+without detecting again.
+`calkit run` detects again when the stage's script, command,
+or environment changes,
+or one of the files it found changes or is gone,
+or one it couldn't find is added,
+and after the stage fails,
+since what fixes it may be a new file.
+Calling a new function means editing a file that's already an input,
+so the next `calkit run` finds it before running the stage.
+`calkit status` shows detection as part of the stage,
+not as a stage of its own.
+
+Anything detection misses, e.g., a file whose name is built at run time,
+can still be listed under `inputs`.
+Files outside the project can't be inputs,
+so detection warns about any the stage reads.
+
+<!-- TODO: needs human review -->
+
+`detect_inputs` can instead list files to detect from,
+in place of what the stage runs,
+which are then inputs too:
+
+```yaml
+detect_inputs:
+  - src/postprocess.m
+```
+
+This helps when detecting from the stage's own script finds too much,
+e.g., MATLAB counts every method of a class a script uses,
+so a stage calling one method would depend on all of them.
+Each file is detected from by its extension:
+`.py`, `.m`, `.jl`, `.r`, `.sh`, or `.ipynb`.
+
+<!-- TODO: needs human review -->
+
+In an iterated stage, each item's inputs are detected on their own,
+with its values filled in, e.g., `detect_inputs: ["src/@{model}/fit.m"]`,
+and written to `.calkit/detected-inputs/<stage>/<item>.json`,
+e.g., `.calkit/detected-inputs/fit/linear.json` for `fit@linear`,
+so an item reruns only when something it reads changes.
+
+### Inputs and outputs listed in files
+
+<!-- TODO: needs human review -->
+
+A stage can also take more of its inputs and outputs from files,
+e.g., ones its own code writes,
+with a `list-file` entry under `inputs` or `outputs`.
+A JSON or YAML file holds a list,
+each entry written as it would be in the stage,
+and a `.txt` file holds a path per line:
+
+```yaml
+pipeline:
+  stages:
+    postprocess:
+      kind: matlab-command
+      command: obj={case}; obj.postprocess();
+      environment: matlab
+      iterate_over:
+        - arg_name: case
+          values: [Baseline, Sensitivity]
+      inputs:
+        - kind: list-file
+          path: analysis/{case}/inputs.json
+      outputs:
+        - results/{case}/summary.json
+        - kind: list-file
+          path: analysis/{case}/outputs.json
+```
+
+Here `analysis/Baseline/outputs.json` could hold:
+
+```json
+[
+  "figures/baseline_power.pdf",
+  { "path": "tables/baseline.csv", "storage": "git" }
+]
+```
+
+The listed paths are used as if they were written in the stage,
+so listed outputs are stored like any other,
+and other stages can take them as inputs.
+The files holding the lists are inputs of the stage too,
+so changing a list runs it again.
+Each file must exist, unless another stage makes it.
+
+This is how an iterated stage's items get inputs and outputs of their own,
+which they otherwise share:
+naming a file with the item's values, as above,
+gives each item its own list,
+so an item reruns only when one of its own inputs changes.
+Other stages can depend on the outputs of every item,
+or of one, as in
+[depending on another stage's outputs](#depending-on-another-stages-outputs).
 
 ## Stage types and unique attributes
 
@@ -706,21 +862,21 @@ Stage definitions belong in `pipeline.stages` in `calkit.yaml`.
 
 Common stage parameters:
 
-| Parameter           | Type                                                                                                                                                                                                          | Required | Default   | Description                                                                                                                                                                                                                                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                   |
-| `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                         |
-| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| PathInput \| InputsFromStageOutputs]                                                                                                                              | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.                  |
-| `outputs`           | list[str \| PathOutput]                                                                                                                                                                                       | no       |           | Paths this stage produces.                                                                                                                                                                                                                                                                                            |
-| `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                           |
-| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                |
-| `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                |
-| `frozen`            | bool                                                                                                                                                                                                          | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                     |
-| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                     |
-| `setup`             | list[str] \| None                                                                                                                                                                                             | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'. |
-| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                                         | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                   |
-| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                               |
-| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                             |
+| Parameter           | Type                                                                                                                                                                                                          | Required | Default   | Description                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`       | str                                                                                                                                                                                                           | yes      |           | Name of the environment in which to run this stage.                                                                                                                                                                                                                                                                                                         |
+| `wdir`              | str \| None                                                                                                                                                                                                   | no       | null      | Working directory in which to run, relative to the project root. Note that all other paths in the stage are relative to this.                                                                                                                                                                                                                               |
+| `inputs`            | list[str \| EnvVarInput \| ScheduleInput \| ListFile \| PathInput \| InputsFromStageOutputs]                                                                                                                  | no       |           | Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them. |
+| `outputs`           | list[str \| PathOutput \| ListFile]                                                                                                                                                                           | no       |           | Paths this stage produces. A 'list-file' entry names a file listing more of them.                                                                                                                                                                                                                                                                           |
+| `always_run`        | bool                                                                                                                                                                                                          | no       | False     | Run this stage every time the pipeline is run, even if nothing has changed.                                                                                                                                                                                                                                                                                 |
+| `iterate_over`      | list[StageIteration] \| None                                                                                                                                                                                  | no       | null      | Arguments over which to run this stage multiple times.                                                                                                                                                                                                                                                                                                      |
+| `description`       | str \| None                                                                                                                                                                                                   | no       | null      | A description of what this stage does.                                                                                                                                                                                                                                                                                                                      |
+| `frozen`            | bool                                                                                                                                                                                                          | no       | False     | Never rerun this stage, treating its outputs as up-to-date, unless it's named outright with 'calkit run --force'.                                                                                                                                                                                                                                           |
+| `scheduler`         | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Options for running this stage on a job scheduler (SLURM or PBS).                                                                                                                                                                                                                                                                                           |
+| `setup`             | list[str] \| None                                                                                                                                                                                             | no       | null      | Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.                                       |
+| `env_default_setup` | Literal['ignore', 'replace', 'merge']                                                                                                                                                                         | no       | 'replace' | How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.                                                                                                         |
+| `requirements`      | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs \| None]] | no       |           | What must be true where this stage runs, in addition to its environments' requirements. On a machine where they aren't met, the stage is skipped and keeps its outputs.                                                                                                                                                                                     |
+| `slurm`             | StageSchedulerOptions \| None                                                                                                                                                                                 | no       | null      | Deprecated name for 'scheduler'; set 'scheduler' instead.                                                                                                                                                                                                                                                                                                   |
 
 Parameters whose type is a named object, like `PathOutput`, are described under [nested parameter types](#nested-parameter-types).
 
@@ -762,11 +918,12 @@ Model class: `GoogleDocsExportStage`
 A Google Docs document exported to the project, e.g., as a PDF,
 Word, or Markdown file.
 
-| Kind-specific parameter | Type                    | Required | Default    | Description                                         |
-| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------- |
-| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage. |
-| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.   |
-| `url`                   | str                     | yes      |            | URL of the document.                                |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                              |
+| ----------------------- | ----------------------- | -------- | ---------- | -------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.      |
+| `outputs`               | list[str \| PathOutput] | yes      |            | Files to export it to, by extension, e.g., a PDF.        |
+| `url`                   | str                     | yes      |            | URL of the document.                                     |
+| `comments`              | bool                    | no       | False      | Whether to keep the document's comments in its Markdown. |
 
 ### `google-drawings-export`
 
@@ -841,12 +998,13 @@ with it, e.g., a Docker one, which it then runs in.
 
 Model class: `JsonToLatexStage`
 
-| Kind-specific parameter | Type                   | Required | Default    | Description                                                                                                                                                                                                                                           |
-| ----------------------- | ---------------------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str                    | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                                                                                                                   |
-| `command_name`          | str \| None            | no       | null       | Name of the LaTeX command to define for each value.                                                                                                                                                                                                   |
-| `format`                | dict[str, str] \| None | no       | null       | Format strings for values, keyed by their JSON key.                                                                                                                                                                                                   |
-| `keys`                  | list[str]              | no       |            | Keys to expose to the document, dotted to reach into nested output, e.g., 'cases.a.cp'. Without any, every top-level key is exposed, which is fine for a results file written for the paper and unwieldy for one exported wholesale from an analysis. |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                                                                                                                                                                                           |
+| ----------------------- | ----------------------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                                                                                                                                                                                                   |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                                                                                                                                                                                                            |
+| `command_name`          | str \| None             | no       | null       | Name of the LaTeX command to define for each value.                                                                                                                                                                                                   |
+| `format`                | dict[str, str] \| None  | no       | null       | Format strings for values, keyed by their JSON key.                                                                                                                                                                                                   |
+| `keys`                  | list[str]               | no       |            | Keys to expose to the document, dotted to reach into nested output, e.g., 'cases.a.cp'. Without any, every top-level key is exposed, which is fine for a results file written for the paper and unwieldy for one exported wholesale from an analysis. |
 
 ### `julia-command`
 
@@ -860,10 +1018,11 @@ Model class: `JuliaCommandStage`
 
 Model class: `JuliaScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default | Description                                             |
-| ----------------------- | --------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str       | yes      |         | Path to the Julia script to run.                        |
-| `args`                  | list[str] | no       |         | Arguments passed to the script, each item one argument. |
+| Kind-specific parameter | Type              | Required | Default | Description                                                                                                                                                                                                                      |
+| ----------------------- | ----------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str               | yes      |         | Path to the Julia script to run.                                                                                                                                                                                                 |
+| `detect_inputs`         | bool \| list[str] | no       | False   | Detect the files the script reads, e.g., files it includes, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                          |
 
 ### `jupyter-notebook`
 
@@ -875,15 +1034,16 @@ Notebooks need to be cleaned of outputs so they can be used as DVC
 dependencies. The `status` and `run` commands handle this
 automatically.
 
-| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                 |
-| ------------------------ | -------------------------------------------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                            |
-| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                |
-| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                       |
-| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                               |
-| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                |
-| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                   |
-| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks. |
+| Kind-specific parameter  | Type                                         | Required | Default | Description                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notebook_path`          | str                                          | yes      |         | Path to the notebook to execute.                                                                                                                                                                                                            |
+| `detect_inputs`          | bool \| list[str]                            | no       | False   | Detect the files the notebook reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the notebook or what it last detected changes. |
+| `cleaned_ipynb_storage`  | Literal['git', 'dvc'] \| None                | no       | null    | Where to store the output-stripped notebook.                                                                                                                                                                                                |
+| `executed_ipynb_storage` | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook.                                                                                                                                                                                                       |
+| `html_storage`           | Literal['git', 'dvc'] \| None                | no       | 'dvc'   | Where to store the executed notebook as HTML.                                                                                                                                                                                               |
+| `parameters`             | dict[str, Any]                               | no       |         | Parameters injected into the notebook. A value like '{name}' is filled in from the project-level parameters.                                                                                                                                |
+| `language`               | Literal['python', 'matlab', 'julia'] \| None | no       | null    | The notebook's language. Detected automatically if unset.                                                                                                                                                                                   |
+| `cell_outputs`           | list[NotebookCellOutput]                     | no       |         | Values, figures, and tables the notebook's cells make, saved by Calkit when the notebook runs, so it doesn't have to write them. Only for Python notebooks.                                                                                 |
 
 ### `latex`
 
@@ -917,11 +1077,12 @@ the Photoshop file.
 Its outputs are kept while it runs, since they're what the person
 replaces, and the step checks that they changed.
 
-| Kind-specific parameter | Type                   | Required | Default    | Description                                                        |
-| ----------------------- | ---------------------- | -------- | ---------- | ------------------------------------------------------------------ |
-| `environment`           | str                    | no       | '\_system' | Name of the environment in which to run this stage.                |
-| `message`               | str                    | yes      |            | What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'. |
-| `open`                  | ManualStepOpen \| None | no       | null       | App to open for the step, and the file to open in it.              |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                        |
+| ----------------------- | ----------------------- | -------- | ---------- | ------------------------------------------------------------------ |
+| `environment`           | str                     | no       | '\_system' | Name of the environment in which to run this stage.                |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                         |
+| `message`               | str                     | yes      |            | What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'. |
+| `open`                  | ManualStepOpen \| None  | no       | null       | App to open for the step, and the file to open in it.              |
 
 ### `map-paths`
 
@@ -1002,6 +1163,7 @@ Model class: `MatlabCommandStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detect_inputs`         | bool \| list[str]                     | no       | False   | Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.                        |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `command`               | str                                   | yes      |         | MATLAB command to run.                                                                                                                                                                                                                               |
@@ -1012,6 +1174,7 @@ Model class: `MatlabScriptStage`
 
 | Kind-specific parameter | Type                                  | Required | Default | Description                                                                                                                                                                                                                                          |
 | ----------------------- | ------------------------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `detect_inputs`         | bool \| list[str]                     | no       | False   | Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.                        |
 | `matlab_path`           | str \| list[str] \| None              | no       | null    | Folders to put on the MATLAB path, relative to the stage's wdir, each with its subfolders, the first listed winning, in addition to its environment's, as 'env_add_path' says.                                                                       |
 | `env_add_path`          | Literal['ignore', 'replace', 'merge'] | no       | 'merge' | How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's. |
 | `script_path`           | str                                   | yes      |         | Path to the MATLAB script to run.                                                                                                                                                                                                                    |
@@ -1111,11 +1274,12 @@ writes something else too, e.g., a file the instrument saves.
 
 Model class: `PythonScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default    | Description                                                                                                                                                                               |
-| ----------------------- | --------- | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str       | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it. |
-| `script_path`           | str       | yes      |            | Path to the Python script to run.                                                                                                                                                         |
-| `args`                  | list[str] | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                   |
+| Kind-specific parameter | Type              | Required | Default    | Description                                                                                                                                                                                                                             |
+| ----------------------- | ----------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str               | no       | '\_inline' | Name of the environment in which to run this stage. Omit it to run the script with uv in the environment its '# /// script' block declares (PEP 723), locked in a '.lock' file beside it.                                               |
+| `script_path`           | str               | yes      |            | Path to the Python script to run.                                                                                                                                                                                                       |
+| `detect_inputs`         | bool \| list[str] | no       | False      | Detect the files the script reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |            | Arguments passed to the script, each item one argument.                                                                                                                                                                                 |
 
 ### `quarto`
 
@@ -1159,20 +1323,22 @@ Its inputs are the questions from `calkit.yaml` and every file they
 cite as evidence, added when the pipeline is compiled, so the output
 reruns when an answer or a value it reads changes.
 
-| Kind-specific parameter | Type | Required | Default     | Description                                                                                                        |
-| ----------------------- | ---- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
-| `environment`           | str  | no       | '\_system'  | Name of the environment in which to run this stage.                                                                |
-| `wdir`                  | None | no       | null        | Not supported; the stage reads the project's calkit.yaml and evidence from the project root.                       |
-| `command_name`          | str  | no       | 'questions' | Name of the LaTeX command the document quotes questions through, e.g., 'questions' for \questions[staging.answer]. |
+| Kind-specific parameter | Type                    | Required | Default     | Description                                                                                                        |
+| ----------------------- | ----------------------- | -------- | ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| `environment`           | str                     | no       | '\_system'  | Name of the environment in which to run this stage.                                                                |
+| `wdir`                  | None                    | no       | null        | Not supported; the stage reads the project's calkit.yaml and evidence from the project root.                       |
+| `outputs`               | list[str \| PathOutput] | no       |             | Paths this stage produces.                                                                                         |
+| `command_name`          | str                     | no       | 'questions' | Name of the LaTeX command the document quotes questions through, e.g., 'questions' for \questions[staging.answer]. |
 
 ### `r-script`
 
 Model class: `RScriptStage`
 
-| Kind-specific parameter | Type      | Required | Default | Description                                             |
-| ----------------------- | --------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str       | yes      |         | Path to the R script to run.                            |
-| `args`                  | list[str] | no       |         | Arguments passed to the script, each item one argument. |
+| Kind-specific parameter | Type              | Required | Default | Description                                                                                                                                                                                                                     |
+| ----------------------- | ----------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str               | yes      |         | Path to the R script to run.                                                                                                                                                                                                    |
+| `detect_inputs`         | bool \| list[str] | no       | False   | Detect the files the script reads, e.g., files it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]         | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                         |
 
 ### `references-check`
 
@@ -1191,12 +1357,13 @@ reproduces the report and asks only about what's new. One stage
 checks one document, so a project with two papers has one of these
 each and each goes out of date on its own.
 
-| Kind-specific parameter | Type | Required | Default    | Description                                                                                                                                         |
-| ----------------------- | ---- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment`           | str  | no       | '\_system' | Where to run the check. Defaults to the system, which is where the Calkit running the pipeline already is.                                          |
-| `wdir`                  | None | no       | null       | Not supported; the stage reads the project's calkit.yaml and documents from the project root.                                                       |
-| `target_path`           | str  | yes      |            | What to check: a .tex or Markdown document, the PDF a stage builds from one, or a .bib file, whose every entry is checked.                          |
-| `offline`               | bool | no       | False      | Use only the recorded responses instead of calling out to Crossref, DataCite, OpenAlex, and arXiv, e.g., where the pipeline runs without a network. |
+| Kind-specific parameter | Type                    | Required | Default    | Description                                                                                                                                         |
+| ----------------------- | ----------------------- | -------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environment`           | str                     | no       | '\_system' | Where to run the check. Defaults to the system, which is where the Calkit running the pipeline already is.                                          |
+| `wdir`                  | None                    | no       | null       | Not supported; the stage reads the project's calkit.yaml and documents from the project root.                                                       |
+| `outputs`               | list[str \| PathOutput] | no       |            | Paths this stage produces.                                                                                                                          |
+| `target_path`           | str                     | yes      |            | What to check: a .tex or Markdown document, the PDF a stage builds from one, or a .bib file, whose every entry is checked.                          |
+| `offline`               | bool                    | no       | False      | Use only the recorded responses instead of calling out to Crossref, DataCite, OpenAlex, and arXiv, e.g., where the pipeline runs without a network. |
 
 ### `sbatch`
 
@@ -1214,20 +1381,49 @@ Model class: `SBatchStage`
 
 Model class: `ShellCommandStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                        |
-| ----------------------- | ---------------------------- | -------- | ------- | ---------------------------------- |
-| `command`               | str                          | yes      |         | Shell command to run.              |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command. |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                      |
+| ----------------------- | ---------------------------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command`               | str                          | yes      |         | Shell command to run.                                                                                                                                                                                                            |
+| `detect_inputs`         | bool \| list[str]            | no       | False   | Detect the files the command reads, e.g., scripts it runs, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the command or what it last detected changes. |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the command.                                                                                                                                                                                               |
 
 ### `shell-script`
 
 Model class: `ShellScriptStage`
 
-| Kind-specific parameter | Type                         | Required | Default | Description                                             |
-| ----------------------- | ---------------------------- | -------- | ------- | ------------------------------------------------------- |
-| `script_path`           | str                          | yes      |         | Path to the shell script to run.                        |
-| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument. |
-| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                       |
+| Kind-specific parameter | Type                         | Required | Default | Description                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script_path`           | str                          | yes      |         | Path to the shell script to run.                                                                                                                                                                                                  |
+| `detect_inputs`         | bool \| list[str]            | no       | False   | Detect the files the script reads, e.g., scripts it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes. |
+| `args`                  | list[str]                    | no       |         | Arguments passed to the script, each item one argument.                                                                                                                                                                           |
+| `shell`                 | Literal['sh', 'bash', 'zsh'] | no       | 'bash'  | Shell in which to run the script.                                                                                                                                                                                                 |
+
+### `typst`
+
+Model class: `TypstStage`
+
+A stage that compiles a Typst document to a PDF.
+
+It compiles with the project's folder as Typst's root, so the document
+and Calkit's library, written where each of its Typst files imports it
+from when the pipeline compiles, read the project's files by their
+paths relative to the project. Its inputs, without being listed, are
+the Typst files it imports or includes, the library, and the files
+they read with `ckvalue`, `ckfigure`, `cktable`, and
+`ckinclude`, or with Typst's own functions, e.g., `image`, given
+the path as written. A file Calkit's functions read that isn't there
+and nothing makes shows as `??`, or a placeholder, rather than
+stopping the compile.
+
+Typst comes from the stage's environment, e.g., `typst` in a Pixi or
+Conda one, or the machine's with `_system`.
+
+| Kind-specific parameter | Type                          | Required | Default | Description                                                                 |
+| ----------------------- | ----------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `target_path`           | str                           | yes      |         | Path to the .typ file to compile.                                           |
+| `output_path`           | str \| None                   | no       | null    | Path to write the PDF to. Defaults to the target's, with a .pdf extension.  |
+| `args`                  | list[str]                     | no       |         | Extra arguments passed to 'typst compile', e.g., ['--input', 'draft=true']. |
+| `output_storage`        | Literal['git', 'dvc'] \| None | no       | 'dvc'   | Where to store the resulting PDF.                                           |
 
 ### `word-to-pdf`
 
@@ -1279,6 +1475,21 @@ were then, e.g., to redo a past day.
 | `period`   | str                 | yes      |         | How often the stage runs, i.e., once per this period, e.g., '1 day', '1d', '6 hours', '2w', or 'monthly'. Units are minutes, hours, days, weeks (starting on Monday), half-months (starting on the 1st and 15th), months, quarters, and years; 'm' is a minute and 'mo' a month. |
 | `timezone` | str                 | no       | 'UTC'   | Time zone periods start in, e.g., 'America/New_York'.                                                                                                                                                                                                                            |
 
+#### `ListFile`
+
+A file listing more of a stage's inputs or outputs, e.g., ones only
+the code knows.
+
+A JSON or YAML file holds a list, each entry written as it would be in
+the stage, and a `.txt` file holds a path per line. An iterated
+stage can name a file for each item, so its items can read and make
+different files.
+
+| Parameter | Type                 | Required | Default | Description                                                                                                                                                      |
+| --------- | -------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`    | Literal['list-file'] | yes      |         | Always 'list-file'.                                                                                                                                              |
+| `path`    | str                  | yes      |         | Path to the file, a JSON or YAML list, or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'. |
+
 #### `PathInput`
 
 An input written as an object carrying a path.
@@ -1301,9 +1512,9 @@ since a stage rewritten back to calkit.yaml (see
 
 #### `InputsFromStageOutputs`
 
-| Parameter            | Type | Required | Default | Description                                           |
-| -------------------- | ---- | -------- | ------- | ----------------------------------------------------- |
-| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one. |
+| Parameter            | Type | Required | Default | Description                                                                                                                                                                                                                                                                          |
+| -------------------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `from_stage_outputs` | str  | yes      |         | Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run', and an iterated stage can name one by its values, like 'stage@{case}', so each of its items takes its own. |
 
 #### `PathOutput`
 

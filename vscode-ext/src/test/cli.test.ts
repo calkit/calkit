@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import test from "node:test";
-import { isAppControlBlock, missingInstallDirs } from "../cli";
+import { isAppControlBlock, isCliTimeout, missingInstallDirs } from "../cli";
 
 test("missingInstallDirs finds install folders missing from PATH", () => {
   const home = "/home/me";
@@ -99,5 +99,41 @@ test("isAppControlBlock tells Windows blocking the CLI from it missing", () => {
   ];
   for (const error of notBlocked) {
     assert.equal(isAppControlBlock(error, "win32"), false);
+  }
+});
+
+test("isCliTimeout distinguishes timeouts from other CLI errors", () => {
+  const timedOut = [
+    Object.assign(new Error("Command failed: calkit --version"), {
+      killed: true,
+      signal: "SIGTERM",
+      code: null,
+    }),
+    Object.assign(new Error("Command failed: calkit --version"), {
+      killed: true,
+      signal: "SIGKILL",
+    }),
+    Object.assign(new Error("spawn calkit ETIMEDOUT"), { code: "ETIMEDOUT" }),
+  ];
+  for (const error of timedOut) {
+    assert.equal(isCliTimeout(error), true);
+  }
+  const notTimedOut = [
+    Object.assign(new Error("spawn calkit ENOENT"), { code: "ENOENT" }),
+    Object.assign(new Error("Command failed: calkit --version"), {
+      killed: false,
+      signal: "SIGTERM",
+      code: null,
+    }),
+    Object.assign(new Error("Command failed"), { code: 1, stderr: "Error" }),
+    Object.assign(new Error("stdout maxBuffer length exceeded"), {
+      code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    }),
+    "timed out",
+    null,
+    undefined,
+  ];
+  for (const error of notTimedOut) {
+    assert.equal(isCliTimeout(error), false);
   }
 });

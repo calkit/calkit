@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from typing import Literal
 
@@ -14,6 +15,8 @@ from calkit.templates.latex import GITIGNORE as LATEX_GITIGNORE
 # A project template is a real project someone can open, fork, and read,
 # which is a thing a hub has and a Python package doesn't.
 CALKIT_HUB_URL = "https://calkit.io"
+# Calkit's own repo, whose examples are templates too
+CALKIT_REPO_URL = "https://github.com/calkit/calkit"
 
 
 class Template(BaseModel):
@@ -41,6 +44,10 @@ class Template(BaseModel):
         Human-readable name, for picking the template from a list.
     description : string
         What the template is for, a sentence at most.
+    document_kinds : list of strings
+        The kinds of document it starts, named as publications' and
+        presentations' kinds are, e.g., ``slides``, or a publication of any
+        kind if not given.
     """
 
     kind: str
@@ -50,6 +57,19 @@ class Template(BaseModel):
     gitignore: str | None = None
     title: str | None = None
     description: str | None = None
+    document_kinds: list[str] | None = None
+
+    def get_document_kinds(self) -> list[str]:
+        """The kinds of document it starts, which are publications' unless
+        it says otherwise.
+        """
+        from typing import get_args
+
+        from calkit.models.core import PublicationKind
+
+        if self.document_kinds is not None:
+            return list(self.document_kinds)
+        return list(get_args(PublicationKind))
 
     @property
     def ref(self) -> str:
@@ -78,6 +98,20 @@ class LatexTemplate(Template):
     packages: list[str] = []
 
 
+class TypstTemplate(Template):
+    """Model for a Typst template, usually a starter for one on Typst
+    Universe, which Typst downloads when it compiles.
+
+    Attributes
+    ----------
+    target : string
+        The document to compile, relative to the template's folder.
+    """
+
+    kind: Literal["typst"] = "typst"
+    target: str = "paper.typ"
+
+
 class ProjectTemplate(Template):
     """A whole project to start from.
 
@@ -93,6 +127,9 @@ class ProjectTemplate(Template):
     # Where the repo itself is, so starting from a known template doesn't
     # need a hub to be reachable, or logged into, to find out.
     git_repo_url: str = ""
+    # Its folder in the repo, for one kept among others, e.g., an example
+    # in Calkit's own repo
+    subdir: str | None = None
 
     @model_validator(mode="after")
     def set_locations(self) -> ProjectTemplate:
@@ -138,6 +175,54 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             title="Report or thesis (chapters)",
             description="A longer document organized into chapters.",
         ),
+        "beamer": LatexTemplate(
+            name="beamer",
+            title="Beamer slides",
+            description="Slides in Beamer's default theme.",
+            target="slides.tex",
+            document_kinds=["slides"],
+            packages=["beamer", "pgf", "translator"],
+        ),
+        "beamerposter": LatexTemplate(
+            name="beamerposter",
+            title="Beamer poster",
+            description="A0 poster in two columns, with beamerposter.",
+            target="poster.tex",
+            document_kinds=["poster"],
+            packages=[
+                "beamer",
+                "beamerposter",
+                "pgf",
+                "translator",
+                "type1cm",
+            ],
+        ),
+    },
+    "typst": {
+        "ieee": TypstTemplate(
+            name="ieee",
+            title="IEEE paper",
+            description="Two-column IEEE paper, from charged-ieee.",
+        ),
+        "arxiv": TypstTemplate(
+            name="arxiv",
+            title="Preprint (arXiv style)",
+            description="Single-column preprint, from arkheion.",
+        ),
+        "slides": TypstTemplate(
+            name="slides",
+            title="Slides",
+            description="16:9 slides, a page for each top-level heading.",
+            target="slides.typ",
+            document_kinds=["slides"],
+        ),
+        "poster": TypstTemplate(
+            name="poster",
+            title="Poster",
+            description="A0 poster in two columns.",
+            target="poster.typ",
+            document_kinds=["poster"],
+        ),
     },
     # Project templates
     "project": {
@@ -145,6 +230,20 @@ TEMPLATES: dict[str, dict[str, Template]] = {
             name="example-basic",
             title="Basic example",
             description="uv environment, Python analysis, LaTeX paper.",
+        ),
+        "example-quarto": ProjectTemplate(
+            name="example-quarto",
+            title="Quarto example",
+            description="Julia simulation, Python notebook, Quarto report.",
+            git_repo_url=CALKIT_REPO_URL,
+            subdir="examples/quarto",
+        ),
+        "example-myst": ProjectTemplate(
+            name="example-myst",
+            title="MyST example",
+            description="Python analysis, MyST site with figure and values.",
+            git_repo_url=CALKIT_REPO_URL,
+            subdir="examples/myst",
         ),
         "example-analytics": ProjectTemplate(
             name="example-analytics",
@@ -247,7 +346,10 @@ def use_template(name: str, dest_dir: str, **kwargs):
     files = template.files
     if files is None:
         files = os.listdir(loc)
-    if isinstance(template, LatexTemplate) and template.target not in files:
+    if (
+        isinstance(template, (LatexTemplate, TypstTemplate))
+        and template.target not in files
+    ):
         files.append(template.target)
     if os.path.exists(dest_dir):
         if os.path.isfile(dest_dir):
@@ -262,17 +364,43 @@ def use_template(name: str, dest_dir: str, **kwargs):
         shutil.copy(src=fpath, dst=dest_dir)
     # Write gitignore if applicable
     if template.gitignore is not None:
-        with open(os.path.join(dest_dir, ".gitignore"), "w") as f:
+        with open(
+            os.path.join(dest_dir, ".gitignore"), "w", encoding="utf-8"
+        ) as f:
             f.write(template.gitignore)
     # If there's a title in kwargs and we're using a LaTeX template,
     # replace that line
     if isinstance(template, LatexTemplate) and "title" in kwargs:
-        with open(os.path.join(dest_dir, template.target)) as f:
+        with open(
+            os.path.join(dest_dir, template.target), encoding="utf-8"
+        ) as f:
             lines = f.readlines()
         txt = ""
         for line in lines:
             if line.strip().startswith(r"\title{"):
                 line = r"\title{" + kwargs["title"] + "}\n"
             txt += line
-        with open(os.path.join(dest_dir, template.target), "w") as f:
+        with open(
+            os.path.join(dest_dir, template.target), "w", encoding="utf-8"
+        ) as f:
+            f.write(txt)
+    # A Typst template's title is its first ``title:`` argument
+    if isinstance(template, TypstTemplate) and "title" in kwargs:
+        import json
+
+        fpath = os.path.join(dest_dir, template.target)
+        with open(fpath, encoding="utf-8") as f:
+            txt = f.read()
+        # A JSON string is a valid Typst string
+        title = json.dumps(
+            " ".join(kwargs["title"].split()), ensure_ascii=False
+        )
+        txt = re.sub(
+            r"^(\s*title: ).*,$",
+            lambda m: f"{m.group(1)}{title},",
+            txt,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        with open(fpath, "w", encoding="utf-8") as f:
             f.write(txt)

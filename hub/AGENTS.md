@@ -41,6 +41,7 @@ Key points:
 - Apply migrations with: `docker compose exec backend alembic upgrade head`
 - Check current version with: `alembic current` (from `backend/` directory)
 - Squash into one per branch/PR
+- After amending a PR's migration, redo it on the dev database with: `make redo-db-migration`
 
 ## Development Environment
 
@@ -213,6 +214,14 @@ divergence from that baseline noise.
 - Local frontend build: `cd frontend && npm run build`
 - Docker frontend build: `docker compose build frontend`
 - Backend tests: `make test-backend`
+
+### Button order
+
+<!-- TODO: needs human review -->
+
+In dialogs and forms, Cancel goes just before the primary button,
+which comes last, as on GitHub, e.g., Cancel then Save.
+Other actions go before Cancel, e.g., Delete with `mr="auto"`.
 
 ### Keeping password managers out of forms
 

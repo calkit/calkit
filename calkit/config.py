@@ -676,7 +676,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         extra="ignore",
         env_prefix="CALKIT" + get_env_suffix(sep="_") + "_",
-        env_file=".env",
+        # Not with CALKIT_NO_DOTENV, as for the rest of the CLI
+        env_file=None if os.getenv("CALKIT_NO_DOTENV") else ".env",
         env_file_encoding="utf-8",
     )
     email: str | None = None

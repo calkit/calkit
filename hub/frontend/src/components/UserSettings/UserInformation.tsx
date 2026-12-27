@@ -101,15 +101,6 @@ const VerifyEmailCode = ({ email }: { email: string }) => {
             }}
           />
           <Button
-            variant="primary"
-            size="sm"
-            isDisabled={code.length !== 6}
-            isLoading={confirmMutation.isPending}
-            onClick={confirm}
-          >
-            Confirm
-          </Button>
-          <Button
             size="sm"
             variant="ghost"
             onClick={() => resendMutation.mutate()}
@@ -119,6 +110,15 @@ const VerifyEmailCode = ({ email }: { email: string }) => {
           </Button>
           <Button size="sm" variant="ghost" onClick={close}>
             Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            isDisabled={code.length !== 6}
+            isLoading={confirmMutation.isPending}
+            onClick={confirm}
+          >
+            Confirm
           </Button>
         </Flex>
         <FormHelperText>
@@ -346,6 +346,16 @@ const UserInformation = () => {
                   letterSpacing="0.2em"
                 />
                 <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setPendingChange(null)
+                    reset()
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
                   variant="primary"
                   size="sm"
                   isDisabled={changeCode.length !== 6}
@@ -359,20 +369,15 @@ const UserInformation = () => {
                 >
                   Confirm
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setPendingChange(null)
-                    reset()
-                  }}
-                >
-                  Cancel
-                </Button>
               </Flex>
             </FormControl>
           ) : null}
           <Flex mt={4} gap={3}>
+            {editMode && (
+              <Button onClick={onCancel} isDisabled={isSubmitting}>
+                Cancel
+              </Button>
+            )}
             <Button
               variant="primary"
               onClick={toggleEditMode}
@@ -382,11 +387,6 @@ const UserInformation = () => {
             >
               {editMode ? "Save" : "Edit"}
             </Button>
-            {editMode && (
-              <Button onClick={onCancel} isDisabled={isSubmitting}>
-                Cancel
-              </Button>
-            )}
           </Flex>
         </Box>
       </Container>

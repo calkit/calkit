@@ -628,6 +628,7 @@ const ImportOverleaf = ({
             </Collapse>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -636,7 +637,6 @@ const ImportOverleaf = ({
             >
               {replaceExisting ? "Replace and import" : "Save"}
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

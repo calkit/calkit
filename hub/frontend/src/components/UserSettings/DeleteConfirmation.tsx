@@ -79,18 +79,18 @@ const DeleteConfirmation = ({ isOpen, onClose }: DeleteProps) => {
 
             <AlertDialogFooter gap={3}>
               <Button
-                variant="danger"
-                type="submit"
-                isLoading={isSubmitting || mutation.isPending}
-              >
-                Confirm
-              </Button>
-              <Button
                 ref={cancelRef}
                 onClick={onClose}
                 isDisabled={isSubmitting}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="danger"
+                type="submit"
+                isLoading={isSubmitting || mutation.isPending}
+              >
+                Confirm
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

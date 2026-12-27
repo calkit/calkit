@@ -1234,6 +1234,17 @@ def test_get_import_info():
     assert get_import_info({"git_repo_url": "git@github.com:a/b"}) == {
         "git_repo_url": "git@github.com:a/b"
     }
+    # A bare domain is a website, as people write one, but a word isn't
+    assert get_import_info({"url": "example.com/data.csv"}) == {
+        "url": "https://example.com/data.csv"
+    }
+    assert get_import_info({"url": "data"}) == {}
+    # Nor is a file name
+    for path in ["data.csv", "results/fit.json", "Figure.PNG", "a.b.tar"]:
+        assert get_import_info({"url": path}) == {}, path
+    assert get_import_info({"url": "data.example.org"}) == {
+        "url": "https://data.example.org"
+    }
 
 
 def test_get_path_provenance():
@@ -1346,6 +1357,21 @@ def test_get_path_provenance():
                     ".calkit/notebooks/outputs/nbs/fit.ipynb/values.json"
                 ],
             },
+            # What compiling makes for an iterated stage detecting its
+            # inputs
+            "each/detect-inputs": {
+                "cmd": "calkit detect stage-inputs each",
+                "deps": ["scripts/each.py", "data/downloaded"],
+                "outs": [".calkit/detected-inputs/each/a.json"],
+            },
+            "each[a]": {
+                "cmd": "python scripts/each.py a",
+                "deps": [
+                    ".calkit/detected-inputs/each/a.json",
+                    "scripts/each.py",
+                ],
+                "outs": ["figures/each/a.png"],
+            },
         }
     }
     dvc_lock = {
@@ -1370,6 +1396,7 @@ def test_get_path_provenance():
                 "analyze": {"status": "up-to-date"},
                 "copy-figs": {"status": "up-to-date"},
                 "fit": {"status": "up-to-date"},
+                "each@a": {"status": "stale"},
             },
             is_file=lambda p: p in files,
             is_dir=lambda p: p == "data/downloaded",
@@ -1388,6 +1415,11 @@ def test_get_path_provenance():
     assert metrics["inputs"] == ["data/raw.csv", "data/downloaded"]
     assert metrics["stage_status"] == {"status": "up-to-date"}
     assert [g["path"] for g in metrics["gaps"]] == ["data/raw.csv"]
+    # One an item's own stage makes is made by the item
+    each = get("figures/each/a.png")
+    assert each["stage"] == "each@a"
+    assert each["stage_status"] == {"status": "stale"}
+    assert each["inputs"] == ["scripts/each.py"]
     # Nor the environment a script declares
     assert get("results/plot.json")["inputs"] == ["data/raw.csv"]
     assert get("results/metrics.json", key="nope")["value_error"] == (
@@ -1425,11 +1457,14 @@ def test_get_path_provenance():
     imported = get("data/downloaded/a.csv")
     assert imported["origin_url"] == "https://x.org/d"
     assert imported["origin_path"] == "data/downloaded"
-    assert imported["input_to_stages"] == ["analyze"]
-    # What the stages reading it make, e.g., a figure from this data
+    # What detecting a stage's inputs reads, the stage does
+    assert imported["input_to_stages"] == ["analyze", "each"]
+    # What the stages reading it make, e.g., a figure from this data, but
+    # not the inputs they're detected to read
     assert imported["used_in"] == [
         {"path": "results/metrics.json", "stage": "analyze"},
         {"path": "figures/plot.png", "stage": "analyze"},
+        {"path": "figures/each/a.png", "stage": "each"},
     ]
     assert get("results/plot.json")["used_in"] == []
     # A generated stage's output is described by the stage it's from

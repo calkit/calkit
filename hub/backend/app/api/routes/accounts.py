@@ -3,10 +3,10 @@
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
-from sqlmodel import SQLModel, select
+from fastapi import APIRouter, HTTPException, Query
+from sqlmodel import SQLModel, col, select
 
-from app.api.deps import CurrentUserOptional, SessionDep
+from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.models import Account
 
 logging.basicConfig(level=logging.INFO)
@@ -21,6 +21,43 @@ class AccountPublic(SQLModel):
     display_name: str
     kind: Literal["user", "org"]
     role: Literal["self", "read", "write", "admin", "owner"] | None = None
+
+
+@router.get("/accounts")
+def get_accounts(
+    session: SessionDep,
+    current_user: CurrentUser,
+    search: str = Query(min_length=2, max_length=64),
+    limit: int = Query(default=8, ge=1, le=20),
+) -> list[AccountPublic]:
+    """People's accounts whose usernames start with some text, for
+    suggesting who to share with as a name is typed, to whoever's signed
+    in. Names are public, as on each account's page."""
+    # LIKE's own wildcards in it are characters to find
+    escaped = (
+        search.lower()
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+    accounts = session.exec(
+        select(Account)
+        .where(
+            col(Account.user_id).is_not(None),
+            col(Account.name).like(f"{escaped}%", escape="\\"),
+        )
+        .order_by(Account.name)
+        .limit(limit)
+    ).all()
+    return [
+        AccountPublic(
+            name=account.name,
+            github_name=account.github_name,
+            display_name=account.display_name or account.name,
+            kind="user",
+        )
+        for account in accounts
+    ]
 
 
 @router.get("/accounts/{account_name}")

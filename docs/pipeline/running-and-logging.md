@@ -96,6 +96,8 @@ This can take several stages,
 and items of an iterated stage, e.g., `simulate@baseline`.
 Items whose outputs aren't on this machine are left as they were.
 If any can't be recorded, none are.
+If a stage uses `detect_inputs`, its inputs are detected again first,
+which doesn't run it.
 A notebook run outside the pipeline, e.g., in Jupyter,
 can be marked if it was saved with the outputs of running all of its cells
 in order without an error.

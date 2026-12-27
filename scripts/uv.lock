@@ -710,6 +710,7 @@ dependencies = [
     { name = "json2latex" },
     { name = "jupyterlab" },
     { name = "keyring" },
+    { name = "markdown-it-py" },
     { name = "nbconvert" },
     { name = "papermill" },
     { name = "pathspec" },
@@ -725,7 +726,7 @@ dependencies = [
     { name = "requests" },
     { name = "rich" },
     { name = "ruamel-yaml" },
-    { name = "ruamel-yaml-clib", marker = "(python_full_version < '3.15' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'i686' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (python_full_version < '3.15' and platform_machine == 'x86' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (python_full_version < '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'darwin')" },
+    { name = "ruamel-yaml-clib", marker = "python_full_version < '3.15' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'i686' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'x86' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_python_implementation == 'CPython' and sys_platform == 'darwin'))" },
     { name = "sqlitedict" },
     { name = "texsoup" },
     { name = "toml" },
@@ -749,6 +750,7 @@ requires-dist = [
     { name = "json2latex", specifier = ">=0.0.3" },
     { name = "jupyterlab", specifier = ">=4.4.5" },
     { name = "keyring" },
+    { name = "markdown-it-py", specifier = ">=3" },
     { name = "nbconvert" },
     { name = "pandas", marker = "extra == 'data'", specifier = ">=2.2.3" },
     { name = "papermill", specifier = ">=2.6.0" },
@@ -766,7 +768,7 @@ requires-dist = [
     { name = "requests" },
     { name = "rich" },
     { name = "ruamel-yaml", specifier = ">=0.19.1,<0.20" },
-    { name = "ruamel-yaml-clib", marker = "(python_full_version < '3.15' and platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'i686' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (python_full_version < '3.15' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (python_full_version < '3.15' and platform_machine == 'x86' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (python_full_version < '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'darwin')", specifier = ">=0.2.15" },
+    { name = "ruamel-yaml-clib", marker = "python_full_version < '3.15' and ((platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'i686' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'x86' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_python_implementation == 'CPython' and sys_platform == 'darwin'))", specifier = ">=0.2.15" },
     { name = "sqlitedict", specifier = ">=2.1.0" },
     { name = "texsoup", specifier = ">=0.3.3" },
     { name = "toml", specifier = ">=0.10.2" },
@@ -807,6 +809,7 @@ dev = [
     { name = "scipy", specifier = ">=1.15.3" },
     { name = "simpy", specifier = ">=4.1.1" },
     { name = "types-jsonschema" },
+    { name = "typst", specifier = ">=0.14" },
 ]
 
 [[package]]

@@ -865,6 +865,7 @@ function CreateWorkspace({
           ) : null}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             isDisabled={!ready}
@@ -873,7 +874,6 @@ function CreateWorkspace({
           >
             Create
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

@@ -72,3 +72,14 @@ export function isAppControlBlock(error: unknown, platform: string): boolean {
   }
   return APP_CONTROL_BLOCK_REGEX.test(`${message ?? ""}\n${stderr ?? ""}`);
 }
+
+export function isCliTimeout(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const { killed, code } = error as {
+    killed?: unknown;
+    code?: unknown;
+  };
+  return killed === true || code === "ETIMEDOUT";
+}

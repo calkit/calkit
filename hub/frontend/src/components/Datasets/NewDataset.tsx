@@ -679,6 +679,7 @@ const NewDataset = ({
           ) : null}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -686,7 +687,6 @@ const NewDataset = ({
           >
             Add
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

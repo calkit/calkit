@@ -118,6 +118,7 @@ const LabelExistingReferences = ({
           )}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -126,7 +127,6 @@ const LabelExistingReferences = ({
           >
             Add
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

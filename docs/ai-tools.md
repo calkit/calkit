@@ -119,8 +119,7 @@ This gives you these action skills:
 - **`/calkit:review-paper`**: helps peer review a manuscript, checking its
   references, trying to reproduce its results, and filing your comments,
   while leaving the judgment to you. See
-  [peer reviewing a paper](tutorials/peer-review.md).
-  <!-- TODO: needs human review -->
+  [peer reviewing a paper](tutorials/peer-review.md). <!-- TODO: needs human review -->
 - **`/calkit:resolve-merge-conflicts`**: resolves merge conflicts, choosing
   for each pipeline stage which run's results to keep. See
   [merging branches](version-control.md#merging-branches).

@@ -2629,7 +2629,7 @@ def check_stage_runs() -> None:
                 lock_dir, set()
             ):
                 continue
-            if lock_name.split("@")[0] in frozen:
+            if calkit.pipeline.get_calkit_stage_name(lock_name) in frozen:
                 continue
             name = (
                 lock_name
@@ -2654,7 +2654,8 @@ def check_stage_runs() -> None:
                     "recorded run"
                 )
             elif note := calkit.pipeline.describe_attestation(matching[0]):
-                attested.append(f"Stage '{name}': {note}")
+                shown_name = calkit.pipeline.get_shown_stage_name(name)
+                attested.append(f"Stage '{shown_name}': {note}")
     for note in attested:
         typer.echo(note)
     for problem in problems:
@@ -2898,7 +2899,10 @@ def check_storage(
             stale = None
     for problem in to_record:
         stage = problem["stage"]
-        if stage and (stale is None or stage.split("@")[0] in stale):
+        if stage and (
+            stale is None
+            or calkit.pipeline.get_calkit_stage_name(stage) in stale
+        ):
             typer.echo(f"Run '{stage}' to record {problem['path']} in DVC")
             continue
         target = problem["dvc_file"] or stage

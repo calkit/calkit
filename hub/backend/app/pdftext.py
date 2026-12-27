@@ -369,9 +369,10 @@ class PdfLayout:
                 last = i
         return self.position(n, first, last)
 
-    def selection(self, position: dict) -> tuple[Pos, str] | None:
+    def selection(self, position: dict) -> tuple[Pos, list[str]] | None:
         """Where a selection made in a viewer starts, and the text of the
-        lines it's on, from its ScaledPosition."""
+        lines it's on, from its ScaledPosition: first in its column alone,
+        then across the page, to try in that order."""
         rects = position.get("rects") or [position.get("boundingRect")]
         rects = [r for r in rects if r]
         if not rects:
@@ -410,5 +411,33 @@ class PdfLayout:
             ),
             default=on_lines[0],
         )
-        context = "".join(p.chars[on_lines[0] : on_lines[-1] + 1])
-        return (n, first), context
+        wide = "".join(p.chars[on_lines[0] : on_lines[-1] + 1])
+        # The lines' text in the selection's column, e.g., on a poster or a
+        # two-column page, where other columns share its lines: the run of
+        # characters around what's selected, in the PDF's order, which goes
+        # a column at a time. A line not kept in one run, e.g., around a
+        # link, is only whole across the page.
+        inside = [
+            i
+            for i in on_lines
+            if any(
+                b[0] <= (p.boxes[i][0] + p.boxes[i][2]) / 2 <= b[2]
+                and b[1] <= p.mid(i) <= b[3]
+                for b in boxes
+            )
+        ]
+        if not inside:
+            return (n, first), [wide]
+
+        def on_band(i: int) -> bool:
+            # Spaces and line breaks have no box, so don't end the run
+            empty = p.boxes[i][2] <= p.boxes[i][0]
+            return empty or top <= p.mid(i) <= bottom
+
+        lo, hi = min(inside), max(inside)
+        while lo > 0 and on_band(lo - 1):
+            lo -= 1
+        while hi + 1 < len(p.chars) and on_band(hi + 1):
+            hi += 1
+        narrow = "".join(p.chars[lo : hi + 1])
+        return (n, first), list(dict.fromkeys([narrow, wide]))

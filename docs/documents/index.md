@@ -7,18 +7,65 @@ so they stay current with the results they show.
 The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
-[Quarto](../quarto.md),
+[Quarto](../quarto.md), [Typst](../typst.md),
 and [Office](../tutorials/office.md).
 This page covers what they share, and where they differ.
+
+## Finding documents
+
+<!-- TODO: needs human review -->
+
+Calkit finds a project's documents without them being listed in `calkit.yaml`:
+the source of each stage that builds a document,
+e.g., `paper/paper.tex` for a LaTeX stage,
+Markdown and Quarto files in a `docs`, `documentation`, or `notes` folder,
+and the project's README.
+Each takes its title from the document itself,
+e.g., `\title{}` in LaTeX or `title` in front matter.
+
+List a document under `documents` in `calkit.yaml` to give it a description,
+or when nothing above finds it, e.g., Markdown elsewhere with no stage.
+Labeling a document a publication or presentation,
+with `calkit new publication` or `calkit new presentation`,
+or Label as on the hub,
+lists it under `publications` or `presentations` with its type.
+A document a stage builds into one file is listed by that file,
+the one it'd be exported as, e.g., `paper/paper.pdf`,
+with the stage that builds it;
+one built into a site, e.g., with Quarto or MyST, is listed by its source.
+
+## Editing and suggesting
+
+<!-- TODO: needs human review -->
+
+Quarto, Typst, MyST, and Markdown documents can be edited in the hub.
+Unsaved edits are kept in the browser between visits.
+
+Collaborators who can write to the project are editing:
+they save to its default branch.
+They can switch to suggesting from the editor's toolbar.
+Anyone else asked to suggest changes is suggesting:
+they save to a suggestion, a branch of their own,
+which they can pull the default branch into when it has changes
+they don't have.
+Comments made in the editor go in the suggestion too,
+since they're kept in the document's source.
+When they're done, **Submit** opens a pull request for you to review and
+merge.
+
+To ask someone for comments, suggestions, or edits,
+select **Share** in the viewer or editor.
+See [collaboration](../collaboration/index.md) for examples.
 
 ## Citing project components
 
 <!-- TODO: needs human review -->
 
-LaTeX, Quarto, and Markdown documents cite values from results files by
-their path in the project with the same `ckvalue` vocabulary:
+LaTeX, Quarto, Typst, and Markdown documents cite values from results
+files by their path in the project with the same `ckvalue` vocabulary:
 `\ckvalue` in [LaTeX](../latex.md#including-project-components),
 the `ckvalue` shortcode in [Quarto](../quarto.md#values-from-the-pipeline),
+`#ckvalue` in [Typst](../typst.md#values-figures-and-tables-from-the-pipeline),
 and value markers in [Markdown](../pipeline/markdown.md#values),
 with `ckrefval` for values quoted from references.
 LaTeX also includes figures, tables, and other LaTeX by path with
@@ -28,7 +75,7 @@ LaTeX also includes figures, tables, and other LaTeX by path with
 
 <!-- TODO: needs human review -->
 
-A LaTeX or Quarto document's stage depends on what it cites,
+A LaTeX, Quarto, or Typst document's stage depends on what it cites,
 found by reading it,
 so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.
@@ -39,9 +86,9 @@ for it.
 
 <!-- TODO: needs human review -->
 
-LaTeX and Quarto documents build in the project's
+LaTeX, Quarto, and Typst documents build in the project's
 [environments](../environments.md),
-e.g., a TeX Live environment, or one providing Quarto,
+e.g., a TeX Live environment, or one providing Quarto or Typst,
 so every machine builds them the same way.
 Word documents are converted with Word on this machine.
 PowerPoint decks are exported with LibreOffice or PowerPoint,

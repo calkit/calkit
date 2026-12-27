@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from calkit.models.io import (
         InputsFromStageOutputs,
         PathInput,
-        PathOutput,
     )
+    from calkit.models.pipeline import StageOutput
 
 
 def get_parameters_text(parameters: dict[str, Any]) -> str:
@@ -70,7 +70,8 @@ def get_executed_notebook_path(
 
 def export_executed_notebook(path: str, output_path: str, to: str) -> bool:
     """Export a notebook that has been run, without running it again or
-    checking its environment."""
+    checking its environment.
+    """
     folder = os.path.dirname(output_path)
     os.makedirs(folder, exist_ok=True)
     cmd = [
@@ -91,7 +92,8 @@ def export_executed_notebook(path: str, output_path: str, to: str) -> bool:
 
 def was_run_in_full(nb: dict) -> bool:
     """Whether a notebook was saved with the outputs of running all of its
-    cells in order without an error."""
+    cells in order without an error.
+    """
     counts = []
     for cell in nb.get("cells", []):
         if cell.get("cell_type") != "code":
@@ -154,7 +156,8 @@ def get_outdated_copies(path: str, output_paths: list[str]) -> list[str]:
 
 def save_executed_copies(path: str, copy_paths: list[str]) -> None:
     """Make executed copies of a notebook, from ``get_outdated_copies``,
-    raising ``ValueError`` and changing none if it can't be exported."""
+    raising ``ValueError`` and changing none if it can't be exported.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         sources = {}
         for copy_path in copy_paths:
@@ -1226,6 +1229,63 @@ def find_printed_numbers(nb: dict) -> list[dict]:
     return found
 
 
+def find_assigned_numbers(nb: dict) -> list[dict]:
+    """Numbers a notebook's code cells set variables to at their top level,
+    e.g., ``wavelength_nm = 620``, which a number typed into a document may
+    repeat, each as ``find_printed_numbers`` gives a cell's, with the one
+    number and its variable, and marked as assigned.
+    """
+    import ast
+
+    def get_number(node: ast.AST) -> int | float | None:
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            number = get_number(node.operand)
+            return None if number is None else -number
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (int, float))
+            and not isinstance(node.value, bool)
+        ):
+            return node.value
+        return None
+
+    found = []
+    for i, cell in enumerate(nb.get("cells", [])):
+        if cell.get("cell_type") != "code" or not cell.get("id"):
+            continue
+        source = cell.get("source", "")
+        # IPython's magics and shell commands aren't Python
+        lines = [
+            "" if line.lstrip().startswith(("%", "!")) else line
+            for line in (
+                "".join(source) if isinstance(source, list) else source
+            ).splitlines()
+        ]
+        try:
+            tree = ast.parse("\n".join(lines))
+        except SyntaxError:
+            continue
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target, value = stmt.targets[0], stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+                target, value = stmt.target, stmt.value
+            else:
+                continue
+            number = get_number(value)
+            if isinstance(target, ast.Name) and number is not None:
+                found.append(
+                    {
+                        "cell": cell["id"],
+                        "cell_index": i,
+                        "numbers": [repr(number)],
+                        "variables": [target.id],
+                        "assigned": True,
+                    }
+                )
+    return found
+
+
 # How much of a file to read when deciding whether it's a marimo notebook.
 # marimo writes its header at the top, but a project's own license banner or
 # module docstring comes first, so leave room for one.
@@ -1314,19 +1374,31 @@ def clean_notebook_outputs(path: str):
 
 def clean_all_in_pipeline(ck_info: dict | None = None) -> list[str]:
     """Clean all notebooks in the pipeline."""
+    from calkit.pipeline.core import fill_item_values, get_iteration_items
+
     if ck_info is None:
         import calkit
 
         ck_info = calkit.load_calkit_info()
+
+    def get_item_paths(stage: dict, path: str) -> list[str]:
+        # Each of an iterated stage's items can have its own notebook
+        if not stage.get("iterate_over"):
+            return [path]
+        items = get_iteration_items(stage, params=ck_info.get("parameters"))
+        return list(
+            dict.fromkeys(fill_item_values(path, v) for v in items.values())
+        )
+
     pipeline = ck_info.get("pipeline", {})
     stages = pipeline.get("stages", {})
     cleaned = []
     for _, stage in stages.items():
         if stage.get("kind") == "jupyter-notebook":
             path = stage.get("notebook_path")
-            if path:
-                clean_notebook_outputs(path)
-                cleaned.append(path)
+            for item_path in get_item_paths(stage, path) if path else []:
+                clean_notebook_outputs(item_path)
+                cleaned.append(item_path)
         # Quarto writes a notebook's outputs back into it when rendering it
         # with --execute, so it's depended on stripped of them too
         elif stage.get("kind") == "quarto":
@@ -1336,9 +1408,12 @@ def clean_all_in_pipeline(ck_info: dict | None = None) -> list[str]:
             )
             args = stage.get("args") or []
             executes = "--execute" in args and "--no-execute" not in args
-            if target.endswith(".ipynb") and executes and os.path.isfile(path):
-                clean_notebook_outputs(path)
-                cleaned.append(path)
+            if not (target.endswith(".ipynb") and executes):
+                continue
+            for item_path in get_item_paths(stage, path):
+                if os.path.isfile(item_path):
+                    clean_notebook_outputs(item_path)
+                    cleaned.append(item_path)
     return cleaned
 
 
@@ -1375,7 +1450,7 @@ def declare_notebook(
     stage_name: str,
     environment_name: str,
     inputs: list[str | PathInput | InputsFromStageOutputs] = [],
-    outputs: list[str | PathOutput] = [],
+    outputs: list[StageOutput] = [],
     always_run: bool = False,
     title: str | None = None,
     description: str | None = None,

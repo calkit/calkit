@@ -2968,18 +2968,23 @@ export type GithubReleasePost = {
 /**
  * GoogleComponent
  *
- * A project figure, value, or table a presentation shows, found by
- * its alt text title.
+ * A project component a presentation shows, found by its alt text
+ * title, with its name and project as the link gives them, since the hub
+ * doesn't look them up.
  */
 export type GoogleComponent = {
   /**
    * Kind
    */
-  kind: "figure" | "value" | "table"
+  kind: "figure" | "table" | "value" | "values" | "result"
   /**
    * Path
    */
   path: string
+  /**
+   * Name
+   */
+  name?: string | null
   /**
    * Key
    */
@@ -2988,6 +2993,10 @@ export type GoogleComponent = {
    * Format
    */
   format?: string | null
+  /**
+   * Project
+   */
+  project?: string | null
   /**
    * Slide Id
    */
@@ -12932,6 +12941,10 @@ export type PostUserGooglePresentationFigureData = {
      * Path
      */
     path: string
+    /**
+     * Project
+     */
+    project?: string | null
   }
   url: "/user/google/files/{file_id}/figures"
 }
@@ -13028,7 +13041,12 @@ export type GetUserGooglePresentationComponentsData = {
      */
     file_id: string
   }
-  query?: never
+  query?: {
+    /**
+     * Kinds
+     */
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
+  }
   url: "/user/google/files/{file_id}/components"
 }
 
@@ -16648,6 +16666,10 @@ export type PostProjectGoogleFileFigureData = {
      * Path
      */
     path: string
+    /**
+     * Project
+     */
+    project?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
 }
@@ -16768,7 +16790,12 @@ export type GetProjectGoogleFileComponentsData = {
      */
     file_id: string
   }
-  query?: never
+  query?: {
+    /**
+     * Kinds
+     */
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
+  }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
 }
 

@@ -90,8 +90,6 @@ It's deployed with the hub, as part of its frontend image,
 which `hub/frontend/Dockerfile` builds from this folder:
 
 - Merging to `main` deploys <https://staging.calkit.io/office/manifest.xml>.
-  To try a branch in PowerPoint before that,
-  run the "Deploy hub to staging" workflow on it.
 - Publishing a `hub/vX.Y.Z` release deploys
   <https://calkit.io/office/manifest.xml>.
 
@@ -135,14 +133,16 @@ See [Microsoft's docs](https://learn.microsoft.com/en-us/microsoft-365/admin/man
 
 ### In Microsoft Marketplace (AppSource)
 
+Not needed for now, since the CLI installs it.
 Listing it lets anyone add it from PowerPoint's **Add-ins** button.
 It's reviewed by Microsoft first, which can take weeks
 and often more than one submission.
 See [Microsoft's guide](https://learn.microsoft.com/en-us/partner-center/marketplace-offers/add-in-submission-guide)
 and [certification policies](https://learn.microsoft.com/en-us/legal/marketplace/certification-policies).
 
-1. Open a Partner Center account and enroll in the Microsoft 365 and
-   Copilot program, which needs approval, so start early.
+1. Open a Partner Center account, with a work account rather than a
+   personal one, and enroll in the Microsoft 365 and Copilot program,
+   which needs approval, so start early.
    The publisher name must match the manifest's `<ProviderName>`, `Calkit`,
    and can't be changed later.
 2. Before submitting:

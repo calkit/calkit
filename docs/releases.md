@@ -380,14 +380,19 @@ calkit update release --name paper-v1 --publish
 ```
 
 This tags the commit it's run from and attaches the files as they are there,
-after checking that their pipeline stages are up to date,
-so what's released matches what was merged.
-`calkit update release --publish --drafts` publishes every draft at once.
+after checking that they have no uncommitted changes
+and that their pipeline stages are up to date.
+It then commits the release's address to its record and pushes that,
+so run it from the branch the record was merged into, with that pulled.
+`calkit update release --publish-drafts` publishes every release
+drafted for GitHub this way at once.
 
 A project that runs its pipeline with the
 [Calkit GitHub Action](https://github.com/calkit/calkit/tree/main/actions/run)
 needs neither command:
-on a push to the default branch, the action publishes the drafts
-that arrived with it.
+on a push to the default branch, the action publishes every draft
+not yet published, if its workflow grants `contents: write`.
+A workflow created before this can be brought up to date with
+`calkit update github-actions`.
 
 `calkit delete release` removes a draft that won't be published.

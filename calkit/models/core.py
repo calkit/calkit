@@ -1013,6 +1013,10 @@ class Release(Model):
     includes_pipeline: bool = False
     # Whether the released file carries its kit.
     includes_kit: bool = False
+    # Whether it's only this record so far, drafted for GitHub, to be
+    # published once it's merged. An archival service says whether its own
+    # drafts are published.
+    draft: bool = False
 
 
 class StaticHtmlApp(Model):

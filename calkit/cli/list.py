@@ -750,29 +750,16 @@ def list_releases(
     ] = False,
 ):
     """List releases."""
-    import calkit.releases
-
     ck_info = calkit.load_calkit_info()
     objs = ck_info.get("releases", {})
-    # A release drafted for GitHub is published once its tag is there
-    github_draft_names: list[str] | None = None
-    try:
-        github_draft_names = calkit.releases.get_github_draft_names(ck_info)
-    except Exception as e:
-        warn(
-            f"Cannot tell which GitHub releases are published: {e}",
-            err=json_output,
-        )
     result = {}
     for name, obj in objs.items():
         # Figure out if the release is published. Internal releases are never
         # uploaded to an archival service, so skip the lookup for them.
         published = None
         if obj.get("publisher") == "github":
-            if obj.get("git_rev"):
-                published = True
-            elif github_draft_names is not None:
-                published = name not in github_draft_names
+            # Its record says, since one drafted for GitHub is only that
+            published = not obj.get("draft")
         elif not obj.get("internal"):
             try:
                 published = calkit.invenio.get(

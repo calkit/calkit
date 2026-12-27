@@ -5716,7 +5716,11 @@ def new_release(
         bool,
         typer.Option(
             "--draft",
-            help="Create draft record with reserved DOI but do not publish.",
+            help=(
+                "Do not publish: reserve DOI on archival service, or only "
+                "record GitHub release, to publish with "
+                "'calkit update release --publish'."
+            ),
         ),
     ] = False,
     github_latest: Annotated[
@@ -5794,6 +5798,12 @@ def new_release(
     repo = calkit.git.get_repo()
     if name in repo.tags:
         raise_error(f"Git tag with name '{name}' already exists")
+    if to_github:
+        # Found now, and not once a draft is merged
+        try:
+            repo.git.check_ref_format([f"refs/tags/{name}"])
+        except Exception:
+            raise_error(f"'{name}' can't be a Git tag's name")
     # A release commits to calkit.yaml and pushes the branch it's on, neither
     # of which works from a detached HEAD. Check before anything is uploaded,
     # so a release can't get published and then fail on the way out.
@@ -6577,12 +6587,14 @@ def new_release(
         publisher=None if internal_release else to,
         record_id=record_id,
         doi=doi,
-        url=url,
+        # A GitHub draft has none until it's published
+        url=None if to_github and draft_only else url,
         description=release_description,
         internal=internal_release,
         stored_path=stored_path_posix,
         includes_pipeline=include_pipeline,
         includes_kit=embed_kit,
+        draft=to_github and draft_only,
     ).model_dump()
     releases[name] = release
     ck_info["releases"] = releases

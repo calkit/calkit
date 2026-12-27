@@ -98,9 +98,11 @@ of the one to run, using the action once for each.
 
 <!-- TODO: needs human review -->
 
-On a push to the default branch, the action also publishes any release
-drafted for GitHub with `calkit new release --to github --draft`,
-from the commit that brought its record there.
+On a push to the default branch, the action also publishes every release
+drafted for GitHub with `calkit new release --to github --draft`
+that hasn't been published yet, from the commit it ran on,
+and pushes a commit recording each as published.
+This needs the workflow to grant `contents: write`.
 Set `publish_releases: false` to publish them yourself with
 `calkit update release --publish`.
 

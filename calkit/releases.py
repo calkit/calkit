@@ -447,7 +447,7 @@ def remove_draft(name: str) -> list[str]:
     record_id = release.get("record_id")
     # One drafted for GitHub is only its record until it's published
     if publisher == "github":
-        if name not in get_github_draft_names(ck_info):
+        if not release.get("draft"):
             raise ValueError(f"Release '{name}' is published on GitHub")
         releases.pop(name)
         calkit.save_calkit_info(ck_info)
@@ -663,25 +663,14 @@ def get_default_title(
 def get_github_draft_names(ck_info: dict) -> list[str]:
     """Get the names of releases drafted for GitHub and not yet published.
 
-    A draft records no commit, since it's published from whichever one its
-    record is merged in, and its tag is what says it has been.
+    Only those recorded as drafts, since a record with nothing else to say
+    it's published can be one brought in from GitHub.
     """
-    import calkit.git
-
-    names = [
+    return [
         name
         for name, release in (ck_info.get("releases") or {}).items()
-        if release.get("publisher") == "github" and not release.get("git_rev")
+        if release.get("publisher") == "github" and release.get("draft")
     ]
-    if not names:
-        return []
-    repo = calkit.git.get_repo()
-    tag_names = {tag.name for tag in repo.tags}
-    for line in str(repo.git.ls_remote(["--tags", "origin"])).splitlines():
-        ref = line.split("\t")[-1]
-        if ref.startswith("refs/tags/"):
-            tag_names.add(ref.removeprefix("refs/tags/").removesuffix("^{}"))
-    return [name for name in names if name not in tag_names]
 
 
 def publish_to_github(
@@ -704,15 +693,21 @@ def publish_to_github(
     what builds the one path beside it if its pipeline is included. A dry
     run only checks what would go up.
 
-    If anything fails, or it's interrupted, the tag is removed and no
-    release is left on GitHub.
+    If anything fails, or it's interrupted or stopped, e.g., by a canceled
+    workflow run, the tag is removed and no release is left on GitHub.
     """
+    import signal
+    import threading
+
     import typer
 
     import calkit.git
     import calkit.github
     import calkit.kits
     import calkit.pipeline
+
+    def stop(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
 
     github_url = calkit.detect_project_github_url()
     if github_url is None:
@@ -808,6 +803,10 @@ def publish_to_github(
         # comes back down if that fails
         repo.git.tag(["-a", name, "-m", description or f"Release {name}"])
         tag_pushed = False
+        # Being stopped cleans up like an interrupt
+        handles_stop = threading.current_thread() is threading.main_thread()
+        if handles_stop:
+            previous_handler = signal.signal(signal.SIGTERM, stop)
         try:
             repo.git.push(["origin", f"refs/tags/{name}"])
             tag_pushed = True
@@ -842,6 +841,9 @@ def publish_to_github(
             if not isinstance(e, Exception):
                 raise
             raise RuntimeError(f"Failed to create GitHub release: {e}")
+        finally:
+            if handles_stop:
+                signal.signal(signal.SIGTERM, previous_handler)
 
 
 def fetch_missing_paths(

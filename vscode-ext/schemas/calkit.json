@@ -12721,6 +12721,11 @@
           "default": null,
           "title": "Doi"
         },
+        "draft": {
+          "default": false,
+          "title": "Draft",
+          "type": "boolean"
+        },
         "git_rev": {
           "anyOf": [
             {

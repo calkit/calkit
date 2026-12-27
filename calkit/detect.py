@@ -2201,6 +2201,19 @@ _PYTHON_IMPORT_TO_DISTRIBUTION = {
 }
 
 
+def _is_local_module(module_name: str, search_dirs: list[str]) -> bool:
+    # The full name finds a module in a folder without an __init__.py, and
+    # such a folder is itself a package if it has modules in it
+    return any(
+        _resolve_python_import(name, search_dir)
+        for search_dir in search_dirs
+        for name in (module_name.split(".")[0], module_name)
+    ) or any(
+        any(Path(search_dir, *module_name.split(".")).glob("*.py"))
+        for search_dir in search_dirs
+    )
+
+
 def detect_python_dependencies(
     script_path: str | None = None,
     code: str | None = None,
@@ -2266,24 +2279,18 @@ def detect_python_dependencies(
     # Python searches the script's folder and those the code adds to sys.path
     search_dirs = []
     if script_path is not None:
-        search_dirs = [os.path.dirname(script_path)] + _get_sys_path_dirs(
-            tree, script_path, "."
+        script_dir = os.path.dirname(script_path)
+        # A notebook runs in its own folder
+        in_notebook = script_path.endswith(".ipynb")
+        search_dirs = [script_dir] + _get_sys_path_dirs(
+            tree, script_path, script_dir or "." if in_notebook else "."
         )
-
-    def is_local(module_name: str) -> bool:
-        # The full name finds a module in a folder without an __init__.py
-        return any(
-            _resolve_python_import(name, search_dir)
-            for search_dir in search_dirs
-            for name in (module_name.split(".")[0], module_name)
-        )
-
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 module_name = alias.name
-                if not _is_stdlib_module(module_name) and not is_local(
-                    module_name
+                if not _is_stdlib_module(module_name) and not _is_local_module(
+                    module_name, search_dirs
                 ):
                     # Get the top-level package name
                     top_level = module_name.split(".")[0]
@@ -2298,9 +2305,11 @@ def detect_python_dependencies(
                 # The imported names may be modules in a local folder
                 if not (
                     _is_stdlib_module(module_name)
-                    or is_local(module_name)
+                    or _is_local_module(module_name, search_dirs)
                     or all(
-                        is_local(f"{module_name}.{alias.name}")
+                        _is_local_module(
+                            f"{module_name}.{alias.name}", search_dirs
+                        )
                         for alias in node.names
                     )
                 ):

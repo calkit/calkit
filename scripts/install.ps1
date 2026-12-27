@@ -2,27 +2,30 @@
 #
 # Options, passed by running it as a script block, e.g.,
 # & ([scriptblock]::Create((irm install-ps1.calkit.org))) --link
-#   --link                 Also link this machine to the hub, which connects
-#                          its workspaces to the hub
-#                          (or set CALKIT_INSTALL_LINK=1, which also works
-#                          with `irm ... | iex`)
-#   --no-shell-completion  Skip installing shell completion
-#   --no-browser           Skip letting the browser extension work with
-#                          projects on this machine
+#   --all                  Set up everything below that links Calkit to
+#                          something else, i.e., --browser, --office, and
+#                          --hub
+#   --browser              Let the browser extension work with projects on
+#                          this machine (the default; --no-browser skips it)
 #   --office               Also let the PowerPoint add-in work with projects
 #                          on this machine, which trusts a certificate for
 #                          localhost (or set CALKIT_INSTALL_OFFICE=1, which
 #                          also works with `irm ... | iex`)
+#   --hub, --link          Also link this machine to the hub, which connects
+#                          its workspaces to the hub
+#                          (or set CALKIT_INSTALL_LINK=1, which also works
+#                          with `irm ... | iex`)
+#   --no-shell-completion  Skip installing shell completion
 
 # Every statement below is kept on a single line so the script still does the
 # right thing when a shell feeds it to `iex` one line at a time, which is what
 # happens if the quoting around `irm ... | iex` is lost and the outer shell,
 # rather than the inner one, ends up handling the pipe (see issue #1569)
 
-$InstallLink = ($args -contains "--link") -or ($env:CALKIT_INSTALL_LINK -eq "1")
+$InstallLink = ($args -contains "--hub") -or ($args -contains "--link") -or ($args -contains "--all") -or ($env:CALKIT_INSTALL_LINK -eq "1")
 $InstallCompletion = -not ($args -contains "--no-shell-completion")
 $InstallBrowser = -not ($args -contains "--no-browser")
-$InstallOffice = ($args -contains "--office") -or ($env:CALKIT_INSTALL_OFFICE -eq "1")
+$InstallOffice = ($args -contains "--office") -or ($args -contains "--all") -or ($env:CALKIT_INSTALL_OFFICE -eq "1")
 
 # Check if uv is installed
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Write-Host "Installing uv"; powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex" } else { Write-Host "uv is already installed" }

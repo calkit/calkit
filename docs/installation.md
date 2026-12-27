@@ -17,14 +17,14 @@ powershell -ExecutionPolicy ByPass -c "irm install-ps1.calkit.org | iex"
 Both install shell completion for `calkit` and `ck`.
 To also [link this machine to the hub](compute.md),
 which connects its workspaces to it,
-pass `--link`:
+pass `--hub`:
 
 ```sh
-curl -LsSf install.calkit.org | sh -s -- --link
+curl -LsSf install.calkit.org | sh -s -- --hub
 ```
 
 ```powershell
-powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm install-ps1.calkit.org))) --link"
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm install-ps1.calkit.org))) --hub"
 ```
 
 <!-- TODO: needs human review -->
@@ -35,6 +35,8 @@ with projects on this machine; pass `--no-browser` to skip that.
 To let the [PowerPoint add-in](powerpoint.md) work with them too,
 pass `--office`, which asks your machine to trust a certificate for
 `localhost`.
+Pass `--all` to set up all three: the browser extension, the PowerPoint
+add-in, and the hub.
 
 If you already have uv installed, install Calkit with:
 

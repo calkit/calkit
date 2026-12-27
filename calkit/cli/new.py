@@ -5782,8 +5782,6 @@ def new_release(
     if github_latest is not None and not to_github:
         raise_error("--github-latest only applies with --to github")
     if to_github:
-        if draft_only and github_latest is not None:
-            raise_error("Give --github-latest when publishing the draft")
         if no_github_release:
             raise_error("--no-github can't be used with --to github")
         # GitHub makes a release from a tag it has
@@ -6595,6 +6593,8 @@ def new_release(
         includes_pipeline=include_pipeline,
         includes_kit=embed_kit,
         draft=to_github and draft_only,
+        # Kept for when the draft is published
+        github_latest=github_latest if to_github and draft_only else None,
     ).model_dump()
     releases[name] = release
     ck_info["releases"] = releases

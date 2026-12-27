@@ -1971,8 +1971,6 @@ def test_update_release_github_draft(
     )
     # A draft is only a record, committed here, with nothing on GitHub and
     # no commit of its own, since it's published from whichever merges it
-    res = draft("-n", "v0", "--github-latest", "scripts/make.py")
-    assert res.exit_code != 0
     res = draft(
         "-n",
         "review/1",
@@ -2067,9 +2065,12 @@ def test_update_release_github_draft(
     # Every draft can be published at once, e.g., by a workflow that runs
     # when they're merged, each as it was drafted, and one that can't be
     # doesn't keep the rest from it
-    assert draft("-n", "v1", ".").exit_code == 0
-    assert draft("-n", "v2", "--kit", "figures/fig.png").exit_code == 0
+    assert draft("-n", "v1", "--no-github-latest", ".").exit_code == 0
+    res = draft("-n", "v2", "--kit", "--github-latest", "figures/fig.png")
+    assert res.exit_code == 0, res.stdout
     ck_info = calkit.load_calkit_info()
+    assert ck_info["releases"]["v1"]["github_latest"] is False
+    assert ck_info["releases"]["v2"]["github_latest"] is True
     ck_info["releases"]["gone"] = ck_info["releases"]["v2"] | {
         "path": "figures/gone.png"
     }
@@ -2089,7 +2090,7 @@ def test_update_release_github_draft(
     created = [r for r in get_requests("POST") if r.path == releases_path]
     assert [r.json["name"] for r in created] == ["Kit test v1", "v2"]
     latest = [r.json["make_latest"] for r in get_requests("PATCH")]
-    assert latest == ["true", "false"]
+    assert latest == ["false", "true"]
     uploads = [r for r in get_requests("POST") if r.path == "/upload"]
     assert [r.args["name"] for r in uploads] == ["kit-test-v1.zip", "fig.png"]
     with open(tmp_path / "fig.png", "wb") as f:

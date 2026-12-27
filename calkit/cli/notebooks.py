@@ -966,26 +966,10 @@ def execute_notebook(
                 )
             except ValueError:
                 raise_error(f"Invalid output format: '{to_fmt}'")
-            folder = os.path.dirname(fpath_out)
-            os.makedirs(folder, exist_ok=True)
-            fname_out = os.path.basename(fpath_out)
-            # Now convert without executing or checking the environment
-            cmd = [
-                sys.executable,
-                "-m",
-                "jupyter",
-                "nbconvert",
-                fpath_out_exec,
-                "--to",
-                to_fmt,
-                "--output-dir",
-                Path(folder).as_posix(),
-                "--output",
-                fname_out,
-            ]
             typer.echo(f"Exporting {to_fmt}")
-            p = subprocess.run(cmd)
-            if p.returncode != 0:
+            if not calkit.notebooks.export_executed_notebook(
+                fpath_out_exec, fpath_out, to=to_fmt
+            ):
                 raise_error(f"nbconvert failed for format '{to_fmt}'")
 
 

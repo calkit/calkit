@@ -616,6 +616,7 @@ class Stage(Model):
         "map-paths",
         "marimo-html-wasm",
         "markdown",
+        "markdown-includes",
         "markdown-pdf",
         "procedure",
         "questions-to-latex",
@@ -739,8 +740,7 @@ class Stage(Model):
     slurm: StageSchedulerOptions | None = Field(
         default=None,
         deprecated=True,
-        description="Deprecated name for 'scheduler'; set 'scheduler' "
-        "instead.",
+        description="Deprecated name for 'scheduler'; set 'scheduler' instead.",
     )
 
     @field_validator("iterate_over")
@@ -2659,8 +2659,7 @@ class MystStage(Stage):
     )
     args: list[str] = Field(
         default=[],
-        description="Extra arguments passed to 'myst build', e.g., "
-        "['--site'].",
+        description="Extra arguments passed to 'myst build', e.g., ['--site'].",
     )
     output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc",
@@ -3896,8 +3895,7 @@ class JupyterNotebookStage(Stage):
     )
     language: Literal["python", "matlab", "julia"] | None = Field(
         default=None,
-        description="The notebook's language. Detected automatically if "
-        "unset.",
+        description="The notebook's language. Detected automatically if unset.",
     )
     cell_outputs: list[NotebookCellOutput] = Field(
         default=[],
@@ -4131,8 +4129,7 @@ class ManualStepStage(Stage):
     )
     message: str = Field(
         description=(
-            "What to do, e.g., 'In Photoshop, export "
-            "figures/wake-diagram.png'."
+            "What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'."
         )
     )
     open: ManualStepOpen | None = Field(
@@ -4310,6 +4307,10 @@ class PptxExportStage(AppExportStage):
     or the app a system environment requires, PowerPoint or LibreOffice.
     ``_system`` takes whichever is installed, so it can export differently
     from machine to machine.
+
+    The figures, values, and tables the file's shapes are linked to, e.g.,
+    with 'calkit:figures/rates.png?kind=figure' as a picture's alt text
+    title, are put in first, so they're inputs too.
     """
 
     kind: Literal["pptx-export"] = "pptx-export"
@@ -4328,7 +4329,7 @@ class PptxExportStage(AppExportStage):
     trim: bool | None = Field(
         default=None,
         description="Crop each slide to what's drawn on it, which it does "
-        "unless a PDF shows several.",
+        "unless a PDF shows several or the whole deck.",
     )
 
     @property
@@ -4344,6 +4345,62 @@ class PptxExportStage(AppExportStage):
                 )
                 outs.append((list(dict.fromkeys(slides)), out.path))
         return outs
+
+    # Project paths the file's shapes are linked to, set by preprocess
+    _linked_paths: list[str] = PrivateAttr(default_factory=list)
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Read which files the deck's shapes are linked to, since they're
+        as much inputs as the deck.
+
+        Each is depended on where it's kept, as in a LaTeX document: the
+        file, or the folder holding it, if that's stored with DVC or a stage
+        output. One that's none of those is left for the export to report.
+        """
+        import calkit.pptx
+
+        def exists(p: str) -> bool:
+            return os.path.isfile(os.path.join(project_dir or "", p))
+
+        paths = []
+        for path in calkit.pptx.get_linked_paths(
+            posixpath.join(self.wdir or "", self.source_path),
+            project_dir=project_dir,
+        ):
+            parts = path.split("/")
+            folder = next(
+                (
+                    "/".join(parts[:i])
+                    for i in range(1, len(parts))
+                    if is_output("/".join(parts[:i]))
+                    or exists("/".join(parts[:i]) + ".dvc")
+                ),
+                None,
+            )
+            if folder is not None:
+                paths.append(folder)
+            elif exists(path) or exists(path + ".dvc") or is_output(path):
+                paths.append(path)
+        self._linked_paths = list(dict.fromkeys(paths))
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        declared = super().dvc_deps
+        folders = tuple(d.rstrip("/") + "/" for d in declared)
+        return _unique_paths(
+            declared
+            + [
+                self.path_from_wdir(p)
+                for p in self._linked_paths
+                if not self.path_from_wdir(p).startswith(folders)
+            ]
+        )
 
     @model_validator(mode="after")
     def _check_paths(self) -> "PptxExportStage":
@@ -4389,6 +4446,10 @@ class PptxExportStage(AppExportStage):
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
             cmd += f" --env {quote_path_arg(self.environment)}"
+        # Linked files are named from the project, wherever the stage runs
+        if self.wdir:
+            root = posixpath.relpath(".", posixpath.normpath(self.wdir))
+            cmd += f" --project-dir {quote_path_arg(root)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:
@@ -4590,17 +4651,17 @@ class GoogleSlidesExportStage(GoogleExportStage):
     to what's drawn on it.
 
     Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-    in first: each replaces the images whose alt text title is 'calkit:'
-    and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+    in first: each replaces the images whose alt text title links to it,
+    e.g., 'calkit:figures/rates.png?kind=figure', keeping their place and
     size, or, if there are none, is added to the first slide with that
     title.
 
     Its text boxes and tables can show values and tables from its inputs
-    too, tagged with what they show: a text box whose alt text title is,
-    e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
-    with the same path, key, and format as '\\ckvalue' in LaTeX, and a
-    table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
-    that CSV's cells.
+    too, linked the same way: a text box whose alt text title is, e.g.,
+    'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'
+    shows that value, with the settings of the 'ckvalue' shortcode, and a
+    table whose alt text title is, e.g.,
+    'calkit:results/cases.csv?kind=table' shows that CSV's cells.
     """
 
     kind: Literal["google-slides-export"] = "google-slides-export"
@@ -5022,12 +5083,52 @@ class MarkdownPdf(Model):
     )
 
 
+class _MarkdownIncludesStage(Stage):
+    """Fills in what a Markdown file includes from others: what a Markdown
+    stage compiles to when its file has includes, rather than a kind to
+    write.
+
+    It depends on the parts of the files it includes, and has no outputs,
+    since the file it writes to is also written by hand, and by a run, with
+    the values and output of its other stages, which may not have run yet.
+    """
+
+    # Left out of the schema and docs, since no one writes it
+    internal: ClassVar[bool] = True
+    kind: Literal["markdown-includes"] = "markdown-includes"
+    target_path: RelativeChildPathString = Field(
+        description="Path to the Markdown file."
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        path = shlex.quote(self.target_path)
+        return f"calkit update markdown {path} --allow-missing"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts
+        import calkit.markdown
+
+        # A file another stage writes is an input as a whole
+        return [
+            calkit.file_parts.get_path(path, part)
+            for path, part in calkit.markdown.get_included_parts(
+                os.path.join(project_dir or ".", self.target_path),
+                self.target_path,
+            )
+            if path not in self.inputs
+        ]
+
+
 class _MarkdownPdfStage(Stage):
     """A Markdown file built into a PDF with pandoc and LaTeX: what a
     Markdown stage's ``pdf`` compiles to, rather than a kind to write.
 
-    Value markers are filled from their results files, and each is linked
-    to the question on the project's hub whose evidence cites it. The
+    Includes are filled from the files they name, which it depends on, and
+    value markers from their results files, each linked to the question on
+    the project's hub whose evidence cites it. The
     template gets the Calkit version and the project's URL as the
     ``calkit-version``, ``project-url``, and ``project`` variables.
     """
@@ -5228,6 +5329,7 @@ class Pipeline(Model):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarkdownStage
+                | SkipJsonSchema[_MarkdownIncludesStage]
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
             ),

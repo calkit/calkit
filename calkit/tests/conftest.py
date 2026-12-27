@@ -6,6 +6,9 @@ import shutil
 import subprocess
 import zlib
 
+# Its logger keeps the output stream there is when it's imported, which
+# mustn't be one a test captured, since that's closed when the test ends
+import dvc  # noqa: F401
 import pytest
 
 TOOLS = ["docker", "juliaup", "chrome", "npm", "bun"]

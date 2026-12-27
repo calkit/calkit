@@ -2951,9 +2951,21 @@ def get_stage_status(stale: list, has_run: bool) -> dict:
 def get_printed_numbers(wdir: str) -> list[dict]:
     """Numbers the pipeline's notebooks printed, by notebook and cell, from
     their saved outputs, or the copy the pipeline ran if they're saved
-    without, which a number typed into a document may have been copied from.
+    without, which a number typed into a document may have been copied
+    from, then those they set variables to, which one may repeat.
     """
     import calkit.notebooks
+
+    def read_notebook(path: str) -> dict | None:
+        fpath = os.path.join(wdir, path)
+        try:
+            if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
+                return None
+            with open(fpath, encoding="utf-8") as f:
+                nb = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return nb if isinstance(nb, dict) else None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -2971,25 +2983,23 @@ def get_printed_numbers(wdir: str) -> list[dict]:
         executed = calkit.notebooks.get_executed_notebook_path(
             stage["notebook_path"], "notebook"
         )
+        where = {"notebook": notebook, "stage": name}
         for path in (
             notebook,
             os.path.join(stage.get("wdir") or "", executed),
         ):
-            fpath = os.path.join(wdir, path)
-            try:
-                if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
-                    continue
-                with open(fpath, encoding="utf-8") as f:
-                    printed = calkit.notebooks.find_printed_numbers(
-                        json.load(f)
-                    )
-            except (OSError, ValueError):
-                continue
+            printed = calkit.notebooks.find_printed_numbers(
+                read_notebook(path) or {}
+            )
             if printed:
-                found += [
-                    {"notebook": notebook, "stage": name} | p for p in printed
-                ]
+                found += [where | p for p in printed]
                 break
+        found += [
+            where | a
+            for a in calkit.notebooks.find_assigned_numbers(
+                read_notebook(notebook) or {}
+            )
+        ]
     return found
 
 
@@ -3404,7 +3414,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     named; otherwise it's a manual step. Without ``save`` set false, it's
     added; with it, only shown. A file the stage needs that isn't in Git
     yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git.
+    if it's too big for Git or a kind DVC stores, e.g., a slide deck.
     """
     import subprocess
 
@@ -3412,6 +3422,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     import calkit.git
     import calkit.pipeline
     import calkit.provenance
+    from calkit.core import DVC_EXTENSIONS
 
     source = get_project_path(wdir, msg.get("source"), "source")
     output = get_project_path(wdir, msg.get("output"), "output")
@@ -3468,6 +3479,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         stage["environment"] = env_name
         if env is not None:
             ck_info.setdefault("environments", {})[env_name] = env
+        exporter = calkit.export.get_slide_exporter(env_name, ck_info=ck_info)[
+            0
+        ]
     created = [path for path, by_me in files if by_me]
     if created:
         # Whoever commits here, as Git knows them
@@ -3494,24 +3508,26 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         if not repo.git.ls_files("--", path).strip()
         and not is_dvc_tracked(wdir, path)
     ]
-    too_big = [
+    # Stored as 'calkit add' would, e.g., an Office file with DVC
+    to_dvc = [
         path
         for path in untracked
         if os.path.getsize(os.path.join(wdir, path)) > FILE_GIT_MAX_BYTES
+        or os.path.splitext(path)[1].lower() in DVC_EXTENSIONS
     ]
     # Elsewhere, e.g., in CI, the stage couldn't read a file Git leaves out
     for path in untracked:
-        if path not in too_big and repo.ignored(path):
+        if path not in to_dvc and repo.ignored(path):
             raise ValueError(
                 f"'{path}' is ignored by Git, so the stage couldn't run "
                 "anywhere else; stop ignoring it first"
             )
 
     def write() -> list[str]:
-        # Too big for Git, so stored with DVC, as the hub stores an upload;
+        # Stored with DVC, as the hub stores an upload;
         # in its own process, since DVC prints, and this one's output is
         # the extension's
-        for path in too_big:
+        for path in to_dvc:
             res = subprocess.run(
                 calkit.get_calkit_cmd() + ["dvc", "add", path],
                 cwd=wdir,
@@ -3523,7 +3539,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
                     f"DVC couldn't store {path}: "
                     + (res.stderr or res.stdout).strip()
                 )
-        return [path + ".dvc" for path in too_big]
+        return [path + ".dvc" for path in to_dvc]
 
     commit_change(
         wdir,
@@ -3531,9 +3547,14 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         write,
         f"Export {output} from {source}"
         + (f" with {exporter.app}" if exporter else " manually"),
-        also_commit=[p for p in untracked if p not in too_big],
+        also_commit=[p for p in untracked if p not in to_dvc],
     )
-    return out | {"name": stage_name, "stage": stage, "saved": True}
+    return out | {
+        "name": stage_name,
+        "stage": stage,
+        "exported_by": exporter.app if exporter else None,
+        "saved": True,
+    }
 
 
 def get_pipeline(wdir: str) -> dict:

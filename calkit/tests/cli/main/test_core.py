@@ -7020,6 +7020,90 @@ def test_run_skip(tmp_dir):
     assert "No stage to skip named: fetchh" in res.stdout + res.stderr
 
 
+def test_run_skips_stages_lacking_what_skipped_ones_make(tmp_dir):
+    def make_stage(output: str, *inputs, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"echo new > {output}",
+            "environment": "_system",
+            "inputs": list(inputs),
+            "outputs": [{"path": output, "storage": "git"}],
+        } | kwargs
+
+    subprocess.check_call(["calkit", "init"])
+    app = {"requirements": ["no-such-app-ck"]}
+    stages = {
+        # Its executed copy is only an output of DVC's stage
+        "nb": {
+            "kind": "jupyter-notebook",
+            "notebook_path": "nb.ipynb",
+            "environment": "py",
+        }
+        | app,
+        "from-nb": make_stage("from-nb.txt", {"from_stage_outputs": "nb"}),
+        "after": make_stage("after.txt", "from-nb.txt"),
+        "after-missing": make_stage("gone.txt", {"from_stage_outputs": "nb"}),
+        "after-gone": make_stage("after-gone.txt", "gone.txt"),
+        # A folder that's there without what's needed from it
+        "sims": make_stage("raw", **app),
+        "one": make_stage("one.txt", "raw/one.csv"),
+        "two": make_stage("two.txt", "raw/two.csv"),
+        # Its input is only found during the run
+        "found": make_stage(
+            "found.txt",
+            kind="python-script",
+            script_path="found.py",
+            detect_inputs=True,
+        ),
+        "asked": make_stage("asked.txt"),
+        "after-asked": make_stage("after-asked.txt", "asked.txt"),
+    }
+    del stages["found"]["command"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "py": {"kind": "uv-venv", "path": "requirements.txt"}
+                },
+                "pipeline": {"stages": stages},
+            },
+            f,
+        )
+    os.makedirs("raw")
+    kept = ["from-nb", "after-gone", "one", "found", "after-asked"]
+    files = {f"{name}.txt": "old\n" for name in [*kept, "two"]} | {
+        "requirements.txt": "",
+        "nb.ipynb": json.dumps(
+            {"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}
+        ),
+        "found.py": 'print(open("raw/one.csv").read())\n',
+        "raw/two.csv": "2\n",
+    }
+    for path, text in files.items():
+        with open(path, "w") as f:
+            f.write(text)
+    res = subprocess.run(
+        ["calkit", "run", "--skip", "asked"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    out = res.stdout + res.stderr
+    assert res.returncode == 0, out
+    # DVC would delete these before finding an input isn't there
+    for name in kept:
+        with open(f"{name}.txt") as f:
+            assert f.read() == "old\n", name
+        assert f"Stage '{name}' can't run on this machine, skipping" in out
+    assert (
+        "it needs 'asked.txt' from stage 'asked', which is skipped and hasn't"
+    ) in out
+    # What has all it needs still runs
+    for name in ["after", "two"]:
+        with open(f"{name}.txt") as f:
+            assert f.read() == "new\n"
+
+
 def test_run_offers_requirements_of_stages_that_would_run(
     tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7281,6 +7365,87 @@ def test_run_offers_requirements_of_stages_that_would_run(
         assert ("Run setup now? [Y/n] y" in out) == made
         assert "Enter a value" not in out
         assert not os.path.exists("up.txt")
+
+
+def test_run_meeting_requirements_keeps_items_waiting(
+    tmp_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    import calkit.core
+
+    def make_stage(name: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": f"echo new > {name}",
+            "environment": "_system",
+            "outputs": [{"path": name, "storage": "git"}],
+        } | kwargs
+
+    def need(name: str) -> dict:
+        return {"requirements": [{"kind": "env-var", "name": name}]}
+
+    subprocess.check_call(["calkit", "init"])
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    app = {"requirements": ["no-such-app-ck"]}
+    stages = {
+        "shared": make_stage("shared.txt", **need("CK_TEST_SHARED")),
+        "lab": make_stage("raw-b.txt", **app),
+        # Each item needs one of its own, besides the one they share
+        "each": make_stage(
+            "each-{case}.txt",
+            command="cat shared.txt raw-{case}.txt > each-{case}.txt",
+            inputs=["shared.txt", "raw-{case}.txt"],
+            **cases,
+        ),
+        "own": make_stage(
+            "own-{case}.txt",
+            command="cat raw-{case}.txt > own-{case}.txt",
+            inputs=["raw-{case}.txt"],
+            **need("CK_TEST_OWN"),
+            **cases,
+        ),
+        "none": make_stage(
+            "none-{case}.txt",
+            inputs=["raw-b.txt"],
+            **need("CK_TEST_NONE"),
+            **cases,
+        ),
+        "not-now": make_stage("not-now.txt", inputs=["shared.txt"]),
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    kept = ["each-b.txt", "own-b.txt", "none-a.txt", "none-b.txt"]
+    kept += ["not-now.txt"]
+    for path in ["raw-a.txt", "each-a.txt", "own-a.txt", *kept]:
+        with open(path, "w") as f:
+            f.write("old\n")
+    for name in ("CK_TEST_SHARED", "CK_TEST_OWN"):
+        monkeypatch.setenv(name, "unset")
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(calkit.core, "is_tty", lambda: True)
+    res = CliRunner().invoke(
+        calkit_app, ["run", "--skip", "not-now"], input="x\ny\n"
+    )
+    assert res.exit_code == 0, res.output
+    # Meeting a stage's requirements only frees the items with all they
+    # need, and nothing is asked for one that has none
+    assert "Missing env var 'CK_TEST_SHARED'" in res.output
+    assert "Missing env var 'CK_TEST_OWN'" in res.output
+    assert "Missing env var 'CK_TEST_NONE'" not in res.output
+    for name in ("each@b", "own@b"):
+        assert (
+            f"Stage '{name}' is out of date but can't run on this machine: "
+            "it needs 'raw-b.txt' from stage 'lab'"
+        ) in res.output
+    contents = {}
+    for path in ["each-a.txt", "own-a.txt", *kept]:
+        with open(path) as f:
+            contents[path] = f.read().split()
+    assert contents == {
+        "each-a.txt": ["new", "old"],
+        "own-a.txt": ["old"],
+    } | dict.fromkeys(kept, ["old"])
 
 
 def test_run_offers_apps_environments_are_built_with(
@@ -8368,6 +8533,94 @@ def test_run_fails_naming_every_markdown_whose_values_cant_be_written(tmp_dir):
         assert f.read().strip() == "good"
     with open("b-good.md") as f:
         assert "-->7<!-- /calkit value -->" in f.read()
+
+
+def test_run_fills_markdown_includes(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("r.json", "w") as f:
+        json.dump({"v": 7}, f)
+    with open("README.md", "w") as f:
+        f.write(
+            "# Project\n\n"
+            "<!-- calkit fragment name=result -->\n"
+            "The value is <!-- ckvalue r.json v -->0<!-- /ckvalue -->.\n"
+            "<!-- /calkit fragment -->\n"
+        )
+    os.makedirs("docs")
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "```sh calkit stage name=echo environment=_system\n"
+            "echo hi\n"
+            "```\n\n"
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "notes": {"kind": "markdown", "target_path": "docs/notes.md"}
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    # The included text is filled in, and then its values
+    with open("docs/notes.md") as f:
+        assert (
+            "<!-- calkit include path=README.md fragment=result -->\n\n"
+            "The value is <!-- ckvalue r.json v -->7<!-- /ckvalue -->.\n\n"
+            "<!-- /calkit include -->\n"
+        ) in f.read()
+    # Filling it in is a stage of its own, with the file's stage's name
+
+    def get_stale_stages() -> dict:
+        out = subprocess.check_output(["calkit", "status", "--json"])
+        status = json.loads(out)["pipeline"]
+        assert not status["errors"]
+        return status["stale_stages"]
+
+    assert get_stale_stages() == {}
+    with open("README.md") as f:
+        readme = f.read()
+    with open("README.md", "w") as f:
+        f.write(readme.replace("# Project", "# My project"))
+    assert get_stale_stages() == {}
+    with open("README.md", "w") as f:
+        f.write(readme.replace("The value", "The new value"))
+    assert list(get_stale_stages()) == ["notes"]
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "README.md (fragment=result)" in out
+    subprocess.check_call(["calkit", "run", "notes"])
+    assert get_stale_stages() == {}
+    with open("docs/notes.md") as f:
+        filled = f.read()
+    assert "The new value is <!-- ckvalue r.json v -->7<" in filled
+    # A copy that was edited is left alone, and fails the run
+    with open("docs/notes.md", "w") as f:
+        f.write(filled.replace("The new", "My"))
+    with open("README.md", "w") as f:
+        f.write(readme)
+    res = subprocess.run(
+        ["calkit", "run"], capture_output=True, text=True, check=False
+    )
+    assert res.returncode != 0
+    assert "Text included from 'README.md' was edited" in res.stderr
+    with open("docs/notes.md") as f:
+        assert "My value" in f.read()
+    # A file with nothing but includes needs no code blocks
+    with open("docs/notes.md", "w") as f:
+        f.write(
+            "<!-- calkit include path=README.md fragment=result -->\n"
+            "<!-- /calkit include -->\n"
+        )
+    subprocess.check_call(["calkit", "run"])
+    with open("docs/notes.md") as f:
+        assert "The value is <!-- ckvalue r.json v -->7<" in f.read()
+    assert get_stale_stages() == {}
 
 
 def test_run_untracks_git_tracked_outputs(tmp_dir):

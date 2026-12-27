@@ -5085,16 +5085,107 @@ export const GithubPullRequestSchema = {
   title: "GithubPullRequest",
 } as const
 
+export const GithubReleasePostSchema = {
+  properties: {
+    name: {
+      type: "string",
+      maxLength: 255,
+      minLength: 1,
+      title: "Name",
+    },
+    kind: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Kind",
+    },
+    paths: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      maxItems: 20,
+      minItems: 1,
+      title: "Paths",
+    },
+    title: {
+      anyOf: [
+        {
+          type: "string",
+          maxLength: 255,
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Title",
+    },
+    description: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Description",
+    },
+    git_ref: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Git Ref",
+    },
+    make_latest: {
+      type: "boolean",
+      title: "Make Latest",
+      default: false,
+    },
+    acknowledge_non_reproducible: {
+      type: "boolean",
+      title: "Acknowledge Non Reproducible",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["name", "paths"],
+  title: "GithubReleasePost",
+  description:
+    "A release of files to the project's GitHub repo, with no archive.\n\nGitHub hosts the files, attached to a release named for its tag, and\n``calkit.yaml`` records it, as ``calkit new release --to github`` does.",
+} as const
+
 export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "value", "table"],
+      enum: ["figure", "table", "value", "values", "result"],
       title: "Kind",
     },
     path: {
       type: "string",
       title: "Path",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
     },
     key: {
       anyOf: [
@@ -5117,6 +5208,17 @@ export const GoogleComponentSchema = {
         },
       ],
       title: "Format",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
     },
     slide_id: {
       type: "string",
@@ -5163,7 +5265,7 @@ export const GoogleComponentSchema = {
   required: ["kind", "path", "slide_id", "element_id", "tag"],
   title: "GoogleComponent",
   description:
-    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+    "A project component a presentation shows, found by its alt text\ntitle, with its name and project as the link gives them, since the hub\ndoesn't look them up.",
 } as const
 
 export const GoogleComponentsPutSchema = {
@@ -12580,6 +12682,12 @@ export const ReleaseListItemSchema = {
       anyOf: [
         {
           type: "string",
+        },
+        {
+          items: {
+            type: "string",
+          },
+          type: "array",
         },
         {
           type: "null",

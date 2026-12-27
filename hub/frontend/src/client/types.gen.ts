@@ -2923,20 +2923,68 @@ export type GithubPullRequest = {
 }
 
 /**
+ * GithubReleasePost
+ *
+ * A release of files to the project's GitHub repo, with no archive.
+ *
+ * GitHub hosts the files, attached to a release named for its tag, and
+ * ``calkit.yaml`` records it, as ``calkit new release --to github`` does.
+ */
+export type GithubReleasePost = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Kind
+   */
+  kind?: string | null
+  /**
+   * Paths
+   */
+  paths: Array<string>
+  /**
+   * Title
+   */
+  title?: string | null
+  /**
+   * Description
+   */
+  description?: string | null
+  /**
+   * Git Ref
+   */
+  git_ref?: string | null
+  /**
+   * Make Latest
+   */
+  make_latest?: boolean
+  /**
+   * Acknowledge Non Reproducible
+   */
+  acknowledge_non_reproducible?: boolean
+}
+
+/**
  * GoogleComponent
  *
- * A project figure, value, or table a presentation shows, found by
- * its alt text title.
+ * A project component a presentation shows, found by its alt text
+ * title, with its name and project as the link gives them, since the hub
+ * doesn't look them up.
  */
 export type GoogleComponent = {
   /**
    * Kind
    */
-  kind: "figure" | "value" | "table"
+  kind: "figure" | "table" | "value" | "values" | "result"
   /**
    * Path
    */
   path: string
+  /**
+   * Name
+   */
+  name?: string | null
   /**
    * Key
    */
@@ -2945,6 +2993,10 @@ export type GoogleComponent = {
    * Format
    */
   format?: string | null
+  /**
+   * Project
+   */
+  project?: string | null
   /**
    * Slide Id
    */
@@ -7187,7 +7239,7 @@ export type ReleaseListItem = {
   /**
    * Path
    */
-  path?: string | null
+  path?: string | Array<string> | null
   /**
    * Description
    */
@@ -12901,6 +12953,10 @@ export type PostUserGooglePresentationFigureData = {
      * Path
      */
     path: string
+    /**
+     * Project
+     */
+    project?: string | null
   }
   url: "/user/google/files/{file_id}/figures"
 }
@@ -12997,7 +13053,12 @@ export type GetUserGooglePresentationComponentsData = {
      */
     file_id: string
   }
-  query?: never
+  query?: {
+    /**
+     * Kinds
+     */
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
+  }
   url: "/user/google/files/{file_id}/components"
 }
 
@@ -16617,6 +16678,10 @@ export type PostProjectGoogleFileFigureData = {
      * Path
      */
     path: string
+    /**
+     * Project
+     */
+    project?: string | null
   }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/figures"
 }
@@ -16737,7 +16802,12 @@ export type GetProjectGoogleFileComponentsData = {
      */
     file_id: string
   }
-  query?: never
+  query?: {
+    /**
+     * Kinds
+     */
+    kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
+  }
   url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/components"
 }
 
@@ -21322,6 +21392,42 @@ export type PostExternalReleaseResponses = {
 
 export type PostExternalReleaseResponse =
   PostExternalReleaseResponses[keyof PostExternalReleaseResponses]
+
+export type PostGithubReleaseData = {
+  body: GithubReleasePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/releases/github"
+}
+
+export type PostGithubReleaseErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostGithubReleaseError =
+  PostGithubReleaseErrors[keyof PostGithubReleaseErrors]
+
+export type PostGithubReleaseResponses = {
+  /**
+   * Successful Response
+   */
+  200: ReleaseGithubResult
+}
+
+export type PostGithubReleaseResponse =
+  PostGithubReleaseResponses[keyof PostGithubReleaseResponses]
 
 export type ParseReleaseUrlData = {
   body: ReleaseUrlImport

@@ -454,6 +454,10 @@ export type AnalyticsStats = {
    */
   human_project_visits: ActiveCounts
   /**
+   * People who ran a CLI command in the window and share usage, so last_30_days is the CLI's MAU. Sharing is off unless turned on, so this is a lower bound. Told apart by a random ID for each install, not an account, so someone using two machines counts twice and none are excluded.
+   */
+  active_cli_users: ActiveCounts
+  /**
    * Distinct projects, not owned by excluded accounts, with human visits as above
    */
   projects_viewed: ActiveCounts

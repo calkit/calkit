@@ -1012,3 +1012,36 @@ def test_build_htcondor_submit(tmp_dir, monkeypatch, capsys):
             build(**changes)
         output = capsys.readouterr()
         assert message in " ".join((output.err + output.out).split())
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="TODO: mock scheduler is not yet Windows-compatible",
+)
+def test_mocked_jobs_run_here_whatever_host_they_name(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    host = "calkit-test.invalid"
+    stages = {
+        kind: {
+            "kind": "shell-command",
+            "command": f"echo hi > {kind}.txt",
+            "environment": kind,
+            "outputs": [{"path": f"{kind}.txt", "storage": "git"}],
+        }
+        for kind in sched.SCHEDULER_KINDS
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    kind: {"kind": kind, "host": host} for kind in stages
+                },
+                "pipeline": {"stages": stages},
+            },
+            f,
+        )
+    res = subprocess.run(
+        ["calkit", "run", "--mock-scheduler"], capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert all(os.path.isfile(f"{kind}.txt") for kind in stages)

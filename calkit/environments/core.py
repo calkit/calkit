@@ -2540,7 +2540,12 @@ def runs_elsewhere(env: dict) -> bool:
     if kind == "system":
         return not env_is_local({"host": "localhost", **env})
     if kind in SCHEDULER_KINDS:
-        return not host_is_local(env.get("host") or "localhost")
+        from calkit.cli.scheduler import _mock_enabled
+
+        # Mocked jobs run here, whatever host they name
+        return not _mock_enabled() and not host_is_local(
+            env.get("host") or "localhost"
+        )
     return False
 
 

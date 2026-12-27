@@ -1241,8 +1241,7 @@ def run_batch(
     # machine, go there and submit from a workspace instead. Nothing about
     # the submission changes: the same command runs on the cluster, where
     # sbatch/qsub exist and where the job's files have to be anyway.
-    env_host = env.get("host", "localhost")
-    if not calkit.environments.host_is_local(env_host):
+    if calkit.environments.runs_elsewhere(env):
         import calkit.workspace as workspace
 
         ck_info_full = calkit.load_calkit_info()

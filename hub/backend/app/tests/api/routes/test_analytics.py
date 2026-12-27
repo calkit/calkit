@@ -27,7 +27,7 @@ def _post(
     return client.post(
         "/pageviews",
         json=body,
-        headers={"user-agent": ua, "cf-connecting-ip": ip},
+        headers={"user-agent": ua, "x-real-ip": ip},
     )
 
 
@@ -179,7 +179,7 @@ def test_usage(client: TestClient) -> None:
         return client.post(
             "/usage",
             json=body | changes,
-            headers={"cf-connecting-ip": ip},
+            headers={"x-real-ip": ip},
         )
 
     with patch.object(mixpanel, "BufferedConsumer") as consumer_cls:
@@ -274,10 +274,20 @@ def test_usage(client: TestClient) -> None:
             with patch.object(analytics, "RATE_LIMIT_REQUESTS", 1):
                 assert post(ip="1.2.3.6").status_code == 204
                 assert post(ip="1.2.3.6").status_code == 429
+                # A header the proxy doesn't set can't get around it
+                res = client.post(
+                    "/usage",
+                    json=body,
+                    headers={
+                        "x-real-ip": "1.2.3.6",
+                        "cf-connecting-ip": "9.9.9.9",
+                    },
+                )
+                assert res.status_code == 429
                 res = client.post(
                     "/pageviews",
                     content="{}",
-                    headers={"cf-connecting-ip": "1.2.3.6"},
+                    headers={"x-real-ip": "1.2.3.6"},
                 )
                 assert res.status_code == 422
             with patch.object(analytics, "MAX_USAGE_INSTALLS_PER_IP", 1):

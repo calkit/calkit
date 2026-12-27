@@ -82,11 +82,12 @@ class PageViewsIn(BaseModel):
 
 def _client_ip(request: Request) -> str:
     # Behind the proxy the socket address is the proxy's, so the forwarded
-    # headers are what actually name the visitor
-    for header in ("cf-connecting-ip", "x-real-ip"):
-        value = request.headers.get(header)
-        if value:
-            return value.strip()
+    # headers are what actually name the visitor. Only ones the proxy sets
+    # from the connection, replacing what the client sent: any other, e.g.,
+    # a CDN's, is the client's to make up unless a CDN is in front.
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()

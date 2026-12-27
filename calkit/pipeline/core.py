@@ -5293,7 +5293,8 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
-        # The parts stages read, except the values quoted from references,
+        # The parts stages read, of calkit.yaml or of a Markdown file another
+        # includes, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
         written: set[str] = set()
@@ -5304,10 +5305,13 @@ def to_dvc(
                 or parsed[1] == calkit.file_parts.REFERENCE_VALUES
             ):
                 continue
+            source, section, item = parsed
             calkit.file_parts.write(
                 part,
-                calkit.file_parts.get_calkit_yaml_data(
-                    ck_info, parsed[1], parsed[2]
+                calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
+                if source == calkit.file_parts.CALKIT_YAML
+                else calkit.markdown.get_included_text(
+                    source, section, wdir=wdir
                 ),
                 wdir=wdir,
             )

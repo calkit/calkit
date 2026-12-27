@@ -288,8 +288,9 @@ def from_markdown(
 ) -> None:
     """Build a Markdown file into a PDF with pandoc and LaTeX.
 
-    Value markers are filled from their results files, which keeps the
-    Markdown itself current too, and each value links to the question on
+    Includes are filled from the files they name and value markers from
+    their results files, which keeps the Markdown itself current too, and
+    each value links to the question on
     the project's hub whose evidence cites it. The template gets the Calkit
     version and the project's URL as the ``calkit-version``,
     ``project-url``, and ``project`` variables.
@@ -370,14 +371,12 @@ def from_markdown(
     with open(md_path, encoding="utf-8") as f:
         text = f.read()
     try:
-        text, changed = calkit.markdown.set_values(
-            text, md_path, results=results
-        )
+        new_text = calkit.markdown.fill(text, md_path, results=results)
     except calkit.markdown.MarkdownParseError as e:
         raise_error(str(e))
-    if changed:
-        with open(md_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
+    if new_text != text:
+        calkit.markdown.write_filled(new_text, md_path)
+    text = new_text
     for output in outputs:
         if output.endswith(".tex"):
             to_latex(output)

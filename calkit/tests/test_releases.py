@@ -1043,7 +1043,7 @@ def test_fetch_dvc_paths(
             "folder": {"path": "data"},
             "kit": {"path": "data/raw.csv", "includes_kit": True},
             "here": {"path": ["scripts/make.py", "figures/fig.pdf"]},
-            "draft": {"path": "data/raw.csv", "git_rev": None},
+            "draft": {"path": "data/raw.csv", "draft": True},
         }
     )
     remove("data/raw.csv", raw_md5)
@@ -1094,7 +1094,7 @@ def test_fetch_dvc_paths(
     httpserver.clear_log()
     assert fetch_dvc_paths() == []
     assert not httpserver.log
-    # A draft is used once its tag says it's published, only the paths
+    # A draft is used once its record says it's published, only the paths
     # given are fetched, and a file with a space in its name is found under
     # the name GitHub gives it
     more_data = b"more data\n" * 100
@@ -1105,7 +1105,7 @@ def test_fetch_dvc_paths(
         {
             "d1": {
                 "path": ["data/raw.csv", "data/more data.bin"],
-                "git_rev": None,
+                "draft": True,
             }
         }
     )
@@ -1115,7 +1115,7 @@ def test_fetch_dvc_paths(
     remove("data/more data.bin", more_md5)
     assert fetch_dvc_paths() == []
     assert not httpserver.log
-    subprocess.check_call(["git", "tag", "d1"])
+    set_releases({"d1": {"path": ["data/raw.csv", "data/more data.bin"]}})
     assert fetch_dvc_paths(["data/more data.bin"]) == ["data/more data.bin"]
     assert get_request_paths() == [get_download_path("d1", "more.data.bin")]
     with open("data/more data.bin", "rb") as f:

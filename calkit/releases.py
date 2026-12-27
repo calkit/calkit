@@ -982,17 +982,7 @@ def fetch_dvc_paths(
         if not outs:
             return []
         # A draft has nothing on GitHub until it's published
-        draft_names: list[str] = []
-        if any(
-            not releases[name].get("git_rev")
-            for out_path in outs
-            for name in release_names[out_path]
-        ):
-            try:
-                draft_names = get_github_draft_names(ck_info)
-            except Exception:
-                # E.g., no remote to ask, so the checksum decides
-                pass
+        draft_names = get_github_draft_names(ck_info)
         # Downloaded beside the cache, where there's room for a large file
         if repo.tmp_dir:
             os.makedirs(repo.tmp_dir, exist_ok=True)

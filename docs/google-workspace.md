@@ -204,8 +204,9 @@ The first time, a figure is added to the first slide,
 so move and resize it where it belongs.
 After that, each run replaces it in place with the latest version,
 keeping its position and size.
-Calkit finds it by its alt text title, `calkit:` followed by the figure's
-path, e.g., `calkit:figures/rates.png`,
+Calkit finds it by its alt text title, a link to the figure,
+e.g., `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`,
+or `calkit:figures/rates.png?kind=figure` for short,
 so a figure can be shown in more than one place by copying it.
 If no image has that title, e.g., because it was deleted,
 the next run adds the figure to the first slide again.
@@ -218,17 +219,18 @@ like `\ckvalue` and `\cktable` in LaTeX.
 
 - For a value, add a text box, then set its alt text title
   (right-click, **Alt text**, **Advanced options**, **Title**)
-  to `calkit:`, the results file, `#`, and the key,
-  optionally followed by `:` and a format, e.g.,
-  `calkit:results/wake.json#mean_deficit:.2f`.
+  to `calkit:`, the results file, and its settings, as in
+  [PowerPoint](powerpoint.md#including-project-components), e.g.,
+  `calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f`.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.
   Formats are Python format specs, e.g., `.2f` for two decimal places,
   `.2r` for [two significant figures in full](latex.md#formatting-values),
-  or `.2m` for [scientific notation](latex.md#formatting-values),
-  e.g., 1.23 × 10⁻⁴.
-- For a table, add a table, then set its alt text title to `calkit:` and a
-  CSV or TSV file, e.g., `calkit:results/cases.csv`.
+  `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴, or a template, e.g., `{value:.1f} m/s`.
+- For a table, add a table, then set its alt text title to `calkit:`, a
+  CSV or TSV file, and its kind, e.g.,
+  `calkit:results/cases.csv?kind=table`.
   Its cells are filled with the file's, header first,
   and rows and columns are added or removed to fit.
 

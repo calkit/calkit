@@ -6,6 +6,77 @@
 
 <!-- TODO: needs human review -->
 
+## Reuse without losing the trail
+
+<!-- TODO: needs human review -->
+
+Reproducibility is necessary, but it isn't the main problem.
+What a project makes, e.g., figures, tables, and values,
+makes its way out into the world:
+into presentations, documents, emails, and Slack,
+and into other people's work.
+On the way, each copy loses where it came from,
+so nobody can tell whether it's out of date,
+update it when the analysis changes,
+or follow it back to how it was made.
+
+Calkit's main job is to let people reuse what a project makes anywhere,
+while every copy keeps a trail back to where it was made:
+how, from what, and at which commit,
+whether it's still current,
+and how to make it again.
+
+This is where Calkit differs from literate programming.
+A notebook keeps a result next to its code by putting them in one file.
+Calkit lets each part be worked on in its own tool and context,
+and reused in other documents,
+without breaking the link between a copy and where it came from.
+
+### The copy carries the trail
+
+<!-- TODO: needs human review -->
+
+People rarely keep research in one repo.
+More often it's a distributed monolith:
+an analysis repo, a paper on Overleaf, a deck on someone's laptop,
+a figure in another group's docs,
+each its own piece but all one body of work.
+A composite, e.g., a deck, a paper, or a document,
+gets sent out of orbit, so to speak:
+emailed, copied into another project, opened by someone who has only it.
+So the trail has to travel with the copy,
+and Calkit should be able to do a lot with only the composite:
+find the projects its components came from,
+say which are out of date,
+and run their pipelines to update them.
+
+- **Anything taken out of context keeps a reference to where it was made,**
+  whether a composite or one figure or value sent out on its own,
+  so it can be synced,
+  a fix made at its origin can be traced to every copy it hasn't reached,
+  and someone holding only the copy can find the context behind what it
+  means.
+- **Every component has one origin, and can be used in many places.**
+  A composite records the origin of each component it shows,
+  as hub, owner, project, and path,
+  since one deck or paper can draw from several projects.
+  Each format keeps it where it can,
+  e.g., a hidden tag on a PowerPoint shape;
+  an image sent on its own can carry a kit.
+- **A composite has at most one home,**
+  the project that tracks it, e.g., exports or syncs it,
+  and it records that home too,
+  as a project records the Overleaf project or deck it connects to.
+  The link is kept on both sides.
+- **The pointer in the copy is the record;**
+  an index of where each component is used,
+  e.g., on the hub, is built from those pointers as Calkit sees them,
+  so it can be rebuilt and never decides anything.
+- **An origin is found from what's at hand**:
+  a clone of its project on this machine, then the hub.
+  With neither, the copy still says where it came from and at which
+  version, just not whether that's still current.
+
 ## For people, with agents as helpers
 
 A project is a place where people do research together,
@@ -138,8 +209,11 @@ with views and CI that only show that part,
 so neither people nor agents need the whole project in mind at once.
 Subprojects have to be cheap to create and use,
 or people will reach for separate repos instead.
+The goal is to keep what people hold in mind small enough
+that one project, however big, stays manageable,
+so a split is only made for a real separation.
 
-Some separations are real, though,
+These are the real separations,
 and those parts live in separate projects that stay connected:
 
 - **Visibility:**

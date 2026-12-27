@@ -2516,6 +2516,23 @@ def test_from_markdown(tmp_dir):
         f.write(b"")
     with open("main.md", "a", encoding="utf-8") as f:
         f.write("\n![A plot \U0001f389](img/p.png)\n")
+    # A section of another file is included, with its images pointed at
+    # from this one, and read as blocks of its own even right after a
+    # paragraph
+    os.makedirs("docs")
+    with open("docs/part.md", "w") as f:
+        f.write(
+            "# Part\n\n"
+            "## The details\n\n"
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\n![B](b.png)\n"
+        )
+    with open("main.md", "a") as f:
+        f.write(
+            "Before.\n"
+            "<!-- calkit include path=docs/part.md section=the-details "
+            "with-heading=true -->\n"
+            "<!-- /calkit include -->\n"
+        )
     # Both LaTeX, with images pointed at from where it's written, and a
     # second copy of it
     subprocess.check_call(
@@ -2545,7 +2562,12 @@ def test_from_markdown(tmp_dir):
     version = re.sub(r"\.dev\d+$", ".dev", calkit.__version__.split("+")[0])
     assert f"Built by {version} from" in tex
     # The Markdown itself is kept current too
-    assert "-->2.0<!--" in open("main.md", encoding="utf-8").read()
+    md = open("main.md", encoding="utf-8").read()
+    assert "-->2.0<!--" in md
+    assert "![B](docs/b.png)" in md
+    assert r"\subsection{The details}" in tex
+    assert r"\begin{longtable}" in tex
+    assert "{../docs/b.png}" in open("other/main.tex").read()
     # Only PDFs and LaTeX can be written
     result = subprocess.run(
         ["calkit", "latex", "from-markdown", "main.md", "-o", "main.html"],

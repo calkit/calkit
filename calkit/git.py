@@ -39,6 +39,26 @@ def rmtree(path: str) -> None:
         shutil.rmtree(path, onerror=make_writable)
 
 
+def get_web_url(url: str) -> str | None:
+    """A repo's URL as one to share, i.e., its web URL without any
+    credentials a remote has, or None if it isn't on the web, e.g., a local
+    path.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    from calkit.core import normalize_git_url
+
+    try:
+        parts = urlsplit(normalize_git_url(url).removesuffix(".git"))
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    netloc = parts.hostname + (f":{port}" if port else "")
+    return urlunsplit((parts.scheme, netloc, parts.path.rstrip("/"), "", ""))
+
+
 def get_repo(path: str | None = None) -> git.Repo:
     """Return a git.Repo for ``path`` (or cwd), searching parent dirs.
 

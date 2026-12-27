@@ -66,12 +66,12 @@ repos:
         entry: bash -c 'uv run python scripts/generate-docs-references.py'
         pass_filenames: false
         files: ^(calkit/.*\.py|scripts/generate-docs-references\.py)$
-      - id: sync-docs
-        name: sync docs into README
+      - id: update-readme
+        name: update docs included in README
         language: system
-        entry: bash -c 'uv run python scripts/sync-docs.py'
+        entry: uv run calkit update markdown README.md
         pass_filenames: false
-        files: ^(docs/.*\.md|README\.md|scripts/sync-docs\.py)$
+        files: ^(docs/.*\.md|README\.md)$
       - id: sync-resources
         name: sync project resources
         language: system

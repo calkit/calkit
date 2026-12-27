@@ -889,6 +889,11 @@ export const AnalyticsStatsSchema = {
       description:
         "Human visits as above that included a project page, leaving out projects owned by excluded accounts",
     },
+    active_cli_users: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "People who ran a CLI command in the window and share usage, so last_30_days is the CLI's MAU. Sharing is off unless turned on, so this is a lower bound. Told apart by a random ID for each install, not an account, so someone using two machines counts twice and none are excluded.",
+    },
     projects_viewed: {
       $ref: "#/components/schemas/ActiveCounts",
       description:
@@ -901,6 +906,7 @@ export const AnalyticsStatsSchema = {
     "active_visitors",
     "human_visits",
     "human_project_visits",
+    "active_cli_users",
     "projects_viewed",
   ],
   title: "AnalyticsStats",
@@ -5169,12 +5175,23 @@ export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "value", "table"],
+      enum: ["figure", "table", "value", "values", "result"],
       title: "Kind",
     },
     path: {
       type: "string",
       title: "Path",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
     },
     key: {
       anyOf: [
@@ -5197,6 +5214,17 @@ export const GoogleComponentSchema = {
         },
       ],
       title: "Format",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
     },
     slide_id: {
       type: "string",
@@ -5243,7 +5271,7 @@ export const GoogleComponentSchema = {
   required: ["kind", "path", "slide_id", "element_id", "tag"],
   title: "GoogleComponent",
   description:
-    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+    "A project component a presentation shows, found by its alt text\ntitle, with its name and project as the link gives them, since the hub\ndoesn't look them up.",
 } as const
 
 export const GoogleComponentsPutSchema = {

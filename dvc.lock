@@ -343,8 +343,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: a171457da246f10afceba0ba25af5c2e
-      size: 178294
+      md5: 791d4aa37eca6f66b4041654b18d79bb
+      size: 180432
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -371,27 +371,27 @@ stages:
       nfiles: 1
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: d3d7a01703806ea40bdd5d4bb4b55340
-      size: 36966
+      md5: 8116286d33d998f6aa07d5dabefa8dff
+      size: 36974
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 2f3143943d6f5d8b5ee8c148663f6609
+      md5: 67aca406a40aefa673d1e5721d1731c5
       size: 125460
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 4c17460d3b875a0a14bab04bd36f20c7
-      size: 173608
+      md5: 92867ef30fe24dd2d15eb61e44f79c35
+      size: 173609
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 4c17460d3b875a0a14bab04bd36f20c7
-      size: 173608
+      md5: 92867ef30fe24dd2d15eb61e44f79c35
+      size: 173609
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 2f3143943d6f5d8b5ee8c148663f6609
+      md5: 67aca406a40aefa673d1e5721d1731c5
       size: 125460
     - path: scripts/.python-version
       hash: md5
@@ -424,8 +424,8 @@ stages:
       size: 100266
     - path: calkit/latex.py
       hash: md5
-      md5: a171457da246f10afceba0ba25af5c2e
-      size: 178294
+      md5: 791d4aa37eca6f66b4041654b18d79bb
+      size: 180432
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -465,13 +465,13 @@ stages:
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 4c17460d3b875a0a14bab04bd36f20c7
-      size: 173608
+      md5: 92867ef30fe24dd2d15eb61e44f79c35
+      size: 173609
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 4c17460d3b875a0a14bab04bd36f20c7
-      size: 173608
+      md5: 92867ef30fe24dd2d15eb61e44f79c35
+      size: 173609
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: d3d7a01703806ea40bdd5d4bb4b55340
-      size: 36966
+      md5: 8116286d33d998f6aa07d5dabefa8dff
+      size: 36974

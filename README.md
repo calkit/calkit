@@ -17,7 +17,7 @@
   </a>
 </p>
 
-<!-- INCLUDE: docs/index.md -->
+<!-- calkit include path=docs/index.md section=home site-url=https://docs.calkit.org -->
 
 Calkit makes it easy to create
 [single-button reproducible](https://doi.org/10.1190/1.1822162)
@@ -190,11 +190,11 @@ which is a critical feature to have when using generative AI.
   and syncing figures and results with Overleaf directly in Chrome,
   Microsoft Edge, and more.
 
-<!-- END INCLUDE -->
+<!-- /calkit include -->
 
 ## Installation
 
-<!-- INCLUDE: docs/installation.md +1 -->
+<!-- calkit include path=docs/installation.md section=installation shift-headings=1 site-url=https://docs.calkit.org -->
 
 On Linux, macOS, or Windows Git Bash,
 install Calkit and [uv](https://docs.astral.sh/uv/)
@@ -437,11 +437,11 @@ On a computer your organization manages,
 an App Control policy set by your IT department can cause the same errors,
 so ask them to allow the files instead.
 
-<!-- END INCLUDE -->
+<!-- /calkit include -->
 
 ## Quickstart
 
-<!-- INCLUDE: docs/quickstart.md +1 -->
+<!-- calkit include path=docs/quickstart.md section=quickstart shift-headings=1 site-url=https://docs.calkit.org -->
 
 <!-- prettier-ignore -->
 > [!NOTE]
@@ -506,7 +506,7 @@ calkit show question 1
 ```
 
 ```markdown
-## 1. How does the system respond to increasing $x$?
+# 1. How does the system respond to increasing $x$?
 
 `H A - -`
 
@@ -516,7 +516,7 @@ calkit show question 1
 
 **Answer:** $y$ increases quadratically with $x$, not linearly ($R^2 = 0.985$ for the quadratic fit).
 
-### Evidence
+## Evidence
 
 - Figure `figures/x-vs-y.png`
 - Value `results/summary.json` as `r2` at `r_squared_quadratic` = 0.985
@@ -689,7 +689,7 @@ or
 
 > Create me a new Calkit project that answers the question: ...
 
-<!-- END INCLUDE -->
+<!-- /calkit include -->
 
 ## Get involved
 
@@ -698,18 +698,18 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to learn how to get involved.
 
 ## Acknowledgements
 
-<!-- INCLUDE: docs/acknowledgements.md +1 -->
+<!-- calkit include path=docs/acknowledgements.md section=acknowledgements shift-headings=1 site-url=https://docs.calkit.org -->
 
 Calkit is supported by the
 [Caltech Schmidt Academy of Software Engineering](https://sase.caltech.edu).
 
 <p align="center">
   <a href="https://sase.caltech.edu" target="_blank">
-    <img width="40%" src="docs/img/caltech.png" alt="Caltech SASE">
+    <img width="40%" src="https://docs.calkit.org/img/caltech.png" alt="Caltech SASE">
   </a>
 <a href="https://schmidtsciences.org/" target="_blank">
-    <img width="40%" src="docs/img/schmidt-sciences.png" alt="Schmidt Sciences">
+    <img width="40%" src="https://docs.calkit.org/img/schmidt-sciences.png" alt="Schmidt Sciences">
   </a>
 </p>
 
-<!-- END INCLUDE -->
+<!-- /calkit include -->

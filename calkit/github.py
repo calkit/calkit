@@ -78,6 +78,25 @@ put = partial(_request, "put")
 delete = partial(_request, "delete")
 
 
+def get_release(repo_name: str, tag_name: str) -> dict | None:
+    """Get the release published for a tag in ``repo_name``, i.e.,
+    ``owner/repo``, or None if there isn't one, e.g., since it's still a
+    draft there.
+    """
+    from urllib.parse import quote
+
+    resp = requests.get(
+        get_base_url()
+        + f"/repos/{repo_name}/releases/tags/{quote(tag_name, safe='/')}",
+        headers={"Authorization": f"Bearer {get_token()}"},
+    )
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    release: dict = resp.json()
+    return release
+
+
 def create_release(
     repo_name: str,
     tag_name: str,

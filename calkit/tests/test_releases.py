@@ -635,6 +635,52 @@ def test_prompt_authors(monkeypatch):
     assert settings.orcid is None
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows ends a stopped process outright"
+)
+def test_publish_to_github(tmp_dir, tmp_path_factory, monkeypatch):
+    import signal
+    import time
+
+    import calkit.github
+    import calkit.releases
+
+    def get_remote_refs() -> str:
+        return subprocess.check_output(
+            ["git", "ls-remote", remote_dir], text=True
+        )
+
+    def stop(*args, **kwargs) -> None:
+        # The tag is up by the time GitHub is asked for the release
+        assert "refs/tags/v1" in get_remote_refs()
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    # A local repo stands in for the one on GitHub
+    remote_dir = str(tmp_path_factory.mktemp("remote") / "remote.git")
+    github_url = "https://github.com/test-owner/test-project"
+    with open("data.csv", "w") as f:
+        f.write("x,y\n1,2\n")
+    for cmd in [
+        ["git", "init", "-q"],
+        ["git", "init", "-q", "--bare", remote_dir],
+        ["git", "remote", "add", "origin", github_url],
+        ["git", "config", f"url.{remote_dir}.insteadOf", github_url],
+        ["git", "add", "data.csv"],
+        ["git", "commit", "-qm", "Add data"],
+    ]:
+        subprocess.check_call(cmd)
+    # Stopped partway, e.g., by a canceled workflow run, it leaves no tag
+    # here or on the remote
+    monkeypatch.setattr(calkit.github, "create_release", stop)
+    handler = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(KeyboardInterrupt):
+        calkit.releases.publish_to_github("v1", ["data.csv"], {})
+    assert not git.Repo().tags
+    assert get_remote_refs() == ""
+    assert signal.getsignal(signal.SIGTERM) is handler
+
+
 def test_remove_draft(tmp_dir, monkeypatch, httpserver):
     monkeypatch.setenv(
         "CALKIT_INVENIO_BASE_URL_ZENODO", httpserver.url_for("").rstrip("/")

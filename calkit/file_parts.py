@@ -39,9 +39,10 @@ A range of any text file's lines, compared as text, is ``*lines:<range>``,
 e.g., ``*lines:12-40``, and the lines between a fragment's markers are
 ``*fragment:<name>``. Keys can't otherwise start with ``*``.
 
-The parts of a Markdown file are what others include from it, named as the
-include names them, e.g., ``section=install``, or ``all`` for the whole
-file; see ``calkit.markdown.get_included_text``.
+What one Markdown file includes from another is ``*include:<part>``, with
+the part named as the include names it, e.g., ``*include:section=install``,
+or ``*include:*`` for all of the file; see
+``calkit.markdown.read_include_part``.
 """
 
 from __future__ import annotations
@@ -71,6 +72,9 @@ WHOLE_FILE = "*"
 LINES = "*lines:"
 # What starts the section for a fragment, i.e., the lines between its markers
 FRAGMENT = "*fragment:"
+# What starts the section for what one Markdown file includes from another
+INCLUDE = "*include:"
+MARKDOWN_SUFFIXES = (".md", ".markdown")
 # A key a stage names in calkit.yaml, told apart from the parts of it Calkit
 # itself has stages depend on, which don't hold just what the file does
 KEY = "*key:"
@@ -126,8 +130,8 @@ def get_input_section(source: str, key: str) -> str:
 def is_from_source(source: str, section: str) -> bool:
     """Whether a part holds what its file does under a key, or in some of
     its lines, so it can be worked out from the file alone, i.e., any but
-    the parts of a ``calkit.yaml`` Calkit has stages depend on, and what one
-    Markdown file includes from another, which can include more itself."""
+    the parts of a ``calkit.yaml`` Calkit has stages depend on, and those
+    earlier versions named otherwise."""
     if section.startswith("*"):
         return True
     suffix = posixpath.splitext(source)[1].lower()
@@ -169,7 +173,7 @@ def describe_key(key: str) -> str:
     if lines is None:
         if key.startswith(FRAGMENT):
             return f"fragment={key.removeprefix(FRAGMENT)}"
-        return key.removeprefix(KEY)
+        return key.removeprefix(KEY).removeprefix(INCLUDE)
     start, end = lines
     return f"line {start}" if start == end else f"lines {start}-{end}"
 
@@ -207,8 +211,12 @@ def read_fragments(text: str, source: str) -> dict[str, list[str]]:
     ``ValueError`` if a marker can't be read, or a fragment isn't ended or
     is marked twice.
     """
+    import calkit.markdown
     from calkit.markdown import check_name, parse_attrs
 
+    # A Markdown file's can be in examples, which are left alone
+    if source.lower().endswith(MARKDOWN_SUFFIXES):
+        return calkit.markdown.read_fragments(text, source)
     fragments: dict[str, list[str]] = {}
     names: list[str] = []
     for n, line in enumerate(text.removesuffix("\n").split("\n"), start=1):
@@ -870,6 +878,7 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
     from the file's content. Both raise
     ``ValueError``, saying what's wrong, if the file can't be read or has no
     such key."""
+    import calkit.markdown
     from calkit.questions import parse_evidence_text
 
     suffix = posixpath.splitext(source)[1].lower()
@@ -909,12 +918,16 @@ def read_source(content: bytes, source: str) -> Callable[[str], Any]:
                 ) from None
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
-        if key.startswith(FRAGMENT):
-            name = key.removeprefix(FRAGMENT)
+        if key.startswith((FRAGMENT, INCLUDE)):
             try:
+                if key.startswith(INCLUDE):
+                    return calkit.markdown.read_include_part(
+                        read_text(), source, key.removeprefix(INCLUDE)
+                    )
                 fragments = get_fragments()
             except UnicodeDecodeError as e:
                 raise ValueError(f"Can't read {source} as text: {e}") from e
+            name = key.removeprefix(FRAGMENT)
             if name not in fragments:
                 known = ", ".join(sorted(fragments)) or "none"
                 raise ValueError(
@@ -1165,7 +1178,7 @@ def describe(paths: list[str]) -> list[str]:
         if source not in grouped:
             grouped[source] = (len(out), {})
             out.append(source)
-        if section == WHOLE_FILE:
+        if section in (WHOLE_FILE, INCLUDE + WHOLE_FILE):
             continue
         items = grouped[source][1].setdefault(section, [])
         if item is not None and item not in items:

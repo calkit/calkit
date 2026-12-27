@@ -260,6 +260,39 @@ y = 2
             file_parts.read_fragments(bad, "a.R")
     with pytest.raises(ValueError, match="as text"):
         file_parts.read_source(b"\xff\xfe", "run.m")("*fragment:a")
+    # In a Markdown file, those in examples are left alone, and what another
+    # file includes leaves out its values and what it includes itself
+    text = """# Top
+<!-- calkit fragment name=a -->
+```python
+# calkit fragment name=b
+```
+Is <!-- ckvalue r.json v -->3<!-- /ckvalue -->.
+<!-- calkit include path=b.md -->
+Copy.
+<!-- /calkit include -->
+<!-- /calkit fragment -->
+"""
+    get = file_parts.read_source(text.encode(), "a.md")
+    lines = text.splitlines()[2:-1]
+    assert get("*fragment:a") == lines
+    with pytest.raises(ValueError, match="has no fragment 'b'"):
+        get("*fragment:b")
+    lines[3] = "Is <!-- ckvalue r.json v --><!-- /ckvalue -->."
+    del lines[5]
+    included = "\n".join(lines) + "\n"
+    assert get("*include:fragment=a") == included
+    assert (
+        get("*include:*")
+        == get("*include:section=top")
+        == ("# Top\n" + included)
+    )
+    assert file_parts.describe(
+        [
+            file_parts.get_path("a.md", "*include:section=top"),
+            file_parts.get_path("b.md", "*include:*"),
+        ]
+    ) == ["a.md (section=top)", "b.md"]
 
 
 def test_read_python():

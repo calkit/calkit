@@ -222,10 +222,18 @@ def test_compile_time_inputs(tmp_path):
     files = {
         "config.yaml": "tilt: 6\nplot: 1\n",
         "lib/helpers.py": "def f():\n    return 1\n",
+        "docs/a.md": "# A\n\n## Install\n\nRun it.\n\n## Use\n\nUse it.\n",
     }
+    # Including what one Markdown file includes from another
+    install = "*include:section=install"
+    included = file_parts.get_path("docs/a.md", install)
     _commit(repo, files, "add sources")
     dvc_yaml["stages"] = {
-        "sim": {"cmd": "x", "deps": [config, helper], "outs": ["qa.tex"]}
+        "sim": {
+            "cmd": "x",
+            "deps": [config, helper, included],
+            "outs": ["qa.tex"],
+        }
     }
     dvc_lock["stages"] = {
         "sim": {
@@ -245,6 +253,7 @@ def test_compile_time_inputs(tmp_path):
                 for path, source, key in [
                     (config, "config.yaml", "tilt"),
                     (helper, "lib/helpers.py", "f"),
+                    (included, "docs/a.md", install),
                 ]
             ],
             "outs": [{"path": "qa.tex", "md5": _md5("qa\n")}],
@@ -256,10 +265,15 @@ def test_compile_time_inputs(tmp_path):
         {
             "config.yaml": "# Deg\ntilt: 6\nplot: 2\n",
             "lib/helpers.py": "def f():  # One\n    return 1\n",
+            "docs/a.md": files["docs/a.md"].replace("Use it.", "Try it."),
         },
         "edit what doesn't matter",
     )
     assert statuses()["sim"].status == "up-to-date"
+    edited = files["docs/a.md"].replace("Run it.", "Run it twice.")
+    _commit(repo, {"docs/a.md": edited}, "edit what's included")
+    assert statuses()["sim"].modified_inputs == [included]
+    _commit(repo, {"docs/a.md": files["docs/a.md"]}, "put it back")
     _commit(repo, {"config.yaml": "tilt: 0\n"}, "edit tilt")
     assert statuses()["sim"].modified_inputs == [config]
     # One that's gone or can't be read isn't what the stage ran with, but

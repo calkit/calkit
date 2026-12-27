@@ -444,8 +444,33 @@ class FragmentInput(Model):
         return [FRAGMENT + name if name else "" for name in names]
 
 
+class MarkdownIncludeInput(Model):
+    """What one Markdown file includes from another, which the stage that
+    fills it in depends on: what a Markdown stage compiles to, rather than a
+    kind to write.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["markdown-include"]
+    path: str
+    # As the include names it, e.g., 'section=install', or '*' for all
+    part: str
+
+    @property
+    def keys(self) -> list[str]:
+        """The sections of the file to depend on, as the parts name them."""
+        from calkit.file_parts import INCLUDE
+
+        return [INCLUDE + self.part]
+
+
 # Inputs that are parts of files
-PART_INPUTS = (FilePartInput, PythonObjectInput, FragmentInput)
+PART_INPUTS = (
+    FilePartInput,
+    PythonObjectInput,
+    FragmentInput,
+    MarkdownIncludeInput,
+)
 
 
 class PathInput(Model):
@@ -476,6 +501,7 @@ class PathInput(Model):
             "file-part",
             "python-object",
             "fragment",
+            "markdown-include",
             "list-file",
         ):
             raise ValueError(f"a '{data['kind']}' input is not a path")

@@ -4297,6 +4297,7 @@ def is_file_part(entry: Any) -> bool:
         "file-part",
         "python-object",
         "fragment",
+        "markdown-include",
     )
 
 
@@ -5436,8 +5437,7 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
-        # The parts stages read, of calkit.yaml or of a Markdown file another
-        # includes, except the values quoted from references,
+        # The parts stages read, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
         written: set[str] = set()
@@ -5456,10 +5456,6 @@ def to_dvc(
                     part,
                     calkit.file_parts.get_calkit_yaml_data(
                         ck_info, section, part_item
-                    )
-                    if source == calkit.file_parts.CALKIT_YAML
-                    else calkit.markdown.get_included_text(
-                        source, section, wdir=wdir
                     ),
                     wdir=wdir,
                 )

@@ -1849,37 +1849,17 @@ def expand_ck_info(
                 "kind": "markdown-includes",
                 "environment": "_system",
                 "target_path": md_path,
+                "inputs": [
+                    {"kind": "markdown-include", "path": path, "part": part}
+                    for path, part in get_included_parts(
+                        read_path, md_path, wdir=wdir
+                    )
+                ],
             }
             for key in ("always_run", "frozen"):
                 if md_cfg.get(key) is not None:
                     sub[key] = md_cfg[key]
             out_stages[stage_name] = sub
-    # A file a stage writes isn't there to read a part of until it has run,
-    # so all of it is an input, which puts that stage first
-    made = {
-        Path(path).as_posix()
-        for stage in out_stages.values()
-        if isinstance(stage, dict)
-        for output in stage.get("outputs") or []
-        if isinstance(
-            path := output.get("path") if isinstance(output, dict) else output,
-            str,
-        )
-    }
-    for stage in out_stages.values():
-        if (
-            isinstance(stage, dict)
-            and stage.get("kind") == "markdown-includes"
-        ):
-            read_path = os.path.join(wdir or "", stage["target_path"])
-            stage["inputs"] = [
-                path
-                for path, _ in get_included_parts(
-                    read_path, stage["target_path"]
-                )
-                if path in made
-                or any(p.as_posix() in made for p in Path(path).parents)
-            ]
     return result
 
 
@@ -4632,6 +4612,77 @@ def shift_headings(text: str, n: int) -> str:
     return "".join(lines)
 
 
+def _get_included_lines(
+    include: _Include, scan: _IncludeScan, n_lines: int
+) -> tuple[int, int]:
+    """The lines of its file that an include names, given what's in the
+    file, as the first one and the one after the last. Raises ``ValueError``
+    if there's no such part, or more than one."""
+    if include.fragment is not None:
+        fragment = scan.fragments.get(include.fragment)
+        if fragment is None:
+            known = ", ".join(sorted(scan.fragments)) or "none"
+            raise ValueError(
+                f"'{include.path}' has no fragment named "
+                f"'{include.fragment}' (fragments: {known})"
+            )
+        return fragment.start + 1, fragment.end
+    if include.section is None and include.heading is None:
+        return 0, n_lines
+    # The lines from a section's heading, or after it, to the next heading
+    # at its level or above
+    if include.section is not None:
+        what = f"'{include.section}'"
+        matches = [h for h in scan.headings if include.section in h.ids]
+    else:
+        what = f"headed '{include.heading}'"
+        matches = [h for h in scan.headings if h.text == include.heading]
+    if not matches:
+        known = ", ".join(h.ids[-1] for h in scan.headings) or "none"
+        raise ValueError(
+            f"'{include.path}' has no section {what} (sections: {known})"
+        )
+    if len(matches) > 1:
+        raise ValueError(
+            f"More than one section of '{include.path}' is {what}, on lines "
+            f"{', '.join(str(h.line + 1) for h in matches)}; include one by "
+            "its id with 'section='"
+        )
+    heading = matches[0]
+    end = next(
+        (
+            h.line
+            for h in scan.headings
+            if h.line > heading.line and h.level <= heading.level
+        ),
+        n_lines,
+    )
+    return heading.line + (not include.with_heading), end
+
+
+def _wrap_in_values(
+    text: str, scan: _IncludeScan, start: int, end: int
+) -> str:
+    """Lines from ``start`` to ``end`` of a file, in the ``calkit values``
+    blocks they're in there.
+
+    Markers naming no results file take the block's, so the blocks open
+    where the lines start are opened before them, and those open where they
+    end are ended after them.
+    """
+    start_paths = scan.values_paths[start]
+    opened = [p for p in start_paths if p is not None]
+    n_open = len(scan.values_paths[end]) - (len(start_paths) - len(opened))
+    return (
+        "".join(
+            f"<!-- calkit values path={format_attr_value(p)} -->\n"
+            for p in opened
+        )
+        + text
+        + "<!-- /calkit values -->\n" * max(n_open, 0)
+    )
+
+
 def _resolve_includes(
     text: str,
     markdown_path: str,
@@ -4648,53 +4699,6 @@ def _resolve_includes(
     to ``read_paths``. With ``missing_ok``, an include of a file that
     doesn't exist is left as it is rather than an error.
     """
-
-    def get_section_lines(
-        include: _Include, scan: _IncludeScan, n_lines: int, line_number: int
-    ) -> tuple[int, int]:
-        # The lines from a section's heading, or after it, to the next
-        # heading at its level or above
-        if include.section is not None:
-            matches = [h for h in scan.headings if include.section in h.ids]
-        else:
-            matches = [h for h in scan.headings if h.text == include.heading]
-        if not matches:
-            known = [h.ids[-1] for h in scan.headings]
-            raise MarkdownParseError(
-                f"'{include.path}' has no section "
-                + (
-                    f"'{include.section}'"
-                    if include.section is not None
-                    else f"headed '{include.heading}'"
-                )
-                + f" (sections: {', '.join(known) or 'none'})",
-                path=markdown_path,
-                line=line_number,
-            )
-        if len(matches) > 1:
-            raise MarkdownParseError(
-                f"More than one section of '{include.path}' is "
-                + (
-                    f"'{include.section}'"
-                    if include.section is not None
-                    else f"headed '{include.heading}'"
-                )
-                + f", on lines {', '.join(str(h.line + 1) for h in matches)}"
-                + "; include one by its id with 'section='",
-                path=markdown_path,
-                line=line_number,
-            )
-        heading = matches[0]
-        end = next(
-            (
-                h.line
-                for h in scan.headings
-                if h.line > heading.line and h.level <= heading.level
-            ),
-            n_lines,
-        )
-        start = heading.line if include.with_heading else heading.line + 1
-        return start, end
 
     scan = _scan_includes(text, markdown_path, line_offset=line_offset)
     if not scan.includes:
@@ -4730,23 +4734,14 @@ def _resolve_includes(
             source_text = f.read()
         source_lines = source_text.splitlines(keepends=True)
         source_scan = _scan_includes(source_text, include.path)
-        if include.fragment is not None:
-            fragment = source_scan.fragments.get(include.fragment)
-            if fragment is None:
-                known = ", ".join(sorted(source_scan.fragments)) or "none"
-                raise MarkdownParseError(
-                    f"'{include.path}' has no fragment named "
-                    f"'{include.fragment}' (fragments: {known})",
-                    path=markdown_path,
-                    line=line_number,
-                )
-            start, end = fragment.start + 1, fragment.end
-        elif include.part is not None:
-            start, end = get_section_lines(
-                include, source_scan, len(source_lines), line_number
+        try:
+            start, end = _get_included_lines(
+                include, source_scan, len(source_lines)
             )
-        else:
-            start, end = 0, len(source_lines)
+        except ValueError as e:
+            raise MarkdownParseError(
+                str(e), path=markdown_path, line=line_number
+            ) from None
         body = _resolve_includes(
             "".join(source_lines[start:end]),
             include.path,
@@ -4759,22 +4754,7 @@ def _resolve_includes(
         body = _strip_include_markers(body)
         if body and not body.endswith("\n"):
             body += "\n"
-        # Markers naming no results file take the block's, as they did
-        # where they're from, so the blocks open where it starts are opened
-        # before it, and those open where it ends are ended after it
-        start_paths = source_scan.values_paths[start]
-        opened = [p for p in start_paths if p is not None]
-        n_open = len(source_scan.values_paths[end]) - (
-            len(start_paths) - len(opened)
-        )
-        body = (
-            "".join(
-                f"<!-- calkit values path={format_attr_value(p)} -->\n"
-                for p in opened
-            )
-            + body
-            + "<!-- /calkit values -->\n" * max(n_open, 0)
-        )
+        body = _wrap_in_values(body, source_scan, start, end)
         source_dir = os.path.dirname(include.path)
         if include.site_url is not None:
             body = link_to_site(
@@ -4964,50 +4944,103 @@ def _check_includes_not_edited(
 
 
 def get_included_parts(
-    fpath: str, markdown_path: str
+    fpath: str, markdown_path: str, wdir: str | None = None
 ) -> list[tuple[str, str]]:
-    """The parts of other files the Markdown file at ``fpath`` includes, as
-    each file and which part of it, e.g., ``section=install``, or ``all``."""
-    if not os.path.isfile(fpath):
-        return []
-    with open(fpath, encoding="utf-8") as f:
-        text = f.read()
-    includes = _scan_includes(text, Path(markdown_path).as_posix()).includes
-    parts = [
-        (
-            i.path,
-            f"fragment={i.fragment}" if i.fragment else i.part or "all",
-        )
-        for i in includes
-    ]
-    return list(dict.fromkeys(parts))
+    """The parts of other files the Markdown file at ``fpath`` includes, and
+    the parts those include, as each file and which part of it, e.g.,
+    ``section=install``, or ``*`` for all of it."""
+    parts: list[tuple[str, str]] = []
+
+    def add_parts(text: str, path: str) -> None:
+        for i in _scan_includes(text, path).includes:
+            part = next(
+                (
+                    f"{kind}={name}"
+                    for kind, name in [
+                        ("fragment", i.fragment),
+                        ("section", i.section),
+                        ("heading", i.heading),
+                    ]
+                    if name is not None
+                ),
+                "*",
+            )
+            if (i.path, part) in parts:
+                continue
+            parts.append((i.path, part))
+            # One that isn't there, or can't be read, has nothing more to
+            # add, and is an error for what reads the part
+            try:
+                with open(
+                    os.path.join(wdir or "", i.path), encoding="utf-8"
+                ) as f:
+                    text = f.read()
+                add_parts(read_include_part(text, i.path, part), i.path)
+            except (OSError, ValueError):
+                continue
+
+    if os.path.isfile(fpath):
+        with open(fpath, encoding="utf-8") as f:
+            text = f.read()
+        add_parts(text, Path(markdown_path).as_posix())
+    return parts
 
 
-def get_included_text(
-    path: str, part: str, wdir: str | None = None
-) -> str | None:
-    """What a file including a part of the one at ``path`` shows, for a
-    stage to depend on, or None if there's no such part, which filling it in
-    says.
+def read_include_part(text: str, path: str, part: str) -> str:
+    """What a file including a part of the one at ``path`` shows, from that
+    file's text, for a stage to depend on. Raises ``ValueError`` if there's
+    no such part.
 
-    That's with its own includes filled in, and without the text of its
-    values, which are filled in by the file including it.
+    That's without the text of its own includes, each of which is another
+    part, or of its values, which are filled in by the file including it.
     """
-    # A section's heading is part of it, though it may be left out
-    attrs = "" if part == "all" else f" {part}"
-    if part.startswith(("section=", "heading=")):
-        attrs += " with-heading=true"
-    text = (
-        f"<!-- calkit include path={format_attr_value(path)}{attrs} -->\n"
-        "<!-- /calkit include -->\n"
+    kind, _, name = part.partition("=")
+    include = _Include(
+        path=path,
+        fragment=name if kind == "fragment" else None,
+        section=name if kind == "section" else None,
+        heading=name if kind == "heading" else None,
+        # It's part of the section, though it may be left out
+        with_heading=True,
+        shift_headings=0,
+        site_url=None,
+        site_dir="",
+        marker="",
+        start=0,
+        end=0,
     )
-    try:
-        text = _resolve_includes(
-            text, "included.md", wdir=wdir, stack=[], read_paths=[]
+    scan = _scan_includes(text, path)
+    lines = text.splitlines(keepends=True)
+    start, end = _get_included_lines(include, scan, len(lines))
+    markers = (_FRAGMENT_RE, _FRAGMENT_END_RE)
+    fenced = _get_fenced(lines)
+    held = {n for i in scan.includes for n in range(i.start + 1, i.end)}
+    body = "".join(
+        lines[n]
+        for n in range(start, end)
+        if n not in held
+        and (
+            fenced[n]
+            or not any(r.match(lines[n].rstrip("\r\n")) for r in markers)
         )
-    except (OSError, MarkdownParseError):
-        return None
-    return _blank_values("".join(text.splitlines(keepends=True)[1:-1]))
+    )
+    return _blank_values(_wrap_in_values(body, scan, start, end))
+
+
+def read_fragments(text: str, path: str) -> dict[str, list[str]]:
+    """The lines of each fragment in a Markdown file's text, by name, without
+    any fragment's markers."""
+    lines = text.splitlines()
+    fragments = _scan_includes(text, path).fragments
+    marker_lines = {n for f in fragments.values() for n in (f.start, f.end)}
+    return {
+        name: [
+            lines[n]
+            for n in range(f.start + 1, f.end)
+            if n not in marker_lines
+        ]
+        for name, f in fragments.items()
+    }
 
 
 def _blank_values(text: str) -> str:

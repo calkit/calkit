@@ -42,6 +42,7 @@ from calkit.models.io import (
     GoogleSlideOutput,
     InputsFromStageOutputs,
     ListFile,
+    MarkdownIncludeInput,
     PathInput,
     PathOutput,
     PythonObjectInput,
@@ -73,6 +74,7 @@ StageInput = (
     | FilePartInput
     | PythonObjectInput
     | FragmentInput
+    | SkipJsonSchema[MarkdownIncludeInput]
     | ListFile
     | PathInput
     | InputsFromStageOutputs
@@ -5113,22 +5115,6 @@ class _MarkdownIncludesStage(Stage):
     def dvc_cmd(self) -> str:
         path = shlex.quote(self.target_path)
         return f"calkit update markdown {path} --allow-missing"
-
-    def get_file_parts(
-        self, ck_info: dict, project_dir: str | None = None
-    ) -> list[str]:
-        import calkit.file_parts
-        import calkit.markdown
-
-        # A file another stage writes is an input as a whole
-        return [
-            calkit.file_parts.get_path(path, part)
-            for path, part in calkit.markdown.get_included_parts(
-                os.path.join(project_dir or ".", self.target_path),
-                self.target_path,
-            )
-            if path not in self.inputs
-        ]
 
 
 class _MarkdownPdfStage(Stage):

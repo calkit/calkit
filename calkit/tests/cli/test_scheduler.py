@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 import typer
@@ -987,9 +988,10 @@ def test_build_htcondor_submit(tmp_dir, monkeypatch, capsys):
     assert build(name="s@2")[0]["executable"] != description["executable"]
     # An image served from a folder is copied there once, named by content
     os.makedirs("served")
-    monkeypatch.setenv("SERVED", os.path.abspath("served"))
+    monkeypatch.setenv("SERVED", str(Path("served").resolve()))
     image = build(osdf_dir="$SERVED")[0]["container_image"]
-    assert image.startswith(f"osdf://{os.path.abspath('served')}/calkit/py-x-")
+    served = Path("served").resolve().as_posix()
+    assert image.startswith(f"osdf://{served}/calkit/py-x-")
     assert build(osdf_dir="$SERVED")[0]["container_image"] == image
     assert len(os.listdir("served/calkit")) == 1
     # Without an environment, a script is run from the project's folder

@@ -1857,7 +1857,7 @@ def _put_image_in_osdf(image: str, env_name: str, osdf_dir: str) -> str:
         tmp = f"{dest}.{uuid.uuid4().hex[:8]}.tmp"
         shutil.copyfile(image, tmp)
         os.replace(tmp, dest)
-    return f"osdf://{dest}"
+    return f"osdf://{Path(dest).as_posix()}"
 
 
 @scheduler_app.command(name="queue|q")

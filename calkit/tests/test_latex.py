@@ -362,7 +362,22 @@ def test_ck_components(tmp_dir):
     plan = calkit.latex.plan_ck_components(
         [
             calkit.latex.CkComponent("value", "r.json", "x", format=fmt)
-            for fmt in [".2f", ",d", ".2r", "round-mode=places", ".2q", ".2q"]
+            for fmt in [
+                ".2f",
+                ",d",
+                ".2r",
+                ".2m",
+                ".1\\%",
+                "+.2f",
+                "+.0\\%",
+                "+.2m",
+                ",.0\\%",
+                "-.2f",
+                "round-mode=places",
+                ".2q",
+                ".2q",
+                "+.2q",
+            ]
         ]
         + [
             calkit.latex.CkComponent(
@@ -374,6 +389,7 @@ def test_ck_components(tmp_dir):
     )
     assert [p for p in plan.problems if "format" in p] == [
         "Unknown format '.2q' for x from r.json; shown unformatted",
+        "Unknown format '+.2q' for x from r.json; shown unformatted",
         "Unknown format 'abc' for 's' quoted from 'liu'; shown unformatted",
     ]
     # Nothing is read through a link out of the project, e.g., one committed

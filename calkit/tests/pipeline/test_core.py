@@ -3587,8 +3587,40 @@ def test_translate_run_targets(tmp_dir):
     assert parent == ["fit[a]", "fit[b c]", "fit[b c]", "sweep@a"]
 
 
+def test_to_dvc_stage_outputs_across_folders(tmp_dir):
+    stage = {"kind": "shell-command", "command": "x", "environment": "_system"}
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    stages = calkit.pipeline.to_dvc(
+        {
+            "pipeline": {
+                "stages": {
+                    "sims": stage
+                    | {"wdir": "sims", "outputs": ["raw/{case}.txt"]}
+                    | cases,
+                    "same": stage
+                    | {
+                        "wdir": "sims",
+                        "inputs": [{"from_stage_outputs": "sims@a"}],
+                    },
+                    "other": stage
+                    | {
+                        "wdir": "post",
+                        "inputs": [{"from_stage_outputs": "sims@a"}],
+                    },
+                    "top": stage
+                    | {"inputs": [{"from_stage_outputs": "sims"}]},
+                }
+            }
+        },
+        write=False,
+    )
+    assert stages["same"]["deps"] == ["raw/a.txt"]
+    assert stages["other"]["deps"] == ["../sims/raw/a.txt"]
+    assert stages["top"]["deps"] == ["sims/raw/a.txt", "sims/raw/b.txt"]
+
+
 def test_get_gated_stages_finding_paths(tmp_dir):
-    def get_gated(**stages: dict) -> set[str]:
+    def get_gated(blocked_by: dict | None = None, **stages: dict) -> set[str]:
         gated, errors = calkit.pipeline.get_gated_stages(
             {
                 "pipeline": {
@@ -3603,6 +3635,7 @@ def test_get_gated_stages_finding_paths(tmp_dir):
                 }
             },
             interactive=False,
+            blocked_by=blocked_by,
         )
         assert not errors
         return set(gated)
@@ -3651,6 +3684,64 @@ def test_get_gated_stages_finding_paths(tmp_dir):
         assert get_gated(
             up=each_up | {"requirements": up["requirements"]}, down=down
         ) == {"up", "down@git", "down@calkit-test-no-such-app"}
+    # An item taking one that's already here can run, though the stage that
+    # makes it is skipped as a whole, with paths relative to each stage's
+    # folder, and each waits on what it needs
+    os.makedirs("sub")
+    with open("sub/up-git.txt", "w") as f:
+        f.write("")
+    each_up |= {"requirements": up["requirements"], "wdir": "sub"}
+    taken = down
+    detected = {
+        "command": "down {app}",
+        "iterate_over": iterate_over,
+        "wdir": "sub",
+        "detect_inputs": True,
+    }
+    os.makedirs("sub/.calkit/detected-inputs/down")
+    for app in ["git", "calkit-test-no-such-app"]:
+        path = f"sub/.calkit/detected-inputs/down/{app}.json"
+        with open(path, "w") as f:
+            json.dump({"inputs": [f"up-{app}.txt"]}, f)
+    for detects in (False, True):
+        each_up["detect_inputs"] = detects
+        for down in (taken, detected):
+            blocked_by: dict = {}
+            gated = get_gated(blocked_by, up=each_up, down=down)
+            assert gated == {"up", "down@calkit-test-no-such-app"}
+            assert blocked_by == {"down@calkit-test-no-such-app": {"up"}}
+    # What a skipped stage makes isn't known without the file listing it,
+    # nor from its items if it has none, but what comes after still waits
+    lists = {
+        "command": "up",
+        "outputs": [{"kind": "list-file", "path": "outs.txt"}],
+    }
+    lister = up | {"outputs": ["outs.txt"]}
+    down = {"command": "down", "inputs": [{"from_stage_outputs": "up"}]}
+    assert get_gated(lister=lister, up=lists, down=down) == {
+        "lister",
+        "up",
+        "down",
+    }
+    empty = [{"arg_name": "app", "values": ["git"], "exclude": ["git"]}]
+    assert get_gated(
+        up=up | {"iterate_over": empty},
+        down={"command": "down", "inputs": ["up.txt"]},
+    ) == {"up", "down"}
+    # What a stage runs is needed too, and one item can need another's
+    script = {"kind": "shell-script", "script_path": "up.txt"}
+    assert get_gated(up=up, down=script) == {"up", "down"}
+    steps = [
+        {"arg_name": ["old", "new"], "values": [[i, i + 1] for i in range(5)]}
+    ]
+    step = {
+        "command": "step",
+        "iterate_over": steps,
+        "inputs": ["step-{old}.txt"],
+        "outputs": ["step-{new}.txt"],
+    }
+    first = up | {"outputs": ["step-0.txt"]}
+    assert len(get_gated(up=first, step=step)) == 6
 
 
 def test_get_upstream_stages_by_project(tmp_dir):
@@ -6225,6 +6316,142 @@ def test_get_gated_stages(tmp_dir, monkeypatch, capsys):
         "token-after": {"lab-maker"},
         "late": {"lab-maker"},
     }
+    # An iterated stage skipped as a whole, since its requirements don't
+    # depend on its items' values, would make each item's outputs
+    cases = {"iterate_over": [{"arg_name": "case", "values": ["a", "b"]}]}
+    blocked_by = {}
+    os.makedirs("raw/a")
+    gated, errors = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage(
+                        "lab",
+                        outputs=["raw/{case}", {"path": "made/{case}"}],
+                        **cases,
+                    ),
+                    "all-of-it": make_stage(
+                        "here", inputs=[{"from_stage_outputs": "sims"}]
+                    ),
+                    "one-case": make_stage("here", inputs=["raw/b/u.csv"]),
+                    "each-case": make_stage(
+                        "here",
+                        inputs=["raw/{case}"],
+                        outputs=["out/{case}"],
+                        **cases,
+                    ),
+                    "each-case-after": make_stage(
+                        "here",
+                        inputs=["out/{case}"],
+                        outputs=["after/{case}"],
+                        **cases,
+                    ),
+                    "no-case": make_stage("here", inputs=["raw/c"]),
+                }
+            },
+        },
+        interactive=False,
+        blocked_by=blocked_by,
+    )
+    # Each item of one after it waits only on what that item needs, so one
+    # whose input is already here can run
+    assert set(gated) == {
+        "sims",
+        "all-of-it",
+        "one-case",
+        "each-case@b",
+        "each-case-after@b",
+    }
+    assert "'raw/b' from stage 'sims'" in gated["one-case"]
+    assert "'out/b' from stage 'each-case@b'" in gated["each-case-after@b"]
+    assert blocked_by == {
+        "all-of-it": {"sims"},
+        "one-case": {"sims"},
+        "each-case@b": {"sims"},
+        "each-case-after@b": {"each-case@b"},
+    }
+    assert errors == {}
+    # One all of whose items wait on the same stages is gated as a whole.
+    # Paths are relative to each stage's working directory. One offered its
+    # own requirements waits on what its items need too.
+    os.makedirs("study/here")
+    for case in ["a", "b"]:
+        with open(f"study/here/{case}", "w") as f:
+            f.write(case)
+    blocked_by, unmet = {}, {}
+    gated, errors = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage(
+                        "lab",
+                        wdir="study",
+                        outputs=["here/{case}", "gone/{case}"],
+                        **cases,
+                    ),
+                    "made": make_stage(
+                        "here", wdir="study", inputs=["here/{case}"], **cases
+                    ),
+                    "unmade": make_stage(
+                        "here",
+                        inputs=["study/gone/{case}"],
+                        outputs=["next/{case}"],
+                        **cases,
+                    ),
+                    "after": make_stage(
+                        "here", inputs=["next/{case}"], **cases
+                    ),
+                    "elsewhere": make_stage(
+                        "here", inputs=["gone/{case}"], **cases
+                    ),
+                    "offered": make_stage(
+                        "lab", inputs=["study/gone/{case}"], **cases
+                    ),
+                }
+            },
+        },
+        interactive=False,
+        blocked_by=blocked_by,
+        requirements_by_stage=unmet,
+    )
+    assert set(gated) == {"sims", "unmade", "after", "offered"}
+    assert set(unmet) == {"sims", "offered"}
+    assert blocked_by == {
+        "unmade": {"sims"},
+        "after": {"unmade"},
+        "offered": {"sims"},
+    }
+    # Each stage's items are only worked out once, since there can be many
+    n_calls = 0
+    get_iteration_items = calkit.pipeline.core.get_iteration_items
+
+    def count_calls(*args, **kwargs):
+        nonlocal n_calls
+        n_calls += 1
+        return get_iteration_items(*args, **kwargs)
+
+    monkeypatch.setattr(
+        calkit.pipeline.core, "get_iteration_items", count_calls
+    )
+    many = {"iterate_over": [{"arg_name": "i", "values": list(range(50))}]}
+    gated, _ = calkit.pipeline.get_gated_stages(
+        {
+            "environments": ck_info["environments"],
+            "pipeline": {
+                "stages": {
+                    "sims": make_stage("lab", outputs=["gone/{i}"], **many),
+                    "each": make_stage(
+                        "here", inputs=["gone/{i}", "study/here/a"], **many
+                    ),
+                }
+            },
+        },
+        interactive=False,
+    )
+    assert set(gated) == {"sims", "each"}
+    assert n_calls <= 2
     # Meeting the requirement lets the stages run
     monkeypatch.setenv("CK_TEST_TOKEN", "x")
     monkeypatch.setenv("CALKIT_MOCK_SCHEDULER", "1")

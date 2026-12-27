@@ -1,16 +1,20 @@
-"""CLI for working with job schedulers (SLURM, PBS).
+"""CLI for working with job schedulers (SLURM, PBS, HTCondor).
 
 This module exposes a single typer app that dispatches to the right
 underlying scheduler binary (``sbatch``/``squeue``/``scancel`` for SLURM,
-``qsub``/``qstat``/``qdel`` for PBS) based on the environment kind.
+``qsub``/``qstat``/``qdel`` for PBS,
+``condor_submit``/``condor_q``/``condor_rm`` for HTCondor) based on the
+environment kind.
 Registered as ``scheduler|sch``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import posixpath
 import random
 import re
 import shlex
@@ -21,6 +25,7 @@ import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import typer
@@ -34,13 +39,18 @@ from calkit.cli import (
     raise_error,
     warn,
 )
+from calkit.environments import SCHEDULER_KINDS
 
 scheduler_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
 
-SCHEDULER_KINDS = ("slurm", "pbs")
 _BINARIES = {
     "slurm": {"submit": "sbatch", "query": "squeue", "cancel": "scancel"},
     "pbs": {"submit": "qsub", "query": "qstat", "cancel": "qdel"},
+    "htcondor": {
+        "submit": "condor_submit",
+        "query": "condor_q",
+        "cancel": "condor_rm",
+    },
 }
 
 SCHEDULER_DIR = os.path.join(".calkit", "scheduler")
@@ -52,6 +62,26 @@ LOCAL_DIR = os.path.join(".calkit", "local")
 # (e.g. `scheduler queue`) never see a half-written file.
 JOBS_DB_PATH = os.path.join(LOCAL_DIR, "scheduler-jobs.db")
 MOCK_DIR = os.path.join(LOCAL_DIR, "mock-scheduler")
+# Scripts HTCondor jobs run, and the event log of each, named by its ID
+HTCONDOR_DIR = os.path.join(LOCAL_DIR, "htcondor")
+# Submit commands Calkit works out from the stage
+HTCONDOR_RESERVED_COMMANDS = (
+    "arguments",
+    "error",
+    "executable",
+    "log",
+    "output",
+    "preserve_relative_paths",
+    "queue",
+    "transfer_output_files",
+)
+# Files a stage depends on that its job has no use for
+HTCONDOR_UNSENT_DIRS = (
+    ".calkit/env-locks/",
+    ".calkit/env-vars/",
+    ".calkit/scheduler/logs/",
+    ".calkit/stage-setup/",
+)
 # Serializes the check-for-a-free-slot-then-submit sequence across the
 # parallel batch processes that fan out an iterated stage. Without it they
 # would all see the same free slot and submit together, which is exactly what
@@ -70,7 +100,7 @@ MOCK_QUEUE_SLOT_POLL_INTERVAL = 0.25
 # wake, take the lock, and query the scheduler in lockstep.
 QUEUE_SLOT_POLL_JITTER = 0.25
 # When set, scheduler commands run jobs on the local host instead of
-# dispatching to a real SLURM/PBS install (see _mock_enabled).
+# dispatching to a real scheduler (see _mock_enabled).
 MOCK_ENV_VAR = "CALKIT_MOCK_SCHEDULER"
 
 
@@ -177,7 +207,7 @@ def _mock_enabled() -> bool:
     """Whether scheduler commands should run jobs locally.
 
     Enabled via the ``CALKIT_MOCK_SCHEDULER`` env var. Lets scheduler
-    workflows (and their tests) run on a plain host with no SLURM/PBS install:
+    workflows (and their tests) run on a plain host with no scheduler:
     jobs execute in the background, their output goes to the usual log files,
     and queue/cancel act on locally tracked processes.
     """
@@ -402,6 +432,70 @@ def _parse_pbs_state(stdout: str) -> tuple[str | None, int | None]:
     return state, exit_code
 
 
+def _read_htcondor_log(job_id: str) -> tuple[str | None, int | None, str]:
+    """Read a job's state from its event log, which HTCondor writes here.
+
+    Returns ``(state, exit_code, reason)``, where the state is ``active``,
+    ``held``, ``done``, or None if there's no log. Reading it puts no load on
+    the scheduler, and unlike its history, it keeps the exit code of a job
+    that finished while nothing was waiting for it.
+    """
+    try:
+        with open(
+            os.path.join(HTCONDOR_DIR, f"{job_id}.log"), errors="replace"
+        ) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None, None, ""
+    state, exit_code, reason = "active", None, ""
+    for i, line in enumerate(lines):
+        event = re.match(r"(\d{3}) \(", line)
+        if event is None:
+            continue
+        details = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        if event[1] == "005":
+            returned = re.search(r"\(return value (-?\d+)\)", details)
+            killed = re.search(r"\(signal (\d+)\)", details)
+            # An event still being written is read whole next time
+            if returned is not None:
+                state, exit_code = "done", int(returned[1])
+            elif killed is not None:
+                state, exit_code = "done", 128 + int(killed[1])
+        elif event[1] == "009":
+            # Removed, so it didn't finish
+            state, exit_code, reason = "done", 1, details
+        elif event[1] == "012":
+            state, reason = "held", details
+        elif event[1] == "013":
+            state, reason = "active", ""
+    return state, exit_code, reason
+
+
+def _poll_htcondor_job(job_id: str) -> tuple[bool, int | None]:
+    state, exit_code, _ = _read_htcondor_log(job_id)
+    if state == "done":
+        return False, exit_code
+    if state == "active":
+        return True, None
+    # Only one whose log is gone or that's on hold is asked about
+    attribute = "PeriodicRelease" if state == "held" else "JobStatus"
+    p = subprocess.run(
+        ["condor_q", job_id, "-af", attribute],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if p.returncode != 0:
+        return True, None
+    value = p.stdout.strip().lower()
+    if state is None:
+        return bool(value), None
+    # A held job stays that way unless it says when to be released
+    if value in ("", "undefined", "false"):
+        return False, 1
+    return True, None
+
+
 def _poll_job(kind: str, job_id: str) -> tuple[bool, int | None]:
     """Return ``(active, exit_code)`` for a scheduler job.
 
@@ -415,6 +509,8 @@ def _poll_job(kind: str, job_id: str) -> tuple[bool, int | None]:
         if _mock_active(job_id):
             return True, None
         return False, _mock_exit_code(job_id)
+    if kind == "htcondor":
+        return _poll_htcondor_job(job_id)
     if kind == "slurm":
         p = subprocess.run(
             ["squeue", "--job", job_id],
@@ -739,8 +835,27 @@ def _wait_for_output_file(log_path: str, timeout: float = 120.0) -> None:
         time.sleep(1)
 
 
+def _remove_held_job(kind: str, job_id: str) -> str | None:
+    """Remove a job from the queue if it's on hold, returning why it was,
+    since it would otherwise stay there after a run gives up on it.
+    """
+    if kind != "htcondor" or _mock_enabled():
+        return None
+    state, _, reason = _read_htcondor_log(job_id)
+    if state != "held":
+        return None
+    ok, stderr = _cancel(kind, job_id)
+    if not ok:
+        warn(f"Failed to remove held job {job_id}: {stderr}")
+    return reason
+
+
 def _finalize_job(
-    name: str, job_id: str, exit_code: int | None, log_path: str
+    name: str,
+    job_id: str,
+    exit_code: int | None,
+    log_path: str,
+    kind: str | None = None,
 ) -> None:
     """Fail the command if the finished job did not succeed.
 
@@ -761,8 +876,15 @@ def _finalize_job(
         _record_job_result(name, exit_code)
     # Wait for the job's `-o` log---this stage's declared DVC output---to be
     # staged back before we read from or point at it.
-    if not _mock_enabled():
+    # HTCondor only says a job is done once its files are back.
+    if not _mock_enabled() and kind != "htcondor":
         _wait_for_output_file(log_path)
+    hold_reason = _remove_held_job(kind, job_id) if kind else None
+    if hold_reason is not None:
+        raise_error(
+            f"Job '{name}' (ID {job_id}) was put on hold, so it was removed: "
+            f"{hold_reason}"
+        )
     if exit_code is None:
         warn(
             f"Could not determine exit status for job '{name}' (ID {job_id}); "
@@ -897,6 +1019,17 @@ def run_batch(
             ),
         ),
     ] = EnvDefaultsModeChoice.replace,
+    keep_outs: Annotated[
+        list[str],
+        typer.Option(
+            "--keep-out",
+            hidden=True,
+            help=(
+                "Output kept between jobs, which one that runs without a "
+                "shared filesystem is sent."
+            ),
+        ),
+    ] = [],
     check_inner_env: Annotated[
         bool,
         typer.Option(
@@ -937,6 +1070,11 @@ def run_batch(
         inner_env = envs.get(inner) if inner else None
         if inner is None or inner_env is None:
             return
+        if kind == "htcondor" and not _mock_enabled():
+            from calkit.environments import apptainer
+
+            if apptainer.lock_is_enough(inner, inner_env):
+                return
         lock_fpath = os.path.join(
             calkit.ensure_local_dir(), f"check-env-{inner}.lock"
         )
@@ -1108,6 +1246,7 @@ def run_batch(
         import calkit.workspace as workspace
 
         ck_info_full = calkit.load_calkit_info()
+        items = "@" in name
         try:
             ws = workspace.Workspace.from_env(
                 env=env, env_name=environment, ck_info=ck_info_full
@@ -1122,14 +1261,22 @@ def run_batch(
             remote_command = "calkit " + shlex.join(
                 [*argv[:batch], "--check-inner-env", *argv[batch:]]
             )
+            if os.environ.get("CALKIT_FORCE"):
+                remote_command = f"CALKIT_FORCE=1 {remote_command}"
             workspace.run_in_workspace(
                 workspace=ws,
                 command=remote_command,
                 job_key=f"{environment}::{name}",
                 label=f"{environment} job '{name}'",
-                deps=list(deps or []),
-                outs=list(outs or []),
+                deps=[*deps, *[p for p in keep_outs if os.path.exists(p)]],
+                outs=[*outs, *keep_outs, *([log_path] if items else [])],
                 echo=typer.echo,
+                # Items of a stage are submitted together
+                group=f"{environment}::{name.split('@')[0]}"
+                if items
+                else None,
+                stage_name=name,
+                poll_seconds=10.0 if items else 2.0,
             )
         except (ValueError, subprocess.CalledProcessError) as e:
             raise_error(str(e))
@@ -1165,6 +1312,24 @@ def run_batch(
             setup_cmds=setup_cmds,
             log_path=log_path,
             is_command=is_command,
+        )
+    elif kind == "htcondor":
+        submit_cmd, submit_input = _build_htcondor_submit(
+            name=name,
+            target=target,
+            args=args,
+            options=options,
+            setup_cmds=setup_cmds,
+            log_path=log_path,
+            is_command=is_command,
+            inputs=[
+                *([] if is_command else [target]),
+                *deps,
+                *[p for p in keep_outs if os.path.exists(p)],
+            ],
+            outs=[*outs, *keep_outs],
+            envs=envs,
+            osdf_dir=env.get("osdf_dir"),
         )
     else:
         submit_cmd, submit_input = _build_pbs_submit(
@@ -1261,7 +1426,9 @@ def run_batch(
             if should_wait:
                 typer.echo("Waiting for job to finish")
                 exit_code = _wait_until_done(prev_kind, job_id, name)
-                _finalize_job(name, job_id, exit_code, log_path)
+                _finalize_job(
+                    name, job_id, exit_code, log_path, kind=prev_kind
+                )
                 raise typer.Exit(0)
         elif not os.environ.get("CALKIT_FORCE"):
             # The job has left the queue (e.g. it finished while the master
@@ -1288,12 +1455,24 @@ def run_batch(
                 and job_args == args
                 and job_setup == setup_cmds
             )
-            if deps_unchanged and command_unchanged and prev_exit_code == 0:
+            # They're cleared from a workspace on another machine before
+            # each run there
+            outs_exist = all(os.path.exists(p) for p in [*outs, *keep_outs])
+            if (
+                deps_unchanged
+                and command_unchanged
+                and outs_exist
+                and prev_exit_code == 0
+            ):
                 typer.echo(
                     f"Job '{name}' already left the queue; using its result"
                 )
-                _finalize_job(name, job_id, prev_exit_code, log_path)
+                _finalize_job(
+                    name, job_id, prev_exit_code, log_path, kind=prev_kind
+                )
                 raise typer.Exit(0)
+        if not running_or_queued:
+            _remove_held_job(prev_kind, job_id)
     # Job is not running or queued, so we can submit. First, delete any
     # non-persistent outputs.
     for out in outs:
@@ -1346,6 +1525,9 @@ def run_batch(
                 if p.returncode != 0:
                     raise_error(f"Failed to submit new job: {p.stderr}")
                 job_id = p.stdout.strip()
+                if kind == "htcondor":
+                    # A range of IDs, e.g., '12.0 - 12.0', of one job
+                    job_id = job_id.split(".")[0]
             typer.echo(f"Submitted job with ID: {job_id}")
             new_job = {
                 "kind": kind,
@@ -1371,7 +1553,7 @@ def run_batch(
         raise typer.Exit(130)
     typer.echo("Waiting for job to finish")
     exit_code = _wait_until_done(kind, job_id, name)
-    _finalize_job(name, job_id, exit_code, log_path)
+    _finalize_job(name, job_id, exit_code, log_path, kind=kind)
 
 
 def _gate_switch_machine_lock(
@@ -1505,9 +1687,183 @@ def _build_pbs_submit(
     return cmd, job_script
 
 
+def _build_htcondor_submit(
+    name: str,
+    target: str,
+    args: list[str],
+    options: list[str],
+    setup_cmds: list[str],
+    log_path: str,
+    is_command: bool,
+    inputs: list[str],
+    outs: list[str],
+    envs: dict,
+    osdf_dir: str | None = None,
+) -> tuple[list[str], str]:
+    """Write the script an HTCondor job runs, and return the submit command
+    and the submit description it reads.
+
+    The machine a job runs on has neither the project nor Calkit, so the job
+    is sent the stage's inputs, sends back its outputs, and runs its command
+    directly in an image made from its inner environment, if it has one.
+    """
+
+    def get_transfer_list(paths: list[str]) -> str:
+        cleaned = []
+        for path in paths:
+            path = posixpath.normpath(Path(path).as_posix())
+            if posixpath.isabs(path) or path.split("/")[0] == "..":
+                raise_error(
+                    f"HTCondor jobs can only use files in the project, not "
+                    f"'{path}'"
+                )
+            if "," in path or '"' in path:
+                raise_error(
+                    f"HTCondor can't transfer '{path}', since its name has "
+                    "a comma or quote in it"
+                )
+            if path not in cleaned:
+                cleaned.append(path)
+        return ", ".join(cleaned)
+
+    # Submit commands, last wins, except that inputs are added to
+    commands: dict[str, str] = {}
+    extra_inputs = []
+    for option in options:
+        key, sep, value = option.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not key:
+            raise_error(
+                f"Invalid HTCondor option '{option}'; write it as a submit "
+                "command, e.g., 'request_memory=4GB'"
+            )
+        if key.lower() in HTCONDOR_RESERVED_COMMANDS:
+            raise_error(
+                f"HTCondor option '{key}' can't be set, since Calkit sets it "
+                "from the stage"
+            )
+        if key.lower() == "transfer_input_files":
+            extra_inputs.append(value)
+        else:
+            commands[key] = value
+    # What runs in the job instead of 'calkit xenv'
+    env_vars = {
+        k: str(v)
+        for k, v in (calkit.load_calkit_info().get("env_vars") or {}).items()
+    }
+    invocation = [target, *args]
+    inner = calkit.environments.inner_env_name(invocation)
+    if inner is not None:
+        from calkit.environments import apptainer
+
+        inner_env = calkit.environments.get_env(inner, envs)
+        if inner_env is None:
+            raise_error(f"Environment '{inner}' does not exist")
+        try:
+            image = apptainer.ensure_image(inner, inner_env)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(str(e))
+        env_vars = apptainer.get_env_vars(inner_env)
+        if osdf_dir:
+            image = _put_image_in_osdf(image, inner, osdf_dir)
+        else:
+            # HTCondor looks for an image where it would be without
+            # 'preserve_relative_paths', which leaves out absolute ones
+            image = os.path.abspath(image)
+        commands["container_image"] = image
+        invocation = invocation[invocation.index("--") + 1 :]
+        command = (
+            invocation[0] if len(invocation) == 1 else shlex.join(invocation)
+        )
+        command = " && ".join([*setup_cmds, command])
+    else:
+        # One in the project's own folder isn't on PATH
+        if not is_command and "/" not in target:
+            target = f"./{target}"
+        command = _build_job_command(target, args, setup_cmds, is_command)
+    lines = ["#!/bin/sh", "exec 2>&1", 'export HOME="$PWD"']
+    if os.path.basename(invocation[0]).startswith("python"):
+        # Keeps the time out of files, as in other environments
+        env_vars.setdefault(
+            "SOURCE_DATE_EPOCH",
+            os.environ.get("SOURCE_DATE_EPOCH")
+            or calkit.core.OUTPUT_SOURCE_DATE_EPOCH,
+        )
+    lines += [f"export {k}={shlex.quote(v)}" for k, v in env_vars.items()]
+    # Git doesn't keep empty folders, so stages may count on these existing
+    out_dirs = sorted({posixpath.dirname(Path(o).as_posix()) for o in outs})
+    if any(out_dirs):
+        lines.append(shlex.join(["mkdir", "-p", *[d for d in out_dirs if d]]))
+    lines.append(command)
+    calkit.ensure_local_dir()
+    os.makedirs(HTCONDOR_DIR, exist_ok=True)
+    # Names that differ only in what isn't allowed in a file name are kept
+    # apart by the hash
+    name_hash = hashlib.md5(name.encode()).hexdigest()[:8]
+    script_path = Path(
+        HTCONDOR_DIR, f"{_sanitize_pbs_job_name(name)[:100]}-{name_hash}.sh"
+    ).as_posix()
+    with open(script_path, "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(script_path, 0o755)
+    sent = get_transfer_list(
+        [
+            p
+            for p in inputs
+            if not f"{posixpath.normpath(Path(p).as_posix())}/".startswith(
+                HTCONDOR_UNSENT_DIRS
+            )
+        ]
+    )
+    description = {
+        # A job that fails is done, with nothing to send back, rather than
+        # on hold for lacking its outputs
+        "should_transfer_files": "YES",
+        "when_to_transfer_output": "ON_SUCCESS",
+        "success_exit_code": "0",
+        "max_retries": "0",
+        **commands,
+        "executable": script_path,
+        "output": Path(log_path).as_posix(),
+        "log": f"{Path(HTCONDOR_DIR).as_posix()}/$(Cluster).log",
+        "preserve_relative_paths": "True",
+        "transfer_input_files": ", ".join(
+            [p for p in [sent, *extra_inputs] if p]
+        ),
+        # An empty list has to be quoted, or everything new is sent back
+        "transfer_output_files": get_transfer_list(outs) or '""',
+    }
+    submit_input = "".join(f"{k} = {v}\n" for k, v in description.items())
+    cmd = ["condor_submit", "-terse", "-batch-name", name, "-"]
+    return cmd, submit_input + "queue\n"
+
+
+def _put_image_in_osdf(image: str, env_name: str, osdf_dir: str) -> str:
+    """Copy an image to a directory the Open Science Data Federation serves,
+    if it isn't there, and return its URL.
+
+    Its name includes what it was made from, since the federation's caches
+    take files with the same name to be the same.
+    """
+    osdf_dir = os.path.expandvars(osdf_dir)
+    if not os.path.isdir(osdf_dir):
+        raise_error(f"OSDF directory '{osdf_dir}' does not exist")
+    stem = Path(image).stem
+    # One that's part of the project is named by whoever made it
+    if Path(image).parent.name != env_name:
+        stem += "-" + calkit.get_md5(image)[:16]
+    dest = os.path.join(osdf_dir, "calkit", f"{env_name}-{stem}.sif")
+    if not os.path.isfile(dest):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = f"{dest}.{uuid.uuid4().hex[:8]}.tmp"
+        shutil.copyfile(image, tmp)
+        os.replace(tmp, dest)
+    return f"osdf://{dest}"
+
+
 @scheduler_app.command(name="queue|q")
 def get_queue() -> None:
-    """List scheduler jobs submitted via Calkit (across SLURM and PBS).
+    """List scheduler jobs submitted via Calkit.
 
     Includes interactive jobs, e.g., Jupyter servers for notebooks.
     """

@@ -53,7 +53,7 @@
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
-| [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
+| [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM, PBS, or HTCondor).                                                         |
 | [`sync`](#command-group-sync)                    | Sync with external systems.                                                                                  |
 
 ## Top-level command details
@@ -380,7 +380,7 @@ Options:
 | `--output`, `--out`      | list[str] | no       |         | Run stages that produce the given output path.                                                                                               |
 | `--overleaf`, `-O`       | boolean   | no       | False   | Sync with Overleaf before and after running.                                                                                                 |
 | `--no-push`              | boolean   | no       | False   | Do not push to Git and DVC after saving.                                                                                                     |
-| `--mock-scheduler`, `-K` | boolean   | no       | False   | Run job-scheduler (SLURM/PBS) stages locally instead of submitting them to a real scheduler.                                                 |
+| `--mock-scheduler`, `-K` | boolean   | no       | False   | Run job scheduler stages locally instead of submitting them to a real scheduler.                                                             |
 | `--strict`               | boolean   | no       | False   | Fail if an out-of-date stage can't run on this machine rather than skipping it, e.g., in CI for a project whose stages should all run there. |
 | `--skip`                 | list[str] | no       |         | Skip stage, keeping its outputs, e.g., a scheduled one in CI for pull requests.                                                              |
 
@@ -913,8 +913,10 @@ Create a new Calkit object.
 | [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                                                         |
 | [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                                                                                        |
 | [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                                                         |
+| [`apptainer-env`](#subcommand-new-create-apptainer-env)                   | Create a new Apptainer environment.                                                                                                                          |
 | [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                                                              |
 | [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                                                                |
+| [`htcondor-env`](#subcommand-new-create-htcondor-env)                     | Create a new HTCondor environment.                                                                                                                           |
 | [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                                                         |
 | [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                                                           |
 | [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                                                       |
@@ -1560,6 +1562,30 @@ Options:
 | `--no-check`    | boolean | no       | False   | Do not check environment is up-to-date after creation. |
 | `--no-commit`   | boolean | no       | False   | Do not commit changes.                                 |
 
+<a id="subcommand-new-create-apptainer-env"></a>
+
+#### `calkit new|create apptainer-env`
+
+Create a new Apptainer environment.
+
+Usage:
+
+```text
+calkit new|create apptainer-env [OPTIONS]
+```
+
+Options:
+
+| Option              | Type    | Required | Default | Description                                                                                  |
+| ------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------- |
+| `--name`, `-n`      | str     | yes      |         | Environment name.                                                                            |
+| `--image`           | str     | no       |         | Image to run in (for example 'docker://python:3.14'), or path of a .sif file in the project. |
+| `--path`            | str     | no       |         | Definition file to build the image from.                                                     |
+| `--description`     | str     | no       |         | Description.                                                                                 |
+| `--overwrite`, `-f` | boolean | no       | False   | Overwrite any existing environment with this name.                                           |
+| `--no-commit`       | boolean | no       | False   | Do not commit changes.                                                                       |
+| `--no-check`        | boolean | no       | False   | Lock environment without building its image.                                                 |
+
 <a id="subcommand-new-create-slurm-env"></a>
 
 #### `calkit new|create slurm-env`
@@ -1607,6 +1633,33 @@ Options:
 | `--default-option`      | list[str] | no       |           | Default qsub option string (for example --default-option=-l --default-option=walltime=01:00:00). Repeat for multiple options.                                                                                           |
 | `--default-setup`       | list[str] | no       |           | Default shell setup command to run before PBS jobs (for example 'module load julia/1.11'). Repeat for multiple commands.                                                                                                |
 | `--max-concurrent-jobs` | int       | no       |           | Maximum number of this project's jobs allowed in the queue at once, or 0 for no limit. Submissions beyond this wait for a slot, so an iterated stage does not take over a shared cluster's queue. Unlimited by default. |
+| `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
+| `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
+| `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
+| `--no-check-host`       | boolean   | no       | False     | Don't check the host can be reached over SSH.                                                                                                                                                                           |
+
+<a id="subcommand-new-create-htcondor-env"></a>
+
+#### `calkit new|create htcondor-env`
+
+Create a new HTCondor environment.
+
+Usage:
+
+```text
+calkit new|create htcondor-env [OPTIONS]
+```
+
+Options:
+
+| Option                  | Type      | Required | Default   | Description                                                                                                                                                                                                             |
+| ----------------------- | --------- | -------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`          | str       | yes      |           | Environment name.                                                                                                                                                                                                       |
+| `--host`                | str       | no       | localhost | Host where HTCondor commands should run.                                                                                                                                                                                |
+| `--default-option`      | list[str] | no       |           | Default submit command (for example 'request_memory=4GB'). Repeat for multiple commands.                                                                                                                                |
+| `--default-setup`       | list[str] | no       |           | Default shell setup command to run before HTCondor jobs (for example 'export OMP_NUM_THREADS=1'). Repeat for multiple commands.                                                                                         |
+| `--max-concurrent-jobs` | int       | no       |           | Maximum number of this project's jobs allowed in the queue at once, or 0 for no limit. Submissions beyond this wait for a slot, so an iterated stage does not take over a shared cluster's queue. Unlimited by default. |
+| `--osdf-dir`            | str       | no       |           | Directory on the host to serve images from through the Open Science Data Federation (for example '/ospool/ap40/data/$USER').                                                                                            |
 | `--description`         | str       | no       |           | Description.                                                                                                                                                                                                            |
 | `--overwrite`, `-f`     | boolean   | no       | False     | Overwrite any existing environment with this name.                                                                                                                                                                      |
 | `--no-commit`           | boolean   | no       | False     | Do not commit changes.                                                                                                                                                                                                  |
@@ -6229,12 +6282,12 @@ Options:
 
 ### `calkit scheduler|sch`
 
-Work with a job scheduler (SLURM or PBS).
+Work with a job scheduler (SLURM, PBS, or HTCondor).
 
 | Command                                         | Description                                                       |
 | ----------------------------------------------- | ----------------------------------------------------------------- |
 | [`batch`](#subcommand-scheduler-sch-batch)      | Submit a batch job through the scheduler associated with the env. |
-| [`queue\|q`](#subcommand-scheduler-sch-queue-q) | List scheduler jobs submitted via Calkit (across SLURM and PBS).  |
+| [`queue\|q`](#subcommand-scheduler-sch-queue-q) | List scheduler jobs submitted via Calkit.                         |
 | [`cancel`](#subcommand-scheduler-sch-cancel)    | Cancel scheduler jobs by their name in the project.               |
 | [`logs`](#subcommand-scheduler-sch-logs)        | Get the logs for scheduler jobs by their name in the project.     |
 
@@ -6281,7 +6334,7 @@ Options:
 
 #### `calkit scheduler|sch queue|q`
 
-List scheduler jobs submitted via Calkit (across SLURM and PBS).
+List scheduler jobs submitted via Calkit.
 
 Includes interactive jobs, e.g., Jupyter servers for notebooks.
 

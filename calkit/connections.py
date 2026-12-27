@@ -40,7 +40,7 @@ ARTIFACT_LIST_KINDS = {
 
 
 # Environment kinds that run stages on another machine
-REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs")
+REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs", "htcondor")
 # What saves everything, to every place a project keeps things
 SAVE_COMMAND = "calkit save -am '<message>'"
 

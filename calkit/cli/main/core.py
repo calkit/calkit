@@ -137,7 +137,7 @@ app.add_typer(hub_app, name="hub|cloud", help="Interact with a Calkit hub.")
 app.add_typer(
     scheduler_app,
     name="scheduler|sch",
-    help="Work with a job scheduler (SLURM or PBS).",
+    help="Work with a job scheduler (SLURM, PBS, or HTCondor).",
 )
 app.add_typer(dev_app, name="dev", help="Developer tools.", hidden=True)
 app.add_typer(sync_app, name="sync", help="Sync with external systems.")
@@ -4608,7 +4608,7 @@ def run(
             "--mock-scheduler",
             "-K",
             help=(
-                "Run job-scheduler (SLURM/PBS) stages locally instead of "
+                "Run job scheduler stages locally instead of "
                 "submitting them to a real scheduler."
             ),
         ),
@@ -7222,6 +7222,24 @@ def run_in_env(
                 env_docker.check(env_name, env, verbose=verbose)
                 save_env_check_cache()
         env_docker.run(
+            env_name,
+            env,
+            cmd,
+            wdir=wdir,
+            env_vars=extra_env_vars,
+            verbose=verbose,
+        )
+    elif env["kind"] == "apptainer":
+        from calkit.environments import apptainer
+
+        if not no_check:
+            with checking():
+                try:
+                    apptainer.check(env_name, env, verbose=verbose)
+                except (ValueError, RuntimeError, OSError) as e:
+                    raise_error(f"Environment '{env_name}': {e}")
+                save_env_check_cache()
+        apptainer.run(
             env_name,
             env,
             cmd,

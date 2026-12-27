@@ -58,22 +58,24 @@ Every pipeline stage must reference a named environment defined in
 `environments`. Calkit enforces this to ensure reproducibility. Supported
 kinds:
 
-| Kind      | Spec file                                 |
-| --------- | ----------------------------------------- |
-| `uv`      | `pyproject.toml` (with `uv.lock`)         |
-| `uv-venv` | `requirements.txt`                        |
-| `venv`    | `requirements.txt`                        |
-| `conda`   | `environment.yml`                         |
-| `pixi`    | `pixi.toml`                               |
-| `docker`  | (image name, no local spec file needed)   |
-| `texlive` | (TeX Live packages, listed in the env)    |
-| `renv`    | `renv.lock`                               |
-| `julia`   | `Project.toml`                            |
-| `npm`     | `package.json` (with `package-lock.json`) |
-| `bun`     | `package.json` (with `bun.lock`)          |
-| `matlab`  | (no spec file)                            |
-| `ssh`     | (remote host config)                      |
-| `slurm`   | (HPC cluster config)                      |
+| Kind        | Spec file                                 |
+| ----------- | ----------------------------------------- |
+| `uv`        | `pyproject.toml` (with `uv.lock`)         |
+| `uv-venv`   | `requirements.txt`                        |
+| `venv`      | `requirements.txt`                        |
+| `conda`     | `environment.yml`                         |
+| `pixi`      | `pixi.toml`                               |
+| `docker`    | (image name, no local spec file needed)   |
+| `apptainer` | `*.def`, or an image name                 |
+| `texlive`   | (TeX Live packages, listed in the env)    |
+| `renv`      | `renv.lock`                               |
+| `julia`     | `Project.toml`                            |
+| `npm`       | `package.json` (with `package-lock.json`) |
+| `bun`       | `package.json` (with `bun.lock`)          |
+| `matlab`    | (no spec file)                            |
+| `ssh`       | (remote host config)                      |
+| `slurm`     | (HPC cluster config)                      |
+| `htcondor`  | (HTCondor pool config)                    |
 
 For Python, default to a `uv` project environment, created with
 `calkit new uv-env -n <name> <packages>`, which writes `pyproject.toml` and

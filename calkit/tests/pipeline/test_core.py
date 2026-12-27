@@ -8620,3 +8620,40 @@ def test_expand_found_paths(tmp_dir):
                 }
             }
         )
+
+
+def test_htcondor_stage_is_sent_other_stages_outputs(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    stage = {"kind": "shell-command", "environment": "osp"}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    "osp": {"kind": "htcondor"},
+                    "cluster": {"kind": "slurm"},
+                },
+                "pipeline": {
+                    "stages": {
+                        "make": stage
+                        | {"command": "make", "outputs": ["a.txt"]},
+                        "use": stage
+                        | {
+                            "command": "use",
+                            "inputs": [{"from_stage_outputs": "make"}],
+                        },
+                        "slurm-use": stage
+                        | {
+                            "command": "use",
+                            "environment": "cluster",
+                            "inputs": [{"from_stage_outputs": "make"}],
+                        },
+                    }
+                },
+            },
+            f,
+        )
+    stages = calkit.pipeline.to_dvc(write=False)
+    assert "a.txt" in stages["use"]["deps"]
+    assert "--dep a.txt" in stages["use"]["cmd"]
+    # A command that's already in someone's lock file isn't changed
+    assert "--dep a.txt" not in stages["slurm-use"]["cmd"]

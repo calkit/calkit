@@ -41,7 +41,8 @@ Calkit builds and locks environments,
 but only checks requirements, at most offering to install or set them up.
 Where a requirement is declared says which stages need it:
 the project's apply to every stage,
-a machine environment's, i.e., a `system`, `slurm` or `pbs` environment's,
+a machine environment's, i.e., a `system`, `slurm`, `pbs`, or `htcondor`
+environment's,
 to every stage that runs on that machine,
 and a stage's to that stage alone.
 A stage's and its machine environment's are checked on the machine where
@@ -363,8 +364,8 @@ and finds MATLAB wherever it's installed.
 Requirements in the project's `requirements` section apply to the whole
 project, so a machine that doesn't meet them can't run anything.
 A requirement that only some stages have can go on those stages, or on
-an environment that describes a machine, i.e., a `system`, `slurm` or
-`pbs` environment, which applies it to every stage using that
+an environment that describes a machine, i.e., a `system`, `slurm`,
+`pbs`, or `htcondor` environment, which applies it to every stage using that
 environment.
 Other environments, e.g., `conda` or `uv-venv`, describe what's
 installed rather than the machine, so they can't declare requirements,
@@ -401,8 +402,8 @@ On a machine where a stage's requirements, or its environments', aren't
 met, `calkit run` skips that stage rather than failing.
 The same goes for a stage whose `switch` environment picks nothing
 there, or whose `system` environment is locked to another machine.
-A `slurm` or `pbs` environment without a `host` requires its
-scheduler's `sbatch` or `qsub` on this machine.
+A `slurm`, `pbs`, or `htcondor` environment without a `host` requires its
+scheduler's `sbatch`, `qsub`, or `condor_submit` on this machine.
 Its outputs are kept, so stages that use them still run.
 A stage that needs an output a skipped stage hasn't made, e.g., one
 made on a cluster and not pulled, is skipped too, as are the stages

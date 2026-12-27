@@ -1947,7 +1947,7 @@ def get_gated_stages(
         )
         # A cluster's login node may ask for a second factor, which a shared
         # connection gets past rather than a key
-        if machine.get("kind") in ("slurm", "pbs"):
+        if machine.get("kind") in envs_mod.SCHEDULER_KINDS:
             return workspace.ensure_ssh_host(ws, interactive=interactive)
         return workspace.ensure_reachable(ws, interactive=interactive)
 
@@ -2126,7 +2126,7 @@ def get_gated_stages(
             local_machines = [
                 n
                 for n, env in resolved
-                if env.get("kind") in ("system", "slurm", "pbs")
+                if env.get("kind") in envs_mod.VALID_OUTER_ENV_KINDS
                 and not env.get("host")
                 and machine_requirements(env)
             ]
@@ -4763,6 +4763,7 @@ def to_dvc(
     from calkit.environments import (
         COMPOSITE_ENV_SEP,
         SWITCH_KIND,
+        VALID_OUTER_ENV_KINDS,
         get_env,
         get_env_input_env_vars,
         get_env_input_paths,
@@ -5064,7 +5065,7 @@ def to_dvc(
                     f"Stage '{item_name}' has environment '{env_name}', "
                     "which is not defined in environments"
                 )
-            if env.get("kind") in ("system", "slurm", "pbs", SWITCH_KIND):
+            if env.get("kind") in (*VALID_OUTER_ENV_KINDS, SWITCH_KIND):
                 raise ValueError(
                     f"Stage '{item_name}' has environment '{env_name}' of "
                     f"kind '{env.get('kind')}', but an environment that "
@@ -5656,6 +5657,16 @@ def to_dvc(
                     if out not in dvc_stages[stage_name]["deps"]:
                         stage_output_paths.append(out)
                         dvc_stages[stage_name]["deps"].append(out)
+        # An HTCondor job only has the files its command names
+        if stage_output_paths and stage._may_use_htcondor:
+            batch_cmd = "calkit scheduler batch"
+            dvc_stages[stage_name]["cmd"] = dvc_stages[stage_name][
+                "cmd"
+            ].replace(
+                batch_cmd,
+                batch_cmd + "".join(f" --dep {p}" for p in stage_output_paths),
+                1,
+            )
         # What a document reads from a folder those stages make is covered
         if stage_output_paths and isinstance(stage, (LatexStage, TypstStage)):
             folders = tuple(p.rstrip("/") + "/" for p in stage_output_paths)
@@ -5729,13 +5740,13 @@ def to_dvc(
 def get_concurrent_scheduler_stages(ck_info: dict) -> list[str]:
     """Return iterated scheduler stages eligible for concurrent submission.
 
-    These are the ``iterate_over`` stages whose outer environment is a
-    SLURM/PBS env. Their iterations are independent jobs, so Calkit submits
+    These are the ``iterate_over`` stages whose outer environment is a job
+    scheduler. Their iterations are independent jobs, so Calkit submits
     them all at once and lets the cluster's own scheduler queue them; the
     scheduler, not Calkit, decides how many run simultaneously. Non-iterated
     stages keep DVC's normal serial repro.
     """
-    from calkit.environments import COMPOSITE_ENV_SEP
+    from calkit.environments import COMPOSITE_ENV_SEP, SCHEDULER_KINDS
 
     environments = ck_info.get("environments", {})
     stages = ck_info.get("pipeline", {}).get("stages", {})
@@ -5746,7 +5757,7 @@ def get_concurrent_scheduler_stages(ck_info: dict) -> list[str]:
         env_name = stage.get("environment", "")
         outer = env_name.split(COMPOSITE_ENV_SEP)[0]
         env = environments.get(outer, {})
-        if env.get("kind") not in ("slurm", "pbs"):
+        if env.get("kind") not in SCHEDULER_KINDS:
             continue
         result.append(name)
     return result

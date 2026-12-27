@@ -34,6 +34,7 @@ matches its specification before execution.
 Calkit supports the following environment types:
 
 - [Docker](https://docker.com)
+- [Apptainer](https://apptainer.org)
 - [Conda](https://docs.conda.io/projects/conda/en/stable/)
 - [`venv`](https://docs.python.org/3/library/venv.html)
   (included in the Python standard library)
@@ -45,7 +46,8 @@ Calkit supports the following environment types:
 - [Nix](https://nixos.org/) (flake-based)
 - [npm](https://docs.npmjs.com/) and [Bun](https://bun.com/),
   for JavaScript packages
-- [SLURM](https://slurm.schedmd.com/documentation.html)
+- [SLURM](https://slurm.schedmd.com/documentation.html), PBS, and
+  [HTCondor](https://htcondor.org) job schedulers
 - `system` (the machine itself, local or reached over SSH)
 
 Environment definitions live in the project's `calkit.yaml` file
@@ -581,6 +583,48 @@ so it isn't fetched twice.
 Fetching from a release needs the release to have been published, since
 that's where the file is downloaded from.
 
+<!-- TODO: needs human review -->
+
+### Apptainer
+
+[Apptainer](https://apptainer.org), formerly Singularity,
+runs containers without needing administrator access,
+so it's often what a cluster has instead of Docker.
+It only runs on Linux.
+
+Create an environment from an existing image with:
+
+```sh
+calkit new apptainer-env --name my-env --image docker://python:3.14
+```
+
+or from a definition file with `--path`.
+In `calkit.yaml`, these look like:
+
+```yaml
+environments:
+  my-env:
+    kind: apptainer
+    image: docker://python:3.14
+  my-built-env:
+    kind: apptainer
+    path: my-env.def
+    inputs: # Files the definition file copies in
+      - src/solver.c
+```
+
+An `image` can also be the path of a `.sif` file in the project.
+
+The image is locked to its digest, or to the content of the definition file
+and its `inputs`,
+so stages rerun if one of those changes.
+Images are kept in `.calkit/local`, which Git ignores,
+and built again on each machine that needs them.
+
+Like in a Docker environment, commands run in the project folder, mounted at
+`/work`, without your home folder or your shell's variables.
+Set `gpus: true` to use NVIDIA GPUs.
+
 ### uv
 
 uv can create both _project_ and _venv_ virtual environments.
@@ -810,6 +854,29 @@ environments:
 ```
 
 See the [HPC guide](hpc.md) for how to use SLURM (and PBS) environments in pipeline stages.
+
+<!-- TODO: needs human review -->
+
+### HTCondor
+
+[HTCondor](https://htcondor.org) is a job scheduler for running many
+independent jobs, e.g., on the
+[OSPool](https://osg-htc.org/services/open_science_pool.html).
+An HTCondor environment can be defined in `calkit.yaml` as follows:
+
+```yaml
+environments:
+  osp:
+    kind: htcondor
+    host: ap40.uw.osg-htc.org
+    default_options:
+      - request_cpus=1
+      - request_memory=4GB
+      - request_disk=10GB
+```
+
+See [running on the OSPool](hpc.md#htcondor-and-the-ospool) for how to use
+one in pipeline stages.
 
 ### System
 
@@ -1876,6 +1943,24 @@ why.
 
 Environment definitions belong in the `environments` section of `calkit.yaml`.
 
+#### `apptainer`
+
+Model class: `ApptainerEnvironment`
+
+| Parameter   | Type                     | Required | Description                                                                                                                                                                             |
+| ----------- | ------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind        | Literal['apptainer']     | yes      | What kind of environment this is.                                                                                                                                                       |
+| inputs      | list[str \| EnvVarInput] | no       | Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it. |
+| path        | str                      | no       | Path to a definition file to build the image from.                                                                                                                                      |
+| image       | str                      | no       | Image to run in, e.g., 'docker://python:3.14', or the path of a '.sif' file in the project. One from a 'docker://' or 'oras://' registry is locked to its digest.                       |
+| build_args  | list[str]                | no       | Extra arguments passed to 'apptainer build'.                                                                                                                                            |
+| shell       | Literal['bash'\|'sh']    | no       | Shell used to run commands in the image.                                                                                                                                                |
+| wdir        | str                      | no       | Where the project is mounted in the container. Defaults to '/work'.                                                                                                                     |
+| env_vars    | dict[str, str]           | no       | Environmental variables to set in the container.                                                                                                                                        |
+| gpus        | bool                     | no       | Whether to make NVIDIA GPUs available in the container.                                                                                                                                 |
+| args        | list[str]                | no       | Extra arguments passed to 'apptainer exec'.                                                                                                                                             |
+| description | str                      | no       | A description of the environment.                                                                                                                                                       |
+
 #### `bun`
 
 Model class: `BunEnvironment`
@@ -1925,6 +2010,22 @@ Model class: `DockerEnvironment`
 | args            | list[str]                      | no       | Extra arguments passed to 'docker run'.                                                                                                                                                                                                                             |
 | jupyter_kernel  | str                            | no       | Name of the Jupyter kernel inside the image, used when executing notebooks with 'calkit nb execute'. Defaults to 'python3', or 'ir' for R images.                                                                                                                   |
 | description     | str                            | no       | A description of the environment.                                                                                                                                                                                                                                   |
+
+#### `htcondor`
+
+Model class: `HTCondorEnvironment`
+
+| Parameter           | Type                                                                                                                                                                                                  | Required | Description                                                                                                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| kind                | Literal['htcondor']                                                                                                                                                                                   | yes      | What kind of environment this is.                                                                                                                                                                                 |
+| inputs              | list[str \| EnvVarInput]                                                                                                                                                                              | no       | Files in the project that 'default_setup' reads, e.g., a setup script it sources. Sent with every job, and added as an input to every stage using this environment, so editing one reruns them.                   |
+| host                | str                                                                                                                                                                                                   | no       | Host on which to submit jobs, i.e., the access point, over SSH if not localhost.                                                                                                                                  |
+| default_options     | list[str]                                                                                                                                                                                             | no       | Submit commands used by default, e.g., 'request_memory=4GB'.                                                                                                                                                      |
+| default_setup       | list[str]                                                                                                                                                                                             | no       | Commands run at the start of every job.                                                                                                                                                                           |
+| max_concurrent_jobs | int                                                                                                                                                                                                   | no       | How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.                                                                                                           |
+| osdf_dir            | str                                                                                                                                                                                                   | no       | Directory on the access point served by the Open Science Data Federation, e.g., '/ospool/ap40/data/$USER'. Images are put there, so machines running jobs get cached copies, rather than each job being sent one. |
+| requirements        | list[str \| SystemNumberRequirement \| SystemValueRequirement \| SetupRequirement \| FontRequirement \| AwsCredentialsRequirement \| MatlabRequirement \| Requirement \| dict[str, RequirementAttrs]] | no       | What must be true of the access point before stages run, e.g., apps on PATH. Not checked on the machines jobs run on, which are chosen with 'default_options'.                                                    |
+| description         | str                                                                                                                                                                                                   | no       | A description of the environment.                                                                                                                                                                                 |
 
 #### `julia`
 

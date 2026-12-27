@@ -4,7 +4,7 @@ Some projects have steps that need more than a laptop,
 or work that happens on several machines,
 e.g., a workstation at the office and a cluster.
 Calkit can already send individual stages to another machine over SSH,
-by giving a `system`, `slurm`, or `pbs` environment a `host`
+by giving a `system`, `slurm`, `pbs`, or `htcondor` environment a `host`
 (see [environments](environments.md)),
 or you can clone the project onto an [HPC cluster](hpc.md) and work there.
 Both mean logging in to that machine to see what's going on.

@@ -178,7 +178,7 @@ which is a critical feature to have when using generative AI.
   analysis, visualization, and writing can all stay in sync
   (no more manual uploads!).
 - Support for running on [high performance computing (HPC)](https://docs.calkit.org/hpc) systems
-  that use PBS or SLURM schedulers.
+  that use SLURM, PBS, or HTCondor schedulers.
 - Support for automated running with
   [GitHub Actions](https://docs.calkit.org/tutorials/github-actions).
 - Extensions for doing all of the above graphically in

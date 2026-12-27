@@ -25,6 +25,179 @@
       "title": "AppExistsCondition",
       "type": "object"
     },
+    "ApptainerEnvironment": {
+      "anyOf": [
+        {
+          "properties": {
+            "image": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      ],
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra arguments passed to 'apptainer exec'.",
+          "title": "Args"
+        },
+        "build_args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra arguments passed to 'apptainer build'.",
+          "title": "Build Args"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "env_vars": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environmental variables to set in the container.",
+          "title": "Env Vars"
+        },
+        "gpus": {
+          "default": false,
+          "description": "Whether to make NVIDIA GPUs available in the container.",
+          "title": "Gpus",
+          "type": "boolean"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Image to run in, e.g., 'docker://python:3.14', or the path of a '.sif' file in the project. One from a 'docker://' or 'oras://' registry is locked to its digest.",
+          "title": "Image"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project this environment is built from that its spec doesn't name, e.g., a local package it installs. Editing one rebuilds the environment and reruns the stages using it.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "apptainer",
+          "default": "apptainer",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Path to a definition file to build the image from.",
+          "title": "Path"
+        },
+        "shell": {
+          "default": "sh",
+          "description": "Shell used to run commands in the image.",
+          "enum": [
+            "bash",
+            "sh"
+          ],
+          "title": "Shell",
+          "type": "string"
+        },
+        "wdir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the project is mounted in the container. Defaults to '/work'.",
+          "title": "Wdir"
+        }
+      },
+      "title": "ApptainerEnvironment",
+      "type": "object"
+    },
     "AwsCredentialsRequirement": {
       "description": "An ``aws-credentials`` requirement, whose ``name`` may be omitted.",
       "properties": {
@@ -519,7 +692,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -534,7 +707,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -1179,7 +1352,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -1194,7 +1367,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -2444,7 +2617,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -2459,7 +2632,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -2695,7 +2868,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -2710,7 +2883,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -2973,7 +3146,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -2988,7 +3161,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -3218,7 +3391,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -3233,7 +3406,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -3532,7 +3705,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -3547,7 +3720,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -3672,6 +3845,166 @@
         "gpu_vendor_is"
       ],
       "title": "GpuVendorIsCondition",
+      "type": "object"
+    },
+    "HTCondorEnvironment": {
+      "properties": {
+        "default_options": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Submit commands used by default, e.g., 'request_memory=4GB'.",
+          "title": "Default Options"
+        },
+        "default_setup": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Commands run at the start of every job.",
+          "title": "Default Setup"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A description of the environment.",
+          "title": "Description"
+        },
+        "host": {
+          "default": "localhost",
+          "description": "Host on which to submit jobs, i.e., the access point, over SSH if not localhost.",
+          "title": "Host",
+          "type": "string"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "$ref": "#/$defs/EnvVarInput"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Files in the project that 'default_setup' reads, e.g., a setup script it sources. Sent with every job, and added as an input to every stage using this environment, so editing one reruns them.",
+          "title": "Inputs"
+        },
+        "kind": {
+          "const": "htcondor",
+          "default": "htcondor",
+          "title": "Kind",
+          "type": "string"
+        },
+        "max_concurrent_jobs": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many of this project's jobs may sit in the queue (running or pending) at once. Null means no limit.",
+          "title": "Max Concurrent Jobs"
+        },
+        "osdf_dir": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Directory on the access point served by the Open Science Data Federation, e.g., '/ospool/ap40/data/$USER'. Images are put there, so machines running jobs get cached copies, rather than each job being sent one.",
+          "title": "Osdf Dir"
+        },
+        "requirements": {
+          "default": [],
+          "description": "What must be true of the access point before stages run, e.g., apps on PATH. Not checked on the machines jobs run on, which are chosen with 'default_options'.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/SystemNumberRequirement"
+              },
+              {
+                "$ref": "#/$defs/SystemValueRequirement"
+              },
+              {
+                "$ref": "#/$defs/SetupRequirement"
+              },
+              {
+                "$ref": "#/$defs/FontRequirement"
+              },
+              {
+                "$ref": "#/$defs/AwsCredentialsRequirement"
+              },
+              {
+                "$ref": "#/$defs/MatlabRequirement"
+              },
+              {
+                "$ref": "#/$defs/Requirement"
+              },
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/RequirementAttrs"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "title": "Requirements",
+          "type": "array"
+        }
+      },
+      "title": "HTCondorEnvironment",
       "type": "object"
     },
     "HostnameMatchesCondition": {
@@ -3901,7 +4234,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -3916,7 +4249,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -4269,7 +4602,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -4284,7 +4617,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -4519,7 +4852,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -4534,7 +4867,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -4864,7 +5197,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the Julia script to run.",
@@ -4884,7 +5217,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -5225,7 +5558,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -5240,7 +5573,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -5608,7 +5941,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -5623,7 +5956,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -6167,7 +6500,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -6182,7 +6515,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -6445,7 +6778,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -6460,7 +6793,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -6753,7 +7086,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -6768,7 +7101,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "show_code": {
@@ -7069,7 +7402,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -7084,7 +7417,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -7366,7 +7699,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -7381,7 +7714,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -8141,7 +8474,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the MATLAB script to run.",
@@ -8161,7 +8494,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -8401,7 +8734,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -8416,7 +8749,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -8798,7 +9131,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -8813,7 +9146,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -10069,7 +10402,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -10084,7 +10417,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -10539,7 +10872,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -10554,7 +10887,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -11147,7 +11480,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the Python script to run.",
@@ -11167,7 +11500,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -11410,7 +11743,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -11425,7 +11758,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -11834,7 +12167,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -11849,7 +12182,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -12187,7 +12520,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the R script to run.",
@@ -12207,7 +12540,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -12622,7 +12955,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -12637,7 +12970,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -13706,7 +14039,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the script to submit.",
@@ -13726,7 +14059,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -14236,7 +14569,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -14251,7 +14584,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "shell": {
@@ -14521,7 +14854,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "script_path": {
           "description": "Path to the shell script to run.",
@@ -14541,7 +14874,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "shell": {
@@ -15123,7 +15456,7 @@
       "type": "object"
     },
     "StageSchedulerOptions": {
-      "description": "Parameters for running a stage on a job scheduler (SLURM or PBS).\n\nThe environment-level ``default_options`` are applied by ``calkit\nscheduler batch`` at submission time, in the mode ``env_default_options``\nnames: ``replace`` (the default) uses them only when the stage names\nnone of its own, ``merge`` puts them before the stage's, and ``ignore``\nnever applies them.\n\n``setup`` and ``env_default_setup`` were once written here too. They\nbelong to the stage, not to the scheduler: a stage on a ``system``\nenvironment has setup commands and no scheduler at all. They are still\naccepted here and hoisted onto the stage when it loads.",
+      "description": "Parameters for running a stage on a job scheduler.\n\nThe environment-level ``default_options`` are applied by ``calkit\nscheduler batch`` at submission time, in the mode ``env_default_options``\nnames: ``replace`` (the default) uses them only when the stage names\nnone of its own, ``merge`` puts them before the stage's, and ``ignore``\nnever applies them.\n\n``setup`` and ``env_default_setup`` were once written here too. They\nbelong to the stage, not to the scheduler: a stage on a ``system``\nenvironment has setup commands and no scheduler at all. They are still\naccepted here and hoisted onto the stage when it loads.",
       "properties": {
         "env_default_options": {
           "default": "replace",
@@ -15423,9 +15756,11 @@
             {
               "discriminator": {
                 "mapping": {
+                  "apptainer": "#/$defs/ApptainerEnvironment",
                   "bun": "#/$defs/BunEnvironment",
                   "conda": "#/$defs/CondaEnvironment",
                   "docker": "#/$defs/DockerEnvironment",
+                  "htcondor": "#/$defs/HTCondorEnvironment",
                   "julia": "#/$defs/JuliaEnvironment",
                   "matlab": "#/$defs/MatlabEnvironment",
                   "matlab-docker": "#/$defs/MatlabDockerEnvironment",
@@ -15445,6 +15780,9 @@
                 "propertyName": "kind"
               },
               "oneOf": [
+                {
+                  "$ref": "#/$defs/ApptainerEnvironment"
+                },
                 {
                   "$ref": "#/$defs/CondaEnvironment"
                 },
@@ -15474,6 +15812,9 @@
                 },
                 {
                   "$ref": "#/$defs/PBSEnvironment"
+                },
+                {
+                  "$ref": "#/$defs/HTCondorEnvironment"
                 },
                 {
                   "$ref": "#/$defs/VenvEnvironment"
@@ -16393,7 +16734,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -16408,7 +16749,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -17031,7 +17372,7 @@
             }
           ],
           "default": null,
-          "description": "Options for running this stage on a job scheduler (SLURM or PBS)."
+          "description": "Options for running this stage on a job scheduler (SLURM, PBS, or HTCondor)."
         },
         "setup": {
           "anyOf": [
@@ -17046,7 +17387,7 @@
             }
           ],
           "default": null,
-          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', and 'pbs'.",
+          "description": "Commands run before this stage's own command, in the same shell as the command, so a variable they set or a function they define is in scope for it, exported or not. Combined with the environment's 'default_setup' as 'env_default_setup' says. Only for environments that have one: 'system', 'slurm', 'pbs', and 'htcondor'.",
           "title": "Setup"
         },
         "slurm": {
@@ -17602,9 +17943,11 @@
       "additionalProperties": {
         "discriminator": {
           "mapping": {
+            "apptainer": "#/$defs/ApptainerEnvironment",
             "bun": "#/$defs/BunEnvironment",
             "conda": "#/$defs/CondaEnvironment",
             "docker": "#/$defs/DockerEnvironment",
+            "htcondor": "#/$defs/HTCondorEnvironment",
             "julia": "#/$defs/JuliaEnvironment",
             "matlab": "#/$defs/MatlabEnvironment",
             "matlab-docker": "#/$defs/MatlabDockerEnvironment",
@@ -17625,6 +17968,9 @@
           "propertyName": "kind"
         },
         "oneOf": [
+          {
+            "$ref": "#/$defs/ApptainerEnvironment"
+          },
           {
             "$ref": "#/$defs/CondaEnvironment"
           },
@@ -17654,6 +18000,9 @@
           },
           {
             "$ref": "#/$defs/PBSEnvironment"
+          },
+          {
+            "$ref": "#/$defs/HTCondorEnvironment"
           },
           {
             "$ref": "#/$defs/VenvEnvironment"

@@ -497,7 +497,7 @@ EnvDefaultsMode = Literal["ignore", "replace", "merge"]
 
 
 class StageSchedulerOptions(Model):
-    """Parameters for running a stage on a job scheduler (SLURM or PBS).
+    """Parameters for running a stage on a job scheduler.
 
     The environment-level ``default_options`` are applied by ``calkit
     scheduler batch`` at submission time, in the mode ``env_default_options``
@@ -673,7 +673,7 @@ class Stage(Model):
     scheduler: StageSchedulerOptions | None = Field(
         default=None,
         description="Options for running this stage on a job scheduler "
-        "(SLURM or PBS).",
+        "(SLURM, PBS, or HTCondor).",
     )
     setup: list[str] | None = Field(
         default=None,
@@ -682,7 +682,7 @@ class Stage(Model):
         "they define is in scope for it, exported or not. Combined "
         "with the environment's 'default_setup' as 'env_default_setup' "
         "says. Only for environments that have one: 'system', 'slurm', "
-        "and 'pbs'.",
+        "'pbs', and 'htcondor'.",
     )
     env_default_setup: EnvDefaultsMode = Field(
         default="replace",
@@ -703,6 +703,9 @@ class Stage(Model):
     # Resolved at pipeline-compilation time by set_stage_scheduler_options;
     # all scheduler kinds now emit ``calkit scheduler batch``.
     _scheduler_cli_alias: str = PrivateAttr(default="scheduler")
+    # Whether it may run in an HTCondor job, which only has the files it's
+    # sent, including if it's one of the environments a switch picks from
+    _may_use_htcondor: bool = PrivateAttr(default=False)
     # The outer env's kind (``slurm`` or ``pbs``) when this stage runs
     # through a job scheduler; used to derive the default log path so the
     # log file can be tracked as a DVC output.
@@ -1246,8 +1249,20 @@ class Stage(Model):
                     txt = f" --out {out_path}"
                     if txt not in cmd:
                         cmd += txt
+        if self._may_use_htcondor:
+            for dvc_out in self.dvc_outs:
+                out_path = (
+                    dvc_out
+                    if isinstance(dvc_out, str)
+                    else next(iter(dvc_out))
+                )
+                if f"--out {out_path} " not in cmd + " ":
+                    cmd += f" --keep-out {out_path}"
         if opts.options is not None:
             for opt in opts.options:
+                # HTCondor's can have quotes in them
+                if self._may_use_htcondor:
+                    opt = shlex.quote(opt)
                 cmd += f" --option {opt}"
         setup_file = self.setup_file_path
         if setup_file is not None:
@@ -5279,10 +5294,10 @@ class Pipeline(Model):
     def set_stage_scheduler_options(
         self, environments: dict[str, dict]
     ) -> None:
-        """Validate and initialize scheduler (SLURM/PBS) options on stages.
+        """Validate and initialize scheduler options on stages.
 
-        For each stage whose outer environment is a job scheduler (SLURM or
-        PBS), this validates the environment configuration and sets
+        For each stage whose outer environment is a job scheduler, this
+        validates the environment configuration and sets
         ``stage.scheduler`` so the stage's ``xenv_cmd`` emits
         ``calkit scheduler batch``.
 
@@ -5296,12 +5311,51 @@ class Pipeline(Model):
         records. A scheduler env's is still left to the batch CLI.
         """
         from calkit.environments import (
+            SCHEDULER_KINDS,
             SWITCH_KIND,
+            VALID_OUTER_ENV_KINDS,
             env_can_be_outer,
+            get_env,
+            get_switch_options,
             merge_setup_commands,
             switch_is_outer,
             system_env_locks_anything,
         )
+        from calkit.environments.apptainer import CONTAINERIZABLE_KINDS
+
+        def check_htcondor_stage(stage: Stage) -> None:
+            """Refuse a stage that needs more than its files and image."""
+            where = (
+                f"Stage '{stage.name}' of kind '{stage.kind}' can't run in "
+                "an HTCondor job, "
+            )
+            if stage.kind not in htcondor_kinds:
+                raise ValueError(
+                    where + "only stages of kind "
+                    f"{', '.join(sorted(htcondor_kinds))}"
+                )
+            if stage.wdir is not None:
+                raise ValueError(where + "since it sets 'wdir'")
+            if stage.inner_environment == stage.outer_environment:
+                return
+            for name in stage._item_environments or [stage.inner_environment]:
+                inner_kind = (environments.get(name) or {}).get("kind")
+                if inner_kind not in CONTAINERIZABLE_KINDS:
+                    raise ValueError(
+                        where + f"since no image can be made from "
+                        f"environment '{name}' of kind '{inner_kind}', only "
+                        f"from {', '.join(CONTAINERIZABLE_KINDS)}"
+                    )
+
+        # Those whose command is run by their environment alone, since jobs
+        # don't have Calkit
+        htcondor_kinds = {
+            "command",
+            "python-script",
+            "r-script",
+            "shell-command",
+            "shell-script",
+        }
 
         # Stage kinds that don't require a separate inner runtime, so they
         # can run on a plain (non-composite) scheduler env. Anything else
@@ -5313,11 +5367,6 @@ class Pipeline(Model):
             "shell-command",
             "command",
             "sbatch",
-        }
-        # Both scheduler kinds now emit ``calkit scheduler batch``.
-        scheduler_kinds = {
-            "slurm": "scheduler",
-            "pbs": "scheduler",
         }
         for stage in self.stages.values():
             env_name = stage.outer_environment
@@ -5332,8 +5381,8 @@ class Pipeline(Model):
                         f"Stage '{stage.name}' sets 'setup' commands but "
                         f"runs in environment '{env_name}', which its items "
                         "pick among runtimes that have no setup step to run "
-                        "them in; run it inside a 'system', 'slurm', or "
-                        f"'pbs' environment, e.g., 'machine:{env_name}'"
+                        "them in; run it inside a machine or scheduler "
+                        f"environment, e.g., 'machine:{env_name}'"
                     )
                 continue
             if (
@@ -5352,8 +5401,8 @@ class Pipeline(Model):
                 raise ValueError(
                     f"Stage '{stage.name}' sets 'scheduler' options but runs "
                     "in the environment its script declares, which nothing "
-                    "submits as a job; run it in a 'slurm' or 'pbs' "
-                    "environment"
+                    "submits as a job; run it in a scheduler environment, "
+                    f"e.g., one of kind {', '.join(SCHEDULER_KINDS)}"
                 )
             env = environments.get(stage.outer_environment, {})
             kind = env.get("kind")
@@ -5378,7 +5427,7 @@ class Pipeline(Model):
             # needs setup is a project that should name its machine.
             if (
                 (stage.setup or stage.env_default_setup != "replace")
-                and kind not in ("system", "slurm", "pbs")
+                and kind not in VALID_OUTER_ENV_KINDS
                 and not is_machine_switch
             ):
                 if env_name == "_system":
@@ -5390,9 +5439,9 @@ class Pipeline(Model):
                 raise ValueError(
                     f"Stage '{stage.name}' sets 'setup' commands but runs "
                     f"in {described}, which has no setup step to run them "
-                    "in; use a 'system', 'slurm', or 'pbs' environment, "
-                    "either directly or as the outer half of a composite "
-                    "environment"
+                    "in; use an environment of kind "
+                    f"{', '.join(VALID_OUTER_ENV_KINDS)}, either directly "
+                    "or as the outer half of a composite environment"
                 )
             if kind == "system":
                 # A system env names the machine, so it can wrap an inner
@@ -5435,7 +5484,7 @@ class Pipeline(Model):
                         "scheduler"
                     )
                 continue
-            if kind not in scheduler_kinds and not is_machine_switch:
+            if kind not in SCHEDULER_KINDS and not is_machine_switch:
                 continue
             # A switch of machines dispatches like a scheduler stage, and
             # 'calkit scheduler batch' runs it on whichever one it picks
@@ -5462,7 +5511,7 @@ class Pipeline(Model):
                         f"'{stage.inner_environment}' that is not "
                         "defined in environments"
                     )
-                if inner_env.get("kind") in scheduler_kinds or (
+                if inner_env.get("kind") in SCHEDULER_KINDS or (
                     is_machine_switch
                     and env_can_be_outer(stage.inner_environment, environments)
                 ):
@@ -5473,6 +5522,17 @@ class Pipeline(Model):
                         f"'{stage.inner_environment}'; the inner "
                         "environment must not be a job scheduler"
                     )
+            option_names = (
+                get_switch_options(env_name, environments)
+                if is_machine_switch
+                else [env_name]
+            )
+            stage._may_use_htcondor = any(
+                (get_env(n, environments) or {}).get("kind") == "htcondor"
+                for n in option_names
+            )
+            if stage._may_use_htcondor:
+                check_htcondor_stage(stage)
             if stage.scheduler is None:
                 stage.scheduler = StageSchedulerOptions()
             stage._scheduler_cli_alias = cli_alias

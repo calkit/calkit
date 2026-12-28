@@ -7830,6 +7830,12 @@ export type ReproCheck = {
     [key: string]: unknown
   }>
   /**
+   * Typed Document Values
+   */
+  typed_document_values?: Array<{
+    [key: string]: unknown
+  }>
+  /**
    * N Refvals
    */
   n_refvals?: number
@@ -11083,6 +11089,12 @@ export type ReproCheckWritable = {
    * Unattributed Numbers
    */
   unattributed_numbers?: Array<{
+    [key: string]: unknown
+  }>
+  /**
+   * Typed Document Values
+   */
+  typed_document_values?: Array<{
     [key: string]: unknown
   }>
   /**

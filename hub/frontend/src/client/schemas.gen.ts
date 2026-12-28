@@ -13728,6 +13728,14 @@ export const ReproCheckSchema = {
       type: "array",
       title: "Unattributed Numbers",
     },
+    typed_document_values: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Typed Document Values",
+    },
     n_refvals: {
       type: "integer",
       title: "N Refvals",
@@ -19743,6 +19751,14 @@ export const ReproCheckWritableSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    typed_document_values: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Typed Document Values",
     },
     n_refvals: {
       type: "integer",

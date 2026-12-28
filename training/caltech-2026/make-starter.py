@@ -451,7 +451,9 @@ EA~kJ/mol.
 tex = (
     tex.replace("RATE25", f"{rates[25]:.3f}")
     .replace("TABLE", table)
-    .replace("EA", f"{ea_stale:.0f}")
+    # With a decimal, as the notebook prints it, since whole numbers in a
+    # paper aren't marked as typed
+    .replace("EA", f"{ea_stale:.1f}")
 )
 with open(os.path.join(paper, "main.tex"), "w") as f:
     f.write(tex)

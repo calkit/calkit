@@ -212,11 +212,11 @@ in the sidebar.
 
 <!-- TODO: say here that one number in the starter paper is stale on
 purpose, have the reader connect it, and show what changed.
-The paper says the activation energy is 50 kJ/mol, from when the Arrhenius
-fit used each run's setpoint; `arrhenius.ipynb` now uses the measured
-temperatures in the log and gives 52.
-Today nothing points at it: 50 doesn't round from 52.4, so it likely gets no
-suggestion (not tried), and the paper updates with nothing shown.
+The paper says the activation energy is 50.1 kJ/mol, from when the
+Arrhenius fit used each run's setpoint; `arrhenius.ipynb` now uses the
+measured temperatures in the log and prints 52.4.
+Today its card offers nothing to link it to, since 52.4 doesn't round to
+50.1, and the paper updates with nothing shown; both are being built.
 A second mistake is left once the number is right: its sentence still says
 the fit used each run's setpoint temperature.
 Finding it takes reading the notebook's code, which a card on Overleaf

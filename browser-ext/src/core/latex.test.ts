@@ -28,6 +28,8 @@ import {
   isIgnored,
 } from "./latex";
 import type { StageStatus } from "./types";
+// Cases the Python check's finder of typed numbers is tested against too
+import typedNumberCases from "../../../test/typed-numbers.json";
 
 describe("latexDiffPath", () => {
   test("mirrors the document's own path under the comparison", () => {
@@ -601,6 +603,20 @@ describe("typedNumbersInDocument", () => {
     ).toHaveLength(1);
   });
 
+  test("finds what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.numbers) {
+      const { numbers, tables } = typedNumbersInDocument(item.tex.split("\n"));
+      // A whole number only counts where a notebook sets a variable to it
+      const found = [
+        ...numbers.map(({ match }) => match.number),
+        ...tables.flatMap((table) => table.numbers),
+      ]
+        .filter((number) => !number.whole)
+        .map((number) => number.text);
+      expect(found, item.tex).toEqual(item.both ?? item.extension);
+    }
+  });
+
   test("keeps a table's numbers together", () => {
     const { numbers, tables } = typedNumbersInDocument([
       "\\begin{table}[h]",
@@ -752,6 +768,17 @@ describe("typedNumberMatches", () => {
     runs: [{ rmse: 0.012 }],
   });
   const number = (line: string) => typedNumbersIn(line)[0].number;
+
+  test("matches what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.matches) {
+      const { exact } = typedNumberMatches(number(`It was ${item.typed}.`), [
+        { path: "results.json", key: "value", value: item.value },
+      ]);
+      expect(exact.length > 0, `${item.typed} to ${item.value}`).toBe(
+        item.both ?? item.extension,
+      );
+    }
+  });
 
   test("reads every number in a results file by its dotted key", () => {
     expect(values.map((v) => v.key)).toEqual([

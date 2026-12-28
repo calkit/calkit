@@ -536,6 +536,7 @@ class _Side:
 
     text: str
     kind: str
+    level: int
     # What it should be read back as, unless that's not known
     style: tuple | None
     content: tuple | None
@@ -647,6 +648,44 @@ def _fix_tables(chunks: list[_Chunk], ours: Parsed, theirs: Parsed) -> None:
             chunk.lead = []
 
 
+def _fix_nesting(chunks: list[_Chunk]) -> None:
+    """Indent each nested item enough to be in the one it's in, which depends
+    on how that's marked, e.g., 2 for a bullet and 3 for a number, and could
+    be from the other version.
+    """
+    # Where the text starts in the last item at each level
+    starts: list[int] = []
+    for chunk in chunks:
+        if chunk.kind != "li":
+            continue
+        ends = []
+        for side in chunk.sides:
+            if side is None:
+                continue
+            level = min(side.level, len(starts))
+            if level and level == len(starts):
+                # The first in the one it's in, which it would be joined with
+                # if it's numbered anything else
+                side.text = re.sub(r"^( *)\d+", r"\g<1>1", side.text)
+            indent = _count_indent(side.text)
+            if level:
+                start = starts[level - 1]
+                # Any further in than this, it's code
+                if not start <= indent <= start + 3:
+                    side.text = "\n".join(
+                        " " * start + line[min(indent, _count_indent(line)) :]
+                        for line in side.text.split("\n")
+                    )
+            ends.append((level, len(_split_prefix(side.text)[0])))
+        if ends:
+            level = min(level for level, _ in ends)
+            starts[level:] = [max(end for _, end in ends)]
+
+
+def _count_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
 def _count_columns(row: str) -> int:
     row = re.sub(r"\\.", "", row.lstrip("> ").strip())
     return row.removeprefix("|").removesuffix("|").count("|") + 1
@@ -740,6 +779,7 @@ def merge(
         side = _Side(
             text,
             unit.kind,
+            unit.level,
             unit.style if has_style else None,
             unit.key[-1] if has_text else None,
         )
@@ -756,7 +796,7 @@ def merge(
             text = parsed.get_raw(own)
             if parsed is theirs:
                 text = write_like_file(own, text)
-            sides.append(_Side(text, own.kind, None, own.key[-1]))
+            sides.append(_Side(text, own.kind, own.level, None, own.key[-1]))
         add_chunk(ours if i is not None else theirs, i, j, sides)
 
     def add_chunk(
@@ -848,6 +888,7 @@ def merge(
                 emit(i, j, split[1][0] + words, our_unit, has_text=False)
     tail = ours.get_lead(len(ours.units))
     _fix_tables(chunks, ours, theirs)
+    _fix_nesting(chunks)
 
     def put_together(
         always_apart: bool = False, side: int | None = None

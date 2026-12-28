@@ -523,6 +523,31 @@ def test_sync_google_docs_keeps_blocks(hub, monkeypatch, case, edited_here):
     assert ("<!-- ckvalue" in read()) == (case == "value")
 
 
+def test_sync_google_docs_nested_in_number(hub, monkeypatch):
+    """A sub-bullet added under a numbered step comes in, though the file's
+    others, under bullets, aren't indented as far as it must be.
+    """
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments", lambda markdown, docx: markdown
+    )
+    blocks = [
+        "- Rotor.",
+        "  - Three blades.",
+        "Steps:",
+        "1. Build.",
+        "1. Test.",
+    ]
+    hub.doc = FakeDoc(["Intro.", *blocks, "The end."])
+    run("new", "google-docs-sync", URL, PATH)
+    new = Para([(c, {}) for c in "Order parts."], bullet=(1, False))
+    hub.doc.blocks.insert(5, new)
+    hub.doc.revision += 1
+    hub.calls.clear()
+    run("sync")
+    assert ("post", "/docs/edits") not in hub.calls
+    assert "1. Build.  \n   * Order parts.  \n1. Test." in read()
+
+
 @pytest.mark.parametrize("side", ["here", "Google Docs"])
 def test_sync_google_docs_resolved_beside(hub, monkeypatch, side):
     """A conflict resolved as told, whichever way, doesn't join what was

@@ -35,6 +35,7 @@ import type { AxiosError } from "axios"
 import { StorageService, type TokenPut, UsersService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import { startBoxAuth } from "../../lib/box"
+import { startCaltechDataAuth } from "../../lib/caltechdata"
 import { appName } from "../../lib/core"
 import { handleError } from "../../lib/errors"
 import { startGitHubOAuth } from "../../lib/github"
@@ -223,6 +224,15 @@ function ConnectedAccounts() {
       handleError(err, showToast)
     },
   })
+  const connectCaltechDataMutation = useMutation({
+    mutationFn: () => {
+      mixpanel.track("Clicked connect CaltechDATA")
+      return startCaltechDataAuth()
+    },
+    onError: (err: AxiosError) => {
+      handleError(err, showToast)
+    },
+  })
   const connectedAccountsQuery = useQuery({
     queryFn: () =>
       UsersService.getUserConnectedAccounts().then((response) => response.data),
@@ -361,9 +371,9 @@ function ConnectedAccounts() {
         (response) => response.data,
       )
     },
-    onSuccess: (_, provider) => {
+    onSuccess: (data, provider) => {
       mixpanel.track("Disconnected account", { provider })
-      showToast("Success!", `${provider} account disconnected.`, "success")
+      showToast("Success!", data.message, "success")
     },
     onError: (err: AxiosError) => {
       handleError(err, showToast)
@@ -471,6 +481,39 @@ function ConnectedAccounts() {
               </Button>
             )}
           </HStack>
+          {/* Hidden on a hub with no CaltechDATA OAuth client */}
+          {(connectedAccountsQuery.data?.caltechdata_available ||
+            connectedAccountsQuery.data?.caltechdata) && (
+            <HStack mt={4}>
+              <Text>CaltechDATA:</Text>
+              {connectedAccountsQuery.data.caltechdata ? (
+                <>
+                  <Icon as={FaCheck} color="green.500" />
+                  {getAccountNameText("caltechdata")}
+                  <IconButton
+                    aria-label="Disconnect CaltechDATA"
+                    icon={<FaTrash />}
+                    size="xs"
+                    variant="ghost"
+                    colorScheme="red"
+                    onClick={() =>
+                      disconnectAccountMutation.mutate("caltechdata")
+                    }
+                    isLoading={disconnectAccountMutation.isPending}
+                  />
+                </>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={() => connectCaltechDataMutation.mutate()}
+                  isLoading={connectCaltechDataMutation.isPending}
+                >
+                  Connect
+                </Button>
+              )}
+            </HStack>
+          )}
           <HStack mt={4}>
             <Text>Overleaf:</Text>
             {connectedAccountsQuery.data?.overleaf ? (

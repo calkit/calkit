@@ -1562,6 +1562,34 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const CaltechDataAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "CaltechDataAuthStart",
+} as const
+
+export const CaltechDataAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "CaltechDataAuthStartRequest",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -2014,6 +2042,16 @@ export const ConnectedAccountsSchema = {
     box: {
       type: "boolean",
       title: "Box",
+      default: false,
+    },
+    caltechdata: {
+      type: "boolean",
+      title: "Caltechdata",
+      default: false,
+    },
+    caltechdata_available: {
+      type: "boolean",
+      title: "Caltechdata Available",
       default: false,
     },
     account_names: {

@@ -16,47 +16,103 @@ ServiceName = Literal["zenodo", "caltechdata"]
 DEFAULT_SERVICE: ServiceName = "zenodo"
 
 
+# Where each service is, and its instance for testing
+SITE_URLS: dict[ServiceName, dict[Literal["production", "test"], str]] = {
+    "zenodo": {
+        "production": "https://zenodo.org",
+        "test": "https://sandbox.zenodo.org",
+    },
+    "caltechdata": {
+        "production": "https://data.caltech.edu",
+        "test": "https://data.caltechlibrary.dev",
+    },
+}
+# What the hub asks for when connecting an account. Zenodo checks these two
+# before allowing uploads, and no other InvenioRDM service has them: a token
+# there can do what its user can, so the hub only asks who that is.
+OAUTH_SCOPES: dict[ServiceName, str] = {
+    "zenodo": "deposit:write deposit:actions",
+    "caltechdata": "user:email",
+}
+
+
 def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
+    """Get a token for a service: the one in the Calkit config, else in the
+    environment, e.g., ``ZENODO_TOKEN``, else for the account connected to
+    the hub.
+    """
     dotenv.load_dotenv()
-    config = calkit.config.read()
-    if service == "zenodo":
-        token = config.zenodo_token
-        if token is None:
-            token = os.getenv("ZENODO_TOKEN")
-        if token is None:
-            token = calkit.hub.get("/user/zenodo-token")["access_token"]
-        return token
-    elif service == "caltechdata":
-        token = config.caltechdata_token
-        if token is None:
-            raise ValueError(f"No token for {service} found")
-        return token
-    else:
+    if service not in SITE_URLS:
         raise ValueError(f"Unknown archival service '{service}'")
+    config = calkit.config.read()
+    token = getattr(config, f"{service}_token")
+    if not token:
+        token = os.getenv(f"{service.upper()}_TOKEN")
+    if token:
+        return token
+    name = calkit.releases.SERVICES[service]["name"]
+    set_token = f"set one with 'calkit config set {service}_token'"
+    hub_url = calkit.hub.get_hub_url()
+    connect = f"connect {name} at {hub_url}/settings?tab=connected-accounts"
+    try:
+        resp = calkit.hub.get(f"/user/{service}-token")
+        return str(resp["access_token"])
+    except HTTPError as e:
+        status_code = None if e.response is None else e.response.status_code
+        # A hub from before it could connect the service has no such route,
+        # and one without an OAuth client for it says so
+        if status_code in [404, 501]:
+            raise ValueError(
+                f"No {name} token, and {hub_url} can't connect {name}; "
+                f"{set_token}"
+            ) from e
+        if status_code in [401, 409]:
+            raise ValueError(
+                f"No {name} token; {connect} or {set_token}"
+            ) from e
+        raise
+    except ValueError as e:
+        # Not logged in to the hub, with nobody there to ask
+        raise ValueError(
+            f"No {name} token; {connect} or {set_token} ({e})"
+        ) from e
+
+
+def get_site_url(
+    service: ServiceName = DEFAULT_SERVICE, production: bool | None = None
+) -> str:
+    """Get the URL of a service's site: its instance for testing unless
+    ``production``, which defaults to what the active hub calls for.
+    """
+    if service not in SITE_URLS:
+        raise ValueError(f"Unknown archival service '{service}'")
+    if production is None:
+        test_envs = ["local", "test"]
+        # The staging hub connects CaltechDATA's test instance, so tokens
+        # from it only work there
+        if service == "caltechdata":
+            test_envs.append("staging")
+        production = (
+            calkit.config.get_env() not in test_envs
+            or os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
+        )
+    return SITE_URLS[service]["production" if production else "test"]
 
 
 def get_base_url(service: ServiceName = DEFAULT_SERVICE) -> str:
     override = os.getenv(f"CALKIT_INVENIO_BASE_URL_{service.upper()}")
     if override:
         return override
-    current_env = calkit.config.get_env()
-    if service == "zenodo":
-        if (
-            current_env in ["local", "test"]
-            and not os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
-        ):
-            return "https://sandbox.zenodo.org/api"
-        return "https://zenodo.org/api"
-    elif service == "caltechdata":
-        if (
-            current_env in ["local", "test"]
-            and not os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
-        ):
-            return "https://data.caltechlibrary.dev/api"
-        else:
-            return "https://data.caltech.edu/api"
-    else:
-        raise ValueError(f"Unknown archival service '{service}'")
+    return get_site_url(service) + "/api"
+
+
+def get_oauth_url(
+    endpoint: Literal["authorize", "token"],
+    service: ServiceName = DEFAULT_SERVICE,
+    production: bool | None = None,
+) -> str:
+    """Get the URL an account is connected at, or its tokens come from."""
+    return f"{get_site_url(service, production)}/oauth/{endpoint}"
 
 
 # Pushing a release can mean sending hundreds of megabytes over a slow or

@@ -27,6 +27,7 @@ import { Route as AuthZoteroRouteImport } from './routes/auth/zotero'
 import { Route as AuthZenodoRouteImport } from './routes/auth/zenodo'
 import { Route as AuthHuggingfaceRouteImport } from './routes/auth/huggingface'
 import { Route as AuthGoogleRouteImport } from './routes/auth/google'
+import { Route as AuthCaltechdataRouteImport } from './routes/auth/caltechdata'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutTodosRouteImport } from './routes/_layout/todos'
@@ -149,6 +150,11 @@ const AuthHuggingfaceRoute = AuthHuggingfaceRouteImport.update({
 const AuthGoogleRoute = AuthGoogleRouteImport.update({
   id: '/auth/google',
   path: '/auth/google',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCaltechdataRoute = AuthCaltechdataRouteImport.update({
+  id: '/auth/caltechdata',
+  path: '/auth/caltechdata',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthBoxRoute = AuthBoxRouteImport.update({
@@ -403,6 +409,7 @@ export interface FileRoutesByFullPath {
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -460,6 +467,7 @@ export interface FileRoutesByTo {
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -517,6 +525,7 @@ export interface FileRoutesById {
   '/_layout/todos': typeof LayoutTodosRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -577,6 +586,7 @@ export interface FileRouteTypes {
     | '/todos'
     | '/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -634,6 +644,7 @@ export interface FileRouteTypes {
     | '/todos'
     | '/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -690,6 +701,7 @@ export interface FileRouteTypes {
     | '/_layout/todos'
     | '/_layout/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -741,6 +753,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   AuthBoxRoute: typeof AuthBoxRoute
+  AuthCaltechdataRoute: typeof AuthCaltechdataRoute
   AuthGoogleRoute: typeof AuthGoogleRoute
   AuthHuggingfaceRoute: typeof AuthHuggingfaceRoute
   AuthZenodoRoute: typeof AuthZenodoRoute
@@ -863,6 +876,13 @@ declare module '@tanstack/react-router' {
       path: '/auth/google'
       fullPath: '/auth/google'
       preLoaderRoute: typeof AuthGoogleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/caltechdata': {
+      id: '/auth/caltechdata'
+      path: '/auth/caltechdata'
+      fullPath: '/auth/caltechdata'
+      preLoaderRoute: typeof AuthCaltechdataRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/box': {
@@ -1321,6 +1341,7 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   AuthBoxRoute: AuthBoxRoute,
+  AuthCaltechdataRoute: AuthCaltechdataRoute,
   AuthGoogleRoute: AuthGoogleRoute,
   AuthHuggingfaceRoute: AuthHuggingfaceRoute,
   AuthZenodoRoute: AuthZenodoRoute,

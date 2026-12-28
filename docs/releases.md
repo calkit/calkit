@@ -288,11 +288,18 @@ is an instance of the
 software that powers Zenodo,
 so archiving there is a similar process.
 
-First, set your CaltechDATA PAT with:
+<!-- TODO: needs human review -->
+
+First, connect your CaltechDATA account on the
+[hub user settings page](https://calkit.io/settings?tab=connected-accounts),
+or set a CaltechDATA PAT with:
 
 ```sh
 calkit config set caltechdata_token {paste CaltechDATA token here}
 ```
+
+A token may also be set as the `CALTECHDATA_TOKEN` or
+`CALKIT_CALTECHDATA_TOKEN` environmental variable.
 
 Then, in the `new release` command, simply add the `--to caltechdata`
 option.

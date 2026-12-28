@@ -18,9 +18,11 @@ paper tutorial.
 with its measurements in it, and the spectrophotometer's folder next to it,
 with the temperature log only one notebook reads from there.
 ``starter-paper.zip`` is the Overleaf project, with figures uploaded by hand
-and numbers typed in. One number is stale on purpose, the activation energy,
-for learners to find when they connect it. The data is synthetic, with a
-fixed seed.
+and numbers typed in. Two mistakes are there on purpose for learners to
+find. The activation energy is stale, which connecting it fixes, and its
+sentence says the fit used each run's setpoint temperature, which the
+notebook no longer does, and nothing fixes but reading the code. The data is
+synthetic, with a fixed seed.
 
 Needs LibreOffice's ``soffice`` on ``PATH`` to export the setup diagram.
 """
@@ -211,7 +213,8 @@ ea_printed = float(
     ).group(1)
 )
 # The paper's activation energy is stale: it's from before the notebook read
-# the temperature log, when the fit used each run's setpoint
+# the temperature log, when the fit used each run's setpoint, as the paper
+# still says it does
 ea_stale = (
     -np.polyfit(
         1 / (np.array(list(rates)) + 273.15), np.log(list(rates.values())), 1
@@ -432,8 +435,9 @@ TABLE
     \label{tab:rates}
 \end{table}
 
-An Arrhenius fit of the rate constants (Figure~\ref{fig:arrhenius}) gives
-an activation energy of EA~kJ/mol.
+An Arrhenius fit of the rate constants against each run's setpoint
+temperature (Figure~\ref{fig:arrhenius}) gives an activation energy of
+EA~kJ/mol.
 
 \begin{figure}[h]
     \centering

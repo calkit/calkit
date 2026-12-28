@@ -212,7 +212,7 @@ stages:
       md5: 6141101d8803251a8bdb41076253a7e9
       size: 340477
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -388,8 +388,8 @@ stages:
       size: 335
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
-      pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
+      --convert-to pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice
@@ -429,8 +429,8 @@ stages:
       size: 5
     - path: training/caltech-2026/make-starter.py
       hash: md5
-      md5: 2e3ec685232f763730272360f3f1c093
-      size: 14987
+      md5: fe1cfd28b4b5f8c8455824208d65c194
+      size: 15222
     - path: training/caltech-2026/make-starter.py.lock
       hash: md5
       md5: b29c39a333e740b36119390db2709618
@@ -442,5 +442,5 @@ stages:
       size: 249929
     - path: training/caltech-2026/starter-paper.zip
       hash: md5
-      md5: 0bc640632523ff1d34c0c0efa88b5c66
-      size: 187033
+      md5: 5fd0bf4e5307aaa50d2e2b3d8a3a8a35
+      size: 187050

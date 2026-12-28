@@ -206,7 +206,11 @@ The paper says the activation energy is 50 kJ/mol, from when the Arrhenius
 fit used each run's setpoint; `arrhenius.ipynb` now uses the measured
 temperatures in the log and gives 52.
 Today nothing points at it: 50 doesn't round from 52.4, so it likely gets no
-suggestion (not tried), and the paper updates with nothing shown. -->
+suggestion (not tried), and the paper updates with nothing shown.
+A second mistake is left once the number is right: its sentence still says
+the fit used each run's setpoint temperature.
+Finding it takes reading the notebook's code, which a card on Overleaf
+doesn't show yet. -->
 
 <!-- Screenshot: img/overleaf-paper/components.png
 The Calkit sidebar listing the figures and numbers, with the spectra plot

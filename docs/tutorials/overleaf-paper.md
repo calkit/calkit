@@ -200,6 +200,14 @@ Some of them will have come from a notebook.
 They can be attached from the popups or from the components list
 in the sidebar.
 
+<!-- TODO: say here that one number in the starter paper is stale on
+purpose, have the reader connect it, and show what changed.
+The paper says the activation energy is 50 kJ/mol, from when the Arrhenius
+fit used each run's setpoint; `arrhenius.ipynb` now uses the measured
+temperatures in the log and gives 52.
+Today nothing points at it: 50 doesn't round from 52.4, so it likely gets no
+suggestion (not tried), and the paper updates with nothing shown. -->
+
 <!-- Screenshot: img/overleaf-paper/components.png
 The Calkit sidebar listing the figures and numbers, with the spectra plot
 and the diagram marked red. -->

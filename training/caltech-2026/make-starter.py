@@ -18,7 +18,9 @@ paper tutorial.
 with its measurements in it, and the spectrophotometer's folder next to it,
 with the temperature log only one notebook reads from there.
 ``starter-paper.zip`` is the Overleaf project, with figures uploaded by hand
-and numbers typed in. The data is synthetic, with a fixed seed.
+and numbers typed in. One number is stale on purpose, the activation energy,
+for learners to find when they connect it. The data is synthetic, with a
+fixed seed.
 
 Needs LibreOffice's ``soffice`` on ``PATH`` to export the setup diagram.
 """
@@ -59,7 +61,9 @@ os.makedirs(os.path.join(paper, "figures"))
 rng = np.random.default_rng(7)
 ea = 52_000.0
 k25 = 0.031
-runs = [(1, 15, 15.2), (2, 25, 24.9), (3, 35, 35.1), (4, 45, 44.8)]
+# The bath runs cooler than its setpoint as it gets warmer, so which
+# temperature the Arrhenius fit uses changes the activation energy
+runs = [(1, 15, 15.2), (2, 25, 24.9), (3, 35, 34.5), (4, 45, 43.8)]
 wavelengths = np.arange(400, 701, 5)
 times = np.arange(0, 61, 2)
 log_rows = ["run,setpoint_C,mean_temp_C,start_time"]
@@ -205,6 +209,15 @@ ea_printed = float(
             for o in c.outputs
         ),
     ).group(1)
+)
+# The paper's activation energy is stale: it's from before the notebook read
+# the temperature log, when the fit used each run's setpoint
+ea_stale = (
+    -np.polyfit(
+        1 / (np.array(list(rates)) + 273.15), np.log(list(rates.values())), 1
+    )[0]
+    * 8.314
+    / 1000
 )
 
 # The spectra, from a script, which also saves the peak wavelength, so the
@@ -434,7 +447,7 @@ an activation energy of EA~kJ/mol.
 tex = (
     tex.replace("RATE25", f"{rates[25]:.3f}")
     .replace("TABLE", table)
-    .replace("EA", f"{ea_printed:.0f}")
+    .replace("EA", f"{ea_stale:.0f}")
 )
 with open(os.path.join(paper, "main.tex"), "w") as f:
     f.write(tex)
@@ -467,4 +480,4 @@ write_zip(
     prefix="dye-fading-starter/",
 )
 shutil.rmtree(os.path.dirname(root))
-print(json.dumps({"rates": rates, "ea": ea_printed}))
+print(json.dumps({"rates": rates, "ea": ea_printed, "ea_in_paper": ea_stale}))

@@ -5403,6 +5403,54 @@ export const GoogleDocumentSchema = {
   description: "A Google Docs document's content, as the Docs API gives it.",
 } as const
 
+export const GoogleDocumentCommentSchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+    },
+    assignee: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee",
+    },
+    replies: {
+      items: {
+        $ref: "#/components/schemas/GoogleDocumentReply",
+      },
+      type: "array",
+      title: "Replies",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text", "id", "resolved"],
+  title: "GoogleDocumentComment",
+  description: "A comment thread on a Google Docs document.",
+} as const
+
 export const GoogleDocumentEditsPostSchema = {
   properties: {
     requests: {
@@ -5429,6 +5477,26 @@ export const GoogleDocumentEditsPostSchema = {
   type: "object",
   required: ["requests", "revision_id"],
   title: "GoogleDocumentEditsPost",
+} as const
+
+export const GoogleDocumentReplySchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text"],
+  title: "GoogleDocumentReply",
 } as const
 
 export const GoogleFigurePutSchema = {

@@ -62,6 +62,7 @@ from app.models import (
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
     GoogleDocument,
+    GoogleDocumentComment,
     GoogleDocumentEditsPost,
     GoogleFigurePut,
     GoogleFile,
@@ -1583,6 +1584,21 @@ def get_user_google_document(
     except calkit.google.GoogleError as e:
         users.raise_google_error(e)
     return GoogleDocument.model_validate(document)
+
+
+@router.get("/user/google/docs/{file_id}/comments")
+def get_user_google_document_comments(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> list[GoogleDocumentComment]:
+    """Get a Google Docs document's comment threads, including those on text
+    that's since been removed, which its exports leave out.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        comments = client.get_comments(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleDocumentComment.model_validate(c) for c in comments]
 
 
 @router.post("/user/google/docs/{file_id}/edits")

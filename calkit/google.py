@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from calkit.latex import Entry, TexComment
+
 import typer
 
 import calkit
@@ -1060,6 +1062,93 @@ def is_same_export(old: bytes, new: bytes, path: str) -> bool:
     return False
 
 
+def add_detached_comments(
+    markdown: str, comments: list[dict] | None, known: str = ""
+) -> str:
+    """Add a document's open comment threads that aren't in ``markdown``,
+    since the text they were on is gone, which Google leaves out of what it
+    exports. They go at the top, marked as detached, with no highlight.
+
+    ``comments`` are what ``Client.get_comments`` returns, or None if they
+    couldn't be read, in which case those in ``known``, the file the document
+    is synced with, are kept as they are. One that was in it before it was
+    detached keeps its ID.
+    """
+    import hashlib
+    from datetime import datetime
+
+    from calkit.latex import Entry, TexComment, parse_comments, word_date
+
+    def get_chars(text: str) -> str:
+        # Google's exports say who it's assigned to in the text
+        text = re.sub(r"\s*\bAssigned to \S+\s*$", "", text)
+        return re.sub(r"[\W_]", "", text)
+
+    def is_same(entry: Entry, comment: dict) -> bool:
+        # Either is enough if they were made at the same time, since Google
+        # could write names or, e.g., mentions differently in the two, and
+        # taking all of them to be detached would be worse than missing one
+        if entry.author != comment["author"] and get_chars(
+            entry.text
+        ) != get_chars(comment["text"]):
+            return False
+        try:
+            times = [
+                datetime.strptime(date or "", "%Y-%m-%d %H:%M")
+                for date in (entry.date, word_date(comment["created"]))
+            ]
+        except ValueError:
+            return get_chars(entry.text) == get_chars(comment["text"])
+        # Which can be rounded differently too
+        return abs((times[0] - times[1]).total_seconds()) <= 60
+
+    in_file = parse_comments(known.split("\n"), "x.md")
+    exported = parse_comments(markdown.split("\n"), "x.md")
+    if comments is None:
+        ids = {tc.id for tc in exported}
+        threads = [
+            tc for tc in in_file if is_detached(tc) and tc.id not in ids
+        ]
+    else:
+        threads = []
+        for comment in comments:
+            if comment["resolved"] or any(
+                is_same(tc.entries[0], comment) for tc in exported
+            ):
+                continue
+            id_ = next(
+                (
+                    tc.id
+                    for tc in in_file
+                    if tc.id and is_same(tc.entries[0], comment)
+                ),
+                hashlib.sha256(comment["id"].encode()).hexdigest()[:8],
+            )
+            threads.append(
+                TexComment(
+                    [
+                        Entry(
+                            c["author"],
+                            c["text"],
+                            date=word_date(c["created"]),
+                        )
+                        for c in [comment, *comment["replies"]]
+                    ],
+                    assignee=comment.get("assignee"),
+                    id=id_,
+                    attrs={"detached": "true"},
+                    markdown=True,
+                )
+            )
+    lines = [line for tc in threads for line in tc.render()]
+    return "\n".join([*lines, markdown]) if lines else markdown
+
+
+def is_detached(tc: TexComment) -> bool:
+    """Whether what a comment was on is gone from its document."""
+    return str(tc.attrs.get("detached", "")).lower() == "true"
+
+
 def add_docx_comments(markdown: str, docx: bytes) -> str:
     """Add the comments in a document's Word export to its Markdown export,
     which has none, each as a thread above the paragraph, list, or table
@@ -1486,6 +1575,55 @@ class Client:
                 )
         self._check(resp, "edit the document")
         return self.get_file_info(document_id)
+
+    def get_comments(self, file_id: str) -> list[dict]:
+        """A file's comment threads, oldest first, including those on text
+        that's since been removed, which its exports leave out.
+        """
+        fields = "author(displayName),createdTime,content,deleted"
+        comments: list[dict] = []
+        params = {
+            "fields": f"nextPageToken,comments(id,resolved,{fields},"
+            f"assigneeEmailAddress,replies({fields}))",
+            "pageSize": "100",
+        }
+        while True:
+            resp = self.http.get(
+                f"{DRIVE_API_URL}/{file_id}/comments",
+                params=params,
+                timeout=60,
+            )
+            self._check(resp, "read the comments")
+            page = resp.json()
+            comments += page.get("comments", [])
+            if not page.get("nextPageToken"):
+                break
+            params = {**params, "pageToken": page["nextPageToken"]}
+
+        def get_message(c: dict) -> dict:
+            return {
+                "author": c.get("author", {}).get("displayName", ""),
+                "created": c.get("createdTime", ""),
+                "text": " ".join(c.get("content", "").split()),
+            }
+
+        # One that only resolves or reopens a thread has no text
+        out = [
+            {
+                "id": c["id"],
+                **get_message(c),
+                "resolved": bool(c.get("resolved")),
+                "assignee": c.get("assigneeEmailAddress"),
+                "replies": [
+                    get_message(r)
+                    for r in c.get("replies", [])
+                    if not r.get("deleted") and r.get("content")
+                ],
+            }
+            for c in comments
+            if not c.get("deleted") and c.get("content")
+        ]
+        return sorted(out, key=lambda c: str(c["created"]))
 
     def put_figure(
         self,

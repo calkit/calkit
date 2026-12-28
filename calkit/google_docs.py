@@ -1202,8 +1202,9 @@ def _place_threads(
             if _get_messages(old) == _get_messages(tc):
                 # Could be all that was left of it
                 out.warnings.append(
-                    "A comment that's no longer in the document was taken "
-                    f"out of the file ({describe_thread(tc)})"
+                    "A comment that's no longer in the document, or was "
+                    "resolved there after the text it was on was removed, "
+                    f"was taken out of the file ({describe_thread(tc)})"
                 )
                 continue
         out.n_unsent_comments += 1

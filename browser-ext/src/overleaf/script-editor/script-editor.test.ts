@@ -97,7 +97,7 @@ test("script editor page", async () => {
   expect(
     cells[2].querySelector(".cm-content")?.getAttribute("contenteditable"),
   ).toBe("false");
-  expect(scrolled).toEqual([cells[2]]);
+  await vi.waitFor(() => expect(scrolled).toEqual([cells[2]]));
   expect(document.title).toBe("nbs/fit.ipynb");
   expect(get("status").textContent).toBe("Read-only");
   for (const id of ["undo", "redo", "discard", "save"]) {

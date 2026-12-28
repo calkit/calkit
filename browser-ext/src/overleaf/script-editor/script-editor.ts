@@ -392,7 +392,8 @@ async function start(): Promise<void> {
         });
       }
     });
-    marked?.scrollIntoView({ block: "center" });
+    // Once the cells above it have been measured, so it stays in view
+    requestAnimationFrame(() => marked?.scrollIntoView({ block: "center" }));
     setStatus("Read-only");
   };
   setStatus("Opening");

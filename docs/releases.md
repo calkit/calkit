@@ -359,6 +359,26 @@ or your connection to the hub.
 On the hub, the **GitHub** option in a project's new release dialog
 does the same for files up to 100 MB each.
 
+### Keeping a large file in a release
+
+<!-- TODO: needs human review -->
+
+A release can also be where a large file that never changes is kept,
+e.g., test data, so the project needs no other storage for it:
+
+```sh
+calkit add --to dvc -m "Add test data" data/big.bin
+calkit new release --name test-data-v1 --to github data/big.bin
+```
+
+From then on, `calkit pull` and `calkit clone` download the file from the
+release into its place in the project wherever it's missing,
+with no sign-in if the repo is public, e.g., in a GitHub Actions workflow.
+A download is only kept if it matches the version the project records,
+so if the file changes, release it again under a new name.
+This works for a file released as it is,
+not a folder or a copy released with `--kit`.
+
 ### Reviewing a release before it's published
 
 <!-- TODO: needs human review -->

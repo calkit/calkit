@@ -18,6 +18,7 @@ from calkit.releases import (
     create_bibtex,
     create_citation_cff,
     create_release_readme,
+    find_references_path,
     get_default_title,
     ls_files,
     parse_bibtex,
@@ -168,6 +169,80 @@ def test_create_bibtex():
     )
     entries = parse_bibtex(entry)
     assert len(entries) == 1
+
+
+def test_find_references_path(tmp_dir):
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def write_document(path: str, bibliography: str) -> None:
+        write(
+            path,
+            "\\documentclass{article}\n\\begin{document}\n"
+            f"\\input{{body}}\n{bibliography}\n\\end{{document}}\n",
+        )
+
+    entry = "@article{liu2025, title={Orbits}}\n"
+    stage = {"kind": "latex", "environment": "tex", "target_path": "main.tex"}
+    # A paper linked from Overleaf, reading the file beside it, named
+    # without its extension
+    synced = {"overleaf_sync": {"paper": {"url": "https://x.co/project/a1"}}}
+    write_document("paper/main.tex", "\\bibliography{references}")
+    write("paper/body.tex", "Hi.\n")
+    write("paper/references.bib", entry)
+    assert find_references_path({}) is None
+    assert find_references_path(synced) == "paper/references.bib"
+    # Or built by a stage, or a publication's source, wherever it's run from
+    staged = {"pipeline": {"stages": {"paper": stage | {"wdir": "paper"}}}}
+    assert find_references_path(staged) == "paper/references.bib"
+    pubs = {"publications": [{"path": "paper/main.pdf"}]}
+    assert find_references_path(pubs) == "paper/references.bib"
+    assert (
+        find_references_path(pubs, wdir=os.path.join("..", tmp_dir.name))
+        == "paper/references.bib"
+    )
+    # One named in a file the document inputs, with biblatex, counts the
+    # same, and a file that isn't there doesn't
+    write_document("paper/main.tex", "")
+    write("paper/body.tex", "\\addbibresource{references.bib}\n")
+    assert find_references_path(synced) == "paper/references.bib"
+    write("paper/body.tex", "\\addbibresource{references.bib, missing.bib}\n")
+    assert find_references_path(synced) == "paper/references.bib"
+    # Nor does one outside the project, or reached through a link out of it
+    outside = tmp_dir.parent / f"{tmp_dir.name}-outside.bib"
+    outside.write_text(entry)
+    write("paper/body.tex", f"\\bibliography{{../../{outside.name}}}\n")
+    assert find_references_path(synced) is None
+    if sys.platform != "win32":
+        os.symlink(outside, "paper/linked.bib")
+        write("paper/body.tex", "\\bibliography{linked}\n")
+        assert find_references_path(synced) is None
+        os.remove("paper/linked.bib")
+    outside.unlink()
+    # Documents reading the same file agree, and ones reading different
+    # files, or one reading several, don't say where an entry goes
+    write("paper/body.tex", "\\bibliography{references}\n")
+    write_document("slides/main.tex", "\\bibliography{../paper/references}")
+    write("slides/body.tex", "Hi.\n")
+    both = staged | {"publications": [{"path": "slides/main.tex"}]}
+    assert find_references_path(both) == "paper/references.bib"
+    write("slides/refs.bib", entry)
+    write_document("slides/main.tex", "\\bibliography{refs}")
+    assert find_references_path(both) is None
+    write_document(
+        "slides/main.tex", "\\bibliography{refs,../paper/references}"
+    )
+    assert find_references_path({"publications": both["publications"]}) is None
+    # Reading the sync settings leaves what was given as it was
+    legacy = {
+        "publications": [
+            {"path": "notes/notes.pdf", "overleaf": {"wdir": "paper"}}
+        ]
+    }
+    assert find_references_path(legacy) == "paper/references.bib"
+    assert "overleaf" in legacy["publications"][0]
 
 
 def test_create_release_readme():

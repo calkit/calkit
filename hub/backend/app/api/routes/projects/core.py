@@ -7428,6 +7428,7 @@ def post_project_latex_components(
             f"{settings.frontend_host.rstrip('/')}/"
             f"{project.owner_account_name}/{project.address}"
         ),
+        release_names=calkit.latex.find_release_names(tex_path, read=read),
     )
     return LatexComponents(
         loads_calkit=True,

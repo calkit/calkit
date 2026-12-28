@@ -215,6 +215,58 @@ def add_bibtex_entry(
     return text + separator + new_entry.strip() + "\n"
 
 
+def find_references_path(ck_info: dict, wdir: str | None = None) -> str | None:
+    """The one BibTeX file the project's LaTeX documents read, which is
+    where a release's entry goes in a project that declares no references,
+    so they can cite it, or ``None`` if they read none, or more than one.
+
+    The documents are those the project's publications and LaTeX stages
+    are built from, and those in a folder synced with Overleaf. A file that
+    isn't there, or is outside the project, doesn't count.
+    """
+    import copy
+
+    import calkit.latex
+    import calkit.overleaf
+    from calkit.references.values import get_document_bibliographies
+    from calkit.reproducibility import get_latex_documents
+
+    root = wdir or "."
+    documents = get_latex_documents(root, ck_info)
+    # Read from a copy, since legacy sync settings are moved out of what's
+    # given
+    try:
+        synced_dirs = list(
+            calkit.overleaf.get_sync_info(
+                wdir=wdir, ck_info=copy.deepcopy(ck_info)
+            )
+        )
+    except Exception:
+        synced_dirs = []
+    for synced_dir in synced_dirs:
+        folder = os.path.join(root, synced_dir)
+        if os.path.isdir(folder):
+            documents += [
+                Path(os.path.relpath(document, root)).as_posix()
+                for document in calkit.latex.root_documents(folder)
+            ]
+    real_root = os.path.realpath(root)
+    paths: list[str] = []
+    for document in dict.fromkeys(documents):
+        for path in get_document_bibliographies(document, wdir=wdir):
+            full_path = os.path.join(root, path)
+            if (
+                path not in paths
+                and path.lower().endswith(".bib")
+                and os.path.isfile(full_path)
+                and calkit.core.is_path_within(
+                    os.path.realpath(full_path), real_root
+                )
+            ):
+                paths.append(path)
+    return paths[0] if len(paths) == 1 else None
+
+
 def create_doi_badge(doi: str, service: str) -> str:
     """Create the Markdown for a README's DOI badge."""
     return (

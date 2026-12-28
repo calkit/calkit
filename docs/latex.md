@@ -233,6 +233,34 @@ written `\ckrefval[format]{citation key}{name}`, from what `calkit.yaml`
 records for the reference.
 See [quoting values from references](references.md#quoting-values-from-references).
 
+### Citing the project's release
+
+<!-- TODO: needs human review -->
+
+`\ckrelease` prints a data and code availability statement
+citing the project's latest [release](releases.md):
+
+```latex
+\section*{Data availability}
+\ckrelease
+```
+
+This prints "All the code and data to reproduce these results is available
+from [1].", citing the entry `calkit new release` adds to the references
+file, so the document needs that file as a bibliography.
+
+The latest release is the one of the whole project with the latest date,
+among those with a DOI, e.g., on Zenodo or CaltechDATA.
+A draft counts, since its DOI is reserved,
+so the statement can be written before the release is published.
+`\ckrelease[name]` cites a release by name instead,
+e.g., `\ckrelease[submitted-paper]`,
+and `\ckrelease*` prints only the citation, for a sentence of your own,
+e.g., `Everything is archived at \ckrelease*.`
+
+Until the project has a release, it prints as **??**, like anything else
+not in the project yet.
+
 ### Tables from CSV files
 
 <!-- TODO: needs human review -->

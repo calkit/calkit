@@ -307,8 +307,8 @@ with buttons to open it in Google Docs and to sync it.
   Google Docs stops showing a comment once the text it's on is gone.
   If an edit made in the file did that,
   the sync says so and the comment stays in the file.
-- Text in the document that wasn't changed in the file is never changed.
-  If a sync would do that, it stops with an error instead.
+- If a sync would change text in the document that wasn't changed in the
+  file, it stops with an error instead.
 - [Values](pipeline/markdown.md#values) the pipeline fills in are sent as
   text.
   If someone edits only the value in Google Docs, it's put back,

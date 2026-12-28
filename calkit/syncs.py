@@ -997,6 +997,8 @@ def sync_google_doc(
             "images": [get_image_path(path, n) for n in written],
             "warnings": images.warnings + merged.warnings,
         }
+        if merged.garbled is not None:
+            raise SyncError(_get_garbled_error(path, merged.garbled))
         if merged.n_conflicts:
             conflict = _describe_conflict(path, local, merged.text, written)
             _write_images(path, written)
@@ -1013,8 +1015,6 @@ def sync_google_doc(
                 conflict={**conflict, "before": asdict(synced)},
             )
             return result
-        if merged.garbled is not None:
-            raise SyncError(_get_garbled_error(path, merged.garbled))
         sent: dict[str, bytes] = {}
         if is_same_text(remote, merged.text) and not changed:
             break
@@ -1356,7 +1356,11 @@ def _finish_sync(sync: GoogleDocsSync, file_id: str) -> dict[str, Any] | None:
     """
     import base64
 
-    from calkit.google_docs import was_applied, without_threads
+    from calkit.google_docs import (
+        is_same_text,
+        was_applied,
+        without_threads,
+    )
 
     pending_path = _get_pending_path(file_id)
     try:
@@ -1370,6 +1374,10 @@ def _finish_sync(sync: GoogleDocsSync, file_id: str) -> dict[str, Any] | None:
         if was_applied(
             pending["before"], pending["merged"], now, pending["resent"]
         ):
+            if not is_same_text(now, pending["merged"]):
+                # It's been edited since, which is still to be brought in
+                before = json.loads(pending["record"] or "{}")
+                modified_time = before.get("modified_time", "")
             images = _load_images(pending["images"])
             written = {
                 n: base64.b64decode(c) for n, c in pending["written"].items()

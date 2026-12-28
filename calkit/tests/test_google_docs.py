@@ -104,7 +104,7 @@ def test_merge():
     assert "- Run the new solver" in merged.text
     assert "Loads were taken at 60 m/s." in merged.text
     assert "| Icing | 35 m/s | Medium |" in merged.text
-    assert "* Check all stresses" in merged.text
+    assert "- Check all stresses" in merged.text
     assert merged.text.rstrip().endswith("Closing words.\n\nOne more.")
     # The same edit in both is one edit
     both = base.replace("50 m/s.", "55 m/s.")

@@ -434,6 +434,8 @@ def _is_value_like(value: str, new: str) -> bool:
     """Whether what's in place of a value is only another, and not, e.g.,
     words someone rewrote the sentence with.
     """
+    if re.search(r"\d", value) and new and not re.search(r"\d", new):
+        return False
     if not re.search(r"[^\W\d_]", value):
         return not re.search(r"[^\W\d_]", new)
     return len(re.findall(r"\w+", new)) <= len(re.findall(r"\w+", value))
@@ -528,6 +530,128 @@ def _merge_words(
     return "".join(out)
 
 
+@dataclass
+class _Side:
+    """One version of what's in a place in a merged file."""
+
+    text: str
+    kind: str
+    # What it should be read back as, unless that's not known
+    style: tuple | None
+    content: tuple | None
+
+
+@dataclass
+class _Chunk:
+    """What's in a place in a merged file: a unit, or both versions of one if
+    they conflict, or None for one that was removed.
+    """
+
+    # The lines above it, and whose they are, and where, to tell if it still
+    # follows what it did there
+    lead: list[str]
+    sides: Sequence[_Side | None]
+    source: tuple[int, int]
+    # Which table it's in in each version
+    tables: tuple[int | None, int | None]
+    # If it's another kind of block than what the file has there
+    is_rewritten: bool = False
+    starts_table: bool = False
+    # Below another row in one
+    is_in_table: bool = False
+
+    @property
+    def kind(self) -> str:
+        kinds = {side.kind for side in self.sides if side is not None}
+        return kinds.pop() if len(kinds) == 1 else "conflict"
+
+    def get_side(self, n: int) -> _Side | None:
+        return self.sides[min(n, len(self.sides) - 1)]
+
+    def get_text(self, side: int | None) -> str | None:
+        if len(self.sides) == 1 or side is not None:
+            chosen = self.get_side(side or 0)
+            return chosen.text if chosen is not None else None
+        here, there = self.sides
+        lines = [f"<<<<<<< {LOCAL_LABEL}"]
+        lines += [here.text] if here is not None else []
+        lines += ["======="]
+        lines += [there.text] if there is not None else []
+        return "\n".join([*lines, f">>>>>>> {REMOTE_LABEL}"])
+
+
+def _split_delimiter(raw: str) -> tuple[str, str]:
+    """A table's row, and for its header, the line below that makes it one."""
+    row, _, delimiter = raw.partition("\n")
+    return row, delimiter
+
+
+def _fix_tables(chunks: list[_Chunk], ours: Parsed, theirs: Parsed) -> None:
+    """Give each merged table's first row, and only that one, the line that
+    makes it a header, since either version could have put another row first
+    or taken it out.
+    """
+    # As the file has it if it can be
+    delimiters: dict[tuple[int, int | None], str] = {}
+    for n, parsed in enumerate((ours, theirs)):
+        for unit in parsed.units:
+            below = _split_delimiter(parsed.get_raw(unit))[1]
+            if unit.kind == "row" and below:
+                delimiters[n, unit.table] = below
+    # Rows only one version has are in the same table as the other's if any
+    # row in both says so
+    in_ours: dict[int | None, int | None] = {}
+    for chunk in chunks:
+        if None not in chunk.tables:
+            in_ours.setdefault(chunk.tables[1], chunk.tables[0])
+    tables: list[tuple[tuple[int, int | None], list[_Chunk]]] = []
+    above: tuple[int, int | None] | None = None
+    for chunk in chunks:
+        if chunk.kind != "row":
+            above = None
+            continue
+        here, there = chunk.tables
+        if here is None:
+            here = in_ours.get(there)
+        table = (0, here) if here is not None else (1, there)
+        if table == above:
+            tables[-1][1].append(chunk)
+            chunk.is_in_table = True
+        else:
+            tables.append((table, [chunk]))
+            chunk.starts_table = True
+        above = table
+    for table, rows in tables:
+        for chunk in rows:
+            for side in chunk.sides:
+                if side is not None:
+                    side.text = _split_delimiter(side.text)[0]
+        known = [
+            delimiters[key]
+            for key in (table, (1, rows[0].tables[1]))
+            if key in delimiters
+        ]
+        for side in rows[0].sides:
+            if side is None:
+                continue
+            n = _count_columns(side.text)
+            side.text += "\n" + next(
+                (d for d in known if _count_columns(d) == n),
+                "|" + " --- |" * n,
+            )
+        # What was above a row that was first, e.g., a comment that isn't
+        # shown, goes above the table, since it would split it
+        for chunk in reversed(rows[1:]):
+            if any(ln.strip() for ln in chunk.lead):
+                rows[0].lead = [*chunk.lead, *rows[0].lead]
+            chunk.lead = []
+
+
+def _count_columns(row: str) -> int:
+    row = re.sub(r"\\.", "", row.lstrip("> ").strip())
+    return row.removeprefix("|").removesuffix("|").count("|") + 1
+
+
 def merge(
     base: str,
     local: str,
@@ -568,74 +692,101 @@ def merge(
 
     our_kept, our_added = track(ours)
     their_kept, their_added = track(theirs)
-    # Each with whose lead it has, and where from, to tell if it still
-    # follows what it did there
-    chunks: list[tuple[list[str], str, tuple[int, int]]] = []
-    # What each should be once they're together: its style, unless it was
-    # changed here, since an item's level depends on what's above it, and
-    # its text, unless that's of both
-    kinds: list[str] = []
-    expected: list[tuple[tuple | None, tuple | None]] = []
-    # Those that are another kind of block than what the file has there
-    rewritten: set[int] = set()
+    chunks: list[_Chunk] = []
     # Comments that aren't shown, above a unit that was removed
     carried: list[str] = []
+    # How the file last started an item like each, e.g., how far it's indented
+    prefixes: dict[tuple, str] = {}
+    for unit in reversed(ours.units):
+        prefixes[unit.style] = _split_prefix(ours.get_raw(unit))[0]
 
     def get_hidden(lead: list[str]) -> list[str]:
         hidden = re.findall(r"<!--.*?-->", "\n".join(lead), flags=re.S)
         return "\n".join(hidden).split("\n") if hidden else []
 
+    def write_like_file(unit: Unit, raw: str) -> str:
+        """An item from the document, indented and marked as the file's are,
+        since an item's level depends on how those around it are.
+        """
+        if unit.kind != "li" or unit.style not in prefixes:
+            return raw
+        prefix, text = _split_prefix(raw)
+        own = prefixes[unit.style]
+        if unit.ordered:
+            own = own[: len(own) - len(own.lstrip())] + prefix.lstrip()
+        return own + text
+
     def emit(
-        parsed: Parsed,
-        n: int,
+        i: int | None,
+        j: int | None,
         text: str | None = None,
         unit: Unit | None = None,
         has_style: bool = True,
         has_text: bool = True,
     ) -> None:
-        """Add a unit, or ``text`` in its place, which is ``unit``."""
+        """Add one of the file's units, or of the document's if it has none,
+        or ``text`` in its place, which is ``unit``.
+        """
+        parsed, n = (ours, i) if i is not None else (theirs, j)
+        assert n is not None
         own = parsed.units[n]
         unit = unit or own
+        if text is None:
+            text = parsed.get_raw(own)
+            if i is None:
+                text = write_like_file(own, text)
+            elif own.kind == "li":
+                prefixes[own.style] = _split_prefix(text)[0]
+        side = _Side(
+            text,
+            unit.kind,
+            unit.style if has_style else None,
+            unit.key[-1] if has_text else None,
+        )
+        add_chunk(parsed, i, j, [side], is_rewritten=unit.kind != own.kind)
+
+    def emit_conflict(i: int | None, j: int | None) -> None:
+        out.n_conflicts += 1
+        sides: list[_Side | None] = []
+        for parsed, n in ((ours, i), (theirs, j)):
+            if n is None:
+                sides.append(None)
+                continue
+            own = parsed.units[n]
+            text = parsed.get_raw(own)
+            if parsed is theirs:
+                text = write_like_file(own, text)
+            sides.append(_Side(text, own.kind, None, own.key[-1]))
+        add_chunk(ours if i is not None else theirs, i, j, sides)
+
+    def add_chunk(
+        parsed: Parsed,
+        i: int | None,
+        j: int | None,
+        sides: Sequence[_Side | None],
+        is_rewritten: bool = False,
+    ) -> None:
+        n = i if parsed is ours else j
+        assert n is not None
         lead = parsed.get_lead(n)
         if carried:
             lead = ["", *carried, *lead]
             carried.clear()
-        if unit.kind != own.kind:
-            rewritten.add(len(chunks))
-        if text is None:
-            text = parsed.get_raw(own)
-        kinds.append(unit.kind)
-        expected.append(
-            (
-                unit.style if has_style else None,
-                unit.key[-1] if has_text else None,
-            )
+        tables = (
+            ours.units[i].table if i is not None else None,
+            theirs.units[j].table if j is not None else None,
         )
-        chunks.append((lead, text, (id(parsed), n)))
-
-    def emit_conflict(i: int | None, j: int | None) -> None:
-        out.n_conflicts += 1
-        lead = ours.get_lead(i) if i is not None else theirs.get_lead(j or 0)
-        text = [f"<<<<<<< {LOCAL_LABEL}"]
-        if i is not None:
-            text.append(ours.get_raw(ours.units[i]))
-        text.append("=======")
-        if j is not None:
-            text.append(theirs.get_raw(theirs.units[j]))
-        text.append(f">>>>>>> {REMOTE_LABEL}")
-        source = (id(ours), i) if i is not None else (id(theirs), j or 0)
-        kinds.append("p")
-        expected.append((None, None))
-        chunks.append((lead, "\n".join(text), source))
+        chunk = _Chunk(lead, sides, (id(parsed), n), tables, is_rewritten)
+        chunks.append(chunk)
 
     for n in range(len(parsed_base.units) + 1):
-        in_both = {theirs.units[j].key for j in their_added[n]}
-        same = {ours.units[i].key for i in our_added[n]} & in_both
+        in_both = {theirs.units[j].key: j for j in their_added[n]}
+        same = {ours.units[i].key for i in our_added[n]} & set(in_both)
         for k in their_added[n]:
             if theirs.units[k].key not in same:
-                emit(theirs, k)
+                emit(None, k)
         for k in our_added[n]:
-            emit(ours, k, has_style=False)
+            emit(k, in_both.get(ours.units[k].key), has_style=False)
         if n == len(parsed_base.units):
             break
         unit = parsed_base.units[n]
@@ -655,95 +806,121 @@ def merge(
             continue
         our_unit, their_unit = ours.units[i], theirs.units[j]
         if is_same(our_unit, their_unit):
-            emit(ours, i)
+            emit(i, j)
         elif any(name in clashing_images for name in their_unit.images):
             emit_conflict(i, j)
         elif is_same(their_unit, unit):
-            emit(ours, i, has_style=False)
+            emit(i, j, has_style=False)
         else:
             raws = [
                 parsed_base.get_raw(unit),
                 ours.get_raw(our_unit),
                 theirs.get_raw(their_unit),
             ]
-            # The line that makes a header one stays as the file has it
-            below = ""
             if our_unit.kind == "row":
-                _, *rest = raws[1].split("\n")
-                if len(our_unit.cells) == len(their_unit.cells):
-                    raws = [r.split("\n")[0] for r in raws]
-                    below = "".join(f"\n{line}" for line in rest)
+                raws = [_split_delimiter(raw)[0] for raw in raws]
             if is_same(our_unit, unit) and "<!--" not in raws[1]:
-                emit(ours, i, raws[2] + below, their_unit)
+                text = write_like_file(their_unit, raws[2])
+                if (
+                    our_unit.kind == "li"
+                    and our_unit.style == their_unit.style
+                ):
+                    text = "".join(
+                        (_split_prefix(raws[1])[0], _split_prefix(raws[2])[1])
+                    )
+                emit(i, j, text, their_unit)
                 continue
             # What kind of block it is isn't part of its words
             styles = [u.style for u in (unit, our_unit, their_unit)]
-            split = [("", r) if below else _split_prefix(r) for r in raws]
+            split = [_split_prefix(raw) for raw in raws]
             is_theirs = styles[1] == styles[0] != styles[2]
-            text = None
+            words = None
             if is_theirs or styles[2] in styles[:2]:
-                text = _merge_words(
+                words = _merge_words(
                     split[0][1], split[1][1], split[2][1], out.warnings
                 )
-            if text is None:
+            if words is None:
                 emit_conflict(i, j)
-                continue
-            text = split[2 if is_theirs else 1][0] + text + below
-            as_unit = their_unit if is_theirs else our_unit
-            emit(ours, i, text, as_unit, has_text=False)
+            elif is_theirs:
+                text = write_like_file(their_unit, split[2][0] + words)
+                emit(i, j, text, their_unit, has_text=False)
+            else:
+                emit(i, j, split[1][0] + words, our_unit, has_text=False)
     tail = ours.get_lead(len(ours.units))
+    _fix_tables(chunks, ours, theirs)
 
-    def put_together(always_apart: bool = False) -> list[str]:
+    def put_together(
+        always_apart: bool = False, side: int | None = None
+    ) -> list[str]:
+        """The merged file's lines, with any conflicts resolved with one side
+        if it's given.
+        """
         lines: list[str] = []
-        last: tuple[int, int] | None = None
-        for n, (lead, text, source) in enumerate(chunks):
-            # Or next to one that's now, e.g., a paragraph instead of an item,
-            # which would otherwise be joined with it
+        above: _Chunk | None = None
+        for chunk in chunks:
+            lead = chunk.lead
+            # Where what's above isn't what was, or either is now another
+            # kind of block, e.g., a paragraph instead of an item, they'd be
+            # joined
             is_moved = (
-                last != (source[0], source[1] - 1)
-                or n in rewritten
-                or n - 1 in rewritten
+                above is None
+                or above.source != (chunk.source[0], chunk.source[1] - 1)
+                or above.is_rewritten
+                or chunk.is_rewritten
+                or "conflict" in (above.kind, chunk.kind)
                 or always_apart
             )
-            last = source
-            # A unit that was first, e.g., has no blank line above it
-            if (
-                lines
+            is_first = chunk.starts_table or (
+                above is not None
                 and is_moved
-                and not any(ln.strip() == "" for ln in lead)
-                and not (
-                    kinds[n - 1] == kinds[n] and kinds[n] in ("li", "row")
-                )
-            ):
-                # One in the lead, e.g., a comment, stays right above it
-                lead = ["", *lead]
-            elif not lines:
+                and not (above.kind == chunk.kind == "li")
+                and not chunk.is_in_table
+            )
+            if not lines:
                 while lead and not lead[0].strip():
                     lead = lead[1:]
-            lines += [*lead, *text.split("\n")]
+            elif is_first and not any(not ln.strip() for ln in lead):
+                # One in the lead, e.g., a comment, stays right above it
+                lead = ["", *lead]
+            above = chunk
+            text = chunk.get_text(side)
+            lines += [*lead, *(text.split("\n") if text is not None else [])]
         if carried:
             lines += ["", *carried]
         return lines + tail
 
-    def find_garbled(lines: list[str]) -> str | None:
+    def find_garbled(always_apart: bool) -> str | None:
         """What isn't what it should be, e.g., since it was joined with what
-        was above it.
+        was above it, whichever side any conflicts are resolved with.
         """
-        units = parse("\n".join(lines)).units
-        for unit, (style, text) in zip(units, expected):
-            if style not in (None, unit.style) or text not in (
-                None,
-                unit.key[-1],
-            ):
-                return unit.text
-        if len(units) != len(expected):
-            return units[-1].text if units else ""
+        for side in (0, 1) if out.n_conflicts else (0,):
+            found = parse("\n".join(put_together(always_apart, side))).units
+            expected = [
+                (chunk, chosen)
+                for chunk in chunks
+                if (chosen := chunk.get_side(side)) is not None
+            ]
+            table = None
+            for unit, (chunk, chosen) in zip(found, expected):
+                if chosen.style not in (None, unit.style):
+                    return unit.text
+                if chosen.content not in (None, unit.key[-1]):
+                    return unit.text
+                if (
+                    chunk.is_in_table
+                    and unit.table != table
+                    and table is not None
+                ):
+                    return unit.text
+                table = unit.table
+            if len(found) != len(expected):
+                return found[-1].text if found else ""
         return None
 
-    lines = put_together()
-    if not out.n_conflicts and find_garbled(lines) is not None:
-        lines = put_together(always_apart=True)
-        out.garbled = find_garbled(lines)
+    always_apart = find_garbled(False) is not None
+    if always_apart:
+        out.garbled = find_garbled(True)
+    lines = put_together(always_apart)
     # Values are the pipeline's, so one edited in the document is put back
     shown: dict[str, list[str]] = {}
     for m in _VALUE_RE.finditer("\n".join(ours.lines)):
@@ -808,11 +985,10 @@ def find_undue_edits(
     for i, j in align(b, theirs):
         if j is None or not lost[theirs[j].key]:
             continue
-        lost[theirs[j].key] -= 1
-        if i is not None and edited_here[b[i].key]:
-            continue
-        if not is_restored(theirs[j]):
-            undue.append(theirs[j].text)
+        # Which of those that say the same was lost can't be told
+        if (i is not None and edited_here[b[i].key]) or is_restored(theirs[j]):
+            lost[theirs[j].key] -= 1
+    undue += [u.text for u in theirs if lost[u.key] > 0]
     if not undue and [u.key for u in b] == [u.key for u in ours]:
         added = count(result) - count(theirs)
         if len(result) != len(theirs):
@@ -961,7 +1137,10 @@ def _place_threads(
                     if m not in known and m not in _get_messages(tc)
                 ]
                 resolved = tc.resolved
-                if mine.resolved != (old or tc).resolved:
+                if old is None:
+                    # Which came first isn't known
+                    resolved = mine.resolved or tc.resolved
+                elif mine.resolved != old.resolved:
                     resolved = mine.resolved
                 out.n_unsent_comments += bool(new) or resolved != tc.resolved
                 tc = replace(

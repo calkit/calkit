@@ -1156,6 +1156,7 @@ const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
  * extension's own page, since Overleaf's content security policy governs
  * any frame a content script injects. Saving runs the pipeline here, which
  * syncs, and closing otherwise leaves the edits unsaved, to come back to.
+ * A notebook's code is only read there, so closing changes nothing.
  */
 export function openScriptEditor(
   link: OverleafLinkPublic,
@@ -1167,6 +1168,8 @@ export function openScriptEditor(
     key?: string;
     /** Run it at once, e.g., a new script, whose figure isn't made yet. */
     run?: boolean;
+    /** The source is a notebook, whose cells are shown to read. */
+    notebook?: boolean;
   },
 ): void {
   const refresh = () => {
@@ -1176,7 +1179,7 @@ export function openScriptEditor(
   const overlay = mountOverlay({
     id: "calkit-script-editor",
     title: opened.source,
-    onClose: refresh,
+    onClose: opened.notebook ? undefined : refresh,
   });
   const query = new URLSearchParams({
     parent: window.location.origin,
@@ -1189,6 +1192,9 @@ export function openScriptEditor(
   }
   if (opened.run) {
     query.set("run", "1");
+  }
+  if (opened.notebook) {
+    query.set("notebook", "1");
   }
   const frame = el("iframe", { class: "frame" });
   frame.src = `${chrome.runtime.getURL("script-editor.html")}?${query}`;
@@ -1239,6 +1245,23 @@ export function getEditKind(
     return "app";
   }
   return EDITABLE_SCRIPT_RE.test(provenance.source) ? "script" : null;
+}
+
+/**
+ * Whether the code that makes something the document shows can be read
+ * beside it, over Overleaf, i.e., a notebook's on this machine, which
+ * anyone who can see the project may.
+ */
+export function canViewCode(
+  link: OverleafLinkPublic,
+  provenance: Provenance,
+): boolean {
+  return Boolean(
+    link.local_path &&
+      provenance.stage &&
+      provenance.stage_kind === "jupyter-notebook" &&
+      /\.ipynb$/i.test(provenance.source ?? ""),
+  );
 }
 
 /** A file's contents, base64-encoded, as the hub takes an upload. */
@@ -1669,14 +1692,18 @@ export function renderProvenance(
         ),
         ...editRows,
       );
-      // Edited beside what it makes, without leaving the paper
-      if (editKind === "script") {
+      // Edited, or a notebook's code read, beside what it makes, without
+      // leaving the paper
+      const viewing = canViewCode(link, provenance);
+      if (editKind === "script" || viewing) {
         container.append(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [
             el("button", {
               class: "action secondary",
-              text: "Edit here",
-              title: `Edit ${provenance.source} beside what it makes`,
+              text: viewing ? "View code" : "Edit here",
+              title: `${viewing ? "Read" : "Edit"} ${
+                provenance.source
+              } beside what it makes`,
               style: { padding: "4px 8px" },
               onClick: () =>
                 openScriptEditor(link, {
@@ -1690,6 +1717,7 @@ export function renderProvenance(
                     citation.kind === "value"
                       ? citation.key ?? undefined
                       : undefined,
+                  notebook: viewing,
                 }),
             }),
           ]),

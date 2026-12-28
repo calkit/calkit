@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 import { type OverleafLinkPublic, type Provenance } from "../core/types";
-import { getEditKind, getNewValueScript } from "./origins";
+import { canViewCode, getEditKind, getNewValueScript } from "./origins";
 
 // Modules it imports listen for changed settings as they load
 vi.hoisted(() =>
@@ -49,6 +49,35 @@ test("getEditKind", () => {
     expect(
       getEditKind({ ...link, current_user_access: "read" }, kind),
     ).toBeNull();
+  }
+});
+
+test("canViewCode", () => {
+  const link = {
+    local_path: "/home/me/proj",
+    current_user_access: "read",
+  } as OverleafLinkPublic;
+  const notebook = {
+    stage: "fit",
+    stage_kind: "jupyter-notebook",
+    source: "nbs/fit.ipynb",
+  } as Provenance;
+  // Reading changes nothing, so it takes no more than seeing the project
+  expect(canViewCode(link, notebook)).toBe(true);
+  expect(canViewCode({ ...link, current_user_access: "write" }, notebook)).toBe(
+    true,
+  );
+  // Read from this machine, so not without the project here
+  expect(canViewCode({ ...link, local_path: null }, notebook)).toBe(false);
+  // A script is edited instead, and a notebook another kind of stage
+  // renders, e.g., Quarto, isn't run cell by cell
+  for (const other of [
+    { ...notebook, stage_kind: "python-script", source: "scripts/fit.py" },
+    { ...notebook, stage_kind: "quarto" },
+    { ...notebook, stage: null },
+    { ...notebook, source: null },
+  ]) {
+    expect(canViewCode(link, other)).toBe(false);
   }
 });
 

@@ -1163,13 +1163,15 @@ export function openScriptEditor(
   opened: {
     stage: string;
     source: string;
-    /** The figure, or the results file a value's in. */
+    /** The figure, or the results file a value's in, if there's one yet. */
     path: string;
     key?: string;
     /** Run it at once, e.g., a new script, whose figure isn't made yet. */
     run?: boolean;
     /** The source is a notebook, whose cells are shown to read. */
     notebook?: boolean;
+    /** A notebook's cell to mark, by ID, when what it makes isn't saved. */
+    cell?: string;
   },
 ): void {
   const refresh = () => {
@@ -1195,6 +1197,9 @@ export function openScriptEditor(
   }
   if (opened.notebook) {
     query.set("notebook", "1");
+  }
+  if (opened.cell) {
+    query.set("cell", opened.cell);
   }
   const frame = el("iframe", { class: "frame" });
   frame.src = `${chrome.runtime.getURL("script-editor.html")}?${query}`;
@@ -1542,6 +1547,15 @@ export function renderProvenance(
             : null,
         ],
       ),
+    );
+  } else if (citation.kind === "value" && citation.was) {
+    // Not saved yet, e.g., a notebook's variable before its stage runs
+    container.append(
+      el("div", {
+        class: "dim small",
+        title: "Typed before linking",
+        text: `Was ${citation.was}`,
+      }),
     );
   }
   if (!provenance.stage && provenance.origin) {

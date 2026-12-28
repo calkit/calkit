@@ -828,6 +828,15 @@ function roundsTo(number: TypedNumber, value: number): boolean {
 }
 
 /**
+ * How far from a typed number something is still near enough to be a
+ * mistyped or outdated copy of it.
+ */
+function getCloseTolerance(number: TypedNumber): number {
+  const half = (0.5 * 10 ** (number.exponent ?? 0)) / 10 ** number.decimals;
+  return Math.max(Math.abs(number.value) * 0.25, half * 4);
+}
+
+/**
  * The results a typed number could be, i.e., those that round to it, or
  * failing that, the few nearest it, which may be what it should have said.
  * A whole number is only the value saved from a variable a notebook sets
@@ -854,9 +863,7 @@ export function typedNumberMatches(
   if (exact.length) {
     return { exact, close: [] };
   }
-  // Near enough to be a mistyped or outdated copy of it
-  const half = (0.5 * 10 ** (number.exponent ?? 0)) / 10 ** number.decimals;
-  const near = Math.max(Math.abs(number.value) * 0.25, half * 4);
+  const near = getCloseTolerance(number);
   const close = values
     .filter((v) => off(v) <= near)
     .sort((a, b) => off(a) - off(b))
@@ -914,6 +921,49 @@ export function printedNumberMatches(
   }
   const set = matches.filter((m) => m.assigned);
   return set.length || number.whole ? set : matches;
+}
+
+/**
+ * The few numbers cells printed nearest a typed one, nearest first, which
+ * it may be a mistyped or outdated copy of, as `typedNumberMatches` gives
+ * the saved results close to it, when no cell printed what rounds to it
+ * or set it. Never for a whole number, and not a number one of the `saved`
+ * values from its notebook already offers, i.e., rounds to as printed.
+ */
+export function getClosePrintedMatches(
+  number: TypedNumber,
+  printed: PrintedNumbers[],
+  saved: ResultValue[] = [],
+): PrintedMatch[] {
+  if (number.whole || printedNumberMatches(number, printed).length) {
+    return [];
+  }
+  const near = getCloseTolerance(number);
+  const off = (match: PrintedMatch) =>
+    Math.abs(Number(match.printed) - number.value);
+  const matches: PrintedMatch[] = [];
+  for (const { numbers, ...cell } of printed) {
+    for (const text of cell.assigned ? [] : numbers) {
+      const [mantissa, power] = text.split(/[eE]/);
+      const shown: TypedNumber = {
+        text,
+        value: Number(text),
+        decimals: mantissa.split(".")[1]?.length ?? 0,
+        grouped: false,
+        exponent: power === undefined ? null : Number(power),
+      };
+      if (
+        Number.isFinite(shown.value) &&
+        !saved.some((v) => v.path === cell.notebook && roundsTo(shown, v.value))
+      ) {
+        matches.push({ ...cell, printed: text });
+      }
+    }
+  }
+  return matches
+    .filter((match) => off(match) <= near)
+    .sort((a, b) => off(a) - off(b))
+    .slice(0, 3);
 }
 
 /** The `\\ckvalue` showing a result the way a typed number was written. */

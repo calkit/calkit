@@ -279,6 +279,14 @@ The card of a value or figure a notebook stage makes has **View code**,
 which shows the notebook's cells over Overleaf to read,
 with the cell that saves it marked.
 
+<!-- TODO: needs human review -->
+
+If the number is only near one a notebook printed,
+e.g., an outdated copy,
+the card offers that too:
+**View code** shows the cell that printed it,
+and **Link** saves the variable and replaces the number in one step.
+
 You can still write results files from the notebook, e.g., with
 `json.dump`, if you'd like it to work without Calkit.
 Just list those files in the stage's `outputs`.

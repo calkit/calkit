@@ -5,6 +5,7 @@ import {
   canViewCode,
   getEditKind,
   getNewValueScript,
+  openScriptEditor,
   renderProvenance,
 } from "./origins";
 
@@ -20,7 +21,12 @@ vi.mock("./index", () => ({
   renderOpenLocally: () => document.createElement("span"),
   watching: new AbortController(),
 }));
-vi.mock("./citations", () => ({}));
+vi.mock("./citations", () => ({
+  problemLine: (problem: { message: string }) =>
+    Object.assign(document.createElement("div"), {
+      textContent: problem.message,
+    }),
+}));
 vi.mock("./sidebar", () => ({}));
 
 test("getEditKind", () => {
@@ -106,13 +112,18 @@ test("renderProvenance", () => {
     origin: "Created by me",
     inputs: [],
   } as Provenance;
-  const getCardText = (options: string, was?: string, value = 52.4) => {
+  const getCardText = (
+    options: string,
+    was?: string,
+    value: number | undefined = 52.4,
+    value_error?: string,
+  ) => {
     const card = document.createElement("div");
     renderProvenance(
       card,
       link,
       { kind: "value", path: "fit.ipynb", key: "E_a", options, was },
-      { ...provenance, value },
+      { ...provenance, value, value_error },
     );
     return [...card.children].map((child) => child.textContent);
   };
@@ -125,6 +136,13 @@ test("renderProvenance", () => {
   expect(getCardText(".0f", "52")).toContain("52");
   expect(getCardText(".1f", "-52.4", -52.4)).toContain("\u221252.4");
   expect(getCardText(".1f", "-50.0", -52.4)).toContain("\u221252.4Was -50.0");
+  // One not saved yet, e.g., until its notebook's stage runs, still does
+  expect(getCardText(".1f", "50.1", undefined, "No E_a yet")).toEqual(
+    expect.arrayContaining(["No E_a yet", "Was 50.1"]),
+  );
+  expect(getCardText(".1f", undefined, undefined, "No E_a yet")).not.toContain(
+    "Was undefined",
+  );
   // What makes it opens beside it: a notebook to read, by anyone who can
   // see the project, or a script to edit
   const getOpened = (text: string, made: Partial<Provenance>) => {
@@ -159,6 +177,25 @@ test("renderProvenance", () => {
   expect(
     getOpened("Edit here", { stage_kind: "python-script", source: "fit.py" }),
   ).toEqual(opened);
+  // A notebook opens at a cell too, before anything's saved from it
+  openScriptEditor(link, {
+    stage: "fit",
+    source: "fit.ipynb",
+    path: "",
+    cell: "c3",
+    notebook: true,
+  });
+  const frame = document
+    .getElementById("calkit-script-editor")
+    ?.shadowRoot?.querySelector("iframe");
+  expect(Object.fromEntries(new URL(frame?.src ?? "").searchParams)).toEqual({
+    parent: window.location.origin,
+    project: "me/proj",
+    stage: "fit",
+    path: "",
+    cell: "c3",
+    notebook: "1",
+  });
 });
 
 test("getNewValueScript", () => {

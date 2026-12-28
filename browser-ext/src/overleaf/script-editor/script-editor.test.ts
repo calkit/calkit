@@ -24,7 +24,8 @@ test("script editor page", async () => {
       })}`,
     );
     document.body.innerHTML =
-      '<div id="editor"></div><div id="shown"></div><pre id="log"></pre>' +
+      '<div id="main"><div id="editor"></div><div id="shown"></div></div>' +
+      '<pre id="log"></pre>' +
       '<button id="undo"></button><button id="redo"></button>' +
       '<span id="status"></span><button id="stop"></button>' +
       '<button id="discard"></button><button id="save"></button>';
@@ -116,6 +117,33 @@ test("script editor page", async () => {
   expect(get("status").textContent).toBe("nbs/fit.ipynb isn't on this machine");
   expect(get("status").className).toBe("error");
   expect(get("editor").querySelector(".cell")).toBeNull();
+  // A cell that saves nothing yet is marked by its ID, with only the code
+  // shown, since there's nothing made to show beside it
+  askLocal.mockResolvedValue({
+    notebook_path: "nbs/fit.ipynb",
+    language: "python",
+    cells: [
+      { kind: "code", source: "a = 1", saves: [] },
+      { kind: "code", source: "print(a)", saves: [] },
+    ],
+    cell_index: 1,
+  });
+  await open({ stage: "fit", path: "", cell: "c3", notebook: "1" });
+  expect(askLocal.mock.calls).toEqual([
+    [
+      {
+        type: "project.notebookCode",
+        project: "me/proj",
+        stage: "fit",
+        cell_id: "c3",
+      },
+    ],
+  ]);
+  expect(
+    [...get("editor").querySelectorAll(".cell")].map((c) => c.className),
+  ).toEqual(["cell code", "cell code marked"]);
+  expect(get("main").className).toBe("code-only");
+  expect(get("shown").textContent).toBe("");
   // A script is still edited as a draft
   askLocal.mockImplementation(async (request: { type: string }) =>
     request.type === "draft.open"

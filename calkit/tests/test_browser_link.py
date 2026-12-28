@@ -2318,6 +2318,17 @@ def test_get_notebook_code(tmp_path, monkeypatch):
         found = get_notebook_code(wdir, "fit", key, path)
         assert found["cell_index"] == cell_index, (key, path)
         assert found["cells"] == code["cells"]
+    # Or a cell by its ID, whatever it saves, e.g., one only printing so far
+    for cell_id, key, cell_index in [
+        ("d", None, 3),
+        ("d", "rate", 3),
+        ("a", None, 0),
+        ("gone", None, None),
+        ("", "rate", 1),
+        (4, "rate", 1),
+    ]:
+        found = get_notebook_code(wdir, "fit", key, cell_id=cell_id)
+        assert found["cell_index"] == cell_index, (cell_id, key)
     assert get_notebook_code(wdir, "matlab")["language"] == "octave"
     assert get_notebook_code(wdir, "unknown") == {
         "notebook_path": "r.ipynb",
@@ -2351,6 +2362,15 @@ def test_get_notebook_code(tmp_path, monkeypatch):
         }
     )
     assert reply["result"]["cell_index"] == 1
+    reply = get_reply(
+        {
+            "type": "project.notebookCode",
+            "project": "me/proj",
+            "stage": "fit",
+            "cell_id": "d",
+        }
+    )
+    assert reply["result"]["cell_index"] == 3
     reply = get_reply(
         {"type": "project.notebookCode", "project": "me/gone", "stage": "fit"}
     )

@@ -653,7 +653,11 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_notebook_code(
-            paths[0], msg.get("stage"), msg.get("key"), msg.get("path")
+            paths[0],
+            msg.get("stage"),
+            msg.get("key"),
+            msg.get("path"),
+            msg.get("cell_id"),
         )
     elif kind == "project.connections":
         from calkit.connections import get_project_graph
@@ -3038,7 +3042,11 @@ def get_printed_numbers(wdir: str) -> list[dict]:
 
 
 def get_notebook_code(
-    wdir: str, stage: Any, key: Any = None, path: Any = None
+    wdir: str,
+    stage: Any,
+    key: Any = None,
+    path: Any = None,
+    cell_id: Any = None,
 ) -> dict:
     """The cells of the notebook a stage runs, in order, each with its
     ``kind``, ``source``, and what the stage ``saves`` after it, i.e., its
@@ -3048,7 +3056,9 @@ def get_notebook_code(
     ``cell_index`` is the cell saving the value named by ``key``, as a
     document cites it, or, without a key, the figure or table at ``path``,
     or None if no cell is declared to, e.g., for a file the notebook's own
-    code writes. ``language`` is what to highlight it as, if that's known.
+    code writes, or the cell with ``cell_id``, if given, e.g., one that
+    only prints a number so far. ``language`` is what to highlight it as,
+    if that's known.
     """
     import posixpath
 
@@ -3110,6 +3120,8 @@ def get_notebook_code(
         saves.setdefault(str(output["cell_id"]), []).append(name)
         if wanted:
             wanted_id = str(output["cell_id"])
+    if isinstance(cell_id, str) and cell_id:
+        wanted_id = cell_id
     cells = []
     cell_index = None
     n_bytes = 0

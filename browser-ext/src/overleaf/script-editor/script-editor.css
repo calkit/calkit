@@ -50,6 +50,12 @@ body {
 #editor .cm-editor {
   height: 100%;
 }
+#main.code-only {
+  grid-template-columns: 1fr;
+}
+#main.code-only #result {
+  display: none;
+}
 #editor.cells {
   overflow: auto;
   padding: 8px 12px;

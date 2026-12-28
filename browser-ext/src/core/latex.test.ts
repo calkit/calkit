@@ -21,6 +21,7 @@ import {
   typedNumberCitation,
   typedNumberMatches,
   getTypedNumberProblem,
+  getClosePrintedMatches,
   getWasComment,
   typedTableMatches,
   getTypedTableProblem,
@@ -1017,5 +1018,90 @@ describe("printedNumberMatches", () => {
     expect(
       getTypedNumberProblem(whole("at 620~nm"), values, set)?.message,
     ).toBe("Matches wavelength_nm in fit.ipynb");
+  });
+
+  test("offers the nearest printed numbers when none match", () => {
+    const cell = (
+      id: string,
+      numbers: string[],
+      more: Partial<PrintedNumbers> = {},
+    ): PrintedNumbers => ({
+      notebook: "arrhenius.ipynb",
+      stage: "arrhenius",
+      cell: id,
+      cell_index: Number(id),
+      numbers,
+      variables: ["Ea"],
+      ...more,
+    });
+    const cells = [
+      cell("1", ["8.314", "45", "nan"]),
+      cell("2", ["52.4", "62.6", "0.9987"]),
+      cell("3", ["5.24e1", "37.5", "62.7"], { notebook: "other.ipynb" }),
+      cell("4", ["50.3"], { assigned: true }),
+    ];
+    const getClose = (
+      line: string,
+      printed = cells,
+      saved: { path: string; key: string; value: number }[] = [],
+    ) =>
+      getClosePrintedMatches(
+        typedNumbersIn(line, true)[0].number,
+        printed,
+        saved,
+      ).map((m) => `${m.cell}: ${m.printed}`);
+    // An outdated copy is offered what's within a quarter of it, nearest
+    // first, a cell's numbers each on their own, and never more than three
+    // or one a variable is only set to
+    expect(getClose("It is 50.1~kJ/mol.")).toEqual([
+      "2: 52.4",
+      "3: 5.24e1",
+      "1: 45",
+    ]);
+    expect(
+      getClosePrintedMatches(typedNumbersIn("It is 50.1")[0].number, cells)[0],
+    ).toEqual({
+      notebook: "arrhenius.ipynb",
+      stage: "arrhenius",
+      cell: "2",
+      cell_index: 2,
+      printed: "52.4",
+      variables: ["Ea"],
+    });
+    // As near as a saved result has to be: a quarter of it, or four times
+    // what it's rounded to, whichever is more
+    expect(getClose("It is 50.0", [cell("1", ["62.5", "37.5"])])).toEqual([
+      "1: 62.5",
+      "1: 37.5",
+    ]);
+    expect(getClose("It is 50.0", [cell("1", ["62.6", "37.4"])])).toEqual([]);
+    expect(getClose("It is 0.1", [cell("1", ["0.3", "0.31"])])).toEqual([
+      "1: 0.3",
+    ]);
+    expect(getClose("It is 1.2e-2", [cell("1", ["0.014", "0.02"])])).toEqual([
+      "1: 0.014",
+    ]);
+    // Not when a cell printed what rounds to it, or set it, which is what
+    // it's a copy of, and never for a whole number
+    expect(getClose("It is 52.4")).toEqual([]);
+    expect(printedNumberMatches(number("It is 52.4"), cells)).toHaveLength(2);
+    expect(getClose("It is 50.3")).toEqual([]);
+    expect(getClose("It is 50~kJ/mol.")).toEqual([]);
+    expect(getClose("It is 50.1", [])).toEqual([]);
+    // Nor a number its notebook already saves, which is offered as that
+    const saved = [
+      { path: "arrhenius.ipynb", key: "Ea", value: 52.3871 },
+      { path: "results.json", key: "other", value: 45 },
+    ];
+    expect(getClose("It is 50.1", cells, saved)).toEqual([
+      "3: 5.24e1",
+      "1: 45",
+      "2: 62.6",
+    ]);
+    // Exact matches are as they were, close ones or not
+    expect(printedNumberMatches(number("It is 50.1"), cells)).toEqual([]);
+    expect(
+      getTypedNumberProblem(number("It is 50.1"), [], cells)?.message,
+    ).toBe("Typed; not linked to what makes it");
   });
 });

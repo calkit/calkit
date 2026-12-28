@@ -3,7 +3,7 @@
  * each pause in typing runs a draft on this machine and shows what it
  * makes, and saving runs the pipeline and syncs, so the paper catches up.
  * A notebook's cells are shown beside it to read instead, with the one
- * saving it marked.
+ * saving it marked, or on their own, at a cell, before anything's saved.
  */
 import "./script-editor.css";
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
@@ -65,6 +65,8 @@ export interface ScriptEditorParams {
   key?: string;
   /** Set to read the notebook the stage runs, rather than edit a script. */
   notebook?: "1";
+  /** The notebook's cell to mark, by ID, when it saves nothing yet. */
+  cell?: string;
 }
 
 /** What the page tells the content script that opened it. */
@@ -92,6 +94,7 @@ const key = params.get("key");
 // New, so what it makes isn't there until it runs
 const runAtOnce = params.get("run") === "1";
 const notebook = params.get("notebook") === "1";
+const cell = params.get("cell");
 const shown = document.getElementById("shown") as HTMLElement;
 const log = document.getElementById("log") as HTMLElement;
 const status = document.getElementById("status") as HTMLElement;
@@ -404,12 +407,18 @@ async function start(): Promise<void> {
           type: "project.notebookCode",
           project,
           stage,
-          path,
+          ...(path ? { path } : {}),
           ...(key === null ? {} : { key }),
+          ...(cell === null ? {} : { cell_id: cell }),
         }),
       );
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e), true);
+      return;
+    }
+    // Nothing's made from it yet, so the code has the page to itself
+    if (!path) {
+      document.getElementById("main")?.classList.add("code-only");
       return;
     }
   } else {

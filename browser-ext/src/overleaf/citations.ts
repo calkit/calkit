@@ -15,6 +15,7 @@ import {
   citationProblems,
   citationText,
   citationsIn,
+  getClosePrintedMatches,
   getWasComment,
   notebookOfValuesPath,
   printedNumberMatches,
@@ -55,7 +56,12 @@ import {
   showInPanel,
   recheckAfterEdit,
 } from "./index";
-import { valueText, renderProvenance, setStarterValue } from "./origins";
+import {
+  openScriptEditor,
+  valueText,
+  renderProvenance,
+  setStarterValue,
+} from "./origins";
 import { askAgent } from "./terminals";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
@@ -384,6 +390,9 @@ function renderTyped(
   const fromNotebooks = exact.length
     ? []
     : printedNumberMatches(number, printed);
+  const nearPrinted = exact.length
+    ? []
+    : getClosePrintedMatches(number, printed, close);
   const problem = getTypedNumberProblem(number, values, printed);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
@@ -392,7 +401,9 @@ function renderTyped(
   const copies = (editorCitations?.items ?? []).flatMap((item, index) =>
     index !== at.index && item.typed?.text === number.text ? [index] : [],
   );
-  const use = async (value: ResultValue) => {
+  // Shows a value in the number's place, maybe one from a variable just
+  // added to what its notebook's stage saves, and says whether it could
+  const use = async (value: ResultValue, saving?: string) => {
     const text = citationText(typedNumberCitation(number, value));
     // Linking may change what the paper says, so what it said is kept in
     // a comment on its line, for its card and whoever reads the source
@@ -407,22 +418,36 @@ function renderTyped(
     );
     if (error) {
       clear(message).append(errorMessage(error));
-    } else if (comment) {
+      return false;
+    }
+    if (comment || saving) {
       // The edit closes the card that asked for it
       showInPanel((body) =>
         body.append(
           el("div", { class: "name", text: `${value.path}: ${value.key}` }),
           el("div", { style: { fontWeight: "600", margin: "4px 0" } }, [
             document.createTextNode(roundedLike(number, value.value)),
-            el("span", {
-              class: "dim small",
-              style: { fontWeight: "400", marginLeft: "8px" },
-              text: `Was ${number.text}`,
-            }),
+            comment
+              ? el("span", {
+                  class: "dim small",
+                  style: { fontWeight: "400", marginLeft: "8px" },
+                  text: `Was ${number.text}`,
+                })
+              : null,
           ]),
+          ...(saving
+            ? [
+                el("div", {
+                  class: "dim small",
+                  text: `Saving ${saving} on each run`,
+                }),
+                el("div", { class: "actions" }, [renderRunButtons(link)]),
+              ]
+            : []),
         ),
       );
     }
+    return true;
   };
   const row = (value: ResultValue) => {
     const reads = roundedLike(number, value.value);
@@ -454,7 +479,9 @@ function renderTyped(
   // added as a value and the pipeline has saved it, since the variable may
   // hold more than this number, e.g., a dict of them, whose key the saved
   // value then shows
-  const printedRow = (match: PrintedMatch) => {
+  // The variable a cell's number is in: one it prints or assigns, or
+  // failing those, any other, typed in
+  const variableChoice = (match: PrintedMatch) => {
     const variable = el("select", { class: "grow" }) as HTMLSelectElement;
     for (const name of match.variables) {
       variable.append(el("option", { text: name, value: name }));
@@ -463,7 +490,10 @@ function renderTyped(
       class: "grow",
       placeholder: "Variable",
     }) as HTMLInputElement;
-    const choice = match.variables.length ? variable : other;
+    return match.variables.length ? variable : other;
+  };
+  const printedRow = (match: PrintedMatch) => {
+    const choice = variableChoice(match);
     const useIt = el("button", {
       class: "action secondary",
       text: "Use this",
@@ -507,6 +537,84 @@ function renderTyped(
         }`,
       }),
       canWrite ? el("div", { class: "row" }, [choice, useIt]) : null,
+    ]);
+  };
+  // A number a notebook printed that's near it, which it may be an outdated
+  // copy of, is linked in one step: its variable is saved on each run and
+  // shown here, with what was typed kept in a comment, and the notebook's
+  // code opens at its cell first, to check it's the right one
+  const nearPrintedRow = (match: PrintedMatch) => {
+    const reads = roundedLike(number, Number(match.printed));
+    const choice = variableChoice(match);
+    const linkIt = el("button", {
+      class: "action secondary",
+      text: "Link",
+      title:
+        `Saves variable on each run; changes ${number.text} to ${reads}, ` +
+        "noted in a comment",
+    }) as HTMLButtonElement;
+    linkIt.addEventListener("click", async () => {
+      const name = choice.value.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        clear(message).append(errorMessage("Not a variable name"));
+        return;
+      }
+      linkIt.disabled = true;
+      try {
+        const saved = await send({
+          type: "project.addCellOutput",
+          owner: link.project_owner_name,
+          project: link.project_name,
+          notebook: match.notebook,
+          stage: match.stage,
+          cell_id: match.cell,
+          variable_name: name,
+        });
+        // Where its values are kept, if not beside the notebook
+        const cited = citationsIn(saved.citations[0] ?? "")[0]?.citation;
+        linkIt.disabled = await use(
+          {
+            path: cited?.path ?? match.notebook,
+            key: name,
+            value: Number(match.printed),
+          },
+          name,
+        );
+      } catch (e) {
+        linkIt.disabled = false;
+        clear(message).append(
+          errorMessage(e instanceof Error ? e.message : String(e)),
+        );
+      }
+    });
+    return el("div", { class: "stack", style: { marginTop: "4px" } }, [
+      el("div", {
+        class: "small",
+        text: `${match.notebook}, cell ${match.cell_index + 1}: ${
+          match.printed
+        }`,
+      }),
+      el("div", {
+        class: "dim small",
+        text: `Would read ${reads}, not ${number.text}`,
+      }),
+      el("div", { class: "row" }, [
+        canWrite ? choice : el("span", { class: "grow" }),
+        el("button", {
+          class: "action secondary",
+          text: "View code",
+          title: `Read ${match.notebook} at cell ${match.cell_index + 1}`,
+          onClick: () =>
+            openScriptEditor(link, {
+              stage: match.stage,
+              source: match.notebook,
+              path: "",
+              cell: match.cell,
+              notebook: true,
+            }),
+        }),
+        canWrite ? linkIt : null,
+      ]),
     ]);
   };
   // A variable a notebook sets to it is saved as a value and shown from
@@ -599,13 +707,14 @@ function renderTyped(
       ...exact.slice(0, 5).map(row),
     );
   } else {
-    if (close.length) {
+    if (close.length || nearPrinted.length) {
       container.append(
         el("div", {
           class: "dim small",
           text: "The nearest results, if it's a mistyped or outdated copy:",
         }),
         ...close.map(row),
+        ...nearPrinted.map(nearPrintedRow),
       );
     }
     if (fromNotebooks.length) {

@@ -552,6 +552,81 @@ def test_random_edits(seed):
     assert n_merged > 15
 
 
+@pytest.mark.parametrize("edited_here", [False, True])
+def test_random_edits_keep_other_text(edited_here):
+    """Text in a document that wasn't changed in the file is never taken out,
+    even to be put back the same, since that detaches the comments on it.
+
+    ``test_random_edits`` can't tell, since a document that's garbled still
+    matches a file that's garbled the same way. Every kind of block is made
+    every other here, e.g., a list's items made paragraphs, which used to be
+    joined into one.
+    """
+    kinds = [
+        ("NORMAL_TEXT", None),
+        ("NORMAL_TEXT", (0, False)),
+        ("NORMAL_TEXT", (0, True)),
+        ("HEADING_2", None),
+    ]
+    lines = [
+        "Before the list:",
+        "- **First:** One two.",
+        "- **Second:** Three four.",
+        "- **Third:** Five six.",
+        "After it.",
+        "## Steps",
+        "1. Seven eight.",
+        "1. Nine ten.",
+        "The end.",
+    ]
+    for seed in range(150):
+        rng = random.Random(seed)
+        doc = FakeDoc(lines)
+        base = re.sub(r" +$", "", doc.to_markdown(), flags=re.M)
+        local, here = base, None
+        if edited_here:
+            here = rng.choice(doc.blocks)
+            last = "".join(c for c, _ in here.chars).split()[-1]
+            action = rng.random()
+            if action < 0.5:
+                local = base.replace(last, f"{last} Changed here.")
+            elif action < 0.75:
+                local = base.replace(last, f"{last}\n\nNew here.\n\n")
+            else:
+                local = re.sub(rf"\n.*{re.escape(last)}\n", "\n", base)
+        others = [b for b in doc.blocks if b is not here]
+        for _ in range(rng.randint(1, 3)):
+            block = rng.choice(others)
+            n = doc.blocks.index(block)
+            action = rng.random()
+            if action < 0.4:
+                block.named, block.bullet = rng.choice(kinds)
+            elif action < 0.7:
+                named, bullet = rng.choice(kinds)
+                for b in doc.blocks[n : n + rng.randint(2, 5)]:
+                    if b is not here:
+                        b.named, b.bullet = named, bullet
+            elif action < 0.85:
+                block.chars += [(c, {}) for c in " Added there."]
+            else:
+                doc.blocks.insert(n, Para([(c, {}) for c in "New there."]))
+        # Each character is marked, as one in a comment's range is
+        marks = {}
+        for block in doc.blocks:
+            for i, (c, style) in enumerate(block.chars):
+                block.chars[i] = (c, {**style, "mark": len(marks)})
+                marks[len(marks)] = block
+        remote = doc.to_markdown()
+        merged = merge(base, local, remote)
+        assert not merged.n_conflicts, (seed, merged.text)
+        if not edited_here:
+            assert is_same_text(merged.text, remote), (seed, merged.text)
+        sync(doc, base, local)
+        left = {s.get("mark") for b in doc.blocks for _, s in b.chars}
+        lost = [m for m, b in marks.items() if b is not here and m not in left]
+        assert not lost, (seed, remote, merged.text)
+
+
 def test_match_images():
     def markdown(*data):
         lines = [f"Text {i}.\n\n![][image{i}]\n" for i in range(len(data))]

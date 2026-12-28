@@ -304,10 +304,16 @@ with buttons to open it in Google Docs and to sync it.
   as `<!-- COMMENT ... -->` blocks above what they're about,
   unless `--no-comments` is used.
   Comments and replies written in the file aren't sent to Google Docs yet.
+  Google Docs stops showing a comment once the text it's on is gone.
+  If an edit made in the file did that,
+  the sync says so and the comment stays in the file.
+- Text in the document that wasn't changed in the file is never changed.
+  If a sync would do that, it stops with an error instead.
 - [Values](pipeline/markdown.md#values) the pipeline fills in are sent as
   text.
-  If someone edits one in Google Docs, it's put back,
+  If someone edits only the value in Google Docs, it's put back,
   since the next run would do so anyway.
+  If they rewrote the sentence it's in, that's a conflict to resolve.
   A document showing out-of-date values or figures isn't sent;
   run `calkit run` first.
 

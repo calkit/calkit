@@ -131,14 +131,12 @@ class Unit:
     table: int | None = None
 
     @property
+    def style(self) -> tuple:
+        return (self.kind, self.level, self.ordered, self.quote)
+
+    @property
     def key(self) -> tuple:
-        return (
-            self.kind,
-            self.level,
-            self.ordered,
-            self.quote,
-            tuple(tuple(c) for c in self.cells),
-        )
+        return (*self.style, tuple(tuple(c) for c in self.cells))
 
     @property
     def text(self) -> str:
@@ -177,6 +175,9 @@ class Merged:
     warnings: list[str] = field(default_factory=list)
     # Threads, or replies to them, the document doesn't have
     n_unsent_comments: int = 0
+    # Text that couldn't be put together without changing it, so nothing can
+    # be done with this
+    garbled: str | None = None
 
 
 def get_text(chars: Sequence[Char]) -> str:
@@ -278,6 +279,7 @@ def parse(markdown: str) -> Parsed:
     quote = 0
     heading = 0
     n_tables = 0
+    in_header = False
     row: Unit | None = None
     for t in md.parse("\n".join(lines)):
         if t.type in ("bullet_list_open", "ordered_list_open"):
@@ -298,8 +300,15 @@ def parse(markdown: str) -> Parsed:
             heading = 0
         elif t.type == "table_open":
             n_tables += 1
+        elif t.type == "thead_open":
+            in_header = True
+        elif t.type == "thead_close":
+            in_header = False
         elif t.type == "tr_open" and t.map:
-            row = Unit("row", t.map[0], t.map[1], table=n_tables, quote=quote)
+            # The header's has the line below it, which makes it a table, so
+            # must stay with it when the first row below is taken out
+            end = t.map[1] + in_header
+            row = Unit("row", t.map[0], end, table=n_tables, quote=quote)
             units.append(row)
         elif t.type == "tr_close":
             row = None
@@ -421,13 +430,29 @@ def _get_value_warning(value: str) -> str:
     )
 
 
+def _is_value_like(value: str, new: str) -> bool:
+    """Whether what's in place of a value is only another, and not, e.g.,
+    words someone rewrote the sentence with.
+    """
+    if not re.search(r"[^\W\d_]", value):
+        return not re.search(r"[^\W\d_]", new)
+    return len(re.findall(r"\w+", new)) <= len(re.findall(r"\w+", value))
+
+
+def _split_prefix(raw: str) -> tuple[str, str]:
+    """What makes a unit's lines a heading or list item, and the rest."""
+    m = re.match(r"\s*(?:(?:#{1,6}|[-*+]|\d+[.)])\s+)?", raw)
+    assert m is not None
+    return m[0], raw[m.end() :]
+
+
 def _merge_words(
     base: str, local: str, remote: str, warnings: list[str]
 ) -> str | None:
     """Merge two edits of a unit's text, or None if they overlap.
 
-    Where they do in a value the pipeline fills in, the project's is kept,
-    which is added to ``warnings``.
+    If all that was changed in the document is a value the pipeline fills in,
+    the project's is kept, which is added to ``warnings``.
     """
 
     def split(text: str) -> list[str]:
@@ -458,6 +483,7 @@ def _merge_words(
         else:
             grouped.append((i1, i2, new))
     kept = []
+    put_back: list[str] = []
     for edit in theirs:
         for ours_edit in grouped:
             i1, i2, new = ours_edit
@@ -470,14 +496,30 @@ def _merge_words(
                 continue
             if edit == ours_edit:
                 break
-            value = _VALUE_RE.search("".join(new))
-            if value is None:
+            value = _VALUE_RE.fullmatch("".join(new))
+            if value is None or "<!--" in value["value"]:
                 return None
-            if "".join(edit[2]) not in value["value"]:
-                warnings.append(_get_value_warning(value["value"]))
+            # Whatever else was written there isn't the project's to undo,
+            # though a space beside it goes with it
+            start, end = min(i1, edit[0]), max(i2, edit[1])
+            if "".join(words[start:i1] + words[i2:end]).strip():
+                return None
+            there = words[start:end]
+            for j1, j2, text in reversed(theirs):
+                if start <= j1 and j2 <= end:
+                    there[j1 - start : j2 - start] = text
+            now = "".join(there).strip()
+            if not _is_value_like("".join(words[i1:i2]), now):
+                return None
+            if now != value["value"]:
+                put_back.append(_get_value_warning(value["value"]))
             break
         else:
             kept.append(edit)
+    # The project's value may not belong in a sentence that was rewritten
+    if put_back and kept:
+        return None
+    warnings += dict.fromkeys(put_back)
     out = list(words)
     for i1, i2, new in sorted(
         grouped + kept, key=lambda e: (e[0], e[1]), reverse=True
@@ -511,10 +553,6 @@ def merge(
     def is_same(a: Unit, b: Unit) -> bool:
         return a.key == b.key
 
-    # A table's row or a list's item, which needs no blank line above it
-    def is_in_block(text: str) -> bool:
-        return re.match(r"\||([-*+]|\d+[.)])\s", text.lstrip()) is not None
-
     # Each version's unit for each of the base's, and those added before it
     def track(parsed: Parsed) -> tuple[list[int | None], list[list[int]]]:
         kept: list[int | None] = []
@@ -533,6 +571,11 @@ def merge(
     # Each with whose lead it has, and where from, to tell if it still
     # follows what it did there
     chunks: list[tuple[list[str], str, tuple[int, int]]] = []
+    # What each should be once they're together: its style, unless it was
+    # changed here, since an item's level depends on what's above it, and
+    # its text, unless that's of both
+    kinds: list[str] = []
+    expected: list[tuple[tuple | None, tuple | None]] = []
     # Those that are another kind of block than what the file has there
     rewritten: set[int] = set()
     # Comments that aren't shown, above a unit that was removed
@@ -542,16 +585,32 @@ def merge(
         hidden = re.findall(r"<!--.*?-->", "\n".join(lead), flags=re.S)
         return "\n".join(hidden).split("\n") if hidden else []
 
-    def emit(parsed: Parsed, n: int, text: str | None = None) -> None:
+    def emit(
+        parsed: Parsed,
+        n: int,
+        text: str | None = None,
+        unit: Unit | None = None,
+        has_style: bool = True,
+        has_text: bool = True,
+    ) -> None:
+        """Add a unit, or ``text`` in its place, which is ``unit``."""
+        own = parsed.units[n]
+        unit = unit or own
         lead = parsed.get_lead(n)
         if carried:
             lead = ["", *carried, *lead]
             carried.clear()
-        raw = parsed.get_raw(parsed.units[n])
-        if text is None:
-            text = raw
-        elif is_in_block(text) != is_in_block(raw):
+        if unit.kind != own.kind:
             rewritten.add(len(chunks))
+        if text is None:
+            text = parsed.get_raw(own)
+        kinds.append(unit.kind)
+        expected.append(
+            (
+                unit.style if has_style else None,
+                unit.key[-1] if has_text else None,
+            )
+        )
         chunks.append((lead, text, (id(parsed), n)))
 
     def emit_conflict(i: int | None, j: int | None) -> None:
@@ -565,6 +624,8 @@ def merge(
             text.append(theirs.get_raw(theirs.units[j]))
         text.append(f">>>>>>> {REMOTE_LABEL}")
         source = (id(ours), i) if i is not None else (id(theirs), j or 0)
+        kinds.append("p")
+        expected.append((None, None))
         chunks.append((lead, "\n".join(text), source))
 
     for n in range(len(parsed_base.units) + 1):
@@ -574,7 +635,7 @@ def merge(
             if theirs.units[k].key not in same:
                 emit(theirs, k)
         for k in our_added[n]:
-            emit(ours, k)
+            emit(ours, k, has_style=False)
         if n == len(parsed_base.units):
             break
         unit = parsed_base.units[n]
@@ -598,47 +659,91 @@ def merge(
         elif any(name in clashing_images for name in their_unit.images):
             emit_conflict(i, j)
         elif is_same(their_unit, unit):
-            emit(ours, i)
-        elif is_same(our_unit, unit) and "<!--" not in ours.get_raw(our_unit):
-            emit(ours, i, theirs.get_raw(their_unit))
+            emit(ours, i, has_style=False)
         else:
-            text = _merge_words(
+            raws = [
                 parsed_base.get_raw(unit),
                 ours.get_raw(our_unit),
                 theirs.get_raw(their_unit),
-                out.warnings,
-            )
+            ]
+            # The line that makes a header one stays as the file has it
+            below = ""
+            if our_unit.kind == "row":
+                _, *rest = raws[1].split("\n")
+                if len(our_unit.cells) == len(their_unit.cells):
+                    raws = [r.split("\n")[0] for r in raws]
+                    below = "".join(f"\n{line}" for line in rest)
+            if is_same(our_unit, unit) and "<!--" not in raws[1]:
+                emit(ours, i, raws[2] + below, their_unit)
+                continue
+            # What kind of block it is isn't part of its words
+            styles = [u.style for u in (unit, our_unit, their_unit)]
+            split = [("", r) if below else _split_prefix(r) for r in raws]
+            is_theirs = styles[1] == styles[0] != styles[2]
+            text = None
+            if is_theirs or styles[2] in styles[:2]:
+                text = _merge_words(
+                    split[0][1], split[1][1], split[2][1], out.warnings
+                )
             if text is None:
                 emit_conflict(i, j)
-            else:
-                emit(ours, i, text)
+                continue
+            text = split[2 if is_theirs else 1][0] + text + below
+            as_unit = their_unit if is_theirs else our_unit
+            emit(ours, i, text, as_unit, has_text=False)
     tail = ours.get_lead(len(ours.units))
-    lines: list[str] = []
-    last: tuple[int, int] | None = None
-    for n, (lead, text, source) in enumerate(chunks):
-        # Or next to one that's now, e.g., a paragraph instead of an item,
-        # which would otherwise be joined with it
-        is_moved = (
-            last != (source[0], source[1] - 1)
-            or n in rewritten
-            or n - 1 in rewritten
-        )
-        last = source
-        # A unit that was first, e.g., has no blank line above it
-        if lines and is_moved and not any(ln.strip() == "" for ln in lead):
-            before, first = lines[-1].lstrip(), text.lstrip()
-            in_block = (before.startswith("|") and first.startswith("|")) or (
-                re.match(r"([-*+]|\d+[.)])\s", first) is not None
+
+    def put_together(always_apart: bool = False) -> list[str]:
+        lines: list[str] = []
+        last: tuple[int, int] | None = None
+        for n, (lead, text, source) in enumerate(chunks):
+            # Or next to one that's now, e.g., a paragraph instead of an item,
+            # which would otherwise be joined with it
+            is_moved = (
+                last != (source[0], source[1] - 1)
+                or n in rewritten
+                or n - 1 in rewritten
+                or always_apart
             )
-            if not in_block and not (lead and lead[-1].strip()):
-                lead = [*lead, ""]
-        elif not lines:
-            while lead and not lead[0].strip():
-                lead = lead[1:]
-        lines += [*lead, *text.split("\n")]
-    if carried:
-        lines += ["", *carried]
-    lines += tail
+            last = source
+            # A unit that was first, e.g., has no blank line above it
+            if (
+                lines
+                and is_moved
+                and not any(ln.strip() == "" for ln in lead)
+                and not (
+                    kinds[n - 1] == kinds[n] and kinds[n] in ("li", "row")
+                )
+            ):
+                # One in the lead, e.g., a comment, stays right above it
+                lead = ["", *lead]
+            elif not lines:
+                while lead and not lead[0].strip():
+                    lead = lead[1:]
+            lines += [*lead, *text.split("\n")]
+        if carried:
+            lines += ["", *carried]
+        return lines + tail
+
+    def find_garbled(lines: list[str]) -> str | None:
+        """What isn't what it should be, e.g., since it was joined with what
+        was above it.
+        """
+        units = parse("\n".join(lines)).units
+        for unit, (style, text) in zip(units, expected):
+            if style not in (None, unit.style) or text not in (
+                None,
+                unit.key[-1],
+            ):
+                return unit.text
+        if len(units) != len(expected):
+            return units[-1].text if units else ""
+        return None
+
+    lines = put_together()
+    if not out.n_conflicts and find_garbled(lines) is not None:
+        lines = put_together(always_apart=True)
+        out.garbled = find_garbled(lines)
     # Values are the pipeline's, so one edited in the document is put back
     shown: dict[str, list[str]] = {}
     for m in _VALUE_RE.finditer("\n".join(ours.lines)):
@@ -653,6 +758,78 @@ def merge(
 
     out.text = _VALUE_RE.sub(restore, "\n".join(lines))
     return _place_threads(out, parsed_base, ours, theirs, comments)
+
+
+def find_undue_edits(
+    base: str, local: str, remote: str, merged: str
+) -> list[str]:
+    """What a document has that sending it a merged file would change or take
+    out, though the file didn't, which should be nothing, whatever's wrong
+    with the merge.
+
+    Values the pipeline fills in are put back if they were changed there.
+    """
+    b, ours, theirs = (parse(t).units for t in (base, local, remote))
+    result = parse(merged).units
+    # With each value as one character, to tell if it's all that's different
+    mark = "\ue000"
+    values: list[str] = []
+
+    def take_value(m: re.Match) -> str:
+        values.append(m["value"])
+        return mark
+
+    marked = parse(_VALUE_RE.sub(take_value, merged)).units
+
+    def is_restored(unit: Unit) -> bool:
+        for other in marked:
+            if mark not in other.text or other.style != unit.style:
+                continue
+            pattern = (
+                re.escape(other.text)
+                .replace(f"\\ {mark}", "(?: (.*?))?")
+                .replace(mark, "(.*?)")
+            )
+            m = re.fullmatch(pattern, unit.text, flags=re.S)
+            n = sum(u.text.count(mark) for u in marked[: marked.index(other)])
+            if m and all(
+                _is_value_like(value, new)
+                for value, new in zip(values[n:], m.groups(""))
+            ):
+                return True
+        return False
+
+    def count(units: list[Unit]) -> Counter[tuple]:
+        return Counter(u.key for u in units)
+
+    edited_here = count(b) - count(ours)
+    lost = count(theirs) - count(result)
+    undue = []
+    for i, j in align(b, theirs):
+        if j is None or not lost[theirs[j].key]:
+            continue
+        lost[theirs[j].key] -= 1
+        if i is not None and edited_here[b[i].key]:
+            continue
+        if not is_restored(theirs[j]):
+            undue.append(theirs[j].text)
+    if not undue and [u.key for u in b] == [u.key for u in ours]:
+        added = count(result) - count(theirs)
+        if len(result) != len(theirs):
+            undue += [u.text for u in result if added[u.key]]
+    return undue
+
+
+def describe_thread(tc: TexComment) -> str:
+    """Who wrote a comment, and what it and any replies say."""
+    said = [f'{e.author}: "{" ".join(e.text.split())}"' for e in tc.entries]
+    return "; ".join(said) or f"with ID {tc.id}"
+
+
+def without_threads(text: str) -> str:
+    """A file's text as its document's export would be with no comments."""
+    ids = {tc.id: None for _, tc in parse(text).threads if tc.id}
+    return to_exported(text, dict(ids))
 
 
 def _get_messages(tc: TexComment) -> list[tuple[str, str]]:
@@ -803,6 +980,11 @@ def _place_threads(
         # One removed from the document, unless there's something new in it
         if comments and old is not None:
             if _get_messages(old) == _get_messages(tc):
+                # Could be all that was left of it
+                out.warnings.append(
+                    "A comment that's no longer in the document was taken "
+                    f"out of the file ({describe_thread(tc)})"
+                )
                 continue
         out.n_unsent_comments += 1
         placed.append((get_line(line), tc))

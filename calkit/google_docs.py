@@ -511,6 +511,10 @@ def merge(
     def is_same(a: Unit, b: Unit) -> bool:
         return a.key == b.key
 
+    # A table's row or a list's item, which needs no blank line above it
+    def is_in_block(text: str) -> bool:
+        return re.match(r"\||([-*+]|\d+[.)])\s", text.lstrip()) is not None
+
     # Each version's unit for each of the base's, and those added before it
     def track(parsed: Parsed) -> tuple[list[int | None], list[list[int]]]:
         kept: list[int | None] = []
@@ -529,6 +533,8 @@ def merge(
     # Each with whose lead it has, and where from, to tell if it still
     # follows what it did there
     chunks: list[tuple[list[str], str, tuple[int, int]]] = []
+    # Those that are another kind of block than what the file has there
+    rewritten: set[int] = set()
     # Comments that aren't shown, above a unit that was removed
     carried: list[str] = []
 
@@ -541,8 +547,11 @@ def merge(
         if carried:
             lead = ["", *carried, *lead]
             carried.clear()
+        raw = parsed.get_raw(parsed.units[n])
         if text is None:
-            text = parsed.get_raw(parsed.units[n])
+            text = raw
+        elif is_in_block(text) != is_in_block(raw):
+            rewritten.add(len(chunks))
         chunks.append((lead, text, (id(parsed), n)))
 
     def emit_conflict(i: int | None, j: int | None) -> None:
@@ -606,8 +615,14 @@ def merge(
     tail = ours.get_lead(len(ours.units))
     lines: list[str] = []
     last: tuple[int, int] | None = None
-    for lead, text, source in chunks:
-        is_moved = last != (source[0], source[1] - 1)
+    for n, (lead, text, source) in enumerate(chunks):
+        # Or next to one that's now, e.g., a paragraph instead of an item,
+        # which would otherwise be joined with it
+        is_moved = (
+            last != (source[0], source[1] - 1)
+            or n in rewritten
+            or n - 1 in rewritten
+        )
         last = source
         # A unit that was first, e.g., has no blank line above it
         if lines and is_moved and not any(ln.strip() == "" for ln in lead):
@@ -671,29 +686,18 @@ def get_unsent_comments(text: str, remote: str) -> dict[str, dict | None]:
     return unsent
 
 
-def drop_removed_threads(text: str, before: str, after: str) -> str:
-    """Take the comment threads out of a file that its document had
-    ``before`` it was edited and doesn't have ``after``, e.g., since what
-    they were about was replaced.
-
-    One with something the document never had, e.g., a reply, is kept.
+def get_removed_threads(
+    text: str, before: str, after: str
+) -> list[TexComment]:
+    """The comment threads in a file that its document had ``before`` it was
+    edited and doesn't have ``after``, since the text they were on is gone.
     """
-    had = {tc.id: tc for _, tc in parse(before).threads if tc.id}
-    has = {tc.id for _, tc in parse(after).threads}
-    parsed = parse(text)
-    kept = [
-        (line, tc)
-        for line, tc in parsed.threads
-        if tc.id not in had
-        or tc.id in has
-        or _get_messages(tc) != _get_messages(had[tc.id])
+    had, has = ({tc.id for _, tc in parse(t).threads} for t in (before, after))
+    return [
+        tc
+        for _, tc in parse(text).threads
+        if tc.id in had and tc.id not in has
     ]
-    if len(kept) == len(parsed.threads):
-        return text
-    lines = parsed.lines
-    for line, tc in reversed(kept):
-        lines[line:line] = tc.render()
-    return "\n".join(lines)
 
 
 def to_exported(text: str, unsent: dict[str, dict | None]) -> str:

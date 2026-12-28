@@ -906,9 +906,9 @@ def sync_google_doc(
         MAX_IMAGE_WIDTH,
         ImageEditor,
         UnsupportedEdit,
-        drop_removed_threads,
         get_image_widths,
         get_images,
+        get_removed_threads,
         get_requests,
         is_same_text,
         merge,
@@ -1011,6 +1011,18 @@ def sync_google_doc(
         sent: dict[str, bytes] = {}
         if is_same_text(remote, merged.text) and not changed:
             break
+        # Otherwise it would undo or garble what someone wrote there. Values
+        # are put back, which there's a warning for.
+        if (
+            not changed
+            and not merged.warnings
+            and is_same_text(synced.text, local)
+        ):
+            raise SyncError(
+                f"{path} hasn't changed, but bringing in the document's "
+                "edits would change the document, which is a bug in Calkit; "
+                "nothing was synced"
+            )
         if not allow_stale:
             stale = get_stale_stages(path, ck_info, stale_stages)
             if stale:
@@ -1181,16 +1193,21 @@ def sync_google_doc(
             # has now were, an edit someone just made there would look like
             # one that was undone here.
         # Google Docs stops showing a comment once what it's about is gone,
-        # which would otherwise look like one that was written here
-        text = merged.text
+        # so what the file has could be all that's left of it
         if matches:
-            text = drop_removed_threads(text, raw, now)
-            result["pulled"] |= text != merged.text
+            result["warnings"] += [
+                f"Google Docs no longer shows the comment by "
+                f"{tc.entries[0].author} on text this sync replaced; it's "
+                f"still in {path}, where it can be deleted once it's dealt "
+                f"with: {' '.join(tc.entries[-1].text.split())}"
+                for tc in get_removed_threads(merged.text, raw, now)
+                if tc.entries
+            ]
         done = _write_synced(
             sync,
             file_id,
             local,
-            text,
+            merged.text,
             now if matches else merged.text,
             modified_time,
             _with_hashes(images.known, written | sent),

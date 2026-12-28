@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import subprocess
 import zipfile
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 
 import calkit
 import calkit.google
+import calkit.google_docs
 import calkit.overleaf
 import calkit.syncs
 from calkit.cli.main import app
@@ -292,22 +294,52 @@ def test_sync_google_docs_conflict(hub):
     assert "One dos three." in git("show", f"HEAD:{PATH}")
 
 
-@pytest.mark.parametrize("reply", ["", "  Pete:\n    Because.\n"])
-def test_sync_google_docs_removed_comment(hub, reply):
-    """A comment whose text an edit here replaced isn't kept as if it was
-    written here, unless it has a reply that was.
-    """
+def test_sync_google_docs_removed_comment(hub):
+    """A comment on text an edit here replaced is kept, saying so."""
     run("new", "google-docs-sync", URL, PATH)
-    write(read().replace("-->\n", f"{reply}-->\n"))
     write(read().replace("Four five.", "Something else."))
     out = " ".join(run("sync").split())
     assert "Something else." in hub.doc.to_markdown()
-    assert "sent edits" in out
-    assert ("Why?" in read()) == bool(reply)
-    out = " ".join(run("sync").split())
-    assert ("aren't sent there yet" in out) == bool(reply)
-    assert ("Why?" in read()) == bool(reply)
-    assert "already up to date" in out
+    assert "no longer shows the comment by Ian" in out
+    assert "with: Why?" in out
+    assert THREAD in read()
+
+
+def test_sync_google_docs_list_to_paragraphs(hub, monkeypatch):
+    """Items made paragraphs in the document stay apart, with its comments,
+    and nothing is sent back.
+    """
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments",
+        lambda markdown, docx: markdown.replace("End.", THREAD + "End."),
+    )
+    hub.doc = FakeDoc(["Intro:", "- One two.", "- Three.", "- Six.", "End."])
+    run("new", "google-docs-sync", URL, PATH)
+    write(re.sub(r" +$", "", read(), flags=re.M))
+    run("sync")
+    assert "* One two.\n* Three.\n* Six.\n" in read()
+    for block in hub.doc.blocks[1:4]:
+        block.bullet = None
+    hub.doc.revision += 1
+    hub.calls.clear()
+    out = run("sync")
+    assert ("post", "/docs/edits") not in hub.calls
+    assert "sent edits" not in out
+    text = re.sub(r" +$", "", read(), flags=re.M)
+    assert f"One two.\n\nThree.\n\nSix.\n\n{THREAD}End." in text
+
+    # Something garbled isn't sent when nothing changed here
+    def merge(base, local, remote, **kwargs):
+        return calkit.google_docs.Merged(remote.replace("\n\n", "\n"))
+
+    hub.doc.blocks[1].chars += [(c, {}) for c in " More."]
+    hub.doc.revision += 1
+    monkeypatch.setattr("calkit.google_docs.merge", merge)
+    before = read()
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "hasn't changed" in out
+    assert ("post", "/docs/edits") not in hub.calls
+    assert read() == before
 
 
 def test_sync_google_docs_line_breaks(hub):

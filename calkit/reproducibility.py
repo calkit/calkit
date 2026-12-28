@@ -171,9 +171,9 @@ class ReproCheck(BaseModel):
     # rather than a list of defects, and it is not counted against the
     # project.
     unattributed_numbers: list[dict] = Field(default_factory=list)
-    #: Every value typed into a LaTeX document rather than read from its
-    #: origin or marked to ignore, as 'calkit check document-values' finds
-    #: them. Advisory here, while that command fails for any.
+    # Every value typed into a LaTeX document rather than read from its
+    # origin or marked to ignore, as 'calkit check document values' finds
+    # them. Advisory here, while that command fails for any.
     typed_document_values: list[dict] = Field(default_factory=list)
     #: How many values the project records as quoted from references
     n_refvals: int = 0

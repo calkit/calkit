@@ -357,7 +357,7 @@ def check_repro(
     from calkit.reproducibility import DETAIL_CATEGORIES, check_reproducibility
 
     valid = list(DETAIL_CATEGORIES)
-    # As 'calkit check doc-values' is short for 'document-values'
+    # Short for 'document-values'
     categories = [
         "document-values" if category == "doc-values" else category
         for category in categories or []
@@ -403,8 +403,8 @@ def check_repro(
                 items, f"Values with no defined origin ({len(items)})"
             )
             calkit.echo(
-                "\nTo check one document, see 'calkit check document-values'; "
-                "to go through them, run 'calkit fix document-values'."
+                "\nTo check one document, see 'calkit check document values'; "
+                "to go through them, run 'calkit fix document values'."
             )
         elif category == "line-endings":
             _echo_line_endings(items)
@@ -458,7 +458,7 @@ def _echo_retyped(findings: list[dict]) -> None:
         "written; and anything in a results file the document doesn't "
         "read with \\ckvalue and no 'json-to-latex' stage reads, or a "
         "value a 'json-to-latex' stage leaves out of the 'keys' it names. "
-        "'calkit check document-values' matches those in a LaTeX document."
+        "'calkit check document values' matches those in a LaTeX document."
     )
 
 
@@ -3186,7 +3186,18 @@ def _echo_document_values(numbers: list[dict], title: str) -> None:
     Console().print(table)
 
 
-@check_app.command(name="document-values|doc-values")
+check_document_app = typer.Typer(cls=AliasGroup)
+check_app.add_typer(check_document_app, name="document|doc")
+
+
+@check_document_app.callback(invoke_without_command=True)
+def check_documents(ctx: typer.Context) -> None:
+    """Check documents (every check if none given)."""
+    if ctx.invoked_subcommand is None:
+        check_document_values()
+
+
+@check_document_app.command(name="values")
 def check_document_values(
     path: Annotated[
         str | None,
@@ -3245,7 +3256,7 @@ def check_document_values(
     cross-references, options, years, days of a month, names, e.g., GPT-4,
     and numbers naming, e.g., a figure or section, are skipped.
 
-    'calkit fix document-values' is the same as using --fix.
+    'calkit fix document values' is the same as using --fix.
     """
     from calkit.references.check import get_source_path
     from calkit.reproducibility import (
@@ -3370,7 +3381,7 @@ def check_document_values(
         "or end its line with '% calkit: ignore'. If it's a result that "
         "matches none, have a script or notebook in the pipeline save it "
         "first. To go through them, run "
-        "'calkit fix document-values'."
+        "'calkit fix document values'."
     )
     raise typer.Exit(1)
 

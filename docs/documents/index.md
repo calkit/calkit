@@ -109,10 +109,10 @@ that look like results but have nothing recorded behind them.
 
 <!-- TODO: needs human review -->
 
-`calkit check document-values` checks that every value in a LaTeX document
+`calkit check document values` checks that every value in a LaTeX document
 has a defined origin, i.e., is read from a file or a reference rather than
 typed, or is marked to ignore.
-`calkit fix document-values` goes through those that don't;
+`calkit fix document values` goes through those that don't;
 see [checking document values](../latex.md#checking-document-values).
 
 ## Building documents

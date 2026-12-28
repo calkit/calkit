@@ -196,7 +196,11 @@ def fix_storage() -> None:
     check_storage(fix=True, as_json=False)
 
 
-@fix_app.command(name="document-values|doc-values")
+fix_document_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
+fix_app.add_typer(fix_document_app, name="document|doc", help="Fix documents.")
+
+
+@fix_document_app.command(name="values")
 def fix_document_values(
     path: Annotated[
         str | None,
@@ -225,7 +229,7 @@ def fix_document_values(
 ) -> None:
     """Give values typed into a document a defined origin.
 
-    Same as 'calkit check document-values --fix'.
+    Same as 'calkit check document values --fix'.
     """
     from calkit.cli.check import check_document_values
 

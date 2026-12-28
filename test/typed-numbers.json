@@ -1,5 +1,5 @@
 {
-  "about": "Cases the two finders of numbers typed into LaTeX are both tested against: calkit.reproducibility, behind 'calkit check document-values', and browser-ext/src/core/latex.ts, behind the marks on Overleaf. 'both' is what each finds in 'tex', or whether each matches 'typed' to 'value'. Where they differ, 'check' and 'extension' say what each does and 'why', with 'gap_in' naming the one that's wrong, if one is.",
+  "about": "Cases the two finders of numbers typed into LaTeX are both tested against: calkit.reproducibility, behind 'calkit check document values', and browser-ext/src/core/latex.ts, behind the marks on Overleaf. 'both' is what each finds in 'tex', or whether each matches 'typed' to 'value'. Where they differ, 'check' and 'extension' say what each does and 'why', with 'gap_in' naming the one that's wrong, if one is.",
   "numbers": [
     {
       "tex": "The drag coefficient is 0.42.",

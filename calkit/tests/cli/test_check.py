@@ -3093,7 +3093,7 @@ def test_check_references(tmp_dir):
 def test_check_document_values(tmp_dir: Path) -> None:
     def run_json(*args: str) -> list[dict]:
         out = subprocess.run(
-            ["calkit", "check", "document-values", "--json", *args],
+            ["calkit", "check", "document", "values", "--json", *args],
             capture_output=True,
             text=True,
         )
@@ -3162,7 +3162,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
         f.write("The mean was 868.\n")
     # With no path, every LaTeX document is checked, and typed values fail
     result = subprocess.run(
-        ["calkit", "check", "doc-values"],
+        ["calkit", "check", "doc", "values"],
         capture_output=True,
         text=True,
         env=os.environ | {"COLUMNS": "200"},
@@ -3182,9 +3182,19 @@ def test_check_document_values(tmp_dir: Path) -> None:
     assert "Not built yet, so not matched against: results/b.json" in (
         result.stdout
     )
+    # With no check named, every document check runs
+    for name in ["doc", "document"]:
+        every = subprocess.run(
+            ["calkit", "check", name],
+            capture_output=True,
+            text=True,
+            env=os.environ | {"COLUMNS": "200"},
+        )
+        assert every.returncode == 1
+        assert every.stdout == result.stdout
     # A publication's PDF is checked through the source it's built from
     out = subprocess.run(
-        ["calkit", "check", "document-values", "paper/main.pdf", "--json"],
+        ["calkit", "check", "document", "values", "paper/main.pdf", "--json"],
         capture_output=True,
         text=True,
     )
@@ -3229,7 +3239,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
     with open("paper/main.tex", "w") as f:
         f.write(tex.replace("235", "236"))
     result = subprocess.run(
-        ["calkit", "fix", "doc-values"],
+        ["calkit", "fix", "doc", "values"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -3279,7 +3289,9 @@ def test_check_document_values(tmp_dir: Path) -> None:
             "\\end{document}\n"
         )
     result = subprocess.run(
-        ["calkit", "check", "document-values"], capture_output=True, text=True
+        ["calkit", "check", "document", "values"],
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0
     assert (
@@ -3290,7 +3302,7 @@ def test_check_document_values(tmp_dir: Path) -> None:
     with open("notes.md", "w") as f:
         f.write("0.56\n")
     result = subprocess.run(
-        ["calkit", "check", "document-values", "notes.md"],
+        ["calkit", "check", "document", "values", "notes.md"],
         capture_output=True,
         text=True,
     )
@@ -3298,7 +3310,9 @@ def test_check_document_values(tmp_dir: Path) -> None:
     assert "Can only check LaTeX documents" in result.stderr
     calkit.ryaml.dump({}, Path("calkit.yaml"))
     result = subprocess.run(
-        ["calkit", "check", "document-values"], capture_output=True, text=True
+        ["calkit", "check", "document", "values"],
+        capture_output=True,
+        text=True,
     )
     assert result.returncode != 0
     assert "No LaTeX documents" in result.stderr

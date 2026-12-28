@@ -360,7 +360,7 @@ or go stale when the pipeline runs again.
 To check that every value has a defined origin, run:
 
 ```sh
-calkit check document-values paper/main.tex
+calkit check document values paper/main.tex
 ```
 
 A value has one if the document reads it:
@@ -408,10 +408,10 @@ and the values notebook stages save from their cells:
 To go through them, run:
 
 ```sh
-calkit fix document-values paper/main.tex
+calkit fix document values paper/main.tex
 ```
 
-This is the same as `calkit check document-values --fix`.
+This is the same as `calkit check document values --fix`.
 For each number, it shows the line it's on, and asks whether to replace it
 with one of the candidates, ignore it, or leave it unchanged.
 Choosing one a notebook printed also adds its variable to the

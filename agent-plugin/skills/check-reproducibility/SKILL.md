@@ -32,7 +32,7 @@ hand:
 - for a LaTeX document, every value typed rather than read from a defined
   origin or marked to ignore, and which pipeline value each rounds to,
   nearly rounds to, or none does, with the `\ckvalue` that would show it
-  (`typed_document_values`, or `calkit check document-values --json`).
+  (`typed_document_values`, or `calkit check document values --json`).
 
 Judgment, done here:
 
@@ -104,7 +104,7 @@ Judgment, done here:
    <!-- TODO: needs human review -->
 
    For a LaTeX document, don't trace typed numbers to the pipeline by
-   hand: run `calkit check document-values --json`, which matches every
+   hand: run `calkit check document values --json`, which matches every
    number in the text, not only result-like ones, to the values `\ckvalue`
    could read from the pipeline's outputs, allowing for rounding. It fails
    until each is read with `\ckvalue` or `\ckrefval`, or marked to ignore.
@@ -121,7 +121,7 @@ Judgment, done here:
      `printed` isn't empty, a notebook cell printed it without saving it, so
      save the variable with `calkit nb add-output`, then use `\ckvalue`.
 
-   For a person at a terminal, suggest `calkit fix document-values`, which
+   For a person at a terminal, suggest `calkit fix document values`, which
    asks about each number. You have no terminal, so for you it replaces
    only clear matches; review its diff.
 

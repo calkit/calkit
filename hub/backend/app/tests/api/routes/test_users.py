@@ -2995,6 +2995,8 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     from datetime import timedelta
     from typing import Any
 
+    import requests
+
     from app.core import utcnow
     from app.models import UserExternalCredential, UserZenodoToken
     from app.security import decrypt_secret, encrypt_secret
@@ -3036,7 +3038,6 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         assert response.status_code == 501
         response = client.get("/user/connected-accounts", headers=headers)
         assert response.status_code == 200
-        assert response.json()["caltechdata_available"] is False
         assert response.json()["caltechdata"] is False
     # It's CaltechDATA itself in every environment, since its instance for
     # testing has no way to register an OAuth client, unless the hub says
@@ -3065,7 +3066,6 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         response = client.get("/user/caltechdata-token", headers=headers)
         assert response.status_code == 409
         response = client.get("/user/connected-accounts", headers=headers)
-        assert response.json()["caltechdata_available"] is True
         assert response.json()["caltechdata"] is False
     assert started["redirect_uri"].endswith("/auth/caltechdata")
     assert started["authorize_url"].startswith(
@@ -3087,6 +3087,9 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
             status_code=status_code, json=lambda: body, text=json.dumps(body)
         )
 
+    def raise_not_json() -> None:
+        raise ValueError("Not JSON")
+
     def get_credential(service: str) -> UserExternalCredential | None:
         db.expire_all()
         return users.get_external_credential(
@@ -3100,6 +3103,32 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         db.add(credential)
         db.commit()
 
+    # A refused code says why, and anything else the service answers with,
+    # e.g., a page from in front of it, or nothing at all, is an outage
+    refused = {"error": "invalid_grant", "error_description": "Bad code"}
+    for answer, status_code, detail in [
+        (get_token_resp(400, refused), 400, "Bad code"),
+        (get_token_resp(400, {}), 400, "CaltechDATA refused the connection"),
+        (get_token_resp(502, refused), 503, "CaltechDATA unavailable"),
+        (
+            SimpleNamespace(status_code=403, json=raise_not_json, text="<p>"),
+            503,
+            "CaltechDATA unavailable",
+        ),
+        (requests.ConnectionError("down"), 503, "CaltechDATA unavailable"),
+    ]:
+        with (
+            use_caltechdata_client(),
+            patch("requests.post", side_effect=[answer]),
+        ):
+            response = client.post(
+                "/user/caltechdata-auth",
+                headers=headers,
+                json={"code": "code", "redirect_uri": started["redirect_uri"]},
+            )
+        assert response.status_code == status_code
+        assert response.json()["detail"] == detail
+    assert get_credential("caltechdata") is None
     # Connecting exchanges the code for tokens, saved with whose they are
     token_resp = get_token_resp(
         200,
@@ -3272,7 +3301,8 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         }
         response = client.get("/user/connected-accounts", headers=headers)
         assert response.json()["zenodo"] is True
-        assert "zenodo" not in response.json()["account_names"]
+        # Named by its ID, since Zenodo isn't asked for an email
+        assert response.json()["account_names"]["zenodo"] == "34"
         assert post.call_count == 1
     db.expire_all()
     db.refresh(user)

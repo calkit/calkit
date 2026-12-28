@@ -2049,11 +2049,6 @@ export const ConnectedAccountsSchema = {
       title: "Caltechdata",
       default: false,
     },
-    caltechdata_available: {
-      type: "boolean",
-      title: "Caltechdata Available",
-      default: false,
-    },
     account_names: {
       additionalProperties: {
         type: "string",

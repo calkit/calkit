@@ -867,12 +867,13 @@ def get_invenio_token(
     if not tokens.get("refresh_token"):
         raise HTTPException(401, f"{name} token expired; reconnect {name}")
     logger.info(f"Refreshing {name} token for {user.email}")
+    client_id, client_secret = client
     try:
         resp = requests.post(
             f"{get_invenio_site_url(service)}/oauth/token",
             data=dict(
-                client_id=client[0],
-                client_secret=client[1],
+                client_id=client_id,
+                client_secret=client_secret,
                 grant_type="refresh_token",
                 refresh_token=tokens["refresh_token"],
             ),

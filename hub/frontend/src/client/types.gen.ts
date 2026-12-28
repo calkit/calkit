@@ -1131,10 +1131,6 @@ export type ConnectedAccounts = {
    */
   caltechdata?: boolean
   /**
-   * Caltechdata Available
-   */
-  caltechdata_available?: boolean
-  /**
    * Account Names
    */
   account_names?: {

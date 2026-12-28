@@ -102,35 +102,106 @@ def test_get_token(monkeypatch):
             "http://x/api",
         )
         m.delenv("CALKIT_INVENIO_BASE_URL_CALTECHDATA")
-        # A token in the environment comes before the hub's, and one in the
-        # config before that, each for the instance this machine would use
+        # A token in the config comes before the hub's, for the instance
+        # this machine would use, as does Zenodo's in its older variable,
+        # which CaltechDATA has no like of
         paths.clear()
+        m.setenv("ZENODO_TOKEN", "from-env")
         m.setenv("CALTECHDATA_TOKEN", "from-env")
-        assert get_token_and_base_url("caltechdata") == ("from-env", test_url)
-        assert calkit.invenio.get_token("zenodo") == "from-hub"
+        assert calkit.invenio.get_token("zenodo") == "from-env"
+        assert get_token_and_base_url("caltechdata") == ("from-hub", hub_url)
         m.setattr(MockConfig, "caltechdata_token", "from-config")
         assert get_token_and_base_url("caltechdata") == (
             "from-config",
             test_url,
         )
-        assert paths == ["/user/zenodo-token"]
+        assert paths == ["/user/caltechdata-token"]
         m.setattr(MockConfig, "caltechdata_token", None)
+        m.delenv("ZENODO_TOKEN")
         m.delenv("CALTECHDATA_TOKEN")
         # An account that isn't connected says where to connect it
         settings_url = "https://hub.example/settings?tab=connected-accounts"
+        not_connected = (
+            f"No CaltechDATA token; connect CaltechDATA at {settings_url} "
+            "or set one with 'calkit config set caltechdata_token'"
+        )
         for status_code in [401, 409]:
+            calkit.invenio._hub_refusals.clear()
             result[0] = HTTPError(
                 f"{status_code}: no", response=MockResponse(status_code)
             )
             with pytest.raises(ValueError) as e:
                 calkit.invenio.get_token("caltechdata")
-            assert str(e.value) == (
-                f"No CaltechDATA token; connect CaltechDATA at {settings_url} "
-                "or set one with 'calkit config set caltechdata_token'"
+            assert str(e.value) == not_connected
+        # The hub isn't asked again for a while, e.g., for each release
+        # being listed, though it is for another service
+        paths.clear()
+        result[0] = {"access_token": "from-hub"}
+        with pytest.raises(ValueError) as e:
+            calkit.invenio.get_token("caltechdata")
+        assert str(e.value) == not_connected
+        assert calkit.invenio.get_token("zenodo") == "from-hub"
+        assert paths == ["/user/zenodo-token"]
+        m.setattr(calkit.invenio, "HUB_REFUSAL_SECONDS", 0)
+        assert calkit.invenio.get_token("caltechdata") == "from-hub"
+        # In a terminal, a command that needs the token opens the hub's page
+        # to connect the account and waits for it, without logging in again
+        opened = []
+        answers = [
+            HTTPError("409: no", response=MockResponse(409)),
+            HTTPError("409: no", response=MockResponse(409)),
+            {"access_token": "connected"},
+        ]
+        asked = []
+
+        def get_when_connected(path, **kwargs):
+            asked.append(kwargs)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        with m.context() as m2:
+            m2.setattr(calkit.hub, "get", get_when_connected)
+            m2.setattr(calkit.invenio.time, "sleep", lambda seconds: None)
+            m2.setattr("webbrowser.open", opened.append)
+            m2.setattr("sys.stdin.isatty", lambda: True)
+            m2.setattr("sys.stdout.isatty", lambda: True)
+            m2.delenv("CALKIT_NO_INTERACTIVE_LOGIN", raising=False)
+            m2.setattr(
+                calkit.hub, "is_interactive_login_allowed", lambda: True
             )
+            assert (
+                calkit.invenio.get_token("caltechdata", connect=True)
+                == "connected"
+            )
+            assert opened == [settings_url]
+            assert asked == [
+                {},
+                {"allow_login": False},
+                {"allow_login": False},
+            ]
+            # Not with nobody at the terminal, nor unless asked to
+            opened.clear()
+            answers[:] = [HTTPError("409: no", response=MockResponse(409))] * 2
+            with pytest.raises(ValueError):
+                calkit.invenio.get_token("caltechdata")
+            m2.setattr("sys.stdin.isatty", lambda: False)
+            with pytest.raises(ValueError):
+                calkit.invenio.get_token("caltechdata", connect=True)
+            assert not opened
+            # Giving up after a while says where to connect it
+            m2.setattr("sys.stdin.isatty", lambda: True)
+            m2.setattr(calkit.invenio, "ACCOUNT_CONNECT_WAIT_SECONDS", 0)
+            answers[:] = [HTTPError("409: no", response=MockResponse(409))]
+            with pytest.raises(ValueError) as e:
+                calkit.invenio.get_token("caltechdata", connect=True)
+            assert str(e.value) == not_connected
+            assert opened == [settings_url]
         # An older hub has no route for it, and one without an OAuth client
         # can't connect it either
         for status_code in [404, 501]:
+            calkit.invenio._hub_refusals.clear()
             result[0] = HTTPError(
                 f"{status_code}: no", response=MockResponse(status_code)
             )
@@ -141,6 +212,15 @@ def test_get_token(monkeypatch):
                 "CaltechDATA; set one with "
                 "'calkit config set caltechdata_token'"
             )
+        # A hub link's session can't ask for it
+        calkit.invenio._hub_refusals.clear()
+        result[0] = HTTPError("403: no", response=MockResponse(403))
+        with pytest.raises(ValueError) as e:
+            calkit.invenio.get_token("caltechdata")
+        assert str(e.value) == (
+            "No CaltechDATA token, and https://hub.example won't give one "
+            "here; set one with 'calkit config set caltechdata_token'"
+        )
         # Not being logged in to the hub says so too
         result[0] = ValueError("No token found; Run 'calkit hub login'")
         with pytest.raises(ValueError) as e:
@@ -152,11 +232,13 @@ def test_get_token(monkeypatch):
             "(No token found; Run 'calkit hub login')"
         )
         # Anything else from the hub is passed on
+        calkit.invenio._hub_refusals.clear()
         result[0] = HTTPError("500: boom", response=MockResponse(500))
         with pytest.raises(HTTPError, match="500: boom"):
             calkit.invenio.get_token("caltechdata")
         with pytest.raises(ValueError, match="Unknown archival service"):
             calkit.invenio.get_token("nope")  # type: ignore[arg-type]
+    calkit.invenio._hub_refusals.clear()
     # CI sets a token, and a maintainer may run a local hub to ask for one;
     # anyone else has neither
     try:

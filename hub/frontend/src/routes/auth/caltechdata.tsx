@@ -58,7 +58,6 @@ function CaltechDataAuth() {
   })
   const { code, state, error, error_description } = Route.useSearch()
   const isMounted = useRef(false)
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on arrival from CaltechDATA
   useEffect(() => {
     if (isMounted.current) {
@@ -92,7 +91,6 @@ function CaltechDataAuth() {
       goToSettings()
     }
   }, [])
-
   return (
     <Container
       h="100vh"

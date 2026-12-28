@@ -298,8 +298,8 @@ or set a CaltechDATA PAT with:
 calkit config set caltechdata_token {paste CaltechDATA token here}
 ```
 
-A token may also be set as the `CALTECHDATA_TOKEN` or
-`CALKIT_CALTECHDATA_TOKEN` environmental variable.
+A token may also be set as the `CALKIT_CALTECHDATA_TOKEN`
+environmental variable.
 
 Then, in the `new release` command, simply add the `--to caltechdata`
 option.

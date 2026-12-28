@@ -986,8 +986,6 @@ class ConnectedAccounts(BaseModel):
     huggingface: bool = False
     box: bool = False
     caltechdata: bool = False
-    # Whether the hub has an OAuth client to connect CaltechDATA with
-    caltechdata_available: bool = False
     # Which account each connected service is, where known, e.g., a username
     # or email, by provider
     account_names: dict[str, str] = {}
@@ -1087,7 +1085,7 @@ def get_user_connected_accounts(
         ("google", google_connected),
         ("huggingface", huggingface_connected),
         ("box", box_connected),
-        ("caltechdata", invenio_connected["caltechdata"]),
+        *invenio_connected.items(),
         ("zotero", zotero_cred is not None),
     ):
         credential = current_user.get_external_credential(provider=provider)
@@ -1112,9 +1110,6 @@ def get_user_connected_accounts(
         huggingface=huggingface_connected,
         box=box_connected,
         caltechdata=invenio_connected["caltechdata"],
-        caltechdata_available=(
-            users.get_invenio_oauth_client("caltechdata") is not None
-        ),
         account_names=account_names,
         cli=cli_connected,
     )
@@ -1133,26 +1128,40 @@ def get_invenio_token_resp(
     client = users.get_invenio_oauth_client(service)
     if client is None:
         raise HTTPException(501, f"{name} isn't configured on this hub")
-    resp = requests.post(
-        f"{users.get_invenio_site_url(service)}/oauth/token",
-        data=dict(
-            client_id=client[0],
-            client_secret=client[1],
-            grant_type="authorization_code",
-            code=req.code,
-            redirect_uri=req.redirect_uri,
-        ),
-        timeout=15,
-    )
+    client_id, client_secret = client
+    try:
+        resp = requests.post(
+            f"{users.get_invenio_site_url(service)}/oauth/token",
+            data=dict(
+                client_id=client_id,
+                client_secret=client_secret,
+                grant_type="authorization_code",
+                code=req.code,
+                redirect_uri=req.redirect_uri,
+            ),
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.error(f"Failed to reach {name}: {e}")
+        raise HTTPException(503, f"{name} unavailable") from e
     logger.info(f"{name} response status code: {resp.status_code}")
+    # Only what the service says went wrong is passed on, since anything
+    # else it answers with may be a page, e.g., from in front of it
+    try:
+        token_resp = resp.json()
+    except ValueError:
+        token_resp = None
+    if resp.status_code >= 500 or not isinstance(token_resp, dict):
+        logger.error(f"{name} auth failed: {resp.status_code}")
+        raise HTTPException(503, f"{name} unavailable")
     if resp.status_code != 200:
-        try:
-            error_msg = resp.json().get("error_description", resp.text)
-        except Exception:
-            error_msg = resp.text
+        error_msg = str(
+            token_resp.get("error_description")
+            or token_resp.get("error")
+            or f"{name} refused the connection"
+        )
         logger.error(f"{name} auth failed: {error_msg}")
-        raise HTTPException(resp.status_code, error_msg)
-    token_resp: dict[str, Any] = resp.json()
+        raise HTTPException(400, error_msg)
     return token_resp
 
 
@@ -1196,10 +1205,11 @@ def post_user_caltechdata_auth_start(
     client = users.get_invenio_oauth_client("caltechdata")
     if client is None:
         raise HTTPException(501, "CaltechDATA isn't configured on this hub")
+    client_id, _ = client
     redirect_uri = f"{settings.frontend_host.rstrip('/')}/auth/caltechdata"
     params = urllib.parse.urlencode(
         dict(
-            client_id=client[0],
+            client_id=client_id,
             redirect_uri=redirect_uri,
             scope=calkit.invenio.OAUTH_SCOPES["caltechdata"],
             state=req.state,

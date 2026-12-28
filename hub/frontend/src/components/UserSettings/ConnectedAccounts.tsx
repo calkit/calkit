@@ -465,6 +465,7 @@ function ConnectedAccounts() {
             {connectedAccountsQuery.data?.zenodo ? (
               <>
                 <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("zenodo")}
                 <IconButton
                   aria-label="Disconnect Zenodo"
                   icon={<FaTrash />}
@@ -481,39 +482,35 @@ function ConnectedAccounts() {
               </Button>
             )}
           </HStack>
-          {/* Hidden on a hub with no CaltechDATA OAuth client */}
-          {(connectedAccountsQuery.data?.caltechdata_available ||
-            connectedAccountsQuery.data?.caltechdata) && (
-            <HStack mt={4}>
-              <Text>CaltechDATA:</Text>
-              {connectedAccountsQuery.data.caltechdata ? (
-                <>
-                  <Icon as={FaCheck} color="green.500" />
-                  {getAccountNameText("caltechdata")}
-                  <IconButton
-                    aria-label="Disconnect CaltechDATA"
-                    icon={<FaTrash />}
-                    size="xs"
-                    variant="ghost"
-                    colorScheme="red"
-                    onClick={() =>
-                      disconnectAccountMutation.mutate("caltechdata")
-                    }
-                    isLoading={disconnectAccountMutation.isPending}
-                  />
-                </>
-              ) : (
-                <Button
-                  variant="primary"
+          <HStack mt={4}>
+            <Text>CaltechDATA:</Text>
+            {connectedAccountsQuery.data?.caltechdata ? (
+              <>
+                <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("caltechdata")}
+                <IconButton
+                  aria-label="Disconnect CaltechDATA"
+                  icon={<FaTrash />}
                   size="xs"
-                  onClick={() => connectCaltechDataMutation.mutate()}
-                  isLoading={connectCaltechDataMutation.isPending}
-                >
-                  Connect
-                </Button>
-              )}
-            </HStack>
-          )}
+                  variant="ghost"
+                  colorScheme="red"
+                  onClick={() =>
+                    disconnectAccountMutation.mutate("caltechdata")
+                  }
+                  isLoading={disconnectAccountMutation.isPending}
+                />
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => connectCaltechDataMutation.mutate()}
+                isLoading={connectCaltechDataMutation.isPending}
+              >
+                Connect
+              </Button>
+            )}
+          </HStack>
           <HStack mt={4}>
             <Text>Overleaf:</Text>
             {connectedAccountsQuery.data?.overleaf ? (

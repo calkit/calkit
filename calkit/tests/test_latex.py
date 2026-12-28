@@ -590,6 +590,8 @@ def test_ck_release(tmp_dir):
         "Again: \\ckrelease* and \\ckrelease* [ v0.1 ].\n"
         "% \\ckrelease[commented]\n"
         "\\ckreleasenotes\n"
+        "\\bibliographystyle{plain}\n"
+        "\\bibliography{../references}\n"
         "\\end{document}\n"
     )
     with open("paper/main.tex", "w") as f:
@@ -651,6 +653,39 @@ def test_ck_release(tmp_dir):
         ),
     )
     assert map_paper()[1][0] == "\\cksetrelease{}{our-data}"
+    # An entry in a file the document doesn't name as a bibliography is
+    # still cited, as TeX might find it another way, but reported, unless
+    # what the document names can't be told
+    cited = [
+        "\\cksetrelease{}{Doe2026_124}",
+        "\\cksetrelease{v0.1}{Doe2026_1}",
+    ]
+    write_project({"v0.3": again} | releases, bib)
+    assert map_paper() == ([], cited)
+    for named, n_problems in [
+        ("\\bibliography{references}", 2),
+        ("\\addbibresource{other.bib}", 2),
+        ("", 2),
+        ("\\addbibresource{../references.bib}", 0),
+        ("\\bibliography{other, ../references}", 0),
+        ("\\bibliography{\\refsdir/references}", 0),
+    ]:
+        with open("paper/main.tex", "w") as f:
+            f.write(main.replace("\\bibliography{../references}", named))
+        problems, lines = map_paper()
+        assert len(problems) == n_problems, named
+        assert lines == cited
+    assert problems == []
+    with open("paper/main.tex", "w") as f:
+        f.write(main.replace("{../references}", "{references}"))
+    assert map_paper()[0] == [
+        "The project's latest release, 'v0.3', has its entry in "
+        "references.bib, which the document doesn't name as a bibliography",
+        "Release 'v0.1' has its entry in references.bib, which the "
+        "document doesn't name as a bibliography",
+    ]
+    with open("paper/main.tex", "w") as f:
+        f.write(main)
     # One whose entry is gone is reported, rather than an older one cited
     write_project({"v0.3": again} | releases, other)
     problems, lines = map_paper()

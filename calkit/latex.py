@@ -1029,6 +1029,10 @@ _CK_RELEASE_RE = re.compile(
 RELEASE_STATEMENT = (
     "All the code and data to reproduce these results is available from"
 )
+# The bibliographies a document names, for BibTeX or biblatex
+_BIBLIOGRAPHY_RE = re.compile(
+    r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
+)
 # Where a BibTeX entry starts, e.g., @misc{key,
 _BIBTEX_ENTRY_RE = re.compile(r"@\w+\s*\{\s*([^\s,{}]+)\s*,")
 _TEX_SPECIALS = {
@@ -1097,9 +1101,9 @@ def _read_leniently(path: str) -> str | None:
 
 def _read_usage(
     document: str, read: Callable[[str], str | None]
-) -> tuple[bool, list[CkComponent], list[str]]:
-    """What ``read_ck_usage`` and ``find_release_names`` return, from
-    reading the document once.
+) -> tuple[bool, list[CkComponent], list[str], list[str]]:
+    """What ``read_ck_usage`` and ``find_release_names`` return, and the
+    bibliographies the document names, as written, from reading it once.
     """
     lines = flatten(document, read=read)
     text = "\n".join(_strip_comments(line.text) for line in lines)
@@ -1108,7 +1112,7 @@ def _read_usage(
         for m in _PACKAGE_RE.finditer(text)
     )
     if not loads:
-        return False, [], []
+        return False, [], [], []
     found: list[tuple[int, CkComponent]] = []
     for match in _CK_COMMAND_RE.finditer(text):
         kind, option, first = match.group("kind", "option", "first")
@@ -1140,10 +1144,17 @@ def _read_usage(
         for m in _CK_RELEASE_RE.finditer(text)
         if "#" not in (m.group("name") or "")
     ]
+    bibliography_names = [
+        name.strip()
+        for m in _BIBLIOGRAPHY_RE.finditer(text)
+        for name in m.group(1).split(",")
+        if name.strip()
+    ]
     return (
         True,
         list(dict.fromkeys(c for _, c in found)),
         list(dict.fromkeys(release_names)),
+        list(dict.fromkeys(bibliography_names)),
     )
 
 
@@ -1161,7 +1172,7 @@ def read_ck_usage(
     arguments are its parameters, e.g., ``#1``, until used, which can't be
     followed.
     """
-    loads, components, _ = _read_usage(document, read)
+    loads, components, _, _ = _read_usage(document, read)
     return loads, components
 
 
@@ -1176,10 +1187,15 @@ def find_release_names(
 
 
 def find_release_citation_key(
-    name: str, ck_info: dict, read_text: Callable[[str], str]
+    name: str,
+    ck_info: dict,
+    read_text: Callable[[str], str],
+    bibliography_paths: list[str] | None = None,
 ) -> tuple[str | None, str | None]:
     """The citation key of a release's entry in the project's references,
-    or what's wrong, e.g., that there's no release yet.
+    and what's wrong, if anything: without a key, e.g., that there's no
+    release yet, or with one, that its entry is in a file that isn't among
+    ``bibliography_paths``, those the documents citing it name, if given.
 
     An empty name is the project's latest release: of those of the whole
     project with a DOI, which a draft has too, the one with the latest
@@ -1221,6 +1237,9 @@ def find_release_citation_key(
         re.I,
     )
     collections = ck_info.get("references")
+    # An entry in a file the documents don't name, kept in case no other
+    # file has one
+    unread: tuple[str, str] | None = None
     for collection in collections if isinstance(collections, list) else []:
         path = collection.get("path") if isinstance(collection, dict) else None
         if not isinstance(path, str) or not path:
@@ -1242,7 +1261,17 @@ def find_release_citation_key(
         key = entry.group(1)
         if re.search(r"[\\%#~^&$]", key):
             return None, f"{what} has a citation key TeX can't read"
-        return key, None
+        if (
+            bibliography_paths is None
+            or posixpath.normpath(path) in bibliography_paths
+        ):
+            return key, None
+        unread = unread or (key, path)
+    if unread is not None:
+        return unread[0], (
+            f"{what} has its entry in {unread[1]}, which the document "
+            "doesn't name as a bibliography"
+        )
     return None, (
         f"{what} has no entry with its DOI, {doi}, in the project's references"
     )
@@ -1781,6 +1810,7 @@ def plan_ck_components(
     link_base: str | None = None,
     release_names: list[str] | None = None,
     ck_info: dict | None = None,
+    bibliography_paths: list[str] | None = None,
 ) -> CkMapping:
     """Work out what goes in ``_calkit`` for some components, reading the
     project only through the functions given, so it works wherever its
@@ -1793,7 +1823,9 @@ def plan_ck_components(
     the project's URL on its hub, which components link to in the PDF.
     ``release_names`` are the releases documents cite, as
     ``find_release_names`` gives them, found in ``ck_info``, the project's
-    ``calkit.yaml``, which is read if not given.
+    ``calkit.yaml``, which is read if not given. ``bibliography_paths`` are
+    the project files those documents name as bibliographies, if known, so
+    a release whose entry is in none of them is reported.
     """
     import calkit.tables
     from calkit import ryaml
@@ -1954,12 +1986,12 @@ def plan_ck_components(
             )
             continue
         key, problem = find_release_citation_key(
-            release_name, ck_info, read_inside
+            release_name, ck_info, read_inside, bibliography_paths
         )
-        if key is None:
-            problems.append(str(problem))
-            continue
-        lines.append(f"\\cksetrelease{{{release_name}}}{{{key}}}\n")
+        if problem is not None:
+            problems.append(problem)
+        if key is not None:
+            lines.append(f"\\cksetrelease{{{release_name}}}{{{key}}}\n")
     return CkMapping(files=files, values="".join(lines), problems=problems)
 
 
@@ -2005,9 +2037,11 @@ def map_ck_components(
         )
     )
     usage = [_read_usage(doc, _read_leniently) for doc in docs]
-    components = list(dict.fromkeys(c for _, found, _ in usage for c in found))
+    components = list(
+        dict.fromkeys(c for _, found, _, _ in usage for c in found)
+    )
     release_names = list(
-        dict.fromkeys(name for _, _, names in usage for name in names)
+        dict.fromkeys(name for _, _, names, _ in usage for name in names)
     )
     out = os.path.join(folder, COMPONENTS_DIR)
     style_path = os.path.join(folder, STYLE_FNAME)
@@ -2029,7 +2063,7 @@ def map_ck_components(
             os.remove(dest)
         return True
 
-    if not any(loads for loads, _, _ in usage):
+    if not any(loads for loads, _, _, _ in usage):
         if os.path.isdir(out):
             for dirpath, _, filenames in os.walk(out):
                 for name in filenames:
@@ -2099,6 +2133,25 @@ def map_ck_components(
                 previous_values = f.read()
         except (OSError, UnicodeDecodeError):
             previous_values = ""
+    # The files the documents citing a release name as bibliographies, with
+    # and without the extension TeX adds, found from the folder they build
+    # in, or unknown if a name is built from a macro
+    doc_dir = Path(os.path.relpath(os.path.abspath(folder or "."), root))
+    named = [
+        name
+        for _, _, names, bibliography_names in usage
+        if names
+        for name in bibliography_names
+    ]
+    bibliography_paths = (
+        None
+        if any("\\" in name or "#" in name for name in named)
+        else [
+            posixpath.normpath((doc_dir / (name + ext)).as_posix())
+            for name in named
+            for ext in ("", ".bib")
+        ]
+    )
     plan = plan_ck_components(
         components,
         is_file=lambda rel: os.path.isfile(os.path.join(root, rel)),
@@ -2111,6 +2164,7 @@ def map_ck_components(
         link_base=link_base,
         release_names=release_names,
         ck_info=ck_info,
+        bibliography_paths=bibliography_paths,
     )
     problems = list(plan.problems)
     kept = set(_CALKIT_OWN_FILES) | set(plan.files)

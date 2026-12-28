@@ -129,6 +129,55 @@ def test_merge():
     assert merged.n_conflicts == 1
 
 
+@pytest.mark.parametrize(
+    "local, old, new, expected",
+    [
+        # A sub-bullet added under a number, with one under a bullet above
+        (
+            "- A.\n  - a.\n\nText.\n\n1. One.\n2. Two.",
+            "1. One.",
+            "1. One.\n   * New.",
+            "1. One.\n   - New.\n2. Two.",
+        ),
+        # Under one that's numbered with more digits
+        (
+            "9. Nine.\n   - a.\n10. Ten.\n11. More.",
+            "10. Ten.",
+            "10. Ten.\n    * New.",
+            "10. Ten.\n    - New.\n11. More.",
+        ),
+        # The first that's nested and numbered taken out, after which one
+        # that starts at 2 would be joined with the one it's in
+        (
+            "- A.\n  1. One.\n  2. Two.\n  3. Three.",
+            "  1. One.\n  2. Two.\n  3. Three.",
+            "  1. Two.\n  2. Three.",
+            "- A.\n  1. Two.\n  3. Three.",
+        ),
+        # A bullet with others in it made a number
+        (
+            "- A.\n  - a.\n    - deep.\n  - b.",
+            "- A.\n  - a.\n    - deep.\n  - b.",
+            "1. A.\n   * a.\n     * deep.\n   * b.",
+            "1. A.\n   - a.\n     - deep.\n   - b.",
+        ),
+    ],
+)
+def test_merge_nested(local, old, new, expected):
+    """Items stay in the ones they're in, however each version marks them."""
+    local = f"Before.\n\n{local}\n\nAfter.\n"
+    assert old in local
+    remote = local.replace(old, new, 1)
+    merged = merge(local, local, remote)
+    assert merged.garbled is None
+    assert is_same_text(merged.text, remote)
+    assert expected in re.sub(r" +$", "", merged.text, flags=re.M)
+    # With something else edited here
+    merged = merge(local, local.replace("After", "Later"), remote)
+    assert merged.garbled is None
+    assert is_same_text(merged.text, remote.replace("After", "Later"))
+
+
 def test_merge_hidden():
     """What the document can't show stays in the file."""
     base = "The RMS is 0.29 over 401 samples.\n\n![Setup](img/setup.png)\n"

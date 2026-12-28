@@ -95,6 +95,11 @@ When this is called, Calkit will:
   the project (see [Archiving Docker images](#archiving-docker-images)).
 - Create a GitHub release with a link to the Zenodo record.
 
+<!-- TODO: needs human review -->
+
+A LaTeX document can cite that entry in a data availability statement with
+[`\ckrelease`](latex.md#citing-the-projects-release).
+
 Releasing the same path again creates a **new version** of the same Zenodo
 record rather than a separate one,
 so all versions share a concept DOI and cite as one thing.

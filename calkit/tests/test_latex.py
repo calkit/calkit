@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 import calkit.latex
+import calkit.resources
 
 
 def test_set_content_id(tmp_dir):
@@ -545,6 +546,160 @@ def test_ck_components(tmp_dir):
     assert os.path.isfile("more/calkit.sty")
 
 
+def test_ck_release(tmp_dir):
+    import calkit.releases
+
+    def write_project(releases: dict, bib: str) -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(
+                {
+                    "name": "test",
+                    "references": [{"path": "references.bib"}],
+                    "releases": releases,
+                },
+                f,
+            )
+        with open("references.bib", "w") as f:
+            f.write(bib)
+
+    def make_entry(record_id: int, doi: str) -> str:
+        return calkit.releases.create_bibtex(
+            authors=[{"first_name": "Jane", "last_name": "Doe"}],
+            release_date="2026-12-01",
+            title="Test project",
+            doi=doi,
+            record_id=record_id,
+            service="caltechdata",
+        )
+
+    def map_paper() -> tuple[list[str], list[str]]:
+        problems = calkit.latex.map_ck_components("paper")
+        with open("paper/_calkit/values.tex") as f:
+            lines = [ln for ln in f.read().splitlines() if "release" in ln]
+        return problems, lines
+
+    os.makedirs("paper")
+    with open("paper/availability.tex", "w") as f:
+        f.write("\\ckrelease\n")
+    main = (
+        "\\documentclass{article}\n"
+        "\\usepackage{calkit}\n"
+        "\\newcommand{\\archive}[1]{\\ckrelease*[#1]}\n"
+        "\\begin{document}\n"
+        "\\input{availability}\n"
+        "Again: \\ckrelease* and \\ckrelease* [ v0.1 ].\n"
+        "% \\ckrelease[commented]\n"
+        "\\ckreleasenotes\n"
+        "\\end{document}\n"
+    )
+    with open("paper/main.tex", "w") as f:
+        f.write(main)
+    # Inputs count, comments, other commands, and a macro's parameter don't,
+    # and a release isn't a file the document includes
+    assert calkit.latex.find_release_names("paper/main.tex") == ["", "v0.1"]
+    assert calkit.latex.read_ck_usage("paper/main.tex") == (True, [])
+    # Without a release, the document is still set up to build, and what's
+    # missing is reported
+    other = "@article{liu2025, title={Orbits}, doi={10.0000/abc-1234}}\n"
+    write_project({}, other)
+    problems, lines = map_paper()
+    assert problems == [
+        "The project has no release with a DOI to cite",
+        "Release 'v0.1' is not in calkit.yaml",
+    ]
+    assert lines == []
+    assert os.path.isfile("paper/calkit.sty")
+    # The latest is the project release with a DOI made last, whatever
+    # else was released since, and its entry is found by its DOI
+    releases: dict = {
+        "v0.1": {"kind": "project", "date": "2026-11-01", "doi": "10.0000/a"},
+        "fig": {"kind": "figure", "date": "2026-12-20", "doi": "10.0000/f"},
+        "frozen": {"kind": "project", "date": "2026-12-25", "internal": True},
+        "on-github": {
+            "kind": "project",
+            "date": "2026-12-26",
+            "publisher": "github",
+        },
+    }
+    bib = other + "\n" + make_entry(1, "10.0000/a") + "\n"
+    write_project(releases, bib)
+    assert map_paper() == (
+        [],
+        ["\\cksetrelease{}{Doe2026_1}", "\\cksetrelease{v0.1}{Doe2026_1}"],
+    )
+    # By date rather than where it is in calkit.yaml, and a draft counts,
+    # which has a DOI and an entry like any other
+    draft = {
+        "kind": "project",
+        "date": "2026-12-01",
+        "doi": "10.0000/ABC-123",
+        "record_id": 123,
+    }
+    bib += "\n" + make_entry(123, "10.0000/abc-123") + "\n"
+    write_project({"v0.2": draft} | releases, bib)
+    assert map_paper()[1][0] == "\\cksetrelease{}{Doe2026_123}"
+    # Of those made the same day, the one recorded last
+    again = draft | {"doi": "10.0000/b", "record_id": 124}
+    bib += "\n" + make_entry(124, "10.0000/b") + "\n"
+    write_project({"v0.2": draft, "v0.3": again} | releases, bib)
+    assert map_paper()[1][0] == "\\cksetrelease{}{Doe2026_124}"
+    # An entry can be renamed, or give its DOI as a URL
+    write_project(
+        {"v0.2": draft, "v0.3": again} | releases,
+        bib.replace("Doe2026_124,", "our-data ,").replace(
+            "{10.0000/b}", '"https://doi.org/10.0000/b"'
+        ),
+    )
+    assert map_paper()[1][0] == "\\cksetrelease{}{our-data}"
+    # One whose entry is gone is reported, rather than an older one cited
+    write_project({"v0.3": again} | releases, other)
+    problems, lines = map_paper()
+    assert problems == [
+        "The project's latest release, 'v0.3', has no entry with its DOI, "
+        "10.0000/b, in the project's references",
+        "Release 'v0.1' has no entry with its DOI, 10.0000/a, in the "
+        "project's references",
+    ]
+    assert lines == []
+    # A document that doesn't cite a release gets the values it always did
+    with open("paper/main.tex", "w") as f:
+        f.write(main.replace("\\input{availability}\n", "").split("Again")[0])
+        f.write("\\end{document}\n")
+    os.remove("paper/availability.tex")
+    assert map_paper() == ([], [])
+    with open("paper/_calkit/values.tex") as f:
+        assert f.read() == (
+            "%% Written by Calkit from what the documents here include.\n"
+        )
+    # Wherever the project's files are, e.g., on the hub, with calkit.yaml
+    # read like any other, and never through a link out of the project
+    files = {
+        "calkit.yaml": "references:\n- path: refs/all.bib\nreleases:\n"
+        "  v1:\n    kind: project\n    doi: 10.0000/a\n",
+        "refs/all.bib": make_entry(1, "10.0000/a"),
+    }
+    plan = calkit.latex.plan_ck_components(
+        [],
+        is_file=lambda rel: rel in files,
+        read_text=lambda rel: files[rel],
+        release_names=["", "v1", "v{2}"],
+    )
+    assert plan.values.splitlines()[1:] == [
+        "\\cksetrelease{}{Doe2026_1}",
+        "\\cksetrelease{v1}{Doe2026_1}",
+    ]
+    assert plan.problems == ["Release 'v{2}' has a name TeX can't read"]
+    plan = calkit.latex.plan_ck_components(
+        [],
+        is_file=lambda rel: rel in files,
+        read_text=lambda rel: files[rel],
+        is_outside=lambda rel: rel == "refs/all.bib",
+        release_names=[""],
+    )
+    assert "cksetrelease" not in plan.values
+    assert len(plan.problems) == 1
+
+
 def test_include_figure(tmp_dir):
     os.makedirs("paper/sections")
     with open("paper/main.tex", "w") as f:
@@ -629,6 +784,16 @@ def test_load_package(tmp_dir):
         )
     # Not twice, nor for a document using no commands, or only in comments
     assert not calkit.latex.load_package("paper/main.tex")
+    # A release cited is a command too
+    with open("paper/sections.tex", "w") as f:
+        f.write("\\ckrelease\n")
+    with open("paper/main.tex", newline="") as f:
+        loading = f.read()
+    with open("paper/main.tex", "w", newline="") as f:
+        f.write(loading.replace("\\usepackage{calkit}\r\n", ""))
+    assert calkit.latex.load_package("paper/main.tex")
+    with open("paper/main.tex", newline="") as f:
+        assert f.read() == loading
     for text in [
         "\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n",
         "\\documentclass{article}\n\\begin{document}\n% \\ckvalue{a}{b}\n"
@@ -681,7 +846,16 @@ def test_expand_ck_components(tmp_dir):
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
+            "\\ckrelease\n\nAlso \\ckrelease* [v1], not \\ckrelease[v2].\n"
         )
+    # A release recorded at the revision, with its entry in the references
+    with open("data/calkit.yaml", "w") as f:
+        f.write(
+            "references:\n- path: refs.bib\nreleases:\n"
+            "  v1:\n    kind: project\n    doi: 10.0000/a\n"
+        )
+    with open("data/refs.bib", "w") as f:
+        f.write("@misc{Doe2026_1,\n  doi = {10.0000/a},\n}\n")
     calkit.latex.expand_ck_components("src", "data", "paper/main.tex")
     with open("src/paper/main.tex") as f:
         text = f.read()
@@ -729,6 +903,15 @@ def test_expand_ck_components(tmp_dir):
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text
+    # A cited release becomes its sentence, worded as calkit.sty words it,
+    # and its citation, keeping the paragraph break after it
+    assert (
+        "All the code and data to reproduce these results is available "
+        "from~\\cite{Doe2026_1}.\n\nAlso \\cite{Doe2026_1}, not "
+        "\\ckrelease[v2].\n"
+    ) in text
+    style = " ".join(calkit.resources.read_text("latex", "calkit.sty").split())
+    assert f"{calkit.latex.RELEASE_STATEMENT}~\\ck@release{{#1}}." in style
 
 
 def test_align_rendered_paragraphs() -> None:

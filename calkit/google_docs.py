@@ -671,6 +671,31 @@ def get_unsent_comments(text: str, remote: str) -> dict[str, dict | None]:
     return unsent
 
 
+def drop_removed_threads(text: str, before: str, after: str) -> str:
+    """Take the comment threads out of a file that its document had
+    ``before`` it was edited and doesn't have ``after``, e.g., since what
+    they were about was replaced.
+
+    One with something the document never had, e.g., a reply, is kept.
+    """
+    had = {tc.id: tc for _, tc in parse(before).threads if tc.id}
+    has = {tc.id for _, tc in parse(after).threads}
+    parsed = parse(text)
+    kept = [
+        (line, tc)
+        for line, tc in parsed.threads
+        if tc.id not in had
+        or tc.id in has
+        or _get_messages(tc) != _get_messages(had[tc.id])
+    ]
+    if len(kept) == len(parsed.threads):
+        return text
+    lines = parsed.lines
+    for line, tc in reversed(kept):
+        lines[line:line] = tc.render()
+    return "\n".join(lines)
+
+
 def to_exported(text: str, unsent: dict[str, dict | None]) -> str:
     """What a document's export was when it last matched a file, from what
     the file was then and which of its comments weren't in the document.

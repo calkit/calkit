@@ -906,6 +906,7 @@ def sync_google_doc(
         MAX_IMAGE_WIDTH,
         ImageEditor,
         UnsupportedEdit,
+        drop_removed_threads,
         get_image_widths,
         get_images,
         get_requests,
@@ -1179,11 +1180,17 @@ def sync_google_doc(
             # What was sent is what they have in common. If what the document
             # has now were, an edit someone just made there would look like
             # one that was undone here.
+        # Google Docs stops showing a comment once what it's about is gone,
+        # which would otherwise look like one that was written here
+        text = merged.text
+        if matches:
+            text = drop_removed_threads(text, raw, now)
+            result["pulled"] |= text != merged.text
         done = _write_synced(
             sync,
             file_id,
             local,
-            merged.text,
+            text,
             now if matches else merged.text,
             modified_time,
             _with_hashes(images.known, written | sent),

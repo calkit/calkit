@@ -292,6 +292,24 @@ def test_sync_google_docs_conflict(hub):
     assert "One dos three." in git("show", f"HEAD:{PATH}")
 
 
+@pytest.mark.parametrize("reply", ["", "  Pete:\n    Because.\n"])
+def test_sync_google_docs_removed_comment(hub, reply):
+    """A comment whose text an edit here replaced isn't kept as if it was
+    written here, unless it has a reply that was.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("-->\n", f"{reply}-->\n"))
+    write(read().replace("Four five.", "Something else."))
+    out = " ".join(run("sync").split())
+    assert "Something else." in hub.doc.to_markdown()
+    assert "sent edits" in out
+    assert ("Why?" in read()) == bool(reply)
+    out = " ".join(run("sync").split())
+    assert ("aren't sent there yet" in out) == bool(reply)
+    assert ("Why?" in read()) == bool(reply)
+    assert "already up to date" in out
+
+
 def test_sync_google_docs_line_breaks(hub):
     # A paragraph split with line breaks in Google Docs is exported as
     # several, so taking one out is refused, saying why

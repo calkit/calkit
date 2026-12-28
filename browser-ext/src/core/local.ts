@@ -123,7 +123,9 @@ export interface LocalJob {
     | "clone"
     | "create"
     | "install-editor"
-    | "detect";
+    | "detect"
+    | "release"
+    | "delete-release";
   project: string;
   wdir: string;
   status: "queued" | "running" | "succeeded" | "failed";
@@ -143,6 +145,8 @@ export interface LocalJob {
   error: string | null;
   /** The hub's status for the same failure, e.g., 401 for credentials. */
   error_status?: number;
+  /** The release one that creates or deletes one is for. */
+  release_name?: string | null;
   result: Record<string, unknown> | null;
 }
 

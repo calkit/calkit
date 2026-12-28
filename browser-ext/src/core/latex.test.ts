@@ -21,7 +21,11 @@ import {
   typedNumberCitation,
   typedNumberMatches,
   getTypedNumberProblem,
+  getCitedRelease,
   getClosePrintedMatches,
+  getReleaseProblem,
+  getReleaseText,
+  releaseCitationsIn,
   getWasComment,
   typedTableMatches,
   getTypedTableProblem,
@@ -29,7 +33,7 @@ import {
   typedNumbersInDocument,
   isIgnored,
 } from "./latex";
-import type { StageStatus } from "./types";
+import type { ProjectRelease, StageStatus } from "./types";
 // Cases the Python check's finder of typed numbers is tested against too
 import typedNumberCases from "../../../test/typed-numbers.json";
 
@@ -558,6 +562,76 @@ describe("typedNumbersIn", () => {
       "0.5",
       "1.5",
     ]);
+  });
+});
+
+describe("releaseCitationsIn", () => {
+  test("reads a release's citation, and what it cites", () => {
+    // Every form calkit.sty takes, as calkit/latex.py reads them
+    const line =
+      "\\ckrelease. See \\ckrelease*, \\ckrelease[v0.1.0] and " +
+      "\\ckrelease * [ v0.2.0 ] % \\ckrelease[old]";
+    const found = releaseCitationsIn(line);
+    expect(found.map(({ release }) => release)).toEqual([
+      { name: "", only: false },
+      { name: "", only: true },
+      { name: "v0.1.0", only: false },
+      { name: "v0.2.0", only: true },
+    ]);
+    expect(found.map(({ start, end }) => line.slice(start, end))).toEqual([
+      "\\ckrelease",
+      "\\ckrelease*",
+      "\\ckrelease[v0.1.0]",
+      "\\ckrelease * [ v0.2.0 ]",
+    ]);
+    expect(found.map(({ release }) => getReleaseText(release))).toEqual([
+      "\\ckrelease",
+      "\\ckrelease*",
+      "\\ckrelease[v0.1.0]",
+      "\\ckrelease*[v0.2.0]",
+    ]);
+    // Not another command, an escaped percent's comment, or a parameter
+    expect(releaseCitationsIn("\\ckreleases \\ckrelease@x")).toEqual([]);
+    expect(releaseCitationsIn("5\\% in \\ckrelease")).toHaveLength(1);
+    expect(
+      releaseCitationsIn("\\newcommand{\\rel}[1]{\\ckrelease[#1]}"),
+    ).toEqual([]);
+    // Neither content shown from the project nor a typed number
+    expect(citationsIn(line)).toEqual([]);
+    expect(
+      typedNumbersIn("\\ckrelease[2025.1] and \\ckrelease* [0.2]"),
+    ).toEqual([]);
+    // What's cited: the one named, else the latest of the whole project
+    // with a DOI, which a draft has, as recorded among those of a day
+    const releases: ProjectRelease[] = [
+      { name: "v0.1.0", kind: "project", doi: "10.5281/1", date: "2026-01-02" },
+      { name: "data", kind: "dataset", doi: "10.5281/2", date: "2026-03-01" },
+      { name: "v0.2.0", kind: "project", doi: "10.5281/3", date: "2026-02-01" },
+      {
+        name: "v0.3.0",
+        kind: "project",
+        doi: "10.5281/4",
+        date: "2026-02-01",
+        draft: true,
+      },
+      { name: "review", kind: "project", date: "2026-04-01", internal: true },
+      { name: "tagged", kind: "project", date: "2026-05-01" },
+    ];
+    expect(getCitedRelease("", releases)?.name).toBe("v0.3.0");
+    expect(getCitedRelease("v0.1.0", releases)?.name).toBe("v0.1.0");
+    expect(getCitedRelease("v9", releases)).toBeNull();
+    expect(getCitedRelease("", [])).toBeNull();
+    // A citation with nothing to cite prints as ??
+    const getMessage = (name: string, among = releases) =>
+      getReleaseProblem({ name, only: false }, among)?.message;
+    expect(getMessage("")).toBeUndefined();
+    expect(getMessage("v0.1.0")).toBeUndefined();
+    expect(getMessage("", [])).toBe("No release with a DOI to cite yet");
+    expect(getMessage("v9")).toBe("Release v9 isn't in the project");
+    expect(getMessage("tagged")).toBe("Release tagged has no DOI to cite");
+    expect(getReleaseProblem({ name: "", only: true }, [])?.severity).toBe(
+      "error",
+    );
   });
 });
 

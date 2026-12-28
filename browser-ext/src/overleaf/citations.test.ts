@@ -1,14 +1,20 @@
 import { expect, test, vi } from "vitest";
 
-import { type PrintedNumbers, typedNumbersIn } from "../core/latex";
+import {
+  type PrintedNumbers,
+  releaseCitationsIn,
+  typedNumbersIn,
+} from "../core/latex";
 import { type OverleafLinkPublic } from "../core/types";
 import { type ToEditor } from "./editor";
-import { fillCard, watchEditor } from "./citations";
+import { fillCard, renderInsert, watchEditor } from "./citations";
+import { getProjectReleases } from "./releases";
 
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   showInPanel: vi.fn(),
   openScriptEditor: vi.fn(),
+  syncOverleaf: vi.fn(),
   values: [] as { path: string; key: string; value: number }[],
   printed: [] as unknown[],
 }));
@@ -24,6 +30,10 @@ vi.mock("./index", () => ({
     Object.assign(document.createElement("button"), { textContent: "Run" }),
   showInPanel: mocks.showInPanel,
   watching: new AbortController(),
+  canWrite: () => true,
+  linkKey: (link: OverleafLinkPublic) =>
+    `${link.project_owner_name}/${link.project_name}`,
+  syncOverleaf: mocks.syncOverleaf,
 }));
 vi.mock("./origins", () => ({ openScriptEditor: mocks.openScriptEditor }));
 vi.mock("./terminals", () => ({}));
@@ -197,4 +207,92 @@ test("fillCard for a typed number", async () => {
   card = await getCard();
   expect(card.textContent).toContain("Matches E_ref in results.json");
   expect(card.textContent).not.toContain("arrhenius.ipynb");
+});
+
+test("a release's citation is inserted and says what it cites", async () => {
+  const link = {
+    project_owner_name: "me",
+    project_name: "cited",
+    path: "paper",
+    local_path: "/home/me/cited",
+    current_user_access: "write",
+  } as OverleafLinkPublic;
+  let releases: unknown[] = [];
+  mocks.send.mockImplementation(async (message: { type: string }) =>
+    message.type === "project.releases"
+      ? { releases, services: [{ id: "zenodo", name: "Zenodo" }], new: null }
+      : {},
+  );
+  // Its card, as hovering over it in the source shows
+  const getCard = async (line: string) => {
+    const body = document.createElement("div");
+    const [{ release, start, end }] = releaseCitationsIn(line);
+    await fillCard(
+      body,
+      link,
+      { release, from: start, to: end, line: 1, column: start },
+      { version: 1, index: 0 },
+    );
+    return [...body.querySelectorAll(".stack > *")].map((n) => n.textContent);
+  };
+  expect(await getCard("Code is at \\ckrelease.")).toEqual([
+    "No release to cite yet",
+    "Create one under Releases in Calkit's sidebar.",
+  ]);
+  // Inserted at the cursor from what the project can be cited by, then
+  // synced, which loads calkit.sty
+  vi.useFakeTimers();
+  const editor = document.createElement("div");
+  editor.className = "cm-content";
+  document.body.append(editor);
+  const typed: string[] = [];
+  document.execCommand = (_command: string, _ui?: boolean, text?: string) => {
+    typed.push(text ?? "");
+    return true;
+  };
+  const reload = vi.fn();
+  const insert = renderInsert(link, "paper", reload);
+  const click = (text: string, n = 0) =>
+    [...insert.querySelectorAll("button")]
+      .filter((button) => button.textContent === text)
+      [n].click();
+  click("Release");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(
+    [...insert.querySelectorAll(".stack .row")].map((row) => row.textContent),
+  ).toEqual([
+    "Availability statement\\ckreleaseInsert",
+    "Release citation only\\ckrelease*Insert",
+  ]);
+  expect(insert.textContent).toContain(
+    "No release to cite yet; prints ?? until there is",
+  );
+  click("Insert", 1);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(typed).toEqual(["\\ckrelease*"]);
+  expect(mocks.syncOverleaf).toHaveBeenCalledWith("me", "cited", "paper");
+  expect(reload).toHaveBeenCalled();
+  vi.useRealTimers();
+  editor.remove();
+  // With one, read again, e.g., once it's created, it says which
+  releases = [
+    {
+      name: "v0.1.0",
+      kind: "project",
+      publisher: "zenodo",
+      date: "2026-12-28",
+      doi: "10.5281/zenodo.11",
+      draft: true,
+    },
+  ];
+  await getProjectReleases(link, true);
+  expect(await getCard("\\ckrelease*[v0.1.0]")).toEqual([
+    "Cites release v0.1.0",
+    "Zenodo \u00b7 2026-12-28",
+    "DOI 10.5281/zenodo.11",
+    "Draft: not published",
+  ]);
+  click("Release");
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(insert.textContent).toContain("Cites latest release, v0.1.0");
 });

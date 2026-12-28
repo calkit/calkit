@@ -2,7 +2,7 @@
  * Reading a LaTeX document for what it shows from its project, e.g., \ckvalue
  * and numbers typed in, and where its marked-up diffs are kept.
  */
-import type { Provenance } from "./types";
+import type { ProjectRelease, Provenance } from "./types";
 
 /**
  * Where a project keeps the marked-up version of a document.
@@ -126,6 +126,106 @@ export function citationsIn(line: string): CitationMatch[] {
     found.push({ citation, start, end: start + command.length });
   }
   return found.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * A `\\ckrelease` command, which cites one of the project's releases by
+ * its entry in the references.
+ */
+export interface ReleaseCitation {
+  /** The release it names, or nothing for the project's latest. */
+  name: string;
+  /** Starred, i.e., the citation alone, without the sentence around it. */
+  only: boolean;
+}
+
+// Mirrors _CK_RELEASE_RE in calkit/latex.py
+const CK_RELEASE_RE =
+  /\\ckrelease(?![A-Za-z@])(?:\s*(\*))?(?:\s*\[([^\]]*)\])?/g;
+
+/**
+ * The `\\ckrelease` commands in one line of source, in order, but for
+ * those in a comment, or in a macro's definition, whose name is a
+ * parameter, e.g., `#1`.
+ */
+export function releaseCitationsIn(
+  line: string,
+): { release: ReleaseCitation; start: number; end: number }[] {
+  const comment = line.search(/(?<!\\)%/);
+  return [...line.matchAll(CK_RELEASE_RE)].flatMap((match) => {
+    const start = match.index ?? 0;
+    if ((comment >= 0 && start >= comment) || match[2]?.includes("#")) {
+      return [];
+    }
+    return [
+      {
+        release: { name: (match[2] ?? "").trim(), only: Boolean(match[1]) },
+        start,
+        end: start + match[0].length,
+      },
+    ];
+  });
+}
+
+/** The command that cites a release, to insert into a document. */
+export function getReleaseText(release: ReleaseCitation): string {
+  return (
+    `\\ckrelease${release.only ? "*" : ""}` +
+    (release.name ? `[${release.name}]` : "")
+  );
+}
+
+/**
+ * The release a `\\ckrelease` cites: the one named, or with no name, the
+ * project's latest, i.e., of those of the whole project with a DOI, which
+ * a draft has too, the one with the latest date, or the one recorded last
+ * among any made the same day. Null if there's none.
+ *
+ * Mirrors ``find_release_citation_key`` in calkit/latex.py.
+ */
+export function getCitedRelease(
+  name: string,
+  releases: ProjectRelease[],
+): ProjectRelease | null {
+  if (name) {
+    return releases.find((release) => release.name === name) ?? null;
+  }
+  let latest: ProjectRelease | null = null;
+  for (const release of releases) {
+    if (
+      release.kind === "project" &&
+      release.doi &&
+      !release.internal &&
+      (!latest || (release.date ?? "") >= (latest.date ?? ""))
+    ) {
+      latest = release;
+    }
+  }
+  return latest;
+}
+
+/**
+ * What's wrong with what a `\\ckrelease` cites, if anything, i.e., that
+ * there's no such release, or it has no DOI, so it prints as ??.
+ */
+export function getReleaseProblem(
+  citation: ReleaseCitation,
+  releases: ProjectRelease[],
+): CitationProblem | null {
+  const release = getCitedRelease(citation.name, releases);
+  if (release?.doi) {
+    return null;
+  }
+  return {
+    severity: "error",
+    kind: "missing",
+    message: release
+      ? `Release ${release.name} has no DOI to cite`
+      : citation.name
+      ? `Release ${citation.name} isn't in the project`
+      : "No release with a DOI to cite yet",
+    path: "",
+  };
 }
 
 /** The command showing project content that a position in a line is in. */

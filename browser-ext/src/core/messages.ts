@@ -24,9 +24,11 @@ import type {
   OverleafSyncResponse,
   OverleafSyncStatus,
   ProjectPublic,
+  ProjectReleases,
   Provenance,
   PullRequestRefs,
   ProjectsPublic,
+  ReleaseAuthor,
   ReferenceNote,
   ReferenceSearchMatch,
   References,
@@ -195,6 +197,34 @@ export type Request =
       /** The app a person exports it with, e.g., Photoshop. */
       app?: string;
       files?: StageFile[];
+    }
+  | { type: "project.releases"; owner: string; project: string }
+  | {
+      /**
+       * Create a draft release of the whole project on an archival
+       * service, from this machine, which uploads it and reserves a DOI.
+       */
+      type: "project.newRelease";
+      owner: string;
+      project: string;
+      name: string;
+      /** One of the services the project's releases come with. */
+      service: string;
+      /** For a project whose CITATION.cff has none. */
+      authors?: ReleaseAuthor[];
+    }
+  | {
+      /** Delete a draft release, from its archival service too. */
+      type: "project.deleteRelease";
+      owner: string;
+      project: string;
+      name: string;
+    }
+  | {
+      /** The release being created or deleted on this machine, if any. */
+      type: "project.releaseProgress";
+      owner: string;
+      project: string;
     }
   | { type: "content.imageDataUrl"; url: string }
   | { type: "content.dataUrl"; url: string }
@@ -447,6 +477,15 @@ export interface ResponseMap {
   "project.pipelineRuns": PipelineRuns;
   "project.startPipelineRun": PipelineRun;
   "project.pipelineRunLog": { log: string };
+  "project.releases": ProjectReleases;
+  "project.newRelease": null;
+  "project.deleteRelease": null;
+  "project.releaseProgress": {
+    kind: "release" | "delete-release";
+    name: string;
+    /** The last thing it said it's doing. */
+    text: string;
+  } | null;
   "content.imageDataUrl": string;
   "content.dataUrl": string;
   "overleaf.lookup": OverleafLookup;

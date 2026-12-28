@@ -15,7 +15,10 @@ import {
   citationProblems,
   citationText,
   citationsIn,
+  getCitedRelease,
   getClosePrintedMatches,
+  getReleaseProblem,
+  getReleaseText,
   getWasComment,
   notebookOfValuesPath,
   printedNumberMatches,
@@ -62,6 +65,7 @@ import {
   renderProvenance,
   setStarterValue,
 } from "./origins";
+import { getProjectReleases, renderReleaseCitation } from "./releases";
 import { askAgent } from "./terminals";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
@@ -155,6 +159,12 @@ export async function checkCitations(): Promise<void> {
               await projectTables(link),
             ),
           ];
+        } else if (item.release) {
+          const problem = getReleaseProblem(
+            item.release,
+            (await getProjectReleases(link)).releases,
+          );
+          found[i] = problem ? [problem] : [];
         } else {
           found[i] = citationProblems(
             item.citation,
@@ -267,6 +277,11 @@ export async function fillCard(
       const tables = await projectTables(link);
       clear(body);
       renderTypedTable(body, link, item.table, tables, at);
+      return;
+    }
+    if (item.release) {
+      const found = await getProjectReleases(link);
+      clear(body).append(renderReleaseCitation(link, item.release, found));
       return;
     }
     const provenance = await citationProvenance(link, item.citation);
@@ -1040,7 +1055,68 @@ export function watchEditor(): void {
 }
 
 /**
- * Insert a figure, table, or value from the project at the cursor.
+ * Insert one of calkit.sty's commands at the cursor, then sync, which
+ * brings what it cites into the paper and loads calkit.sty, saying how it
+ * went in ``message``. With no editor to type into, it's copied to paste.
+ */
+export async function insertCommand(
+  link: OverleafLinkPublic,
+  path: string,
+  text: string,
+  message: HTMLElement,
+  reload: () => void = () => undefined,
+): Promise<void> {
+  const sync = async () => {
+    clear(message).append(loading("Syncing"));
+    // Overleaf saves an edit a moment after it's made, and a sync
+    // started first would miss it
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    try {
+      await syncOverleaf(link.project_owner_name, link.project_name, path);
+      clear(message);
+      reload();
+    } catch (e) {
+      clear(message).append(
+        errorMessage(e instanceof Error ? e.message : String(e)),
+      );
+    }
+  };
+  try {
+    const how = await insertIntoEditor(text);
+    // Synced right away so it shows up, unless it still has to be pasted
+    if (how === "inserted") {
+      await sync();
+      return;
+    }
+    clear(message).append(
+      el("div", {
+        class: "dim small",
+        text:
+          "Copied; paste it where it should go, then sync to bring it " +
+          "into the paper. The document needs \\usepackage{calkit} in " +
+          "its preamble.",
+      }),
+      el("div", { class: "actions" }, [
+        el("button", {
+          class: "action secondary",
+          text: "Sync now",
+          onClick: (e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            void sync();
+          },
+        }),
+      ]),
+    );
+  } catch (e) {
+    clear(message).append(
+      errorMessage(e instanceof Error ? e.message : String(e)),
+    );
+  }
+}
+
+/**
+ * Insert a figure, table, or value from the project, or a statement citing
+ * its release, at the cursor.
  *
  * What's inserted is a calkit.sty command naming it by its path in the
  * project. The next sync brings what it cites into the paper's _calkit
@@ -1057,53 +1133,8 @@ export function renderInsert(
   const list = el("div", { class: "stack", style: { marginTop: "6px" } });
   const message = el("div", { class: "small" });
   const format = textInput({ placeholder: "Format, e.g., .2f (optional)" });
-  const insert = async (citation: Citation) => {
-    try {
-      const how = await insertIntoEditor(citationText(citation));
-      const sync = async () => {
-        clear(message).append(loading("Syncing"));
-        // Overleaf saves an edit a moment after it's made, and a sync
-        // started first would miss it
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        try {
-          await syncOverleaf(owner, project, path);
-          reload();
-        } catch (e) {
-          clear(message).append(
-            errorMessage(e instanceof Error ? e.message : String(e)),
-          );
-        }
-      };
-      // Synced right away so it shows up, unless it still has to be pasted
-      if (how === "inserted") {
-        await sync();
-        return;
-      }
-      clear(message).append(
-        el("div", {
-          class: "dim small",
-          text:
-            "Copied; paste it where it should go, then sync to bring it " +
-            "into the paper. The document needs \\usepackage{calkit} in " +
-            "its preamble.",
-        }),
-        el("div", { class: "actions" }, [
-          el("button", {
-            class: "action secondary",
-            text: "Sync now",
-            onClick: (e: Event) => {
-              (e.currentTarget as HTMLButtonElement).disabled = true;
-              void sync();
-            },
-          }),
-        ]),
-      );
-    } catch (e) {
-      clear(message).append(
-        errorMessage(e instanceof Error ? e.message : String(e)),
-      );
-    }
-  };
+  const insert = (citation: Citation) =>
+    insertCommand(link, path, citationText(citation), message, reload);
   const row = (title: string, detail: string, onClick: () => void) =>
     el("div", { class: "row" }, [
       el("div", { class: "grow" }, [
@@ -1244,6 +1275,37 @@ export function renderInsert(
       clear(list).append(renderFailure(e, { onSignedIn: reload }));
     }
   };
+  // A release is cited by a statement saying where the code and data are,
+  // or alone, for a sentence worded another way
+  const showReleases = async () => {
+    clear(list).append(loading());
+    try {
+      const { releases } = await getProjectReleases(link);
+      const latest = getCitedRelease("", releases);
+      clear(list);
+      for (const [title, only] of [
+        ["Availability statement", false],
+        ["Release citation only", true],
+      ] as const) {
+        const text = getReleaseText({ name: "", only });
+        list.append(
+          row(title, text, () =>
+            insertCommand(link, path, text, message, reload),
+          ),
+        );
+      }
+      list.append(
+        el("div", {
+          class: "dim small",
+          text: latest
+            ? `Cites latest release, ${latest.name}`
+            : "No release to cite yet; prints ?? until there is",
+        }),
+      );
+    } catch (e) {
+      clear(list).append(renderFailure(e, { onSignedIn: reload }));
+    }
+  };
   return el("div", { style: { marginTop: "10px" } }, [
     el("div", {
       class: "small",
@@ -1265,6 +1327,11 @@ export function renderInsert(
         class: "action secondary",
         text: "Value",
         onClick: () => void showValues(),
+      }),
+      el("button", {
+        class: "action secondary",
+        text: "Release",
+        onClick: () => void showReleases(),
       }),
     ]),
     list,

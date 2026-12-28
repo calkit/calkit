@@ -74,6 +74,14 @@
       "both": []
     },
     {
+      "tex": "\\ckrelease used 0.42, as did \\ckrelease[v0.1.0].",
+      "both": ["0.42"]
+    },
+    {
+      "tex": "Cited as \\ckrelease*[2025.1] and \\ckrelease* [0.2] for 1.5 m.",
+      "both": ["1.5"]
+    },
+    {
       "tex": "\\vspace{12pt} \\hspace{0.5em} \\setlength{\\parindent}{0.55in}",
       "both": []
     },

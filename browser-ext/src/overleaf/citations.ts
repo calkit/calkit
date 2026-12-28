@@ -15,6 +15,7 @@ import {
   citationProblems,
   citationText,
   citationsIn,
+  getWasComment,
   notebookOfValuesPath,
   printedNumberMatches,
   roundedLike,
@@ -290,6 +291,7 @@ async function replaceInEditor(
   text: string,
   endOfLine = false,
   others: number[] = [],
+  comment?: string,
 ): Promise<string | undefined> {
   const id = `replace-${++replacements}`;
   const error = await new Promise<string | undefined>((resolve) => {
@@ -310,6 +312,7 @@ async function replaceInEditor(
       usePackage: !endOfLine,
       endOfLine,
       others,
+      comment,
     });
   });
   if (error) {
@@ -391,9 +394,34 @@ function renderTyped(
   );
   const use = async (value: ResultValue) => {
     const text = citationText(typedNumberCitation(number, value));
-    const error = await replaceInEditor(link, at, text);
+    // Linking may change what the paper says, so what it said is kept in
+    // a comment on its line, for its card and whoever reads the source
+    const comment = getWasComment(number, value);
+    const error = await replaceInEditor(
+      link,
+      at,
+      text,
+      false,
+      [],
+      comment ? ` ${comment}` : undefined,
+    );
     if (error) {
       clear(message).append(errorMessage(error));
+    } else if (comment) {
+      // The edit closes the card that asked for it
+      showInPanel((body) =>
+        body.append(
+          el("div", { class: "name", text: `${value.path}: ${value.key}` }),
+          el("div", { style: { fontWeight: "600", margin: "4px 0" } }, [
+            document.createTextNode(roundedLike(number, value.value)),
+            el("span", {
+              class: "dim small",
+              style: { fontWeight: "400", marginLeft: "8px" },
+              text: `Was ${number.text}`,
+            }),
+          ]),
+        ),
+      );
     }
   };
   const row = (value: ResultValue) => {
@@ -413,6 +441,10 @@ function renderTyped(
         ? el("button", {
             class: "action secondary",
             text: "Link",
+            title:
+              reads === number.text
+                ? ""
+                : `Changes ${number.text} to ${reads}, noted in a comment`,
             onClick: () => void use(value),
           })
         : null,

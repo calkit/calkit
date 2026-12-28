@@ -1,15 +1,25 @@
 import { expect, test, vi } from "vitest";
 
 import { type OverleafLinkPublic, type Provenance } from "../core/types";
-import { canViewCode, getEditKind, getNewValueScript } from "./origins";
+import {
+  canViewCode,
+  getEditKind,
+  getNewValueScript,
+  renderProvenance,
+} from "./origins";
 
 // Modules it imports listen for changed settings as they load
 vi.hoisted(() =>
   vi.stubGlobal("chrome", {
     storage: { onChanged: { addListener: () => undefined } },
+    runtime: { getURL: (path: string) => `chrome-extension://calkit/${path}` },
   }),
 );
-vi.mock("./index", () => ({}));
+vi.mock("./index", () => ({
+  hubWebUrl: "https://calkit.io",
+  renderOpenLocally: () => document.createElement("span"),
+  watching: new AbortController(),
+}));
 vi.mock("./citations", () => ({}));
 vi.mock("./sidebar", () => ({}));
 
@@ -79,6 +89,76 @@ test("canViewCode", () => {
   ]) {
     expect(canViewCode(link, other)).toBe(false);
   }
+});
+
+test("renderProvenance", () => {
+  const link = {
+    project_owner_name: "me",
+    project_name: "proj",
+    local_path: "/home/me/proj",
+    current_user_access: "write",
+  } as OverleafLinkPublic;
+  const provenance = {
+    path: ".calkit/notebooks/outputs/fit.ipynb/values.json",
+    key: "E_a",
+    exists: true,
+    value: 52.4,
+    origin: "Created by me",
+    inputs: [],
+  } as Provenance;
+  const getCardText = (options: string, was?: string, value = 52.4) => {
+    const card = document.createElement("div");
+    renderProvenance(
+      card,
+      link,
+      { kind: "value", path: "fit.ipynb", key: "E_a", options, was },
+      { ...provenance, value },
+    );
+    return [...card.children].map((child) => child.textContent);
+  };
+  // A value linked from a typed number that read differently says so
+  expect(getCardText(".0f", "50")).toContain("52Was 50");
+  expect(getCardText(".1f", "50.0")).toContain("52.4Was 50.0");
+  // Not one that was never typed, or that reads as typed again, whatever
+  // its minus sign
+  expect(getCardText(".0f")).toContain("52");
+  expect(getCardText(".0f", "52")).toContain("52");
+  expect(getCardText(".1f", "-52.4", -52.4)).toContain("\u221252.4");
+  expect(getCardText(".1f", "-50.0", -52.4)).toContain("\u221252.4Was -50.0");
+  // What makes it opens beside it: a notebook to read, by anyone who can
+  // see the project, or a script to edit
+  const getOpened = (text: string, made: Partial<Provenance>) => {
+    const card = document.createElement("div");
+    renderProvenance(
+      card,
+      { ...link, current_user_access: text === "View code" ? "read" : "write" },
+      { kind: "value", path: "fit.ipynb", key: "E_a", options: "" },
+      { ...provenance, origin: null, stage: "fit", ...made },
+    );
+    const buttons = [...card.querySelectorAll("button")];
+    expect(buttons.map((button) => button.textContent)).toEqual([text]);
+    buttons[0].click();
+    const frame = document
+      .getElementById("calkit-script-editor")
+      ?.shadowRoot?.querySelector("iframe");
+    return Object.fromEntries(new URL(frame?.src ?? "").searchParams);
+  };
+  const opened = {
+    parent: window.location.origin,
+    project: "me/proj",
+    stage: "fit",
+    path: "fit.ipynb",
+    key: "E_a",
+  };
+  expect(
+    getOpened("View code", {
+      stage_kind: "jupyter-notebook",
+      source: "fit.ipynb",
+    }),
+  ).toEqual({ ...opened, notebook: "1" });
+  expect(
+    getOpened("Edit here", { stage_kind: "python-script", source: "fit.py" }),
+  ).toEqual(opened);
 });
 
 test("getNewValueScript", () => {

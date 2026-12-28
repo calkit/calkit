@@ -1521,12 +1521,27 @@ export function renderProvenance(
     !provenance.value_error &&
     provenance.value !== undefined
   ) {
+    const shown = getShownValue(provenance.value, citation.options);
     container.append(
-      el("div", {
-        style: { fontWeight: "600", margin: "4px 0" },
-        title: valueText(provenance.value),
-        text: getShownValue(provenance.value, citation.options),
-      }),
+      el(
+        "div",
+        {
+          style: { fontWeight: "600", margin: "4px 0" },
+          title: valueText(provenance.value),
+          text: shown,
+        },
+        [
+          // What it read as typed in, before it was linked, if it's changed
+          citation.was && citation.was !== shown.replace(/\u2212/g, "-")
+            ? el("span", {
+                class: "dim small",
+                style: { fontWeight: "400", marginLeft: "8px" },
+                title: "Typed before linking",
+                text: `Was ${citation.was}`,
+              })
+            : null,
+        ],
+      ),
     );
   }
   if (!provenance.stage && provenance.origin) {

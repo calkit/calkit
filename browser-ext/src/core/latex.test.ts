@@ -21,6 +21,7 @@ import {
   typedNumberCitation,
   typedNumberMatches,
   getTypedNumberProblem,
+  getWasComment,
   typedTableMatches,
   getTypedTableProblem,
   typedNumbersIn,
@@ -839,6 +840,81 @@ describe("typedNumberMatches", () => {
     expect(roundedLike(number("was 0.48"), 0.5030064751108918)).toBe("0.50");
     expect(roundedLike(number("of 1,234.5"), 12345.67)).toBe("12,345.7");
     expect(roundedLike(number("of 4.7e-1"), 0.4687)).toBe("4.7e-1");
+  });
+});
+
+describe("getWasComment", () => {
+  test("keeps what a number read before linking changed it", () => {
+    const number = (line: string) => typedNumbersIn(line, true)[0].number;
+    const value = (n: number, key = "E_a") => ({
+      path: "fit.ipynb",
+      key,
+      value: n,
+    });
+    // Only where the value reads differently, rounded as it was typed
+    for (const [typed, n, comment] of [
+      ["50~kJ/mol", 52.4, "% calkit: was 50 (E_a)"],
+      ["50.0", 52.4, "% calkit: was 50.0 (E_a)"],
+      ["1,250", 1246, "% calkit: was 1,250 (E_a)"],
+      ["1.2e-2", 0.0131, "% calkit: was 1.2e-2 (E_a)"],
+      ["-0.31", 0.3142, "% calkit: was -0.31 (E_a)"],
+      ["52~kJ/mol", 52.4, null],
+      ["52.4", 52.4, null],
+      ["52.40", 52.4, null],
+      ["1,246", 1246.2, null],
+      ["1.2e-2", 0.01234, null],
+    ] as const) {
+      expect(getWasComment(number(`It was ${typed}.`), value(n)), typed).toBe(
+        comment,
+      );
+    }
+    // Its line's card reads it back, by the value's key, and only for a
+    // value, the first if two say so, wherever in the comment it is
+    const linked = (comment: string) =>
+      citationsIn(
+        `It is \\ckvalue[.0f]{fit.ipynb}{E_a}~kJ/mol by ` +
+          `\\ckvalue{fit.ipynb}{fit.slope} in \\ckfigure{E_a}. ${comment}`,
+      ).map((match) => match.citation.was);
+    expect(linked("% calkit: was 50 (E_a)")).toEqual([
+      "50",
+      undefined,
+      undefined,
+    ]);
+    expect(
+      linked(
+        "% see notes % calkit: was -1.5 (fit.slope) % calkit:was 50 (E_a)",
+      ),
+    ).toEqual(["50", "-1.5", undefined]);
+    expect(
+      linked("% calkit: was 50 (E_a) % calkit: was 51 (E_a), then checked"),
+    ).toEqual(["50", undefined, undefined]);
+    // Not from text that isn't a comment, another value's, or one cut off
+    for (const comment of [
+      "calkit: was 50 (E_a)",
+      "\\% calkit: was 50 (E_a)",
+      "% calkit: was 50 (E_b)",
+      "% calkit: was 50 (E_a",
+      "% calkit: was (E_a)",
+      "% calkit: ignore",
+    ]) {
+      expect(linked(comment), comment).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+    // What's written is what's read, and leaves the citation as it was
+    const comment = getWasComment(number("It was 50.0."), value(52.4, "a.b"));
+    const [{ citation }] = citationsIn(
+      `\\ckvalue[.1f]{fit.ipynb}{a.b} ${comment}`,
+    );
+    expect(citation.was).toBe("50.0");
+    expect(citationText(citation)).toBe("\\ckvalue[.1f]{fit.ipynb}{a.b}");
+    // A comment's number isn't typed into the document, nor is its line
+    // marked as holding no results
+    const line = `It fell 0.42 s. ${comment}`;
+    expect(typedNumbersIn(line).map((m) => m.number.text)).toEqual(["0.42"]);
+    expect(isIgnored(line)).toBe(false);
   });
 });
 

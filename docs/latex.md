@@ -380,6 +380,15 @@ which on Overleaf only marks typed numbers that look like results,
 e.g., decimals and percentages, but not plain whole numbers.
 The same comments ignore numbers in both.
 
+<!-- TODO: needs human review -->
+
+When a number is linked on Overleaf to a value that reads differently,
+e.g., 50.0 where the pipeline says 52.4,
+the extension ends the line with a comment saying what it was,
+e.g., `% calkit: was 50.0 (E_a)`,
+and the value's card shows "Was 50.0".
+Delete the comment to drop the note.
+
 The path can also be a PDF a LaTeX stage builds.
 Without one, every LaTeX document that's a publication
 or built by a stage in `calkit.yaml` is checked.

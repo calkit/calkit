@@ -48,6 +48,11 @@ export interface Citation {
   options: string;
   /** Included plainly, so its path may also leave off the extension. */
   included?: boolean;
+  /**
+   * What a value read as typed in, before it was linked to one that read
+   * differently, as its line's `% calkit: was` comment says.
+   */
+  was?: string;
 }
 
 // Mirror _CK_COMMAND_RE in calkit/latex.py, where only \ckvalue takes a
@@ -62,6 +67,8 @@ const INCLUDE_RE =
   /\\(includegraphics|input|include)\s*((?:\[[^\]]*\])*)\s*\{([^}]*)\}/g;
 // What TeX tries after the name as written, as in _INPUT_COMMANDS
 const GRAPHICS_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps", ".gif"];
+// What a comment says a value on its line was typed as, and the value's key
+const WAS_COMMENT_RE = /calkit:\s*was\s+(\S+)\s+\((.*?)\)(?=\s|$)/g;
 
 /** A command showing project content, and where it is in its line. */
 export interface CitationMatch {
@@ -78,6 +85,15 @@ export interface CitationMatch {
  */
 export function citationsIn(line: string): CitationMatch[] {
   const comment = line.search(/(?<!\\)%/);
+  // What each linked value was typed as, by key, the first if said twice
+  const was = new Map<string, string>();
+  for (const [, text, key] of comment >= 0
+    ? line.slice(comment).matchAll(WAS_COMMENT_RE)
+    : []) {
+    if (!was.has(key.trim())) {
+      was.set(key.trim(), text);
+    }
+  }
   const matches = [
     ...line.matchAll(CK_VALUE_RE),
     ...line.matchAll(CK_FILE_RE),
@@ -104,6 +120,9 @@ export function citationsIn(line: string): CitationMatch[] {
           options: (options ?? "").replace(/^\[|\]$/g, "").trim(),
           included: true,
         };
+    if (citation.kind === "value" && was.has(citation.key ?? "")) {
+      citation.was = was.get(citation.key ?? "");
+    }
     found.push({ citation, start, end: start + command.length });
   }
   return found.sort((a, b) => a.start - b.start);
@@ -921,6 +940,21 @@ export function roundedLike(number: TypedNumber, value: number): string {
         maximumFractionDigits: number.decimals,
       })
     : fixed;
+}
+
+/**
+ * The comment a line ends with to say what a number on it read as typed
+ * in, before it was linked to a value that reads differently rounded the
+ * same way, e.g., 50 for one that's now 52, so the change isn't lost with
+ * the number, or null if linking changes nothing the document says.
+ */
+export function getWasComment(
+  number: TypedNumber,
+  value: ResultValue,
+): string | null {
+  return roundedLike(number, value.value) === number.text
+    ? null
+    : `% calkit: was ${number.text} (${value.key})`;
 }
 
 // A typed number or table nothing in the project shows yet, which is a gap

@@ -273,6 +273,12 @@ Click **Use this** in the Calkit card to save the variable as an output,
 then **Run and sync**.
 After that, the card can replace the typed number with a `\ckvalue`.
 
+<!-- TODO: needs human review -->
+
+The card of a value or figure a notebook stage makes has **View code**,
+which shows the notebook's cells over Overleaf to read,
+with the cell that saves it marked.
+
 You can still write results files from the notebook, e.g., with
 `json.dump`, if you'd like it to work without Calkit.
 Just list those files in the stage's `outputs`.

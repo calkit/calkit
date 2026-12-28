@@ -271,7 +271,11 @@ class FakeDoc:
             return out
 
         lines = []
+        # How far in each item's text is, by level
+        starts: list[int] = []
         for b in self.blocks:
+            if isinstance(b, Table) or not b.bullet:
+                starts = []
             if isinstance(b, Table):
                 for n, row in enumerate(b.rows):
                     cells = [" ".join(inline(p) for p in cell) for cell in row]
@@ -289,11 +293,14 @@ class FakeDoc:
                 continue
             if b.bullet:
                 level, ordered = b.bullet
-                # Google ends all but a list's last item with two spaces
-                indent = "   " if ordered else "  "
-                lines.append(
-                    indent * level + ("1. " if ordered else "* ") + text + "  "
-                )
+                # Google ends all but a list's last item with two spaces, and
+                # indents each as far as the text of the one it's in
+                marker = "1. " if ordered else "* "
+                indent = 2 * level
+                if level and starts:
+                    indent = starts[min(level, len(starts)) - 1]
+                starts[level:] = [indent + len(marker)]
+                lines.append(" " * indent + marker + text + "  ")
                 n = self.blocks.index(b) + 1
                 if n < len(self.blocks) and getattr(
                     self.blocks[n], "bullet", None

@@ -429,8 +429,8 @@ stages:
       size: 5
     - path: training/caltech-2026/make-starter.py
       hash: md5
-      md5: 8642656c54feca9aa15186658771f553
-      size: 15331
+      md5: e06df90ae76057d7ccd077b59ddc2020
+      size: 16006
     - path: training/caltech-2026/make-starter.py.lock
       hash: md5
       md5: b29c39a333e740b36119390db2709618
@@ -442,5 +442,5 @@ stages:
       size: 249929
     - path: training/caltech-2026/starter-paper.zip
       hash: md5
-      md5: 177aad9a0a58ef340f494bb7979f76f3
-      size: 187052
+      md5: 92f7f04553ae584ea8f9b628fa930450
+      size: 187478

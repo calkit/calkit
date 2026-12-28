@@ -435,9 +435,9 @@ TABLE
     \label{tab:rates}
 \end{table}
 
-An Arrhenius fit of the rate constants against each run's setpoint
-temperature (Figure~\ref{fig:arrhenius}) gives an activation energy of
-EA~kJ/mol.
+An Arrhenius fit~\cite{arrhenius1889} of the rate constants against each
+run's setpoint temperature (Figure~\ref{fig:arrhenius}) gives an activation
+energy of EA~kJ/mol.
 
 \begin{figure}[h]
     \centering
@@ -445,6 +445,13 @@ EA~kJ/mol.
     \caption{Arrhenius plot of the rate constants.}
     \label{fig:arrhenius}
 \end{figure}
+
+\section{Data availability}
+
+Data are available from the authors upon reasonable request.
+
+\bibliographystyle{plain}
+\bibliography{references}
 
 \end{document}
 """
@@ -457,6 +464,22 @@ tex = (
 )
 with open(os.path.join(paper, "main.tex"), "w") as f:
     f.write(tex)
+# Its one reference, so a release made in the workshop has a bibliography
+# to be cited from
+bib = r"""@article{arrhenius1889,
+  author = {Arrhenius, Svante},
+  title = {{{\"U}ber die Reaktionsgeschwindigkeit bei der Inversion von
+    Rohrzucker durch S{\"a}uren}},
+  journal = {Zeitschrift f{\"u}r Physikalische Chemie},
+  volume = {4U},
+  number = {1},
+  pages = {226--248},
+  year = {1889},
+  doi = {10.1515/zpch-1889-0416}
+}
+"""
+with open(os.path.join(paper, "references.bib"), "w") as f:
+    f.write(bib)
 
 
 def write_zip(zip_path, src_dir, prefix=""):

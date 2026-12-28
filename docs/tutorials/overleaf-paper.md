@@ -326,7 +326,7 @@ For example:
 
 <!-- TODO: put this section back once it's built: a new release button in
 the sidebar, connecting CaltechDATA and Figshare accounts through calkit.io,
-inserting the compendium statement from the badge, `\ckarchive`, and deleting
+inserting the compendium statement from the badge, `\ckrelease`, and deleting
 a draft release from the sidebar. Today, `calkit new release --to caltechdata`
 and `calkit rm release` work from a terminal, with a token made by hand.
 
@@ -342,10 +342,10 @@ and a draft record in the archival system will be created.
 You'll also notice a new entry has been added to `references.bib`.
 From the Calkit badge on Overleaf,
 insert a Calkit compendium statement to point readers to the article.
-You can create a section at the end called "Open research" and
-you'll see the `\ckarchive` command, which will show in the PDF as:
+Replace the sentence in the "Data availability" section with it and
+you'll see the `\ckrelease` command, which will show in the PDF as:
 
-> The materials to reproduce this paper are available from [x].
+> All the code and data to reproduce these results is available from [x].
 
 `[x]` will cite the archive by DOI in references.bib.
 Note that if this were a real publication you'd want to publish the draft

@@ -1625,6 +1625,21 @@ def test_latex_to_tables() -> None:
     # Without sizes, the document's own size is kept
     plain = calkit.docx.latex_to_tables([wide])[0]
     assert plain is not None and get_sizes(plain) == set()
+    # A cell's own lines, with or without spacing, as line breaks, and
+    # spacing never closed left as text
+    broken = calkit.docx.latex_to_tables(
+        [
+            r"\begin{tabular}{lll}" + "\n"
+            r"\makecell{Rate\\[2pt] (\%)} & \thead{A\\B} & "
+            r"\makecell{C\\[\\[\\[} \\" + "\n"
+            r"\end{tabular}"
+        ]
+    )[0]
+    assert broken is not None
+    assert get_cells(broken) == [["Rate(%)", "AB", "C[[["]]
+    assert [
+        len(list(tc.iter(f"{{{w}}}br"))) for tc in broken.iter(f"{{{w}}}tc")
+    ] == [1, 1, 3]
 
 
 def test_latex_to_omml(monkeypatch: pytest.MonkeyPatch) -> None:

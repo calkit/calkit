@@ -22,7 +22,9 @@ jobs:
         || steps.docs.outputs.checked == 'true' }}
       jlab: ${{ steps.filter.outputs.jlab }}
       vscode: ${{ steps.filter.outputs.vscode }}
-      browser: ${{ steps.filter.outputs.browser }}
+      browser: >-
+        ${{ steps.filter.outputs.browser == 'true'
+        || steps.docs.outputs.shared == 'true' }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -94,6 +96,9 @@ jobs:
               - "docs/schemas/calkit.json"
               - "docs/pipeline/index.md"
               - "docs/environments.md"
+            # Cases the browser extension's tests read too
+            shared:
+              - "test/typed-numbers.json"
 
   main:
     needs: changes

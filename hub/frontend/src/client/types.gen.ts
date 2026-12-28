@@ -3591,6 +3591,20 @@ export type InfoResult = {
 }
 
 /**
+ * InvenioTokenResponse
+ */
+export type InvenioTokenResponse = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Base Url
+   */
+  base_url: string
+}
+
+/**
  * Issue
  */
 export type Issue = {
@@ -12668,7 +12682,7 @@ export type GetUserZenodoTokenResponses = {
   /**
    * Successful Response
    */
-  200: ExternalTokenResponse
+  200: InvenioTokenResponse
 }
 
 export type GetUserZenodoTokenResponse =
@@ -12695,7 +12709,7 @@ export type GetUserCaltechdataTokenResponses = {
   /**
    * Successful Response
    */
-  200: ExternalTokenResponse
+  200: InvenioTokenResponse
 }
 
 export type GetUserCaltechdataTokenResponse =

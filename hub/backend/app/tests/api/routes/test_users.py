@@ -2990,6 +2990,8 @@ def test_connect_box(client: TestClient, db: Session) -> None:
 def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     import json
     import urllib.parse
+    from collections.abc import Iterator
+    from contextlib import contextmanager
     from datetime import timedelta
     from typing import Any
 
@@ -3003,10 +3005,16 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     )
     user = users.get_user_by_email(session=db, email=email)
     assert user is not None
-    caltechdata_client = (
-        patch("app.config.settings.CALTECHDATA_CLIENT_ID", "id"),
-        patch("app.config.settings.CALTECHDATA_CLIENT_SECRET", "secret"),
-    )
+
+    @contextmanager
+    def use_caltechdata_client() -> Iterator[None]:
+        with (
+            patch("app.config.settings.CALTECHDATA_CLIENT_ID", "id"),
+            patch("app.config.settings.CALTECHDATA_CLIENT_SECRET", "secret"),
+            patch("app.config.settings.CALTECHDATA_URL", None),
+        ):
+            yield
+
     # CaltechDATA is unavailable until the hub has an OAuth client there
     with (
         patch("app.config.settings.CALTECHDATA_CLIENT_ID", None),
@@ -3030,8 +3038,9 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         assert response.status_code == 200
         assert response.json()["caltechdata_available"] is False
         assert response.json()["caltechdata"] is False
-    # Outside production, it's CaltechDATA's instance for testing
-    with caltechdata_client[0], caltechdata_client[1]:
+    # It's CaltechDATA itself in every environment, since its instance for
+    # testing has no way to register an OAuth client, unless the hub says
+    with use_caltechdata_client():
         response = client.post(
             "/user/caltechdata-auth/start",
             headers=headers,
@@ -3039,14 +3048,17 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         )
         assert response.status_code == 200
         started = response.json()
-        with patch("app.config.settings.ENVIRONMENT", "production"):
+        with patch(
+            "app.config.settings.CALTECHDATA_URL",
+            "https://data.caltechlibrary.dev/",
+        ):
             response = client.post(
                 "/user/caltechdata-auth/start",
                 headers=headers,
                 json={"state": "s"},
             )
         assert response.json()["authorize_url"].startswith(
-            "https://data.caltech.edu/oauth/authorize?"
+            "https://data.caltechlibrary.dev/oauth/authorize?"
         )
         # Not connected is a 409, since the CLI takes a 401 as its own login
         # to the hub having failed
@@ -3057,7 +3069,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         assert response.json()["caltechdata"] is False
     assert started["redirect_uri"].endswith("/auth/caltechdata")
     assert started["authorize_url"].startswith(
-        "https://data.caltechlibrary.dev/oauth/authorize?"
+        "https://data.caltech.edu/oauth/authorize?"
     )
     params = urllib.parse.parse_qs(
         urllib.parse.urlparse(started["authorize_url"]).query
@@ -3101,8 +3113,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         },
     )
     with (
-        caltechdata_client[0],
-        caltechdata_client[1],
+        use_caltechdata_client(),
         patch("requests.post", return_value=token_resp) as post,
     ):
         response = client.post(
@@ -3111,9 +3122,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
             json={"code": "code", "redirect_uri": started["redirect_uri"]},
         )
         assert response.status_code == 200, response.text
-        assert post.call_args.args == (
-            "https://data.caltechlibrary.dev/oauth/token",
-        )
+        assert post.call_args.args == ("https://data.caltech.edu/oauth/token",)
         assert post.call_args.kwargs["data"] == dict(
             client_id="id",
             client_secret="secret",
@@ -3131,10 +3140,22 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
             "access_token": "access_1",
             "refresh_token": "refresh_1",
         }
-        # A token that isn't about to expire is handed out as it is
+        # A token that isn't about to expire is handed out as it is, with
+        # the API of the instance it's for
         response = client.get("/user/caltechdata-token", headers=headers)
         assert response.status_code == 200
-        assert response.json() == {"access_token": "access_1"}
+        assert response.json() == {
+            "access_token": "access_1",
+            "base_url": "https://data.caltech.edu/api",
+        }
+        with patch(
+            "app.config.settings.CALTECHDATA_URL",
+            "https://data.caltechlibrary.dev",
+        ):
+            response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.json()["base_url"] == (
+            "https://data.caltechlibrary.dev/api"
+        )
         response = client.get("/user/connected-accounts", headers=headers)
         assert response.json()["caltechdata"] is True
         assert response.json()["account_names"]["caltechdata"] == (
@@ -3148,13 +3169,13 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         200, {"access_token": "access_2", "expires_in": 3600}
     )
     with (
-        caltechdata_client[0],
-        caltechdata_client[1],
+        use_caltechdata_client(),
         patch("requests.post", return_value=refreshed) as post,
     ):
         response = client.get("/user/caltechdata-token", headers=headers)
         assert response.status_code == 200
-        assert response.json() == {"access_token": "access_2"}
+        assert response.json()["access_token"] == "access_2"
+        assert post.call_args.args == ("https://data.caltech.edu/oauth/token",)
         assert post.call_args.kwargs["data"] == dict(
             client_id="id",
             client_secret="secret",
@@ -3174,8 +3195,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     # An outage leaves the account connected
     expire_credential("caltechdata")
     with (
-        caltechdata_client[0],
-        caltechdata_client[1],
+        use_caltechdata_client(),
         patch("requests.post", return_value=get_token_resp(502, {})),
     ):
         response = client.get("/user/caltechdata-token", headers=headers)
@@ -3185,8 +3205,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     assert get_credential("caltechdata") is not None
     # A refused refresh token disconnects it
     with (
-        caltechdata_client[0],
-        caltechdata_client[1],
+        use_caltechdata_client(),
         patch(
             "requests.post",
             return_value=get_token_resp(400, {"error": "invalid_grant"}),
@@ -3198,8 +3217,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     assert get_credential("caltechdata") is None
     # Disconnecting deletes the tokens
     with (
-        caltechdata_client[0],
-        caltechdata_client[1],
+        use_caltechdata_client(),
         patch("requests.post", return_value=token_resp),
     ):
         response = client.post(
@@ -3214,7 +3232,8 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         assert response.status_code == 200
         assert response.json()["message"] == "CaltechDATA account disconnected"
     assert get_credential("caltechdata") is None
-    # Zenodo connects the same way, with the routes released CLIs use
+    # Zenodo connects the same way, with the routes released CLIs use, on
+    # its instance for testing outside production
     response = client.get("/user/zenodo-token", headers=headers)
     assert response.status_code == 401
     assert response.json()["detail"] == (
@@ -3247,7 +3266,10 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
         )
         assert post.call_args.kwargs["data"]["client_id"] == "zenodo-id"
         response = client.get("/user/zenodo-token", headers=headers)
-        assert response.json() == {"access_token": "zenodo_access_1"}
+        assert response.json() == {
+            "access_token": "zenodo_access_1",
+            "base_url": "https://sandbox.zenodo.org/api",
+        }
         response = client.get("/user/connected-accounts", headers=headers)
         assert response.json()["zenodo"] is True
         assert "zenodo" not in response.json()["account_names"]
@@ -3273,7 +3295,7 @@ def test_connect_invenio_services(client: TestClient, db: Session) -> None:
     db.commit()
     response = client.get("/user/zenodo-token", headers=headers)
     assert response.status_code == 200, response.text
-    assert response.json() == {"access_token": "legacy_access"}
+    assert response.json()["access_token"] == "legacy_access"
     credential = get_credential("zenodo")
     assert credential is not None
     assert json.loads(decrypt_secret(credential.secret_payload)) == {

@@ -795,6 +795,20 @@ def get_invenio_oauth_client(
     return client_id, client_secret
 
 
+def get_invenio_site_url(service: calkit.invenio.ServiceName) -> str:
+    """Get the URL of the instance of an InvenioRDM service, e.g., Zenodo,
+    the hub connects accounts on, which is the only one their tokens work on.
+    """
+    if service == "caltechdata":
+        url = settings.CALTECHDATA_URL
+        return (url or calkit.invenio.SITE_URLS[service]["production"]).rstrip(
+            "/"
+        )
+    return calkit.invenio.get_site_url(
+        service, production=settings.ENVIRONMENT == "production"
+    )
+
+
 def get_invenio_token(
     session: Session, user: User, service: calkit.invenio.ServiceName
 ) -> str:
@@ -855,11 +869,7 @@ def get_invenio_token(
     logger.info(f"Refreshing {name} token for {user.email}")
     try:
         resp = requests.post(
-            calkit.invenio.get_oauth_url(
-                "token",
-                service,
-                production=settings.ENVIRONMENT == "production",
-            ),
+            f"{get_invenio_site_url(service)}/oauth/token",
             data=dict(
                 client_id=client[0],
                 client_secret=client[1],

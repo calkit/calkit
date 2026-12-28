@@ -11,27 +11,16 @@ import calkit
 
 def test_get_base_url(monkeypatch):
     monkeypatch.delenv("CALKIT_USE_PROD_FOR_TESTS", raising=False)
-    monkeypatch.delenv("CALKIT_HUB", raising=False)
     get_base_url = calkit.invenio.get_base_url
-    get_oauth_url = calkit.invenio.get_oauth_url
     # The test environment uses each service's instance for testing
     assert get_base_url("zenodo") == "https://sandbox.zenodo.org/api"
     assert get_base_url("caltechdata") == "https://data.caltechlibrary.dev/api"
-    assert (
-        get_oauth_url("token", "caltechdata")
-        == "https://data.caltechlibrary.dev/oauth/token"
-    )
     # A caller that knows better, e.g., the hub, says which
-    assert (
-        get_oauth_url("authorize", "caltechdata", production=True)
-        == "https://data.caltech.edu/oauth/authorize"
-    )
-    assert (
-        get_oauth_url("token", "zenodo", production=False)
-        == "https://sandbox.zenodo.org/oauth/token"
-    )
     assert calkit.invenio.get_site_url("zenodo", production=True) == (
         "https://zenodo.org"
+    )
+    assert calkit.invenio.get_site_url("caltechdata", production=False) == (
+        "https://data.caltechlibrary.dev"
     )
     # Forcing production, or pointing at another server, wins
     monkeypatch.setenv("CALKIT_USE_PROD_FOR_TESTS", "1")
@@ -41,12 +30,10 @@ def test_get_base_url(monkeypatch):
     assert get_base_url("caltechdata") == "http://x/api"
     monkeypatch.delenv("CALKIT_INVENIO_BASE_URL_CALTECHDATA")
     monkeypatch.delenv("CALKIT_USE_PROD_FOR_TESTS")
-    # The staging hub's CaltechDATA tokens are for the test instance
-    monkeypatch.setattr(calkit.config, "get_env", lambda: "staging")
-    assert get_base_url("caltechdata") == "https://data.caltechlibrary.dev/api"
-    assert get_base_url("zenodo") == "https://zenodo.org/api"
-    monkeypatch.setattr(calkit.config, "get_env", lambda: "production")
-    assert get_base_url("caltechdata") == "https://data.caltech.edu/api"
+    for env in ["staging", "production"]:
+        monkeypatch.setattr(calkit.config, "get_env", lambda: env)
+        assert get_base_url("caltechdata") == "https://data.caltech.edu/api"
+        assert get_base_url("zenodo") == "https://zenodo.org/api"
     with pytest.raises(ValueError, match="Unknown archival service"):
         get_base_url("nope")  # type: ignore[arg-type]
 
@@ -61,6 +48,9 @@ def test_get_token(monkeypatch):
     class MockResponse:
         def __init__(self, status_code):
             self.status_code = status_code
+
+        def raise_for_status(self):
+            pass
 
     paths = []
     result: list = [{"access_token": "from-hub"}]
@@ -77,19 +67,52 @@ def test_get_token(monkeypatch):
         m.setattr(calkit.hub, "get_hub_url", lambda: "https://hub.example")
         m.delenv("ZENODO_TOKEN", raising=False)
         m.delenv("CALTECHDATA_TOKEN", raising=False)
+        m.delenv("CALKIT_INVENIO_BASE_URL_CALTECHDATA", raising=False)
+        m.delenv("CALKIT_USE_PROD_FOR_TESTS", raising=False)
+        get_token_and_base_url = calkit.invenio.get_token_and_base_url
+        test_url = "https://data.caltechlibrary.dev/api"
         # With no token on this machine, the hub is asked for the connected
-        # account's
+        # account's, and an older hub doesn't say which instance it's on
         assert calkit.invenio.get_token("zenodo") == "from-hub"
-        assert calkit.invenio.get_token("caltechdata") == "from-hub"
+        assert get_token_and_base_url("caltechdata") == ("from-hub", test_url)
         assert paths == ["/user/zenodo-token", "/user/caltechdata-token"]
+        # The hub's token only works on the instance the hub says it's for
+        hub_url = "https://data.caltech.edu/api"
+        result[0] = {"access_token": "from-hub", "base_url": hub_url}
+        assert get_token_and_base_url("caltechdata") == ("from-hub", hub_url)
+        sent = []
+
+        def get_from_service(url, **kwargs):
+            sent.append((url, kwargs["params"]))
+            return MockResponse(200)
+
+        m.setattr(requests, "get", get_from_service)
+        calkit.invenio.get("/records", service="caltechdata", as_json=False)
+        calkit.invenio.get(
+            "/records", service="caltechdata", as_json=False, auth=False
+        )
+        assert sent == [
+            (f"{hub_url}/records", {"access_token": "from-hub"}),
+            (f"{test_url}/records", {}),
+        ]
+        # Unless every request is pointed at another server
+        m.setenv("CALKIT_INVENIO_BASE_URL_CALTECHDATA", "http://x/api")
+        assert get_token_and_base_url("caltechdata") == (
+            "from-hub",
+            "http://x/api",
+        )
+        m.delenv("CALKIT_INVENIO_BASE_URL_CALTECHDATA")
         # A token in the environment comes before the hub's, and one in the
-        # config before that
+        # config before that, each for the instance this machine would use
         paths.clear()
         m.setenv("CALTECHDATA_TOKEN", "from-env")
-        assert calkit.invenio.get_token("caltechdata") == "from-env"
+        assert get_token_and_base_url("caltechdata") == ("from-env", test_url)
         assert calkit.invenio.get_token("zenodo") == "from-hub"
         m.setattr(MockConfig, "caltechdata_token", "from-config")
-        assert calkit.invenio.get_token("caltechdata") == "from-config"
+        assert get_token_and_base_url("caltechdata") == (
+            "from-config",
+            test_url,
+        )
         assert paths == ["/user/zenodo-token"]
         m.setattr(MockConfig, "caltechdata_token", None)
         m.delenv("CALTECHDATA_TOKEN")

@@ -6123,6 +6123,22 @@ export const InfoResultSchema = {
   title: "InfoResult",
 } as const
 
+export const InvenioTokenResponseSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    base_url: {
+      type: "string",
+      title: "Base Url",
+    },
+  },
+  type: "object",
+  required: ["access_token", "base_url"],
+  title: "InvenioTokenResponse",
+} as const
+
 export const IssueSchema = {
   properties: {
     id: {

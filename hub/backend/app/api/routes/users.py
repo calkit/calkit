@@ -1134,9 +1134,7 @@ def get_invenio_token_resp(
     if client is None:
         raise HTTPException(501, f"{name} isn't configured on this hub")
     resp = requests.post(
-        calkit.invenio.get_oauth_url(
-            "token", service, production=settings.ENVIRONMENT == "production"
-        ),
+        f"{users.get_invenio_site_url(service)}/oauth/token",
         data=dict(
             client_id=client[0],
             client_secret=client[1],
@@ -1208,13 +1206,10 @@ def post_user_caltechdata_auth_start(
             response_type="code",
         )
     )
-    authorize_url = calkit.invenio.get_oauth_url(
-        "authorize",
-        "caltechdata",
-        production=settings.ENVIRONMENT == "production",
-    )
+    site_url = users.get_invenio_site_url("caltechdata")
     return CaltechDataAuthStart(
-        authorize_url=f"{authorize_url}?{params}", redirect_uri=redirect_uri
+        authorize_url=f"{site_url}/oauth/authorize?{params}",
+        redirect_uri=redirect_uri,
     )
 
 
@@ -1246,20 +1241,28 @@ class ExternalTokenResponse(BaseModel):
     access_token: str
 
 
+class InvenioTokenResponse(ExternalTokenResponse):
+    # The API of the instance the token is for, the only one it works on
+    base_url: str
+
+
 @router.get("/user/zenodo-token", dependencies=[NoMachineSessionToken])
 def get_user_zenodo_token(
     session: SessionDep, current_user: CurrentUser
-) -> ExternalTokenResponse:
+) -> InvenioTokenResponse:
     token = users.get_invenio_token(
         session=session, user=current_user, service="zenodo"
     )
-    return ExternalTokenResponse(access_token=token)
+    return InvenioTokenResponse(
+        access_token=token,
+        base_url=f"{users.get_invenio_site_url('zenodo')}/api",
+    )
 
 
 @router.get("/user/caltechdata-token", dependencies=[NoMachineSessionToken])
 def get_user_caltechdata_token(
     session: SessionDep, current_user: CurrentUser
-) -> ExternalTokenResponse:
+) -> InvenioTokenResponse:
     if users.get_invenio_oauth_client("caltechdata") is None:
         raise HTTPException(501, "CaltechDATA isn't configured on this hub")
     try:
@@ -1272,7 +1275,10 @@ def get_user_caltechdata_token(
         if e.status_code == 401:
             raise HTTPException(409, e.detail) from e
         raise
-    return ExternalTokenResponse(access_token=token)
+    return InvenioTokenResponse(
+        access_token=token,
+        base_url=f"{users.get_invenio_site_url('caltechdata')}/api",
+    )
 
 
 @router.get("/user/github-token", dependencies=[NoMachineSessionToken])

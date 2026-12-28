@@ -36,10 +36,14 @@ OAUTH_SCOPES: dict[ServiceName, str] = {
 }
 
 
-def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
-    """Get a token for a service: the one in the Calkit config, else in the
-    environment, e.g., ``ZENODO_TOKEN``, else for the account connected to
-    the hub.
+def get_token_and_base_url(
+    service: ServiceName = DEFAULT_SERVICE,
+) -> tuple[str, str]:
+    """Get a token for a service and the base URL of the instance it's for.
+
+    The token is the one in the Calkit config, else in the environment, e.g.,
+    ``ZENODO_TOKEN``, else for the account connected to the hub, which says
+    which instance that account is on, since its token only works there.
     """
     dotenv.load_dotenv()
     if service not in SITE_URLS:
@@ -49,14 +53,13 @@ def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
     if not token:
         token = os.getenv(f"{service.upper()}_TOKEN")
     if token:
-        return token
+        return token, get_base_url(service)
     name = calkit.releases.SERVICES[service]["name"]
     set_token = f"set one with 'calkit config set {service}_token'"
     hub_url = calkit.hub.get_hub_url()
     connect = f"connect {name} at {hub_url}/settings?tab=connected-accounts"
     try:
         resp = calkit.hub.get(f"/user/{service}-token")
-        return str(resp["access_token"])
     except HTTPError as e:
         status_code = None if e.response is None else e.response.status_code
         # A hub from before it could connect the service has no such route,
@@ -76,6 +79,15 @@ def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
         raise ValueError(
             f"No {name} token; {connect} or {set_token} ({e})"
         ) from e
+    base_url = resp.get("base_url")
+    # An older hub doesn't say, and an override is for every request
+    if not base_url or os.getenv(f"CALKIT_INVENIO_BASE_URL_{service.upper()}"):
+        base_url = get_base_url(service)
+    return str(resp["access_token"]), base_url
+
+
+def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
+    return get_token_and_base_url(service)[0]
 
 
 def get_site_url(
@@ -87,13 +99,8 @@ def get_site_url(
     if service not in SITE_URLS:
         raise ValueError(f"Unknown archival service '{service}'")
     if production is None:
-        test_envs = ["local", "test"]
-        # The staging hub connects CaltechDATA's test instance, so tokens
-        # from it only work there
-        if service == "caltechdata":
-            test_envs.append("staging")
         production = (
-            calkit.config.get_env() not in test_envs
+            calkit.config.get_env() not in ["local", "test"]
             or os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
         )
     return SITE_URLS[service]["production" if production else "test"]
@@ -104,15 +111,6 @@ def get_base_url(service: ServiceName = DEFAULT_SERVICE) -> str:
     if override:
         return override
     return get_site_url(service) + "/api"
-
-
-def get_oauth_url(
-    endpoint: Literal["authorize", "token"],
-    service: ServiceName = DEFAULT_SERVICE,
-    production: bool | None = None,
-) -> str:
-    """Get the URL an account is connected at, or its tokens come from."""
-    return f"{get_site_url(service, production)}/oauth/{endpoint}"
 
 
 # Pushing a release can mean sending hundreds of megabytes over a slow or
@@ -148,8 +146,12 @@ def _request(
 ):
     if params is None:
         params = {}
+    base_url = None
     if auth and "access_token" not in params:
-        params = params | {"access_token": get_token(service=service)}
+        token, base_url = get_token_and_base_url(service=service)
+        params = params | {"access_token": token}
+    if base_url is None:
+        base_url = get_base_url(service=service)
     kwargs.setdefault("timeout", get_timeout())
     func = getattr(requests, kind)
     # A POST that timed out may still have been carried out on the far end,
@@ -164,7 +166,7 @@ def _request(
             data.seek(start)
         try:
             resp = func(
-                get_base_url(service=service) + path,
+                base_url + path,
                 params=params,
                 json=json,
                 data=data,

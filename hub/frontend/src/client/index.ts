@@ -958,6 +958,7 @@ export type {
   ImportUpdate,
   ImportUpdatePost,
   InfoResult,
+  InvenioTokenResponse,
   Issue,
   IssuePatch,
   IssuePost,

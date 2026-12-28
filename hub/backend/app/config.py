@@ -374,6 +374,9 @@ class Settings(BaseSettings):
     # CaltechDATA, for connecting an account to release to; unset disables it
     CALTECHDATA_CLIENT_ID: str | None = None
     CALTECHDATA_CLIENT_SECRET: str | None = None
+    # Which CaltechDATA that client is on; unset means https://data.caltech.edu,
+    # since its instance for testing has no way to register one
+    CALTECHDATA_URL: str | None = None
 
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":

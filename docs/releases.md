@@ -89,8 +89,10 @@ When this is called, Calkit will:
 - Create a `CITATION.cff` file to make the project easier to cite.
 - Add a badge to the project's `README.md` file showing the release's DOI.
 - Add the release to the `releases` section of the `calkit.yaml` file.
-- Add a BibTeX entry for the release to a references file
-  (`references.bib` by default).
+- Add a BibTeX entry for the release to a references file:
+  the first one `calkit.yaml` declares, or else the one `.bib` file the
+  project's LaTeX documents read, if they all read the same one,
+  or else `references.bib`.
 - Archive the images of any Docker environments built from a Dockerfile in
   the project (see [Archiving Docker images](#archiving-docker-images)).
 - Create a GitHub release with a link to the Zenodo record.

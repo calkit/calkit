@@ -705,6 +705,24 @@ def get_default_title(
     return f"{title} {name}" if title else None
 
 
+def get_next_name(taken: list[str]) -> str:
+    """A name for a project's next release, e.g., to offer as a default:
+    ``v0.1.0`` for the first, else the highest version among ``taken``,
+    i.e., its releases' and tags' names, with its minor version raised,
+    written as that one is, e.g., ``v0.3.0`` after ``v0.2.1``.
+    """
+    versions = []
+    for name in taken:
+        match = re.fullmatch(r"(v?)(\d+)\.(\d+)(?:\.(\d+))?", name)
+        if match:
+            prefix, major, minor, patch = match.groups()
+            versions.append((int(major), int(minor), prefix, patch is None))
+    if not versions:
+        return "v0.1.0"
+    major, minor, prefix, short = max(versions)
+    return f"{prefix}{major}.{minor + 1}" + ("" if short else ".0")
+
+
 def fetch_missing_paths(
     paths: list[str], stage_names: list[str] | None = None
 ) -> list[str]:

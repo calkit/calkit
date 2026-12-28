@@ -20,6 +20,7 @@ from calkit.releases import (
     create_release_readme,
     find_references_path,
     get_default_title,
+    get_next_name,
     ls_files,
     parse_bibtex,
     prune_for_stage,
@@ -292,6 +293,19 @@ def test_get_default_title():
         get_default_title("v1", ["paper/paper.pdf", "data.csv"], ck_info)
         is None
     )
+
+
+def test_get_next_name() -> None:
+    assert get_next_name([]) == "v0.1.0"
+    # Names that aren't versions say nothing about the next
+    assert (
+        get_next_name(["submitted", "workshop/2026", "v1-draft"]) == "v0.1.0"
+    )
+    # After the highest, as it's written, whatever order they're in
+    assert get_next_name(["v0.2.1", "v0.10.0", "v0.9.3"]) == "v0.11.0"
+    assert get_next_name(["0.1.0", "paper"]) == "0.2.0"
+    assert get_next_name(["v1.0"]) == "v1.1"
+    assert get_next_name(["v1.0", "v0.9.0"]) == "v1.1"
 
 
 def test_parse_bibtex(monkeypatch):

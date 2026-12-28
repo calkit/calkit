@@ -169,7 +169,7 @@ stages:
       md5: 1b1db31c80352c34d3fc9dee2f90ec4e
       size: 5872
   budget-2027:
-    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25 
+    cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0
     deps:
     - path: docs/one-pager/2027-budget.csv
@@ -368,8 +368,8 @@ stages:
       size: 202768
     - path: calkit/docx.py
       hash: md5
-      md5: 2f7d861a70676fa7e85be9877e39b75a
-      size: 100266
+      md5: a85f21573b30a39c1261ae1589152a52
+      size: 100418
     - path: calkit/latex.py
       hash: md5
       md5: 43fee5cb0f6eb2462930b76d754058b1
@@ -425,8 +425,8 @@ stages:
       size: 36370
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
-      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless --convert-to
-      pdf --outdir results/latex-word-round-trip 
+      -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
+      --convert-to pdf --outdir results/latex-word-round-trip 
       results/latex-word-round-trip/review.docx"
     deps:
     - path: .calkit/env-locks/libreoffice

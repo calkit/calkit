@@ -305,8 +305,9 @@ with buttons to open it in Google Docs and to sync it.
   unless `--no-comments` is used.
   Comments and replies written in the file aren't sent to Google Docs yet.
   A comment whose text is gone from the document, whichever side removed it,
-  goes to the top of the file marked `detached=true`, with any replies,
+  goes to the top of the file, with any replies,
   until it's resolved in Google Docs.
+  `detached={text: "..."}` says what it was on.
 - If a sync would change text in the document that wasn't changed in the
   file, it stops with an error instead.
 - [Values](pipeline/markdown.md#values) the pipeline fills in are sent as

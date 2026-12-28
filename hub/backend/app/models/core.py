@@ -2793,6 +2793,8 @@ class GoogleDocumentComment(GoogleDocumentReply):
     resolved: bool
     # By email
     assignee: str | None = None
+    # What it's on, or was
+    quoted: str | None = None
     replies: list[GoogleDocumentReply] = []
 
 

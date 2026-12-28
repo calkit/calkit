@@ -2432,6 +2432,10 @@ def test_get_comments(monkeypatch):
                     **made,
                     "content": "Why\nso?",
                     "assigneeEmailAddress": "pete@x.test",
+                    "quotedFileContent": {
+                        "mimeType": "text/html",
+                        "value": "<b>a</b> &amp;\nb",
+                    },
                     "replies": [
                         {**made, "content": "Because."},
                         {**made, "deleted": True},
@@ -2458,6 +2462,7 @@ def test_get_comments(monkeypatch):
             "text": "Why so?",
             "resolved": False,
             "assignee": "pete@x.test",
+            "quoted": "a & b",
             "replies": [{**message, "text": "Because."}],
         },
         {
@@ -2467,6 +2472,7 @@ def test_get_comments(monkeypatch):
             "text": "Later",
             "resolved": True,
             "assignee": None,
+            "quoted": None,
             "replies": [],
         },
     ]
@@ -2519,6 +2525,17 @@ def test_add_detached_comments():
         "-->\nMore.\n"
     )
     assert "id=c9 " in add_detached_comments(exported, [detached], known)
+    # With what it was on, from the file or else from Google
+    known = known.replace("id=c9", 'id=c9 highlight={text: "ore."}')
+    quoted = {**detached, "quoted": "x" * 200}
+    for comment, in_file, expected in [
+        (detached, known, "ore."),
+        (quoted, known, "ore."),
+        (quoted, "", "x" * 97 + "..."),
+    ]:
+        out = add_detached_comments(exported, [comment], in_file)
+        assert f'detached={{text: "{expected}"}}' in out.split("-->")[0]
+        assert add_detached_comments(exported, [detached], out) == out
     # Those in the file are kept if they can't be read, without the others
     assert add_detached_comments(exported, None, known) == exported
     assert add_detached_comments(exported, None, out) == out

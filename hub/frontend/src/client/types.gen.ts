@@ -3150,6 +3150,10 @@ export type GoogleDocumentComment = {
    */
   assignee?: string | null
   /**
+   * Quoted
+   */
+  quoted?: string | null
+  /**
    * Replies
    */
   replies?: Array<GoogleDocumentReply>

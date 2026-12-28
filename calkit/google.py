@@ -7,6 +7,7 @@ never leaves it; this machine goes through the hub.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import posixpath
@@ -40,6 +41,8 @@ DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
 SHARED_DRIVE_PARAMS = {"supportsAllDrives": "true"}
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
 DOCS_API_URL = "https://docs.googleapis.com/v1/documents"
+# How much of what a comment was on to show
+MAX_QUOTE_CHARS = 100
 # The kinds of edits syncing a document makes, and so the only ones the hub
 # makes for someone through another collaborator's Google account
 DOCUMENT_EDITS = {
@@ -1067,7 +1070,8 @@ def add_detached_comments(
 ) -> str:
     """Add a document's open comment threads that aren't in ``markdown``,
     since the text they were on is gone, which Google leaves out of what it
-    exports. They go at the top, marked as detached, with no highlight.
+    exports. They go at the top, with no highlight, marked as detached from the text
+    they were on, if that's known.
 
     ``comments`` are what ``Client.get_comments`` returns, or None if they
     couldn't be read, in which case those in ``known``, the file the document
@@ -1116,14 +1120,21 @@ def add_detached_comments(
                 is_same(tc.entries[0], comment) for tc in exported
             ):
                 continue
-            id_ = next(
-                (
-                    tc.id
-                    for tc in in_file
-                    if tc.id and is_same(tc.entries[0], comment)
-                ),
-                hashlib.sha256(comment["id"].encode()).hexdigest()[:8],
+            old = next(
+                (tc for tc in in_file if is_same(tc.entries[0], comment)), None
             )
+            id_ = hashlib.sha256(comment["id"].encode()).hexdigest()[:8]
+            text = comment.get("quoted")
+            if old is not None:
+                id_ = old.id or id_
+                was = old.attrs.get("detached")
+                text = (
+                    (was.get("text") if isinstance(was, dict) else None)
+                    or old.highlight
+                    or text
+                )
+            if text and len(text) > MAX_QUOTE_CHARS:
+                text = text[: MAX_QUOTE_CHARS - 3].rstrip() + "..."
             threads.append(
                 TexComment(
                     [
@@ -1136,7 +1147,7 @@ def add_detached_comments(
                     ],
                     assignee=comment.get("assignee"),
                     id=id_,
-                    attrs={"detached": "true"},
+                    attrs={"detached": {"text": text} if text else "true"},
                     markdown=True,
                 )
             )
@@ -1146,7 +1157,8 @@ def add_detached_comments(
 
 def is_detached(tc: TexComment) -> bool:
     """Whether what a comment was on is gone from its document."""
-    return str(tc.attrs.get("detached", "")).lower() == "true"
+    detached = tc.attrs.get("detached")
+    return isinstance(detached, dict) or str(detached).lower() == "true"
 
 
 def add_docx_comments(markdown: str, docx: bytes) -> str:
@@ -1584,7 +1596,7 @@ class Client:
         comments: list[dict] = []
         params = {
             "fields": f"nextPageToken,comments(id,resolved,{fields},"
-            f"assigneeEmailAddress,replies({fields}))",
+            f"assigneeEmailAddress,quotedFileContent,replies({fields}))",
             "pageSize": "100",
         }
         while True:
@@ -1600,6 +1612,13 @@ class Client:
                 break
             params = {**params, "pageToken": page["nextPageToken"]}
 
+        def get_quoted(c: dict) -> str | None:
+            quoted = c.get("quotedFileContent", {})
+            text = str(quoted.get("value", ""))
+            if quoted.get("mimeType") == "text/html":
+                text = html.unescape(re.sub(r"<[^>]+>", "", text))
+            return " ".join(text.split()) or None
+
         def get_message(c: dict) -> dict:
             return {
                 "author": c.get("author", {}).get("displayName", ""),
@@ -1614,6 +1633,8 @@ class Client:
                 **get_message(c),
                 "resolved": bool(c.get("resolved")),
                 "assignee": c.get("assigneeEmailAddress"),
+                # What it's on, or was
+                "quoted": get_quoted(c),
                 "replies": [
                     get_message(r)
                     for r in c.get("replies", [])

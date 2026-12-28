@@ -5436,6 +5436,17 @@ export const GoogleDocumentCommentSchema = {
       ],
       title: "Assignee",
     },
+    quoted: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Quoted",
+    },
     replies: {
       items: {
         $ref: "#/components/schemas/GoogleDocumentReply",

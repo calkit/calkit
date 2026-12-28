@@ -1766,11 +1766,13 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         r"\\def\s*\\?[A-Za-z@]+\s*(?:\{[^{}]*\})?",
         r"\\(?:addressline|orcid|postcode)\b\s*(?:\[[^\]]*\]\s*)?"
         r"\{(?:[^{}]|\{[^{}]*\})*\}",
-        # Which affiliations are whose, e.g., \affil{1,2}
-        r"\\(?:affil|affiliation|affilnum|inst)\s*(?:\[[^\]]*\]\s*)?"
-        r"\{[\d,\s*]*\}",
+        # An address, which has, e.g., a street number and a postcode
+        r"\\(?:address|affiliation|affil|institute)\*?\s*"
+        r"(?:\[[^\]]*\]\s*)*\{(?:[^{}]|\{[^{}]*\})*\}",
+        # Which affiliations are whose, e.g., \affilnum{1,2}
+        r"\\(?:affilnum|inst)\s*(?:\[[^\]]*\]\s*)?\{[\d,\s*]*\}",
         r"(?:\borcid\s*[:=]\s*|(?:\b\d{4}-){3})[^\s,\]}]*",
-        r"\b(?:addressline|postcode)\s*[:=]\s*[^\n,}]+",
+        r"\b(?:addressline|postcode|auid|bioid)\s*[:=]\s*[^\n,}\]]+",
         # The base of a power of ten, e.g., in 3.2 \times 10^{15}
         r"(?:\\times|\\cdot|×)\s*10(?=\s*\^)",
         # Superscripts and subscripts, e.g., km^2 or x_1

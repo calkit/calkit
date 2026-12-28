@@ -647,6 +647,11 @@ def test_find_typed_numbers() -> None:
         r"\postcode{12345}"
         "\n\\def\\textpagefraction{.001}"
         "\n orcid=0000-0001-5108-998X"
+        "\n\\author[1]{A. Author}[auid=12345678901,\n bioid=1]"
+        "\n\\address[2]{2350 Example St, Springfield, 48109}"
+        "\n\\affiliation[1]{organization={Example University},"
+        "\n addressline={124 Example Rd.},\n postcode={14853}}"
+        "\n\\affil{1,2}"
         "\n200s, 10x, 9pt, and 1990s."
     )
     unit_numbers = find_typed_numbers(metadata, "main.tex")

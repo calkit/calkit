@@ -30,6 +30,16 @@ You'll gain full control and understanding of all of the information
 in your research project, where each part lives, how they relate,
 and how to quickly evolve and improve the entire system.
 
+<!-- TODO: needs human review -->
+
+By the end, every figure, table, and number in the paper will be connected
+to the code and data that make it.
+Along the way you'll find and fix two mistakes in the paper:
+a stale number, and a method the text describes inaccurately.
+Finding them is verification, i.e., checking that the paper says what the
+analysis did.
+Whether the analysis is the right one, i.e., validation, is out of scope.
+
 <!-- calkit google-drawings-export https://docs.google.com/drawings/d/1LmBxKUJ0cx287aHFu-HwoDaEQai9O4zjuX9clDx-uI4/edit -->
 
 ![Overleaf diagram](img/overleaf-connection-diagram.png)

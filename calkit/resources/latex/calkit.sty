@@ -106,9 +106,17 @@
 \cs_new_protected:Npn \__calkit_num_with:nn #1#2
   {
     \group_begin:
-    % TeX4ht's Word export would make an equation of a sign from math. The
-    % originals are kept, since siunitx can change \times while it prints.
-    \cs_if_exist:NF \HCode
+    % TeX4ht's Word export would make an equation of a sign from math, and
+    % drop one whose font isn't installed, so it's given the character.
+    % Otherwise the originals are kept, since siunitx can change \times
+    % while it prints.
+    \cs_if_exist:NTF \HCode
+      {
+        \cs_set_protected:Npn \textminus
+          { \HCode { \c_ampersand_str \c_hash_str x2212; } }
+        \cs_set_protected:Npn \texttimes
+          { \HCode { \c_ampersand_str \c_hash_str x00D7; } }
+      }
       {
         \cs_set_eq:NN \__calkit_minus: \textminus
         \cs_set_eq:NN \__calkit_times: \texttimes

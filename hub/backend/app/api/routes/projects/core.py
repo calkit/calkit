@@ -3091,7 +3091,7 @@ def _resolve_result_value(
     path: str,
     key: str,
     cache: dict[tuple[str | None, str], dict | None],
-    current_user: User | None = None,
+    current_user: User | None,
 ) -> str | None:
     """Read a result file and return the value at ``key`` as a string.
 
@@ -3146,7 +3146,7 @@ def _evidence_values(
     ref: str | None,
     evidence_ck: list,
     cache: dict[tuple[str | None, str], dict | None],
-    current_user: User | None = None,
+    current_user: User | None,
 ) -> dict[str, Any]:
     """What a question's templates can refer to, keyed by evidence name.
 
@@ -3387,7 +3387,7 @@ def _build_question_evidence(
     evidence_ck: list,
     lookups_by_ref: dict[str | None, _EvidenceLookups],
     result_value_cache: dict[tuple[str | None, str], dict | None],
-    current_user: User | None = None,
+    current_user: User | None,
 ) -> list[QuestionEvidence]:
     """Turn calkit.yaml evidence entries into resolved QuestionEvidence.
 
@@ -3508,7 +3508,7 @@ def _build_questions_public(
     session: Session,
     ref: str | None,
     ck_info: dict,
-    current_user: User | None = None,
+    current_user: User | None,
 ) -> list[QuestionPublic]:
     """Merge synced DB questions (for id/number) with the richer calkit.yaml
     question objects, resolving any figure/result evidence.
@@ -4300,7 +4300,8 @@ def _resolve_figures(
     figures: list[dict[str, Any]],
     resolve_content: bool = True,
     thumbnails: bool = False,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> list[Figure]:
     """Resolve content, comment counts and stage status for ``figures``.
 
@@ -4701,7 +4702,8 @@ def _build_tables(
     session: Session,
     ref: str | None,
     resolve_content: bool = True,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> list[Table]:
     """Build the list of project tables, declared and auto-detected.
 

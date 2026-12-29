@@ -679,7 +679,8 @@ def find_out_object(
     project: Project,
     dvc_out: dict[str, Any],
     storage_locations: list[ProjectStorage] | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> tuple[ProjectStorage, str] | None:
     """Where a DVC output's bytes sit in storage, or None if not pushed.
 
@@ -796,7 +797,8 @@ def read_project_file(
     path: str,
     max_bytes: int,
     session: Session | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
     dvc_only: bool = False,
     dvc_outs: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
@@ -983,7 +985,8 @@ def get_contents_from_repo(
     repo: git.Repo,
     path: str | None = None,
     ref: str | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
@@ -2214,7 +2217,8 @@ def get_contents_from_tree(
     zip_path_map: dict | None = None,
     dvc_lock: dict | None = None,
     storage_locations: list[ProjectStorage] | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     """Get a file or directory listing from a tree.
 
@@ -2674,6 +2678,8 @@ def get_ck_info_for_ref(
             repo=repo,
             path="calkit.yaml",
             ref=ref,
+            # Always in Git, so never imported from a project to check
+            current_user=None,
         )
     except HTTPException as e:
         if e.status_code == 404:
@@ -2714,7 +2720,8 @@ def get_figure_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> Figure:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     figures = ck_info.get("figures", [])
@@ -2740,7 +2747,8 @@ def get_publication_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> Publication:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     publications = ck_info.get("publications", [])
@@ -2925,7 +2933,8 @@ def get_notebook_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
 ) -> Notebook:
     """Get a notebook from a project's repo, fetching its HTML export if it
     exists.

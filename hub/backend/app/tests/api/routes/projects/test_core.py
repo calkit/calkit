@@ -2608,6 +2608,7 @@ def test_build_question_evidence_resolves_figures_and_results() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert len(evidence) == 4
     assert evidence[0].kind == "figure"
@@ -2701,6 +2702,7 @@ def test_question_evidence_carries_pipeline_stage_status() -> None:
             ),
         },
         result_value_cache={},
+        current_user=None,
     )
     assert evidence[0].stage == "plot-declared"
     assert evidence[0].stage_status is not None
@@ -5052,6 +5054,7 @@ def test_build_question_evidence_keyed_results_and_tables() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is None
     assert evidence[1].kind == "table"
@@ -5132,6 +5135,7 @@ def test_a_table_and_a_result_at_one_path_stay_distinct() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is not None
     assert evidence[0].result.title == "Summary statistic"
@@ -5176,6 +5180,7 @@ def test_evidence_citing_an_undeclared_key_resolves_to_nothing() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is None
 
@@ -5257,6 +5262,7 @@ def test_evidence_resolves_at_its_own_git_ref() -> None:
                 ),
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].git_ref is None
     assert evidence[0].figure is not None
@@ -5402,6 +5408,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
         template_values = _evidence_values(
             project=SimpleNamespace(),
@@ -5409,6 +5416,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
             ref=None,
             evidence_ck=evidence_ck,
             cache={},
+            current_user=None,
         )
     # The templates see every named value, typed as the file holds them
     assert template_values == {
@@ -5708,6 +5716,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
             repo=SimpleNamespace(),
             ref=None,
             resolve_content=False,
+            current_user=None,
         )
     paths = [t.path for t in tables]
     assert "tables/here.csv" in paths
@@ -5946,6 +5955,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
             repo=repo,
             ref=None,
             resolve_content=False,
+            current_user=None,
         )
     assert [t.path for t in tables] == ["tables/t.csv"]
 

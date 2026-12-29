@@ -1444,9 +1444,7 @@ def test_get_contents_from_repo_at_given_ref(
     project = _make_project()
     repo, ref_v1 = _init_repo(tmp_path / "repo")
     item_latest = app.projects.get_contents_from_repo(
-        project=project,
-        repo=repo,
-        path="notes.txt",
+        project=project, repo=repo, path="notes.txt", current_user=None
     )
     assert item_latest.content is not None
     assert (
@@ -1457,16 +1455,17 @@ def test_get_contents_from_repo_at_given_ref(
         repo=repo,
         path="notes.txt",
         ref=ref_v1,
+        current_user=None,
     )
     assert item_v1.content is not None
     assert base64.b64decode(item_v1.content).decode().strip() == "version-one"
     root_latest = app.projects.get_contents_from_repo(
-        project=project, repo=repo
+        project=project, repo=repo, current_user=None
     )
     latest_names = {item.name for item in (root_latest.dir_items or [])}
     assert "new-file.txt" in latest_names
     root_v1 = app.projects.get_contents_from_repo(
-        project=project, repo=repo, ref=ref_v1
+        project=project, repo=repo, ref=ref_v1, current_user=None
     )
     v1_names = {item.name for item in (root_v1.dir_items or [])}
     assert "new-file.txt" not in v1_names
@@ -1502,13 +1501,15 @@ def test_get_contents_dvc_pointer_files_shown(
     repo.git.add(["."])
     repo.git.commit(["-m", "Add files"])
     # Root listing: figures/ dir should appear
-    root_item = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root_item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     root_names = {item.name for item in (root_item.dir_items or [])}
     assert "figures" in root_names
     assert "README.md" in root_names
     # figures/ listing: both plot.png (DVC) and plot.png.dvc (git) appear
     figures_item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="figures"
+        project=project, repo=repo, path="figures", current_user=None
     )
     figures_by_name = {
         item.name: item for item in (figures_item.dir_items or [])
@@ -1552,7 +1553,7 @@ def test_get_contents_dvc_pointer_renamed(
     repo.git.add(["."])
     repo.git.commit(["-m", "Add renamed pointer"])
     figures_item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="figures"
+        project=project, repo=repo, path="figures", current_user=None
     )
     figures_by_name = {
         item.name: item for item in (figures_item.dir_items or [])
@@ -1587,7 +1588,9 @@ def test_get_contents_dvc_pointer_dir_shown(
     )
     repo.git.add(["data.dvc"])
     repo.git.commit(["-m", "Add data.dvc pointer"])
-    root_item = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root_item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     items_by_name = {item.name: item for item in (root_item.dir_items or [])}
     assert "data" in items_by_name, (
         "DVC-tracked directory should appear without .dvc suffix"
@@ -1656,7 +1659,7 @@ def test_declared_paths_with_leading_dot_slash(
     # path as declared or by the normalized one
     for path in ["./paper/main.pdf", "paper/main.pdf"]:
         item = app.projects.get_contents_from_repo(
-            project=project, repo=repo, path=path
+            project=project, repo=repo, path=path, current_user=None
         )
         assert item.path == "paper/main.pdf"
         assert item.storage == "dvc"
@@ -1667,7 +1670,7 @@ def test_declared_paths_with_leading_dot_slash(
         assert item.calkit_object["kind"] == "publication"
     # A declared result is one too
     item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="results/fit.json"
+        project=project, repo=repo, path="results/fit.json", current_user=None
     )
     assert item.calkit_object is not None
     assert item.calkit_object["kind"] == "result"
@@ -1679,7 +1682,7 @@ def test_declared_paths_with_leading_dot_slash(
     assert ck_info["showcase"][0]["figure"] == "figures/plot.png"
     # Lookups by the normalized path find the declared publication
     pub = app.projects.get_publication_from_repo(
-        project=project, repo=repo, path="paper/main.pdf"
+        project=project, repo=repo, path="paper/main.pdf", current_user=None
     )
     assert pub.path == "paper/main.pdf"
     assert pub.storage == "dvc"
@@ -1712,7 +1715,9 @@ def test_get_contents_with_reference_files(
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add references"])
     # The root still lists the root, not a collection's last file
-    root = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     assert root.type == "dir"
     assert root.path == ""
     assert {item.name for item in root.dir_items or []} == {
@@ -1723,7 +1728,7 @@ def test_get_contents_with_reference_files(
     }
     # As does a folder
     refs = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="refs"
+        project=project, repo=repo, path="refs", current_user=None
     )
     assert refs.type == "dir"
     by_name = {item.name: item for item in refs.dir_items or []}
@@ -1735,7 +1740,7 @@ def test_get_contents_with_reference_files(
     assert ck_obj["references_path"] == "references.bib"
     # And a file is the one asked for
     item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="README.md"
+        project=project, repo=repo, path="README.md", current_user=None
     )
     assert item.path == "README.md"
 
@@ -1778,7 +1783,10 @@ def test_get_notebook_from_repo(
     # The stage-only notebook resolves, prefers its HTML export, and gets its
     # stage attached
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/report.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/report.ipynb",
+        current_user=None,
     )
     assert nb.path == "notebooks/report.ipynb"
     assert nb.stage == "report"
@@ -1788,20 +1796,29 @@ def test_get_notebook_from_repo(
     # A declared notebook keeps its metadata, and with no HTML export falls
     # back to the raw notebook
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/declared.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/declared.ipynb",
+        current_user=None,
     )
     assert nb.title == "Declared notebook"
     assert nb.stage is None
     assert nb.output_format == "notebook"
     # An undeclared notebook with no stage still resolves
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/raw.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/raw.ipynb",
+        current_user=None,
     )
     assert nb.output_format == "notebook"
     # A path that doesn't exist is a 404
     with pytest.raises(HTTPException) as exc_info:
         app.projects.get_notebook_from_repo(
-            project=project, repo=repo, path="notebooks/nope.ipynb"
+            project=project,
+            repo=repo,
+            path="notebooks/nope.ipynb",
+            current_user=None,
         )
     assert exc_info.value.status_code == 404
 
@@ -1916,7 +1933,7 @@ def test_get_notebook_from_repo_marimo(
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add marimo notebook"])
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebook.py"
+        project=project, repo=repo, path="notebook.py", current_user=None
     )
     # The stage runs the notebook, so it links even though its kind isn't
     # jupyter-notebook
@@ -1929,7 +1946,7 @@ def test_get_notebook_from_repo_marimo(
     assert nb.content is not None
     assert "marimo.App()" in base64.b64decode(nb.content).decode()
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="helper.py"
+        project=project, repo=repo, path="helper.py", current_user=None
     )
     assert nb.output_format != "source"
     assert nb.stage is None
@@ -2168,7 +2185,9 @@ def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     owner = project.owner_account_name
     # A plain output is looked up in the project's own storage locations
     out = {"md5": "abc", "size": 3}
-    assert app.projects.find_out_object(project, out, [storage]) == (
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
         storage,
         f"/{owner}/project-name/abc",
     )
@@ -2226,7 +2245,9 @@ def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     # One naming the project itself is its own
     out = {"md5": "def", "remote": f"calkit:{owner}/project-name"}
-    assert app.projects.find_out_object(project, out, [storage]) == (
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
         storage,
         f"/{owner}/project-name/def",
     )
@@ -2235,11 +2256,16 @@ def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     # Other remotes (a plain DVC remote name) stay local, and no md5 means
     # nothing to look up
     out = {"md5": "ghi", "remote": "s3"}
-    assert app.projects.find_out_object(project, out, [storage]) == (
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
         storage,
         f"/{owner}/project-name/ghi",
     )
-    assert app.projects.find_out_object(project, {}, [storage]) is None
+    assert (
+        app.projects.find_out_object(project, {}, [storage], current_user=None)
+        is None
+    )
     assert [c[:2] for c in calls[n_lookups:]] == [(owner, "project-name")]
 
 
@@ -2379,6 +2405,7 @@ def test_dvc_objects_fall_back_through_storage_locations(
         ck_info={},
         dvc_lock_outs={},
         zip_path_map={},
+        current_user=None,
     )
     assert old_item.content is not None
     assert base64.b64decode(old_item.content) == b"a,b\n"
@@ -2391,6 +2418,7 @@ def test_dvc_objects_fall_back_through_storage_locations(
         dvc_lock_outs={},
         zip_path_map={},
         storage_locations=storage_locations,
+        current_user=None,
     )
     assert new_item.content is not None
     assert base64.b64decode(new_item.content) == b"png!"

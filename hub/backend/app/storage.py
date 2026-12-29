@@ -809,6 +809,27 @@ def set_project_bucket_visibility(
     return len(targets)
 
 
+def get_nested_folder_paths(
+    storage: ProjectStorage, owner_name: str, project_name: str
+) -> list[str]:
+    """Get the paths of the folders submodules nested in a top-level project
+    have in a storage, including any that aren't on the hub anymore.
+    """
+    base = storage.make_project_path(owner_name, project_name)
+    owner_dir, name = base.rsplit("/", 1)
+    try:
+        paths = storage.fs.ls(owner_dir, detail=False, refresh=True)
+    except FileNotFoundError:
+        return []
+    return [
+        path
+        for path in paths
+        if path.rstrip("/")
+        .rsplit("/", 1)[-1]
+        .startswith(f"{name}{SUBPROJECT_SEP}")
+    ]
+
+
 def delete_project_objects(session: "Session", project: "Project") -> None:
     """Delete a project's DVC objects from the hub's own storage, and for a
     top-level project, those of submodules nested in it, now or before.
@@ -821,18 +842,7 @@ def delete_project_objects(session: "Session", project: "Project") -> None:
     base = target.make_project_path(owner_name, project.address)
     bases = [base]
     if target.folder is None:
-        owner_dir, name = base.rsplit("/", 1)
-        try:
-            siblings = target.fs.ls(owner_dir, detail=False, refresh=True)
-        except FileNotFoundError:
-            siblings = []
-        bases += [
-            path
-            for path in siblings
-            if path.rstrip("/")
-            .rsplit("/", 1)[-1]
-            .startswith(f"{name}{SUBPROJECT_SEP}")
-        ]
+        bases += get_nested_folder_paths(target, owner_name, project.address)
     elif any(
         other.id != project.id and get_own_folder_name(other) == target.folder
         for other in get_nested_submodules(session, project.root)
@@ -1157,7 +1167,8 @@ def claim_project_folder(
         project.owner_account_name, project.address
     )
     marker = f"{path}/{PROJECT_FILE}"
-    project_id = str(project.id)
+    # A submodule's own folder is its repo's, however it's nested
+    claimed_by = storage.folder or str(project.id)
     names = None
     # Twice, since a folder moved to the trash since its ID was cached is
     # only found to be gone by trying
@@ -1168,12 +1179,12 @@ def claim_project_folder(
         except FileNotFoundError:
             continue
     if names is not None and PROJECT_FILE in names:
-        if fs.cat_file(marker).decode().strip() != project_id:
+        if fs.cat_file(marker).decode().strip() != claimed_by:
             raise FolderTakenError(path)
     elif names and not adopt:
         raise FolderTakenError(path)
     else:
-        fs.pipe_file(marker, project_id.encode())
+        fs.pipe_file(marker, claimed_by.encode())
 
 
 def folder_is_writable(storage: ProjectStorage, project: "Project") -> bool:

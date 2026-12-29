@@ -87,6 +87,7 @@ from app.pipeline import find_stage_for_path
 from app.storage import (
     ProjectStorage,
     get_internal_storage,
+    get_nested_folder_paths,
     get_nested_submodules,
     get_object_fs,
     get_object_url,
@@ -1100,7 +1101,7 @@ def has_stored_objects(session: Session, project: Project) -> bool:
     """Whether *project* has DVC objects that nesting it, or making it
     top-level, would leave behind, since they're stored under its top-level
     project's name, unless its storage is its own. The folders of
-    submodules nested in it are named for that project too.
+    submodules nested in it, now or before, are named for that project too.
     """
     storage_locations = []
     if project.superproject_id is None:
@@ -1127,6 +1128,10 @@ def has_stored_objects(session: Session, project: Project) -> bool:
             )
         )
         try:
+            if project.superproject_id is None and get_nested_folder_paths(
+                storage, project.owner_account_name, project.address
+            ):
+                return True
             if storage.fs.ls(base):
                 return True
         except FileNotFoundError:

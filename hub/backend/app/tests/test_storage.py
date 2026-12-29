@@ -778,6 +778,7 @@ def test_nested_submodule_storage(client: TestClient, db: Session) -> None:
 
     from app import dvc
     from app.models import Project, ProjectStorageHistory, StorageResource
+    from app.projects import has_stored_objects
     from app.tests import create_random_user
 
     owner = create_random_user(db)
@@ -1033,6 +1034,38 @@ def test_nested_submodule_storage(client: TestClient, db: Session) -> None:
         storage.delete_project_objects(db, solver)
         assert not internal.fs.exists(base)
         assert find(mesh, make_path(2)) and find(parent, make_path(3))
+        # What any of them has stored keeps the top-level project from being
+        # nested, even once the submodule isn't on the hub
+        lead = make_project(name=f"l-{key}", git_repo_url=f"{url}-lead")
+        assert not has_stored_objects(db, lead)
+        lone = make_project(
+            subproject_name="lone",
+            git_repo_url=f"{url}-lone",
+            superproject_id=lead.id,
+        )
+        lone_target = put(lone, make_path(30))
+        assert has_stored_objects(db, lead)
+        # Connected storage's folder is claimed for the repo, so it's still
+        # the submodule's if it's nested again
+        storage.claim_project_folder(lone_target, lone, adopt=True)
+        db.delete(lone)
+        db.commit()
+        assert has_stored_objects(db, lead)
+        lone = make_project(
+            subproject_name="lone",
+            git_repo_url=f"{url}-lone",
+            superproject_id=lead.id,
+        )
+        storage.claim_project_folder(lone_target, lone)
+        with pytest.raises(storage.FolderTakenError):
+            storage.claim_project_folder(
+                dataclasses.replace(
+                    lone_target, folder=None, data_prefix=prefix
+                ),
+                parent,
+            )
+        storage.delete_project_objects(db, lead)
+        assert not has_stored_objects(db, lead)
         # Deleting the top-level project's takes them all, even those of a
         # submodule that's not on the hub anymore, but not another project's
         put(solver, make_path(1))

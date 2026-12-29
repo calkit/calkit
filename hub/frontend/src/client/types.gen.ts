@@ -954,6 +954,24 @@ export type Collaborator = {
    * Access Level
    */
   access_level: string
+  /**
+   * Calkit Access
+   */
+  calkit_access?: "none" | "read" | "write" | "admin" | "owner" | null
+  /**
+   * Github Access
+   */
+  github_access?: string | null
+}
+
+/**
+ * CollaboratorPatch
+ */
+export type CollaboratorPatch = {
+  /**
+   * Access
+   */
+  access: "read" | "write" | "admin"
 }
 
 /**
@@ -17547,6 +17565,46 @@ export type DeleteProjectCollaboratorResponses = {
 export type DeleteProjectCollaboratorResponse =
   DeleteProjectCollaboratorResponses[keyof DeleteProjectCollaboratorResponses]
 
+export type PatchProjectCollaboratorData = {
+  body: CollaboratorPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Github Username
+     */
+    github_username: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}"
+}
+
+export type PatchProjectCollaboratorErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectCollaboratorError =
+  PatchProjectCollaboratorErrors[keyof PatchProjectCollaboratorErrors]
+
+export type PatchProjectCollaboratorResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PatchProjectCollaboratorResponse =
+  PatchProjectCollaboratorResponses[keyof PatchProjectCollaboratorResponses]
+
 export type PutProjectCollaboratorData = {
   body?: never
   path: {
@@ -17587,42 +17645,6 @@ export type PutProjectCollaboratorResponses = {
 export type PutProjectCollaboratorResponse =
   PutProjectCollaboratorResponses[keyof PutProjectCollaboratorResponses]
 
-export type PostProjectCollaboratorByEmailData = {
-  body: NativeCollaboratorPost
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/collaborators/by-email"
-}
-
-export type PostProjectCollaboratorByEmailErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectCollaboratorByEmailError =
-  PostProjectCollaboratorByEmailErrors[keyof PostProjectCollaboratorByEmailErrors]
-
-export type PostProjectCollaboratorByEmailResponses = {
-  /**
-   * Successful Response
-   */
-  200: Message
-}
-
-export type PostProjectCollaboratorByEmailResponse =
-  PostProjectCollaboratorByEmailResponses[keyof PostProjectCollaboratorByEmailResponses]
-
 export type DeleteProjectNativeCollaboratorData = {
   body?: never
   path: {
@@ -17662,6 +17684,82 @@ export type DeleteProjectNativeCollaboratorResponses = {
 
 export type DeleteProjectNativeCollaboratorResponse =
   DeleteProjectNativeCollaboratorResponses[keyof DeleteProjectNativeCollaboratorResponses]
+
+export type PatchProjectNativeCollaboratorData = {
+  body: CollaboratorPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * User Id
+     */
+    user_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}"
+}
+
+export type PatchProjectNativeCollaboratorErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectNativeCollaboratorError =
+  PatchProjectNativeCollaboratorErrors[keyof PatchProjectNativeCollaboratorErrors]
+
+export type PatchProjectNativeCollaboratorResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PatchProjectNativeCollaboratorResponse =
+  PatchProjectNativeCollaboratorResponses[keyof PatchProjectNativeCollaboratorResponses]
+
+export type PostProjectCollaboratorByEmailData = {
+  body: NativeCollaboratorPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/by-email"
+}
+
+export type PostProjectCollaboratorByEmailErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectCollaboratorByEmailError =
+  PostProjectCollaboratorByEmailErrors[keyof PostProjectCollaboratorByEmailErrors]
+
+export type PostProjectCollaboratorByEmailResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostProjectCollaboratorByEmailResponse =
+  PostProjectCollaboratorByEmailResponses[keyof PostProjectCollaboratorByEmailResponses]
 
 export type GetProjectIssuesData = {
   body?: never

@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import ANY, MagicMock, patch
 from urllib.parse import urlsplit
 
@@ -6152,6 +6153,229 @@ def test_post_project_git_repo_url_validation(
         assert get.call_args.args[0] == (
             f"https://api.github.com/repos/repourl{suffix}/proj"
         )
+
+
+def test_project_collaborator_access(client: TestClient, db: Session) -> None:
+    from app.models import Org, UserOrgMembership
+
+    suffix = uuid.uuid4().hex[:8]
+    org = Org(
+        account=Account(
+            name=f"org{suffix}",
+            display_name="Org",
+            github_name=f"org{suffix}",
+        )
+    )
+    db.add(org)
+    db.commit()
+    db.refresh(org)
+    project = Project(
+        name=f"proj-{suffix}",
+        title="Project",
+        git_repo_url=f"https://github.com/org{suffix}/proj-{suffix}",
+        owner_account_id=org.account.id,
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    assert project.name is not None
+    # Each user's access on GitHub, their role in the org, their role on the
+    # project, and whether GitHub was asked about them before
+    cases: dict[str, tuple[str | None, str | None, str | None, bool]] = {
+        "admin": ("admin", "admin", None, False),
+        "member": ("write", "write", None, True),
+        "newmember": ("write", "read", None, False),
+        "outsider": ("read", None, None, True),
+        "granted": ("read", None, "write", True),
+        "native": (None, None, "read", True),
+    }
+    made = {}
+    on_github: dict[str, str] = {f"nohub{suffix}": "maintain"}
+    for name, (github, org_role, role, looked_up) in cases.items():
+        login = f"{name}{suffix}"
+        user = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{login}@example.com",
+                password="testpassword123",
+                account_name=login,
+                github_username=login,
+            ),
+        )
+        made[name] = user
+        if github is not None:
+            on_github[login] = github
+        if org_role is not None:
+            db.add(
+                UserOrgMembership(
+                    user=user, org=org, role_id=ROLE_IDS[org_role]
+                )
+            )
+        if looked_up:
+            db.add(
+                UserProjectAccess(
+                    user_id=user.id,
+                    project_id=project.id,
+                    github_access=github,
+                    role_id=None if role is None else ROLE_IDS[role],
+                )
+            )
+    db.commit()
+    headers = {
+        name: authentication_token_from_email(
+            client=client, email=user.email, db=db
+        )
+        for name, user in made.items()
+    }
+    ignores_changes = False
+    list_status = 200
+    puts = []
+
+    def get_permissions(role: str) -> dict[str, bool]:
+        rank = ["read", "write", "maintain", "admin"].index(role)
+        return {"pull": True, "push": rank >= 1, "admin": rank == 3}
+
+    def fake_get(url: str, **kwargs: Any) -> SimpleNamespace:
+        rest = url.split("/collaborators", 1)[1].strip("/")
+        if not rest:
+            return SimpleNamespace(
+                status_code=list_status,
+                json=lambda: [
+                    {
+                        "login": login,
+                        "type": "User",
+                        "role_name": role,
+                        "permissions": get_permissions(role),
+                    }
+                    for login, role in on_github.items()
+                ],
+            )
+        login = rest.removesuffix("/permission")
+        if rest.endswith("/permission"):
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {"permission": on_github.get(login, "none")},
+            )
+        return SimpleNamespace(
+            status_code=204 if login in on_github else 404, text=""
+        )
+
+    def fake_put(
+        url: str, json: dict[str, str], **kwargs: Any
+    ) -> SimpleNamespace:
+        login = url.rsplit("/", 1)[1]
+        puts.append((login, json["permission"]))
+        if not ignores_changes:
+            on_github[login] = {"pull": "read", "push": "write"}.get(
+                json["permission"], "admin"
+            )
+        return SimpleNamespace(status_code=204, text="")
+
+    base = f"/projects/org{suffix}/{project.name}"
+
+    def get_listed(by: str = "admin") -> dict[str, dict[str, Any]]:
+        resp = client.get(f"{base}/collaborators", headers=headers[by])
+        assert resp.status_code == 200, resp.text
+        return {
+            c["github_username"].removesuffix(suffix): c for c in resp.json()
+        }
+
+    def get_access(name: str) -> tuple[str | None, str | None]:
+        found = get_listed()[name]
+        return found["calkit_access"], found["github_access"]
+
+    def patch_access(name: str, access: str, by: str = "admin") -> Any:
+        path = (
+            f"by-user/{made[name].id}" if name == "native" else name + suffix
+        )
+        return client.patch(
+            f"{base}/collaborators/{path}",
+            headers=headers[by],
+            json={"access": access},
+        )
+
+    with (
+        patch("app.users.get_github_token", return_value="token"),
+        patch("app.projects.requests.get", side_effect=fake_get),
+        patch("app.projects.requests.put", side_effect=fake_put),
+    ):
+        listed = get_listed()
+        assert {
+            name: (c["calkit_access"], c["github_access"])
+            for name, c in listed.items()
+        } == {
+            "admin": ("owner", "admin"),
+            "member": ("write", "write"),
+            "newmember": ("write", "write"),
+            "outsider": ("read", "read"),
+            "granted": ("write", "read"),
+            "native": ("read", "none"),
+            "nohub": (None, "maintain"),
+        }
+        assert listed["member"]["user_id"] == str(made["member"].id)
+        assert listed["member"]["email"] == made["member"].email
+        # Those who can't write aren't told GitHub collaborators' emails
+        assert get_listed(by="outsider")["member"]["email"] is None
+        # What's listed is what the hub enforces
+        for name, user in made.items():
+            db.expire_all()
+            enforced = projects_module.get_project(
+                session=db,
+                owner_name=f"org{suffix}",
+                project_name=project.name,
+                current_user=user,
+            ).current_user_access
+            assert enforced == listed[name]["calkit_access"], name
+        # Changing a GitHub collaborator's access changes both, including a
+        # role on the hub, which would otherwise outrank it
+        for name, access in [
+            ("member", "read"),
+            ("member", "admin"),
+            ("outsider", "write"),
+            ("granted", "read"),
+        ]:
+            resp = patch_access(name, access)
+            assert resp.status_code == 200, resp.text
+            assert get_access(name) == (access, access)
+        # One who has no account only has it changed on GitHub
+        resp = client.patch(
+            f"{base}/collaborators/nohub{suffix}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert get_access("nohub") == (None, "read")
+        # One who isn't on GitHub only has it changed on the hub
+        n_puts = len(puts)
+        assert patch_access("native", "write").status_code == 200
+        assert get_access("native") == ("write", "none")
+        # And isn't invited there
+        resp = client.patch(
+            f"{base}/collaborators/native{suffix}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 404
+        # Only admins can change it, and not their own or an org admin's
+        assert patch_access("member", "read", by="outsider").status_code == 403
+        assert patch_access("native", "admin", by="native").status_code == 403
+        assert patch_access("admin", "read").status_code == 400
+        assert patch_access("admin", "read", by="member").status_code == 400
+        assert patch_access("outsider", "owner").status_code == 422
+        assert len(puts) == n_puts
+        # If GitHub keeps what they had, e.g., from a team, so does the hub
+        ignores_changes = True
+        resp = patch_access("outsider", "read")
+        assert resp.status_code == 400
+        assert "still gives write" in resp.json()["detail"]
+        assert get_access("outsider") == ("write", "write")
+        # Those with a role on the hub are still listed if GitHub can't be
+        # asked
+        list_status = 403
+        assert {
+            name: (c["calkit_access"], c["github_access"])
+            for name, c in get_listed().items()
+        } == {"granted": ("read", None), "native": ("write", None)}
 
 
 def test_post_project_org_repo_collaborator(

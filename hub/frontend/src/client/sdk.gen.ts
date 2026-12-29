@@ -29,6 +29,7 @@ import type {
   BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
   CheckIn,
+  CollaboratorPatch,
   CommentReply,
   CommentTodoAcceptance,
   CommentTodoPost,
@@ -428,6 +429,8 @@ import type {
   PatchFeedbackResponses,
   PatchProjectAccessLinkErrors,
   PatchProjectAccessLinkResponses,
+  PatchProjectCollaboratorErrors,
+  PatchProjectCollaboratorResponses,
   PatchProjectCommentErrors,
   PatchProjectCommentResponses,
   PatchProjectContentsErrors,
@@ -437,6 +440,8 @@ import type {
   PatchProjectIssueResponses,
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
+  PatchProjectNativeCollaboratorErrors,
+  PatchProjectNativeCollaboratorResponses,
   PatchProjectResponses,
   PatchProjectTodoErrors,
   PatchProjectTodoResponses,
@@ -7959,6 +7964,55 @@ export class ProjectsService {
   }
 
   /**
+   * Patch Project Collaborator
+   *
+   * Change a GitHub collaborator's access, on GitHub and the hub.
+   */
+  public static patchProjectCollaborator<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      github_username: string
+      collaboratorPatch: CollaboratorPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectCollaboratorResponses,
+    PatchProjectCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "github_username" },
+            { key: "collaboratorPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectCollaboratorResponses,
+      PatchProjectCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Put Project Collaborator
    */
   public static putProjectCollaborator<ThrowOnError extends boolean = true>(
@@ -7995,6 +8049,102 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Delete Project Native Collaborator
+   *
+   * Revoke a native (non-GitHub) collaborator's access. GitHub collaborators
+   * are removed via the github-username endpoint instead.
+   */
+  public static deleteProjectNativeCollaborator<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      user_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectNativeCollaboratorResponses,
+    DeleteProjectNativeCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "user_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteProjectNativeCollaboratorResponses,
+      DeleteProjectNativeCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Patch Project Native Collaborator
+   *
+   * Change the access of a collaborator who has a role on the hub.
+   */
+  public static patchProjectNativeCollaborator<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      user_id: string
+      collaboratorPatch: CollaboratorPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectNativeCollaboratorResponses,
+    PatchProjectNativeCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "user_id" },
+            { key: "collaboratorPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectNativeCollaboratorResponses,
+      PatchProjectNativeCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 
@@ -8046,51 +8196,6 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
-    })
-  }
-
-  /**
-   * Delete Project Native Collaborator
-   *
-   * Revoke a native (non-GitHub) collaborator's access. GitHub collaborators
-   * are removed via the github-username endpoint instead.
-   */
-  public static deleteProjectNativeCollaborator<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      owner_name: string
-      project_name: string
-      user_id: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    DeleteProjectNativeCollaboratorResponses,
-    DeleteProjectNativeCollaboratorErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "user_id" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).delete<
-      DeleteProjectNativeCollaboratorResponses,
-      DeleteProjectNativeCollaboratorErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
-      ...options,
-      ...params,
     })
   }
 

@@ -30,7 +30,7 @@ const ProjectCommandPalette = () => {
     strict: false,
   }) as any
   const currentRef: string | undefined = layoutSearch?.ref
-  const { projectRequest } = useProject(accountName, projectName, currentRef)
+  const { projectRequest } = useProject(accountName, projectName)
   const isMember = Boolean(projectRequest.data?.current_user_is_member)
   const { isOpen, onOpen, onClose } = useDisclosure()
   const [query, setQuery] = useState("")

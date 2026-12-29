@@ -181,6 +181,7 @@ function PublicProjectsTable() {
         <Delete
           type="Project"
           id={deleting.id}
+          name={`${deleting.owner_account_name}/${deleting.name}`}
           projectOwner={deleting.owner_account_name}
           projectName={deleting.name}
           isOpen

@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.exc import DataError
-from sqlmodel import Field, Session, SQLModel, select
+from sqlmodel import Field, Session, SQLModel, col, or_, select
 
 import app.github
 import app.stripe
@@ -29,11 +29,13 @@ from app.models import (
     Message,
     Org,
     OrgSubscription,
+    Project,
     StorageUsage,
     SubscriptionUpdate,
     UpdateSubscriptionResponse,
     User,
     UserOrgMembership,
+    UserProjectAccess,
     UserSubscription,
 )
 from app.orgs import get_org_from_db
@@ -393,6 +395,30 @@ def _get_member_to_modify(
     return membership
 
 
+def _forget_github_access(
+    session: Session, org: Org, user_id: uuid.UUID
+) -> None:
+    """Have GitHub asked again what access someone has to an org's projects,
+    rather than relying on what it said before they left or were demoted.
+    """
+    for access in session.exec(
+        select(UserProjectAccess)
+        .join(Project, col(Project.id) == col(UserProjectAccess.project_id))
+        .where(
+            Project.owner_account_id == org.account.id,
+            UserProjectAccess.user_id == user_id,
+            col(UserProjectAccess.role_id).is_(None),
+            # What's left of someone removed from a project keeps the link
+            # they joined by from letting them back in
+            or_(
+                col(UserProjectAccess.github_access).is_not(None),
+                col(UserProjectAccess.link_id).is_(None),
+            ),
+        )
+    ).all():
+        session.delete(access)
+
+
 class OrgMemberPatch(BaseModel):
     role: OrgRole
 
@@ -416,6 +442,8 @@ def update_org_member(
         current_user=current_user,
         session=session,
     )
+    if ROLE_IDS[req.role] < ROLE_IDS["admin"] <= membership.role_id:
+        _forget_github_access(session, org, membership.user_id)
     membership.role_id = ROLE_IDS[req.role]
     session.add(membership)
     session.commit()
@@ -440,6 +468,7 @@ def delete_org_member(
         current_user=current_user,
         session=session,
     )
+    _forget_github_access(session, org, membership.user_id)
     session.delete(membership)
     session.commit()
     return Message(message="success")

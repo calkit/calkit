@@ -833,6 +833,7 @@ def test_get_project_org_owned(db: Session) -> None:
     from types import SimpleNamespace
     from unittest.mock import patch
 
+    import requests
     from fastapi import HTTPException
 
     from app import users
@@ -865,6 +866,7 @@ def test_get_project_org_owned(db: Session) -> None:
     db.add(project)
     db.commit()
     github_permission = "write"
+    github_status = 200
 
     def make_user(name: str):
         return users.create_user(
@@ -883,8 +885,9 @@ def test_get_project_org_owned(db: Session) -> None:
             patch(
                 "app.projects.requests.get",
                 return_value=SimpleNamespace(
-                    status_code=200,
+                    status_code=github_status,
                     json=lambda: {"permission": github_permission},
+                    headers={},
                 ),
             ),
         ):
@@ -910,6 +913,27 @@ def test_get_project_org_owned(db: Session) -> None:
     member = make_user("member")
     join_org(member, "read")
     assert access(member) == "write"
+    # If GitHub can't answer, they can only read, but it's asked again
+    early = make_user("early")
+    join_org(early, "read")
+    github_status = 503
+    assert access(early) == "read"
+    with (
+        patch("app.users.get_github_token", return_value="t"),
+        patch(
+            "app.projects.requests.get",
+            side_effect=requests.ConnectionError("down"),
+        ),
+    ):
+        project_found = app.projects.get_project(
+            session=db,
+            owner_name=f"org{suffix}",
+            project_name=f"org-proj-{suffix}",
+            current_user=early,
+        )
+        assert project_found.current_user_access == "read"
+    github_status = 200
+    assert access(early) == "write"
     # A member with no access on GitHub can still read, both when it's looked
     # up and once it's cached, unless granted more on the hub
     github_permission = "none"

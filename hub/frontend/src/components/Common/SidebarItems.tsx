@@ -135,7 +135,7 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
     strict: false,
   }) as any
   const currentRef: string | undefined = layoutSearch?.ref
-  const { projectRequest } = useProject(accountName, projectName, currentRef)
+  const { projectRequest } = useProject(accountName, projectName)
   const isMember = Boolean(projectRequest.data?.current_user_is_member)
   // Colors the Workspaces icon green when one of the user's machines is
   // online with a workspace for this project, and says when the pipeline is

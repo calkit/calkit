@@ -2067,6 +2067,18 @@ def patch_project(
                 )
             ).all():
                 revoke_link(session, link)
+            # GitHub may have said they could read only since anyone could,
+            # so it's asked again
+            for access in session.exec(
+                select(UserProjectAccess).where(
+                    col(UserProjectAccess.project_id).in_(
+                        [p.id for p in repo_projects]
+                    ),
+                    col(UserProjectAccess.role_id).is_(None),
+                    UserProjectAccess.github_access == "read",
+                )
+            ).all():
+                session.delete(access)
         for other in repo_projects:
             if other.is_public != req.is_public:
                 other.is_public = req.is_public
@@ -11535,13 +11547,12 @@ def get_project_collaborators(
         session=session, project=project
     )
     levels = {user.id: level for user, level in user_levels}
-    looked_up_user_ids = set(
-        session.exec(
-            select(UserProjectAccess.user_id).where(
-                UserProjectAccess.project_id == project.root.id
-            )
-        ).all()
-    )
+    access_rows = session.exec(
+        select(UserProjectAccess).where(
+            UserProjectAccess.project_id == project.root.id
+        )
+    ).all()
+    looked_up_user_ids = {access.user_id for access in access_rows}
     # TODO: GitHub requires higher permissions to get collaborators
     # Maybe for read-only people we should return contributors?
     collabs = []
@@ -11560,10 +11571,29 @@ def get_project_collaborators(
     )
     if github_repo and token:
         url = f"https://api.github.com/repos/{github_repo}/collaborators"
-        resp = requests.get(url, headers={"Authorization": f"Bearer {token}"})
-        if resp.status_code == 200:
+        gh_users: list[dict[str, Any]] = []
+        failure = None
+        # Every page, since anyone missing would look like they have no access
+        for page in range(1, 101):
+            try:
+                resp = requests.get(
+                    url,
+                    headers={"Authorization": f"Bearer {token}"},
+                    params={"per_page": 100, "page": page},
+                    timeout=15,
+                )
+            except requests.RequestException as e:
+                failure = str(e)
+                break
+            if resp.status_code != 200:
+                failure = f"{resp.status_code}: {resp.text}"
+                break
+            gh_users += resp.json()
+            if len(resp.json()) < 100:
+                break
+        if failure is None:
             github_listed = True
-            for gh_user in resp.json():
+            for gh_user in gh_users:
                 # TODO: Organization handling
                 if gh_user["type"] != "User":
                     continue
@@ -11600,7 +11630,7 @@ def get_project_collaborators(
         else:
             logger.warning(
                 f"Could not list GitHub collaborators for {github_repo} "
-                f"({resp.status_code}): {resp.text}"
+                f"({failure})"
             )
             # GitHub still says what access people have themselves
             if current_user.github_username:
@@ -11613,7 +11643,7 @@ def get_project_collaborators(
                         },
                         timeout=15,
                     )
-                except HTTPException:
+                except (HTTPException, requests.RequestException):
                     pass
                 else:
                     if resp.status_code == 200:
@@ -11629,9 +11659,29 @@ def get_project_collaborators(
                                 own_github_access = role
                                 break
     # The rest of those with access on the hub, e.g., from an invite, a direct
-    # add, or being in the org that owns the project
+    # add, or being in the org that owns the project, though who's in an org
+    # is only for its members and the project's admins to see
+    owner = project.root.owner
+    org_member_ids = (
+        {m.user_id for m in owner.user_memberships}
+        if isinstance(owner, Org)
+        else set()
+    )
+    granted_user_ids = {
+        access.user_id
+        for access in access_rows
+        if access.role_id is not None or access.github_access is not None
+    }
+    sees_org_members = (
+        current_user.id in org_member_ids
+        or project.current_user_access in ["admin", "owner"]
+    )
     for user, level in user_levels:
-        if user.id in listed_user_ids:
+        if user.id in listed_user_ids or (
+            not sees_org_members
+            and user.id in org_member_ids
+            and user.id not in granted_user_ids
+        ):
             continue
         collabs.append(
             Collaborator.model_validate(
@@ -11679,6 +11729,13 @@ def _get_project_to_edit_access(
     return project
 
 
+def _get_access_project_id(project: Project) -> uuid.UUID:
+    """The project access to one is kept on: its top-level one, unless it's
+    a submodule, which GitHub decides access to on its own.
+    """
+    return project.id if project.path is None else project.root.id
+
+
 def _check_access_editable(
     session: Session, current_user: User, project: Project, user: User
 ) -> None:
@@ -11705,12 +11762,28 @@ def patch_project_collaborator(
     session: SessionDep,
 ) -> Message:
     """Change a GitHub collaborator's access, on GitHub and the hub."""
+
+    def get_github_level() -> str | None:
+        try:
+            resp = requests.get(
+                f"{url}/permission", headers=headers, timeout=15
+            )
+        except requests.RequestException as e:
+            logger.warning(f"Failed to check collaborator's access: {e}")
+            return None
+        return resp.json()["permission"] if resp.status_code == 200 else None
+
     project = _get_project_to_edit_access(
         session, current_user, owner_name, project_name
     )
-    user = users.get_user_by_github_username(
-        session=session, github_username=github_username
-    )
+    # It goes in URLs, and GitHub ignores its case
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", github_username):
+        raise HTTPException(422, "Not a GitHub username")
+    user = session.exec(
+        select(User)
+        .join(Account, col(Account.user_id) == col(User.id))
+        .where(func.lower(Account.github_name) == github_username.lower())
+    ).first()
     if user is not None:
         _check_access_editable(session, current_user, project, user)
     token = users.get_github_token(session=session, user=current_user)
@@ -11719,21 +11792,24 @@ def patch_project_collaborator(
         f"https://api.github.com/repos/{project.github_repo}/"
         f"collaborators/{github_username}"
     )
-    # Setting it for someone who isn't one would invite them
-    resp = requests.get(url, headers=headers, timeout=15)
-    if resp.status_code == 404:
-        raise HTTPException(404, "Not a collaborator on GitHub")
-    if resp.status_code < 400:
-        permission = {"read": "pull", "write": "push", "admin": "admin"}
-        resp = requests.put(
-            url,
-            headers=headers,
-            json={"permission": permission[req.access]},
-            timeout=15,
-        )
-    # What they end up with can differ, e.g., from being on a team
-    if resp.status_code < 400:
-        resp = requests.get(f"{url}/permission", headers=headers, timeout=15)
+    try:
+        # Setting it for someone who isn't one would invite them
+        resp = requests.get(url, headers=headers, timeout=15)
+        if resp.status_code == 404:
+            raise HTTPException(404, "Not a collaborator on GitHub")
+        # Left alone if it's the same already, since setting it would, e.g.,
+        # take a maintainer down to write
+        if resp.status_code < 400 and get_github_level() != req.access:
+            permission = {"read": "pull", "write": "push", "admin": "admin"}
+            resp = requests.put(
+                url,
+                headers=headers,
+                json={"permission": permission[req.access]},
+                timeout=15,
+            )
+    except requests.RequestException as e:
+        logger.warning(f"Failed to edit collaborator: {e}")
+        raise HTTPException(502, "GitHub unavailable")
     if resp.status_code >= 400:
         logger.error(
             f"Failed to edit collaborator ({resp.status_code}): {resp.text}"
@@ -11741,17 +11817,23 @@ def patch_project_collaborator(
         raise HTTPException(
             resp.status_code, "GitHub refused to change their access"
         )
-    level = resp.json()["permission"]
+    # What they end up with can differ, e.g., from being on a team, but if
+    # GitHub won't say, it did accept the change
+    level = get_github_level() or req.access
     if level not in ROLE_IDS:
         level = None
+    exceeds = level is not None and ROLE_IDS[level] > ROLE_IDS[req.access]
     if user is not None:
         access = session.get(UserProjectAccess, (user.id, project.id))
         if access is None:
             access = UserProjectAccess(user_id=user.id, project_id=project.id)
         access.github_access = level
-        # A role on the hub outranks access from GitHub
-        if access.role_id is not None:
-            access.role_id = None if level is None else ROLE_IDS[level]
+        # A role on the hub outranks access from GitHub, so it's what keeps
+        # them to what was asked for if GitHub gives more
+        if exceeds or (access.role_id is not None and level == req.access):
+            access.role_id = ROLE_IDS[req.access]
+        elif access.role_id is not None:
+            access.role_id = min(access.role_id, ROLE_IDS[req.access])
         session.add(access)
         session.commit()
         app.projects.share_project_google_files(
@@ -11760,7 +11842,8 @@ def patch_project_collaborator(
     if level != req.access:
         raise HTTPException(
             400,
-            f"GitHub still gives {level or 'no'} access, e.g., from a team, "
+            ("Only changed on Calkit; " if exceeds and user else "")
+            + f"GitHub still gives {level or 'no'} access, e.g., from a team, "
             "or because the repo isn't in an organization",
         )
     return Message(message="Success")
@@ -11912,19 +11995,15 @@ def delete_project_collaborator(
             f"Failed to delete collaborator ({resp.status_code}): {resp.text}"
         )
         raise HTTPException(resp.status_code)
-    access = session.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.user_id == user.id)
-        .where(UserProjectAccess.project_id == project.id)
-    ).first()
-    if access is not None:
-        access.github_access = None
-    else:
-        session.add(
-            UserProjectAccess(
-                user_id=user.id, project_id=project.id, github_access=None
-            )
-        )
+    project_id = _get_access_project_id(project)
+    access = session.get(UserProjectAccess, (user.id, project_id))
+    if access is None:
+        access = UserProjectAccess(user_id=user.id, project_id=project_id)
+    # Including any role on the hub, which would outlast it otherwise
+    access.github_access = None
+    access.role_id = None
+    access.invited_by_user_id = None
+    session.add(access)
     session.commit()
     _raise_for_google_files_left_shared(
         app.projects.revoke_google_file_grants(session=session, user=user),
@@ -12009,8 +12088,8 @@ def delete_project_native_collaborator(
     current_user: CurrentUser,
     session: SessionDep,
 ) -> Message:
-    """Revoke a native (non-GitHub) collaborator's access. GitHub collaborators
-    are removed via the github-username endpoint instead.
+    """Revoke a collaborator's access on the hub, without changing any they
+    have on GitHub, which the github-username endpoint does too.
     """
     project = app.projects.get_project(
         owner_name=owner_name,
@@ -12019,15 +12098,22 @@ def delete_project_native_collaborator(
         current_user=current_user,
         min_access_level="admin",
     )
-    row = session.exec(
-        select(UserProjectAccess)
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.user_id == user_id)
-    ).first()
-    if row is None or row.role_id is None:
+    row = session.get(
+        UserProjectAccess, (user_id, _get_access_project_id(project))
+    )
+    if row is None or (row.role_id is None and row.github_access is None):
+        if any(
+            user.id == user_id
+            for user, _ in app.projects.get_project_user_levels(
+                session=session, project=project
+            )
+        ):
+            raise HTTPException(400, "Access comes from their org membership")
         raise HTTPException(404, "Collaborator not found")
-    # Drop the native grant; any cached GitHub-derived access is left as-is.
+    # What GitHub said before can be out of date, and would apply again
+    # without the role
     row.role_id = None
+    row.github_access = None
     row.invited_by_user_id = None
     session.add(row)
     session.commit()

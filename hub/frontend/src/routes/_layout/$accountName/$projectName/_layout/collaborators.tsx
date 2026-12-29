@@ -66,7 +66,7 @@ const searchSchema = z.object({
   add_collaborator: z.boolean().optional(),
   // Opens the invitation form
   create_invite: z.boolean().optional(),
-  // Whose access is being edited, by username
+  // Whose access is being edited, by user ID, or username if they've none
   edit_access: z.string().optional(),
 })
 
@@ -355,10 +355,16 @@ function Links() {
 const getUsername = (collaborator: Collaborator) =>
   collaborator.github_username || collaborator.account_name || ""
 
+const getKey = (collaborator: Collaborator) =>
+  collaborator.user_id ?? collaborator.github_username ?? ""
+
 // Who's on GitHub is edited and removed there, by their username there, and
-// the rest by their Calkit user ID
+// the rest, including everyone if GitHub is unavailable, by their Calkit
+// user ID
 const getGithubUsername = (collaborator: Collaborator) =>
-  collaborator.github_access === "none" ? null : collaborator.github_username
+  !collaborator.github_listed || collaborator.github_access === "none"
+    ? null
+    : collaborator.github_username
 
 interface EditAccessProps {
   collaborator: Collaborator
@@ -370,9 +376,17 @@ function EditAccess({ collaborator, onClose }: EditAccessProps) {
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
   const githubUsername = getGithubUsername(collaborator)
-  const current = collaborator.calkit_access ?? collaborator.github_access
+  // What GitHub gives, for those it's also changed for, so saving as is
+  // changes nothing there
+  const current = githubUsername
+    ? collaborator.github_access
+    : collaborator.calkit_access
   const [access, setAccess] = useState<CollaboratorPatch["access"]>(
-    current === "admin" || current === "write" ? current : "read",
+    current === "admin"
+      ? "admin"
+      : current === "write" || current === "maintain"
+        ? "write"
+        : "read",
   )
   const mutation = useMutation({
     mutationFn: async () => {
@@ -428,11 +442,13 @@ function EditAccess({ collaborator, onClose }: EditAccessProps) {
               <option value="admin">Admin</option>
             </Select>
           </FormControl>
-          {githubUsername && (
-            <Text color="ui.dim" fontSize="sm" mt={2}>
-              Also changes access on GitHub
-            </Text>
-          )}
+          <Text color="ui.dim" fontSize="sm" mt={2}>
+            {githubUsername
+              ? `Also changes access on GitHub, now ${collaborator.github_access}`
+              : collaborator.github_listed
+                ? "Not a collaborator on GitHub"
+                : "GitHub unavailable, so only changes access on Calkit"}
+          </Text>
         </ModalBody>
         <ModalFooter gap={3}>
           <Button onClick={onClose}>Cancel</Button>
@@ -496,6 +512,7 @@ const ActionsMenu = ({
         <Delete
           type={"Collaborator"}
           id={getGithubUsername(collaborator) ?? ""}
+          name={getUsername(collaborator)}
           userId={collaborator.user_id}
           projectOwner={accountName}
           projectName={projectName}
@@ -537,7 +554,7 @@ function Collaborators() {
   const edited = collaborators?.find(
     (c) =>
       edit_access &&
-      getUsername(c) === edit_access &&
+      getKey(c) === edit_access &&
       c.calkit_access !== "owner" &&
       c.user_id !== currentUser?.id,
   )
@@ -644,9 +661,7 @@ function Collaborators() {
                     {userHasAdminAccess && (
                       <ActionsMenu
                         collaborator={collaborator}
-                        onEditAccess={() =>
-                          setEditAccess(getUsername(collaborator))
-                        }
+                        onEditAccess={() => setEditAccess(getKey(collaborator))}
                         disabled={currentUser?.id === collaborator.user_id}
                       />
                     )}

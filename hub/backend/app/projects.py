@@ -200,11 +200,26 @@ def _resolve_github_collaborator_access(
         f"https://api.github.com/repos/{project.github_repo}"
         f"/collaborators/{current_user.github_username}/permission"
     )
-    resp = requests.get(
-        url,
-        headers={"Authorization": f"Bearer {github_token}"},
-        timeout=15,
-    )
+    try:
+        resp = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {github_token}"},
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.warning(f"Failed to fetch permissions from GitHub: {e}")
+        return
+    # Not an answer about the user, so not one to keep
+    if (
+        resp.status_code == 429
+        or resp.status_code >= 500
+        or (
+            resp.status_code == 403
+            and resp.headers.get("x-ratelimit-remaining") == "0"
+        )
+    ):
+        logger.warning(f"No answer from GitHub ({resp.status_code})")
+        return
     if resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
         permissions = resp.json()["permission"]
@@ -1505,7 +1520,11 @@ def writable_project_clause(current_user: User):
             UserProjectAccess.user_id == current_user.id,
             or_(
                 UserProjectAccess.role_id >= ROLE_IDS["write"],  # type: ignore
-                UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                # A role outranks access from GitHub
+                and_(
+                    UserProjectAccess.role_id.is_(None),  # type: ignore
+                    UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                ),
             ),
         ),
         Project.owner_account.has(  # type: ignore
@@ -2737,11 +2756,25 @@ def user_is_member(
         return False
     if project.current_user_can_write:
         return True
-    return any(
-        u.id == user.id
-        for p in (project, project.root)
-        for u, _ in get_project_user_levels(session=session, project=p)
-    )
+    # As in get_project_user_levels, but without fetching everyone, since this
+    # is checked each time a project is opened
+    org_ids = {m.org_id for m in user.org_memberships}
+    for p in {p.id: p for p in (project, project.root)}.values():
+        if p.owner_account.user_id == user.id or (
+            p.owner_account.org_id is not None
+            and p.owner_account.org_id in org_ids
+        ):
+            return True
+        access = session.get(UserProjectAccess, (user.id, p.id))
+        if access is not None and (
+            access.role_id is not None
+            or (
+                access.github_access in ROLE_IDS
+                and not (p.is_public and access.github_access == "read")
+            )
+        ):
+            return True
+    return False
 
 
 def get_google_email(session: Session, user: User) -> str | None:

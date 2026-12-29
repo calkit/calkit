@@ -150,6 +150,8 @@ _DVC_FILE_ROUTE = (
     "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 )
 REPO_BOUND_TOKEN_ROUTES = {
+    # Says only who it is, for checking that a run is signed in
+    ("GET", "/user"),
     ("GET", "/projects/{owner_name}/{project_name}"),
     ("POST", "/projects/{owner_name}/{project_name}/events/push"),
     ("POST", "/projects/{owner_name}/{project_name}/fs/ops"),
@@ -186,6 +188,9 @@ def check_repo_bound_token(
     route_path = getattr(request.scope.get("route"), "path", None)
     if (request.method, route_path) not in REPO_BOUND_TOKEN_ROUTES:
         raise refused
+    request.state.repo_bound_token = True
+    if route_path == "/user":
+        return
     project = find_project(
         session,
         request.path_params["owner_name"],

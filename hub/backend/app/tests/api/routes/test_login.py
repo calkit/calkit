@@ -1377,13 +1377,21 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         json={"targets": ["dvc"]},
     )
     assert r.status_code == 200, r.text
+    # And says whose it is, but nothing GitHub doesn't
+    r = client.get("/user", headers=headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["github_username"] == f"writer{suffix}"
+    assert r.json()["full_name"] is None
+    assert r.json()["subscription"] is None
+    assert writer.email not in r.text
     # But it works for nothing else, e.g., other routes for the project,
     # some of which reach beyond it, or anything that isn't a project
     refused = [
         client.post(
             f"/projects/{org_name}/proj/misc", headers=headers, json={}
         ),
-        client.get("/user", headers=headers),
+        client.patch("/user", headers=headers, json={"full_name": "New"}),
+        client.get("/user/github-token", headers=headers),
         client.post(
             "/user/tokens",
             headers=headers,
@@ -1458,6 +1466,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     token = r.json()["access_token"]
     r = client.get("/user", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200
+    assert r.json()["email"] == writer.email
     # As does an org member's in the org's, if it's of their own code on the
     # default branch, while others, e.g., scheduled ones, get one bound to its
     # project there

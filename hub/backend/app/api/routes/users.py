@@ -17,6 +17,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
@@ -332,9 +333,23 @@ def update_current_user_password(
 
 
 @router.get("/user")
-def get_current_user(current_user: CurrentUser) -> UserPublic:
+def get_current_user(
+    current_user: CurrentUser, request: Request
+) -> UserPublic:
     """Get current user."""
-    return UserPublic.model_validate(current_user)
+    user = UserPublic.model_validate(current_user)
+    if not getattr(request.state, "repo_bound_token", False):
+        return user
+    # Whoever can change what a run does sees what its token can read
+    return UserPublic(
+        id=user.id,
+        created=user.created,
+        email=f"{user.github_username}@users.noreply.github.com",
+        github_username=user.github_username,
+        email_verified=False,
+        can_link_machines=False,
+        subscription=None,
+    )
 
 
 @router.post("/user/email-verification")

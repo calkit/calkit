@@ -34,6 +34,7 @@ from app.models import (
     DeviceAuth,
     Message,
     NewPassword,
+    Project,
     RefreshToken,
     RefreshTokenRequest,
     Token,
@@ -723,10 +724,10 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
 OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
-# Those that can get a token for all of the actor's projects, in an org's
-# repo and in their own
+# Those that can get a token for all of the actor's projects on the default
+# branch, in an org's repo and in their own
 ORG_REPO_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
-OWN_REPO_FULL_TOKEN_EVENTS = OWN_CODE_EVENTS | {"schedule"}
+OWN_REPO_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch", "schedule"}
 
 
 @router.post("/login/github-oidc")
@@ -871,9 +872,9 @@ def login_with_github_oidc(
         event_name = claims.get("event_name")
         is_own_code = event_name in OWN_CODE_EVENTS
 
-        def is_accepted_code() -> bool:
-            """Whether the run is of the repo's default branch, or the actor
-            is the only one who can push to it.
+        def is_on_default_branch() -> bool:
+            """Whether the run is of the repo's default branch, or False if
+            GitHub can't say which that is.
             """
 
             def get_tokens() -> Iterator[str | None]:
@@ -891,7 +892,6 @@ def login_with_github_oidc(
                 # Enough for a public repo
                 yield None
 
-            repo_url = f"https://api.github.com/repos/{repository}"
             for github_token in get_tokens():
                 headers = (
                     {"Authorization": f"Bearer {github_token}"}
@@ -899,26 +899,19 @@ def login_with_github_oidc(
                     else {}
                 )
                 try:
-                    resp = requests.get(repo_url, headers=headers, timeout=10)
-                    if resp.status_code != 200:
-                        continue
-                    default_branch = resp.json()["default_branch"]
-                    if claims.get("ref") == f"refs/heads/{default_branch}":
-                        return True
-                    if not is_own_repo:
-                        return False
                     resp = requests.get(
-                        f"{repo_url}/collaborators",
+                        f"https://api.github.com/repos/{repository}",
                         headers=headers,
-                        params={"per_page": 2},
-                        timeout=10,
+                        timeout=5,
                     )
-                    if resp.status_code == 200:
-                        return [c["id"] for c in resp.json()] == [
-                            int(github_id)
-                        ]
                 except requests.RequestException as e:
                     logger.warning(f"Couldn't look up {repository}: {e}")
+                    return False
+                if resp.status_code == 200:
+                    default_branch = resp.json()["default_branch"]
+                    return bool(
+                        claims.get("ref") == f"refs/heads/{default_branch}"
+                    )
             return False
 
         if is_codespace:
@@ -933,7 +926,7 @@ def login_with_github_oidc(
                     if in_org
                     else ()
                 )
-                and is_accepted_code()
+                and is_on_default_branch()
             )
         # Other runs in their own or the org's repos, e.g., of an org's pull
         # requests, get a token that only works for its owner's projects in
@@ -947,9 +940,21 @@ def login_with_github_oidc(
             and not is_codespace
             and (is_own_repo or in_org or is_own_code)
         ):
-            for project in projects.get_repo_projects(
-                session, f"https://github.com/{repository}"
-            ):
+            repo_projects = {
+                p.id: p
+                for p in projects.get_repo_projects(
+                    session, f"https://github.com/{repository}"
+                )
+            }
+            # Including any from before the repo was renamed
+            if claims.get("repository_id"):
+                for p in session.exec(
+                    select(Project).where(
+                        Project.github_repo_id == int(claims["repository_id"])
+                    )
+                ).all():
+                    repo_projects[p.id] = p
+            for project in repo_projects.values():
                 if (
                     project.superproject_id is not None
                     or (project.owner_account.github_name or "").lower()

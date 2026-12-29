@@ -1207,10 +1207,6 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     def get_jwks(url: str, *args: Any, **kwargs: Any) -> Any:
         if "api.github.com/user/" in url:
             return _FakeGitHubResp(200, {"login": f"moved{suffix}"})
-        if url.endswith("/collaborators"):
-            return _FakeGitHubResp(
-                github_status, [{"id": i} for i in collaborator_ids]
-            )
         if url.endswith("/installation"):
             return _FakeGitHubResp(404, {})
         if "api.github.com/repos/" in url:
@@ -1224,6 +1220,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         event_name: str = "pull_request",
         actor_id: int | None = None,
         ref: str | None = None,
+        repository_id: int | None = None,
     ) -> Response:
         if ref is None:
             ref = (
@@ -1243,6 +1240,8 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             "event_name": event_name,
             "workflow": "Run pipeline",
         }
+        if repository_id is not None:
+            claims["repository_id"] = str(repository_id)
         oidc_token = jwt.encode(
             claims, key, algorithm="RS256", headers={"kid": "test-key"}
         )
@@ -1253,7 +1252,6 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             )
 
     github_status = 200
-    collaborator_ids: list[int] = []
 
     def make_user(prefix: str) -> User:
         user = users.create_user(
@@ -1410,8 +1408,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     assert r.status_code == 200, r.text
     assert r.json()["current_user_access"] == "read"
     # A run in the writer's own repo gets a token for everything if it's of
-    # the default branch, or nobody else can push there, and otherwise one
-    # bound to their project there
+    # the default branch, and otherwise one bound to their project there
 
     def get_project_ids(r: Response) -> list[str] | None:
         assert r.status_code == 200, r.text
@@ -1421,45 +1418,49 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         ids: list[str] | None = payload.get("project_ids")
         return ids
 
-    writer_id = zlib.crc32(f"writer{suffix}".encode())
     branch = "refs/heads/feature"
     bound = [str(own.id)]
-    for event_name, event_ref, others, expected in [
-        ("push", None, [1], None),
-        ("workflow_dispatch", None, [1], None),
-        ("schedule", None, [1], None),
-        ("push", branch, [1], bound),
-        ("workflow_dispatch", branch, [1], bound),
-        ("pull_request", None, [1], bound),
-        ("issue_comment", None, [1], bound),
-        ("push", branch, [], None),
-        ("pull_request", None, [], None),
-        ("issue_comment", None, [], bound),
-        ("pull_request_target", None, [], bound),
+    for event_name, event_ref, expected in [
+        ("push", None, None),
+        ("workflow_dispatch", None, None),
+        ("schedule", None, None),
+        ("push", branch, bound),
+        ("push", "refs/tags/main", bound),
+        ("push", "refs/heads/refs/heads/main", bound),
+        ("workflow_dispatch", branch, bound),
+        ("pull_request", None, bound),
+        ("issue_comment", None, bound),
+        ("pull_request_target", None, bound),
     ]:
-        collaborator_ids = [writer_id, *others]
         r = login_from(
             f"writer{suffix}",
             f"writer{suffix}/mine",
             event_name,
             ref=event_ref,
         )
-        assert get_project_ids(r) == expected, (event_name, event_ref, others)
+        assert get_project_ids(r) == expected, (event_name, event_ref)
     # Or if GitHub can't say which it is
     github_status = 503
     r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "push")
     assert get_project_ids(r) == bound
     github_status = 200
-    r = login_from(f"writer{suffix}", f"writer{suffix}/new", "issue_comment")
+    # It's found by its ID if the repo's been renamed since
+    new_repo = f"writer{suffix}/new"
+    r = login_from(f"writer{suffix}", new_repo, repository_id=5)
     assert r.status_code == 403
     assert "No project" in r.json()["detail"]
+    own.github_repo_id = 5
+    db.add(own)
+    db.commit()
+    r = login_from(f"writer{suffix}", new_repo, repository_id=5)
+    assert get_project_ids(r) == bound
     r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "push")
     token = r.json()["access_token"]
     r = client.get("/user", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200
     # As does an org member's in the org's, if it's of their own code on the
     # default branch, while others, e.g., scheduled ones, get one bound to its
-    # project there, even if nobody else can push
+    # project there
     member = make_user("member")
     db.add(UserOrgMembership(user=member, org=org, role_id=ROLE_IDS["read"]))
     db.add(
@@ -1468,7 +1469,6 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         )
     )
     db.commit()
-    collaborator_ids = [zlib.crc32(f"member{suffix}".encode())]
     for event_name, event_ref, is_bound in [
         ("push", None, False),
         ("workflow_dispatch", None, False),

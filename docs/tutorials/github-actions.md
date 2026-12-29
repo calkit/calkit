@@ -90,8 +90,7 @@ Pushes and manual runs on the default branch,
 and in your own repo, scheduled ones,
 can use all of your projects.
 Runs on other branches and pull requests can only pull and push the projects
-in the same repo,
-unless it's your own and nobody else can push to it.
+in the same repo.
 If they use other private projects, e.g., as submodules,
 create a Calkit token, save it as a secret in the repo, e.g., `CALKIT_TOKEN`,
 and give it to the action:
@@ -102,6 +101,10 @@ and give it to the action:
   with:
     dvc_token: ${{ secrets.CALKIT_TOKEN }}
 ```
+
+Anyone who can push to a repo can use its secrets,
+so only do this if you trust them with your projects,
+and set the token to expire.
 
 It's possible to configure the action to not save results, e.g., if you
 just want to check that the pipeline can run without errors.

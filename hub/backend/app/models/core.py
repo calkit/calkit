@@ -896,6 +896,10 @@ class Project(ProjectBase, table=True):
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # Which the repo keeps when it's renamed; null until it's known
+    github_repo_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
     # None for a subproject, which has a subproject_name instead
     name: str | None = Field(  # type: ignore[assignment]
         default=None, min_length=3, max_length=255

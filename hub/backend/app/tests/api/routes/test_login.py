@@ -845,11 +845,13 @@ def test_login_with_github_matches_account_by_id(
     assert status == 409
     # An account linked before IDs were saved is confirmed by its email or
     # the token it was linked with
-    for n, email, token_id, expected in [
-        (5, "old5", None, 200),
-        (6, "other", None, 400),
-        (7, "other7", 7, 200),
-        (8, "other8", 9, None),
+    for n, email, is_verified, token_id, expected in [
+        (5, "old5", True, None, 200),
+        (6, "other", True, None, 400),
+        (7, "other7", False, 7, 200),
+        (8, "other8", False, 9, None),
+        # Anyone can sign up with an email that isn't theirs
+        (10, "old10", False, None, 400),
     ]:
         old = users.create_user(
             session=db,
@@ -860,6 +862,8 @@ def test_login_with_github_matches_account_by_id(
                 github_username=f"old{n}{suffix}",
             ),
         )
+        if is_verified:
+            users.mark_email_verified(session=db, user=old)
         if token_id is not None:
             users.save_github_token(
                 session=db,
@@ -884,6 +888,12 @@ def test_login_with_github_matches_account_by_id(
         if expected == 200:
             assert user is not None and user.id == old.id
             assert old.account.github_id == base_id + n
+    # One that can't be confirmed doesn't stop someone who's known from
+    # taking its username
+    status, user = sign_in("old6", "user2", 2)
+    assert status == 200
+    assert user is not None and user.account.github_id == base_id + 2
+    assert user.account.github_name == f"old6{suffix}"
 
 
 def test_login_with_github_reports_signup_when_consent_came_along(

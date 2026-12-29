@@ -202,82 +202,133 @@ def _resolve_github_collaborator_access(
         )
         if utcnow() - access.updated < max_age:
             return
+    if current_user.github_username is None:
+        return
     is_cached = access is not None
     # Kept from before anything's committed, which expires them
     user_id = current_user.id
     project_id = project.id
     cached_access = project.current_user_access
+    cached_at = access.updated if access is not None else None
+    github_username = current_user.github_username
+    github_id = current_user.account.github_id
+    repo = project.github_repo
+    repo_id = project.github_repo_id
+    owner_github_id = project.owner_account.github_id
 
     def save_cached(github_access: str | None, updated: datetime) -> None:
+        # Unless it's been changed since, e.g., by an admin removing them
         session.exec(
             sqlalchemy.update(UserProjectAccess)
             .where(
                 col(UserProjectAccess.project_id) == project_id,
                 col(UserProjectAccess.user_id) == user_id,
+                col(UserProjectAccess.updated) == cached_at,
             )
             .values(github_access=github_access, updated=updated)
         )
         session.commit()
         project.current_user_access = cast(Any, github_access)
 
-    def keep_cached() -> None:
-        if is_cached:
-            save_cached(
-                cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
+    def ask_github(token: str) -> requests.Response:
+        nonlocal repo_id
+        headers = {"Authorization": f"Bearer {token}"}
+        timeout = 5 if is_cached else 15
+
+        def get_permission() -> requests.Response:
+            # By ID if it's known, since another repo can take its name
+            repo_path = (
+                f"repositories/{repo_id}" if repo_id else f"repos/{repo}"
+            )
+            return requests.get(
+                f"https://api.github.com/{repo_path}"
+                f"/collaborators/{github_username}/permission",
+                headers=headers,
+                timeout=timeout,
             )
 
-    # Query GitHub for permissions
-    try:
-        github_token = app.users.get_github_token(session, current_user)
-    except HTTPException:
-        github_token = None
-        logger.info(f"User {current_user.email} has no GitHub token")
-    if github_token is None:
-        keep_cached()
-        return
-    logger.info("Fetching permissions from GitHub")
-    url = (
-        f"https://api.github.com/repos/{project.github_repo}"
-        f"/collaborators/{current_user.github_username}/permission"
-    )
-    try:
-        resp = requests.get(
-            url,
-            headers={"Authorization": f"Bearer {github_token}"},
-            timeout=5 if is_cached else 15,
+        resp = get_permission()
+        if resp.status_code != 404 or not repo_id or not owner_github_id:
+            return resp
+        # Its owner may have deleted it and made it again
+        repo_resp = requests.get(
+            f"https://api.github.com/repos/{repo}",
+            headers=headers,
+            timeout=timeout,
         )
-    except requests.RequestException as e:
+        if repo_resp.status_code != 200:
+            return resp
+        repo_info = repo_resp.json()
+        if (
+            repo_info["id"] == repo_id
+            or repo_info["owner"]["id"] != owner_github_id
+        ):
+            return resp
+        repo_id = repo_info["id"]
+        session.exec(
+            sqlalchemy.update(Project)
+            .where(col(Project.id) == project_id)
+            .values(github_repo_id=repo_id)
+        )
+        session.commit()
+        return get_permission()
+
+    # Query GitHub for permissions
+    logger.info("Fetching permissions from GitHub")
+    resp = None
+    try:
+        resp = ask_github(app.users.get_github_token(session, current_user))
+    except (HTTPException, requests.RequestException) as e:
         logger.warning(f"Failed to fetch permissions from GitHub: {e}")
-        keep_cached()
-        return
-    # Not an answer about the user, so not one to keep
+    # The user's own token can't always say, e.g., if they've signed out of
+    # the app on GitHub, but the app's can if it's installed on the repo
+    if is_cached and repo and (resp is None or resp.status_code != 200):
+        repo_owner, repo_name = repo.split("/", 1)
+        try:
+            app_resp = ask_github(
+                app.github.get_app_installation_token(
+                    repo_owner, repo_name, read_only=True
+                )
+            )
+            if app_resp.status_code == 200:
+                resp = app_resp
+        except (
+            app.github.GitHubAppNotConfigured,
+            HTTPException,
+            requests.RequestException,
+        ) as e:
+            logger.info(f"No answer from GitHub for the app: {e}")
+    # Not an answer about the user, so not one to keep, nor a reason to take
+    # away access they had, unless it's that they can't push
     if (
-        resp.status_code == 429
+        resp is None
+        or resp.status_code == 429
         or resp.status_code >= 500
         or (
             resp.status_code == 403
             and resp.headers.get("x-ratelimit-remaining") == "0"
         )
-        # Nor is the token having expired, or the app not being installed on
-        # the repo, a reason to take away access they had
         or (
             is_cached
-            and (
-                resp.status_code == 401
-                or (
-                    resp.status_code == 403
-                    and "not accessible by integration" in resp.text
-                )
-            )
+            and resp.status_code in (401, 403)
+            and "push access" not in resp.text
         )
     ):
-        logger.warning(f"No answer from GitHub ({resp.status_code})")
-        keep_cached()
+        logger.warning("No answer from GitHub")
+        if is_cached:
+            save_cached(
+                cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
+            )
         return
     if resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
-        permissions = resp.json()["permission"]
-        if permissions == "none":
+        permission_info = resp.json()
+        permissions = permission_info["permission"]
+        answer_id = (permission_info.get("user") or {}).get("id")
+        # Or it's about whoever has their old username
+        if permissions == "none" or (
+            github_id and answer_id and answer_id != github_id
+        ):
             permissions = None
     else:
         permissions = None
@@ -823,6 +874,28 @@ def normalize_project_path(path: str | None) -> str | None:
     if {"..", ".git"} & set(path.split("/")):
         raise ValueError(f"Project path '{path}' isn't a folder in the repo")
     return path
+
+
+def save_github_repo_id(
+    *, session: Session, project: Project, token: str | None = None
+) -> bool:
+    """Save the ID of a project's GitHub repo, unless the repo is newer than
+    the project, since it's then not the one it was made from.
+    """
+    resp = requests.get(
+        f"https://api.github.com/repos/{project.github_repo}",
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        return False
+    info = resp.json()
+    if not app.github.made_before(info, project.created):
+        return False
+    project.github_repo_id = info["id"]
+    session.add(project)
+    session.commit()
+    return True
 
 
 def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:

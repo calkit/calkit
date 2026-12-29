@@ -8055,8 +8055,8 @@ export class ProjectsService {
   /**
    * Delete Project Native Collaborator
    *
-   * Revoke a native (non-GitHub) collaborator's access. GitHub collaborators
-   * are removed via the github-username endpoint instead.
+   * Revoke a collaborator's access on the hub, without changing any they
+   * have on GitHub, which the github-username endpoint does too.
    */
   public static deleteProjectNativeCollaborator<
     ThrowOnError extends boolean = true,

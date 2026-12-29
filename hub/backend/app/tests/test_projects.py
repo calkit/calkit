@@ -970,6 +970,7 @@ def test_get_project_org_owned(db: Session) -> None:
         (503, ""),
         (401, "Bad credentials"),
         (403, "Resource not accessible by integration"),
+        (403, "You have exceeded a secondary rate limit"),
     ]:
         make_old(outsider)
         assert access(outsider) == "write"
@@ -985,6 +986,17 @@ def test_get_project_org_owned(db: Session) -> None:
     # Nor does it matter for a role granted on the hub
     make_old(reader)
     assert access(reader) == "write"
+    # GitHub refusing since they can't push is an answer
+    github_permission = "write"
+    pusher = make_user("pusher")
+    assert access(pusher) == "write"
+    github_status = 403
+    github_text = "Must have push access to view collaborator permission."
+    make_old(pusher)
+    with pytest.raises(HTTPException) as e:
+        access(pusher)
+    assert e.value.status_code == 403
+    github_status, github_text, github_permission = 200, "", "none"
     # An org admin has full access whatever GitHub says
     admin = make_user("admin")
     join_org(admin, "admin")
@@ -993,6 +1005,167 @@ def test_get_project_org_owned(db: Session) -> None:
     with pytest.raises(HTTPException) as e:
         access(make_user("stranger"))
     assert e.value.status_code == 403
+
+
+def test_get_project_checks_github_repo_by_id(db: Session) -> None:
+    from types import SimpleNamespace
+    from typing import Any
+    from unittest.mock import patch
+
+    import requests
+    from fastapi import HTTPException
+
+    from app import users
+    from app.models import User, UserCreate, UserProjectAccess
+
+    suffix = uuid.uuid4().hex[:8]
+    base_id = uuid.uuid4().int % 10**12
+
+    def make_user(name: str, github_id: int) -> User:
+        user = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{name}{suffix}@example.com",
+                password="UserPassword123",
+                account_name=f"{name}{suffix}",
+                github_username=f"{name}{suffix}",
+            ),
+        )
+        user.account.github_id = github_id
+        db.add(user.account)
+        db.commit()
+        return user
+
+    owner = make_user("owner", base_id)
+    user = make_user("user", base_id + 1)
+    name = f"by-id-{suffix}"
+    repo = f"owner{suffix}/{name}"
+    project = Project(
+        name=name,
+        title="By ID",
+        git_repo_url=f"https://github.com/{repo}",
+        owner_account_id=owner.account.id,
+    )
+    db.add(project)
+    db.commit()
+    created = project.created
+    assert created is not None
+    # What GitHub has, as repos by ID, with who can do what in each
+    repos: dict[int, dict[str, Any]] = {}
+    names: dict[str, int] = {}
+    asked_with: list[str] = []
+
+    def fake_get(
+        url: str, headers: dict[str, str], timeout: int
+    ) -> SimpleNamespace:
+        token = headers["Authorization"].removeprefix("Bearer ")
+        asked_with.append(token)
+        path = url.removeprefix("https://api.github.com/")
+        parts = path.split("/")
+        if parts[0] == "repositories":
+            repo_id: int | None = int(parts[1])
+        else:
+            repo_id = names.get("/".join(parts[1:3]))
+        info = repos.get(repo_id or 0)
+        if info is None:
+            return SimpleNamespace(
+                status_code=404, json=dict, text="", headers={}
+            )
+        if parts[-1] == "permission":
+            body = {
+                "permission": info["access"].get(parts[-2], "none"),
+                "user": {"id": info.get("answer_id", base_id + 1)},
+            }
+        else:
+            body = {
+                "id": repo_id,
+                "owner": {"id": info["owner_id"]},
+                "created_at": info["created_at"],
+            }
+        return SimpleNamespace(
+            status_code=200, json=lambda: body, text="", headers={}
+        )
+
+    def access(token: str | Exception = "user") -> str | None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        if row is not None:
+            row.updated = utcnow() - timedelta(days=2)
+            db.add(row)
+            db.commit()
+        with (
+            patch("app.users.get_github_token", side_effect=[token]),
+            patch("app.projects.requests.get", side_effect=fake_get),
+            patch("app.github.get_app_installation_token", return_value="app"),
+        ):
+            try:
+                return app.projects.get_project(
+                    session=db,
+                    owner_name=f"owner{suffix}",
+                    project_name=name,
+                    current_user=user,
+                ).current_user_access
+            except HTTPException as e:
+                assert e.status_code == 403
+                return None
+
+    def save_repo_id() -> bool:
+        with patch("app.projects.requests.get", side_effect=fake_get):
+            return app.projects.save_github_repo_id(
+                session=db, project=project, token="app"
+            )
+
+    username = f"user{suffix}"
+    # A repo newer than the project isn't the one it was made from
+    names[repo] = 1
+    repos[1] = {
+        "owner_id": base_id,
+        "access": {username: "write"},
+        "created_at": f"{created + timedelta(days=1):%Y-%m-%dT%H:%M:%S}Z",
+    }
+    assert not save_repo_id()
+    repos[1]["created_at"] = f"{created:%Y-%m-%dT%H:%M:%S}Z"
+    assert save_repo_id()
+    assert project.github_repo_id == 1
+    assert access() == "write"
+    # Another repo with its name says nothing about it
+    names[repo] = 2
+    repos[2] = {
+        "owner_id": base_id + 1,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+    }
+    assert access() == "write"
+    del repos[1]
+    assert access() is None
+    # Unless it's the same owner's, who made it again
+    repos[2]["owner_id"] = base_id
+    assert access() == "admin"
+    db.refresh(project)
+    assert project.github_repo_id == 2
+    # An answer about someone else, who has their old username, isn't theirs
+    repos[2]["answer_id"] = base_id + 5
+    assert access() is None
+    del repos[2]["answer_id"]
+    assert access() == "admin"
+    # The app is asked if their own token can't be used, whatever the reason
+    for error in [
+        HTTPException(401, "GitHub token refresh failed"),
+        HTTPException(502, "Couldn't reach GitHub"),
+        requests.ConnectionError("down"),
+    ]:
+        asked_with.clear()
+        assert access(error) == "admin"
+        assert asked_with == ["app"]
+    repos[2]["access"] = {}
+    assert access(HTTPException(401, "GitHub token refresh failed")) is None
+    # Nobody's asked about for someone who has no GitHub account
+    user.account.github_name = None
+    db.add(user.account)
+    db.commit()
+    repos[2]["access"] = {"None": "admin"}
+    asked_with.clear()
+    assert access(HTTPException(401, "No GitHub token")) is None
+    assert asked_with == []
 
 
 def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:

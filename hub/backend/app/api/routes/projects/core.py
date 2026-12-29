@@ -1262,7 +1262,10 @@ def post_project(
             owner_account_id = owner_org.account.id
         else:
             owner_account_id = current_user.account.id
-        add_info = {"owner_account_id": owner_account_id}
+        add_info = {
+            "owner_account_id": owner_account_id,
+            "github_repo_id": resp_json.get("id"),
+        }
         if template_project is not None:
             # Only a template hosted here can be a parent: the column is a
             # foreign key into this hub's projects.
@@ -1627,6 +1630,7 @@ def post_project(
             project.title = project_in.title
             project.description = project_in.description
             project.is_public = project_in.is_public
+            project.github_repo_id = repo.get("id")
             # Access worked out for it as a submodule, which it isn't now
             for access in session.exec(
                 select(UserProjectAccess).where(
@@ -1636,7 +1640,11 @@ def post_project(
                 session.delete(access)
         else:
             project = Project.model_validate(
-                project_in, update={"owner_account_id": owner_account_id}
+                project_in,
+                update={
+                    "owner_account_id": owner_account_id,
+                    "github_repo_id": repo.get("id"),
+                },
             )
         logger.info("Adding project to database")
         session.add(project)
@@ -12003,6 +12011,7 @@ def delete_project_collaborator(
         access = UserProjectAccess(user_id=user.id, project_id=project_id)
     # Including any role on the hub, which would outlast it otherwise
     access.github_access = None
+    access.updated = utcnow()
     access.role_id = None
     access.invited_by_user_id = None
     session.add(access)
@@ -12116,6 +12125,7 @@ def delete_project_native_collaborator(
     # without the role
     row.role_id = None
     row.github_access = None
+    row.updated = utcnow()
     row.invited_by_user_id = None
     session.add(row)
     session.commit()

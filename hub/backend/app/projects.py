@@ -597,11 +597,18 @@ def get_file_import_sources(
     """The projects a file's bytes may be from, if they aren't this one's, so
     who can read it depends on them too.
     """
+    path = normalize_artifact_path(path)
     outs = [dvc_lock_outs.get(path)]
     if tree.is_file(path + ".dvc"):
-        outs += (_yaml_load(tree.read_text(path + ".dvc")) or {}).get(
-            "outs"
-        ) or []
+        # One that can't be parsed, e.g., with merge conflicts, names none
+        try:
+            pointer = _yaml_load(tree.read_text(path + ".dvc"))
+        except (yaml.YAMLError, UnicodeDecodeError) as e:
+            logger.warning(f"Failed to parse {path}.dvc: {e}")
+            pointer = None
+        pointer_outs = pointer.get("outs") if isinstance(pointer, dict) else []
+        if isinstance(pointer_outs, list):
+            outs += pointer_outs
     sources = [get_import_source(o) for o in outs if isinstance(o, dict)]
     return [source for source in sources if source is not None]
 

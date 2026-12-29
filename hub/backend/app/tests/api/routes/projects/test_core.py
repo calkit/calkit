@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8641,6 +8642,7 @@ def test_imported_files_follow_source_access(
     )
     from PIL import Image
 
+    from app.git import get_repo_tree_for_ref
     from app.storage import ProjectStorage
 
     source, owner_headers = _make_owner_with_project(db, client)
@@ -8657,15 +8659,27 @@ def test_imported_files_follow_source_access(
     db.add(project)
     db.commit()
     reader_project, reader_headers = _make_owner_with_project(db, client)
-    _, other_headers = _make_owner_with_project(db, client)
+    other_project, other_headers = _make_owner_with_project(db, client)
     reader = reader_project.owner
     assert isinstance(reader, User)
     source_owner = source.owner
     assert isinstance(source_owner, User)
-    db.add(
-        UserProjectAccess(
-            user_id=reader.id, project_id=source.id, role_id=ROLE_IDS["read"]
-        )
+    other = other_project.owner
+    assert isinstance(other, User)
+    # Access to the public project doesn't give any to the source
+    db.add_all(
+        [
+            UserProjectAccess(
+                user_id=reader.id,
+                project_id=source.id,
+                role_id=ROLE_IDS["read"],
+            ),
+            UserProjectAccess(
+                user_id=other.id,
+                project_id=project.id,
+                role_id=ROLE_IDS["write"],
+            ),
+        ]
     )
     db.commit()
     png = io.BytesIO()
@@ -8675,6 +8689,7 @@ def test_imported_files_follow_source_access(
         # More than one is read on worker threads
         "figures/power.png": png.getvalue(),
         "tables/runs.csv": b"a,b\n1,2\n",
+        "tables/cited.csv": b"a,b\n3,4\n",
         "results/summary.json": b'{"speedup": 42}',
     }
     repo = git.Repo.init(tmp_path)
@@ -8706,6 +8721,8 @@ figures:
 tables:
   - path: tables/runs.csv
     title: Runs
+  - path: tables/conflicted.csv
+    title: Conflicted
 results:
   - path: results/summary.json
     title: Summary
@@ -8716,10 +8733,22 @@ questions:
       - kind: value
         path: results/summary.json
         key: speedup
+      - kind: table
+        path: ./tables/cited.csv
 """
+    )
+    # A pointer that can't be parsed doesn't hide the other tables
+    (tmp_path / "tables" / "conflicted.csv.dvc").write_text(
+        "outs:\n<<<<<<< HEAD\n- md5: a\n=======\n- md5: b\n>>>>>>> other\n"
     )
     repo.git.add("-A")
     repo.git.commit(["-m", "Import files"])
+    # Paths in calkit.yaml may not be normalized
+    assert projects_module.get_file_import_sources(
+        get_repo_tree_for_ref(repo, "HEAD"),
+        "./tables/cited.csv",
+        {},
+    ) == [(owner_name, source.name)]
     url = f"/projects/{owner_name}/{project.name}"
     # A link anyone can read the source with, and a release of the public
     # project, which has a link of its own
@@ -8812,10 +8841,16 @@ questions:
                     **({"token": token} if token else {}),
                 )
                 assert (item["url"] is not None) == shown
-            table = next(
-                t for t in get("tables") if t["path"] == "tables/runs.csv"
-            )
-            assert (table["content"] is not None) == can_read
+            for params in [{}, {"ref": repo.head.commit.hexsha}]:
+                shown_tables = {
+                    posixpath.normpath(t["path"]): t["content"] is not None
+                    for t in get("tables", **params)
+                }
+                assert shown_tables == {
+                    "tables/runs.csv": can_read,
+                    "tables/cited.csv": can_read,
+                    "tables/conflicted.csv": False,
+                }
             (question,) = get("questions")
             assert question["answer"] == (
                 "It's 42 times faster"

@@ -2057,9 +2057,11 @@ def get_release_content(
     session: SessionDep,
     token: str | None = None,
 ) -> ContentsItem:
-    release, _permission, share = _authorize_release(
+    release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if not release.path or release.path == ".":
         raise HTTPException(
             400, "This release does not point at a single file"
@@ -2111,9 +2113,11 @@ def get_release_contents(
     Restricted to whole-project releases; single-artifact releases must not
     expose the rest of the repo, so they 403 here (use ``/content`` instead).
     """
-    release, _permission, share = _authorize_release(
+    release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if release.path and release.path != ".":
         raise HTTPException(
             403, "This release shares a single artifact, not the whole project"

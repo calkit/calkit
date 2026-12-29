@@ -211,7 +211,7 @@ function PublicProjectsTable() {
 
 function PublicProjects() {
   return (
-    <Container maxW={pageWidthNoSidebar}>
+    <Container maxW={pageWidthNoSidebar} pb={12}>
       <Heading
         size="lg"
         textAlign={{ base: "center", md: "left" }}

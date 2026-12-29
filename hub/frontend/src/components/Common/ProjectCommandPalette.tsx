@@ -16,6 +16,7 @@ import { getRouteApi, useNavigate, useSearch } from "@tanstack/react-router"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import useAuth from "../../hooks/useAuth"
+import useProject from "../../hooks/useProject"
 import { projectNavItems } from "./SidebarItems"
 
 // A Cmd/Ctrl+K command palette for jumping between a project's sections by
@@ -31,6 +32,8 @@ const ProjectCommandPalette = () => {
     strict: false,
   }) as any
   const currentRef: string | undefined = layoutSearch?.ref
+  const { projectRequest } = useProject(accountName, projectName, currentRef)
+  const isMember = Boolean(projectRequest.data?.current_user_is_member)
   const { isOpen, onOpen, onClose } = useDisclosure()
   const [query, setQuery] = useState("")
   const [activeIndex, setActiveIndex] = useState(0)
@@ -61,11 +64,15 @@ const ProjectCommandPalette = () => {
     }
   }, [isOpen])
 
-  // Mirror the sidebar: don't surface sections the user can't reach when logged
-  // out.
+  // Mirror the sidebar: don't surface sections the user can't reach
   const availableItems = useMemo(
-    () => projectNavItems.filter((item) => user || !item.requiresLogin),
-    [user],
+    () =>
+      projectNavItems.filter(
+        (item) =>
+          (user || !item.requiresLogin) &&
+          (isMember || !item.requiresMembership),
+      ),
+    [user, isMember],
   )
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

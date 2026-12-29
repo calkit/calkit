@@ -5762,6 +5762,10 @@ export type ProjectOptionalExtended = {
    * Repo Project
    */
   repo_project?: string | null
+  /**
+   * Current User Is Member
+   */
+  current_user_is_member?: boolean
 }
 
 /**

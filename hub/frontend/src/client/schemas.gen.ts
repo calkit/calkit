@@ -9904,6 +9904,11 @@ export const ProjectOptionalExtendedSchema = {
       ],
       title: "Repo Project",
     },
+    current_user_is_member: {
+      type: "boolean",
+      title: "Current User Is Member",
+      default: false,
+    },
   },
   type: "object",
   required: [

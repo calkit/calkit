@@ -6406,6 +6406,28 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
             "native": ("write", None),
             "orgonly": ("write", None),
         }
+        # Only members can see them, including those who can just read, and
+        # not everyone who can read a public project
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        headers["stranger"] = authentication_token_from_email(
+            client=client, email=stranger.email, db=db
+        )
+        for name, is_member in [
+            ("admin", True),
+            ("granted", True),
+            ("orgonly", True),
+            ("stranger", False),
+        ]:
+            resp = client.get(base, headers=headers[name])
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["current_user_is_member"] == is_member, name
+            resp = client.get(f"{base}/collaborators", headers=headers[name])
+            assert resp.status_code == (200 if is_member else 403), name
+        resp = client.get(base)
+        assert resp.status_code == 200, resp.text
+        assert not resp.json()["current_user_is_member"]
 
 
 def test_post_project_org_repo_collaborator(

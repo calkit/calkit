@@ -2727,6 +2727,23 @@ def get_project_user_levels(
     return list(levels.values())
 
 
+def user_is_member(
+    session: Session, project: Project, user: User | None
+) -> bool:
+    """Whether a user who's been checked by ``get_project`` has access to a
+    project for more than it being public or having been sent a link to it.
+    """
+    if user is None:
+        return False
+    if project.current_user_can_write:
+        return True
+    return any(
+        u.id == user.id
+        for p in (project, project.root)
+        for u, _ in get_project_user_levels(session=session, project=p)
+    )
+
+
 def get_google_email(session: Session, user: User) -> str | None:
     """The email of the Google account a user is shared files with: the
     one they signed in with, or otherwise their verified Calkit email.

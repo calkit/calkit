@@ -1726,6 +1726,8 @@ class ProjectOptionalExtended(ProjectPublic):
     # As "owner/name", the project at the root of the repo this one is in a
     # folder of, if it's on the hub
     repo_project: str | None = None
+    # Has access for more than it being public
+    current_user_is_member: bool = False
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1745,6 +1747,9 @@ def get_project(
         min_access_level="read",
     )
     resp = ProjectOptionalExtended.model_validate(project)
+    resp.current_user_is_member = app.projects.user_is_member(
+        session=session, project=project, user=current_user
+    )
     # Get some more information about the project, e.g., its status, what
     # attributes are defined in calkit.yaml, its README content, questions,
     # etc., so we don't need to make other calls for these?
@@ -11505,6 +11510,10 @@ def get_project_collaborators(
         current_user=current_user,
         min_access_level="read",
     )
+    if not app.projects.user_is_member(
+        session=session, project=project, user=current_user
+    ):
+        raise HTTPException(403, "Only members can see collaborators")
 
     def get_calkit_access(user: User, github_level: str | None) -> str | None:
         # A submodule's also depends on access to the project it's in
@@ -11580,7 +11589,6 @@ def get_project_collaborators(
                     obj["calkit_access"] = get_calkit_access(
                         user, github_level
                     )
-                    # Anyone signed in can list a public project's
                     if can_write:
                         obj["email"] = user.email
                     obj["full_name"] = user.full_name

@@ -58,6 +58,7 @@ import TodoModal from "../../../../../components/Projects/TodoModal"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject from "../../../../../hooks/useProject"
+import { httpStatus } from "../../../../../lib/api"
 import { appName } from "../../../../../lib/core"
 import { handleError } from "../../../../../lib/errors"
 
@@ -516,13 +517,18 @@ function Collaborators() {
     accountName,
     projectName,
   )
-  const { isPending, data: collaborators } = useQuery({
+  const {
+    isPending,
+    error,
+    data: collaborators,
+  } = useQuery({
     queryKey: ["projects", accountName, projectName, "collaborators"],
     queryFn: () =>
       ProjectsService.getProjectCollaborators({
         owner_name: accountName,
         project_name: projectName,
       }).then((response) => response.data),
+    retry: (failureCount, err) => httpStatus(err) !== 403 && failureCount < 3,
   })
   const setSearch = (key: "add_collaborator" | "create_invite", on: boolean) =>
     navigate({ search: (prev) => ({ ...prev, [key]: on || undefined }) })
@@ -536,6 +542,18 @@ function Collaborators() {
       c.user_id !== currentUser?.id,
   )
   const githubUnavailable = collaborators?.some((c) => !c.github_listed)
+  if (error) {
+    return (
+      <Box>
+        <Heading size={"md"}>Collaborators</Heading>
+        <Text color="ui.dim" mt={4}>
+          {httpStatus(error) === 403
+            ? "Only members can see collaborators"
+            : "Collaborators unavailable"}
+        </Text>
+      </Box>
+    )
+  }
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>

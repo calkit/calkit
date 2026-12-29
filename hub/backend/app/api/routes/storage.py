@@ -265,7 +265,10 @@ def set_project_storage(
         ]
         try:
             storage.claim_project_folder(
-                storage.get_resource_storage(session, resource), project
+                storage.use_own_folder(
+                    storage.get_resource_storage(session, resource), project
+                ),
+                project,
             )
         except storage.FolderTakenError as e:
             raise HTTPException(
@@ -359,7 +362,10 @@ def get_project_storage_usage(
     owner_name = project.owner_account_name
     usage = ProjectStorageUsage(
         project_used_gb=storage.get_storage_usage(
-            owner_name, project_name=project.address
+            owner_name,
+            project_name=(
+                storage.get_own_folder_name(project) or project.address
+            ),
         )
     )
     if current_user is None:
@@ -700,7 +706,9 @@ def post_project_s3_bucket(
     # Checked each time, since the connection's keys can be replaced, and
     # storage the keys can write is claimed along with the project's
     try:
-        resource.read_only = not storage.folder_is_writable(target, project)
+        resource.read_only = not storage.folder_is_writable(
+            storage.use_own_folder(target, project), project
+        )
         # AWS signs for the bucket's own region, and other storage for the
         # connection's, so it can change with the keys
         if created and not target.fs.endpoint_url:

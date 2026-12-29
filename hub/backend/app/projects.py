@@ -89,6 +89,7 @@ from app.storage import (
     get_internal_storage,
     get_object_fs,
     get_object_url,
+    get_own_folder_name,
     get_project_object_url,
     get_project_storage_locations,
     make_data_fpath,
@@ -2363,6 +2364,7 @@ def get_contents_from_tree(
                 project_name=project_name,
                 idx=md5[:2],
                 md5=md5[2:],
+                folder=get_own_folder_name(project),
             )
             if not fs.isfile(fp):
                 logger.info(f"Writing {path} to object storage")

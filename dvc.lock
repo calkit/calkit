@@ -400,8 +400,8 @@ stages:
       size: 5
     - path: scripts/latex-word-round-trip.py
       hash: md5
-      md5: 30bf00a98116b46c26867413c0cd3471
-      size: 5103
+      md5: 9d9881805e81eb093e6e5206b04411aa
+      size: 4976
     - path: scripts/uv.lock
       hash: md5
       md5: 9fd17a480e72bc932dfa4276d6a0463e
@@ -409,20 +409,20 @@ stages:
     outs:
     - path: results/latex-word-round-trip.json
       hash: md5
-      md5: e7016486e681296c42794592ae4a8f76
+      md5: e9eb3bb4e2c11d9cd7c2282804b4afba
       size: 311
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 794873428faf326af9ee8560c7418636
-      size: 173667
+      md5: 686a558a4f2aedc6e6683ef3426c7807
+      size: 173670
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 794873428faf326af9ee8560c7418636
-      size: 173667
+      md5: 686a558a4f2aedc6e6683ef3426c7807
+      size: 173670
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: 577de26a930dc0b8bbe391d9251be403
-      size: 36352
+      md5: 7e85530a1dfb06f98207c61f92281462
+      size: 36349
   latex-word-round-trip-docx-pdf:
     cmd: calkit xenv -n libreoffice --no-check -- sh -c "soffice 
       -env:UserInstallation=file:///tmp/calkit-libreoffice --headless 
@@ -436,27 +436,27 @@ stages:
       nfiles: 1
     - path: results/latex-word-round-trip/review.docx
       hash: md5
-      md5: 577de26a930dc0b8bbe391d9251be403
-      size: 36352
+      md5: 7e85530a1dfb06f98207c61f92281462
+      size: 36349
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 32cf0263fb9322fed45e44be13dbdafc
+      md5: effb32f0556e1d53be08f31f9a6b8d40
       size: 125150
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
     deps:
     - path: results/latex-word-round-trip/original.pdf
       hash: md5
-      md5: 794873428faf326af9ee8560c7418636
-      size: 173667
+      md5: 686a558a4f2aedc6e6683ef3426c7807
+      size: 173670
     - path: results/latex-word-round-trip/rebuilt.pdf
       hash: md5
-      md5: 794873428faf326af9ee8560c7418636
-      size: 173667
+      md5: 686a558a4f2aedc6e6683ef3426c7807
+      size: 173670
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: 32cf0263fb9322fed45e44be13dbdafc
+      md5: effb32f0556e1d53be08f31f9a6b8d40
       size: 125150
     - path: scripts/.python-version
       hash: md5

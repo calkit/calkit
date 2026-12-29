@@ -90,9 +90,9 @@ repos:
         # long 'desc:' value goes, so formatting it here just means the two
         # take turns reformatting the same file.
         # Likewise results files, here, in the example projects, and in
-        # decisions, which are stage outputs and have to match what the stage
-        # wrote byte for byte.
-        exclude: calkit|^hub/|(^|/)dvc\.yaml$|^((examples/.*|decisions)/)?results/
+        # decisions, and this project's figures, which are stage outputs and
+        # have to match what the stage wrote byte for byte.
+        exclude: calkit|^hub/|(^|/)dvc\.yaml$|^((examples/.*|decisions)/)?results/|^figures/
 
   - repo: local
     hooks:

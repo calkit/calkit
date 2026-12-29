@@ -525,3 +525,53 @@ stages:
       hash: md5
       md5: bb1749aacdd6d2e93a1ed755b4e51eda
       size: 2643
+  growth-figures:
+    cmd: uv run --locked --script scripts/plot-growth.py 
+      --exclude-dependent-owner=petebachant --exclude-dependent-owner=pwbachant 
+      --exclude-dependent-owner=calkit --first-release-month=2024-06
+    deps:
+    - path: data/calkit-projects/projects.csv
+      hash: md5
+      md5: e7957c7c5ad5a929419952bdbbf58146
+      size: 12645
+    - path: data/growth/github-engagement.csv
+      hash: md5
+      md5: c4218343b4b4d6465a77dd505135aba9
+      size: 1067
+    - path: data/growth/pypi-downloads.csv
+      hash: md5
+      md5: bb1749aacdd6d2e93a1ed755b4e51eda
+      size: 2643
+    - path: results/traction-history.csv
+      hash: md5
+      md5: 4fb87205f83ecfd21f0bf0f67d8b32b6
+      size: 3121
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/plot-growth.py
+      hash: md5
+      md5: d744b8a7042e1823c2feaa1f4255e51f
+      size: 13375
+    - path: scripts/plot-growth.py.lock
+      hash: md5
+      md5: 0565110ac15a94cc190b613b4c54b49d
+      size: 2282
+    outs:
+    - path: figures/dependents.json
+      hash: md5
+      md5: c958087c2463b1fce5dc1463d92dd549
+      size: 3461
+    - path: figures/github-engagement.json
+      hash: md5
+      md5: 15cf705fee2d3dd0dcd271d6c0cb472b
+      size: 6974
+    - path: figures/hub-usage.json
+      hash: md5
+      md5: bb7978aaa4ef7231db18c3215ebcb710
+      size: 7388
+    - path: figures/pypi-downloads.json
+      hash: md5
+      md5: 110cb492f374ec41c4c2c617bbc47cc7
+      size: 1444

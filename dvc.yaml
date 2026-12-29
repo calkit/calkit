@@ -185,6 +185,33 @@ stages:
           persist: true
     desc: Automatically generated from the 'pypi-downloads' stage in
       calkit.yaml. Changes made here will be overwritten.
+  growth-figures:
+    cmd: uv run --locked --script scripts/plot-growth.py
+      --exclude-dependent-owner=petebachant --exclude-dependent-owner=pwbachant
+      --exclude-dependent-owner=calkit --first-release-month=2024-06
+    deps:
+      - scripts/plot-growth.py
+      - scripts/plot-growth.py.lock
+      - scripts/.python-version
+      - results/traction-history.csv
+      - data/growth/github-engagement.csv
+      - data/growth/pypi-downloads.csv
+      - data/calkit-projects/projects.csv
+    outs:
+      - figures/hub-usage.json:
+          cache: false
+          persist: false
+      - figures/github-engagement.json:
+          cache: false
+          persist: false
+      - figures/dependents.json:
+          cache: false
+          persist: false
+      - figures/pypi-downloads.json:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'growth-figures' stage in
+      calkit.yaml. Changes made here will be overwritten.
   one-pager/pdf:
     cmd: calkit latex from-markdown docs/one-pager/main.md -o
       docs/one-pager/main.pdf -e tex --no-check --template

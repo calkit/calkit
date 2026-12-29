@@ -161,13 +161,13 @@ def from_json(
                 raise_error(
                     f"Error evaluating expression '{token}' for formatting"
                 )
-        try:
             field_string = f"_calkit_format_{i}"
             if conversion is not None:
                 field_string += f"!{conversion}"
             if format_spec:
                 field_string += f":{format_spec}"
             format_parts.append(f"{{{field_string}}}")
+        try:
             formatted[tex_var_name] = "".join(format_parts).format(
                 **data_for_formatting
             )

@@ -319,6 +319,10 @@ def test_dvc_file_nested_submodule(
     project = _fake_project()
     project.superproject_id = uuid.uuid4()
     project.path = None
+    project.git_repo_url = "https://github.com/someone/solver"
+    project.root = SimpleNamespace(address="paper")
+    project.superproject = project.root
+    project.root.superproject_id = None
     fs = MemoryFileSystem()
     prefix = f"/{project.id.hex}"
 
@@ -351,7 +355,7 @@ def test_dvc_file_nested_submodule(
         )
         assert response.status_code == 200, response.text
         (stored,) = fs.find(prefix)
-        assert stored.startswith(f"{prefix}/someone/~{project.id.hex}/")
+        assert stored.startswith(f"{prefix}/someone/paper~someone~solver/")
         # Ones pushed before it had one are still found
         digest = hashlib.md5(b"old").hexdigest()
         fs.pipe(

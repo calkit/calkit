@@ -99,7 +99,8 @@ Each superproject nesting a submodule has its own row for it.
 When the repo is added to the hub,
 the adding account's one nested row for it becomes the repo's project,
 keeping its data,
-other than its DVC objects, which are pushed again,
+other than its DVC objects, which are pushed again
+and stay in the superproject's storage too,
 if whoever adds it can administer the superproject,
 whose discussion that data is.
 Otherwise the nested rows stay,
@@ -108,7 +109,9 @@ and each superproject shows its own until it's deleted.
 <!-- TODO: needs human review -->
 
 Its DVC objects go in a folder of its own,
-named for its project's ID,
+named for its top-level project and its repo,
+e.g., `paper~someone~solver`,
+so it's found again if the submodule is deleted and nested again,
 in the storage its top-level project uses,
 or the hub's if that's dedicated to the top-level project.
 Reads fall back to the top-level project's folder,

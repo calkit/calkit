@@ -87,6 +87,7 @@ from app.pipeline import find_stage_for_path
 from app.storage import (
     ProjectStorage,
     get_internal_storage,
+    get_nested_submodules,
     get_object_fs,
     get_object_url,
     get_own_folder_name,
@@ -1098,19 +1099,26 @@ def get_submodule_subprojects(
 def has_stored_objects(session: Session, project: Project) -> bool:
     """Whether *project* has DVC objects that nesting it, or making it
     top-level, would leave behind, since they're stored under its top-level
-    project's name, unless its storage is its own.
+    project's name, unless its storage is its own. The folders of
+    submodules nested in it are named for that project too.
     """
-    if project.superproject_id is not None:
-        # Mixed in with its top-level project's, so known only by its pushes
-        return (
-            session.exec(
-                select(ProjectDvcPush.id).where(
-                    ProjectDvcPush.project_id == project.id
-                )
-            ).first()
-            is not None
+    storage_locations = []
+    if project.superproject_id is None:
+        storage_locations = get_project_storage_locations(session, project)
+    # Mixed in with its top-level project's, so known only by its pushes
+    elif session.exec(
+        select(ProjectDvcPush.id).where(
+            ProjectDvcPush.project_id == project.id
         )
-    for storage in get_project_storage_locations(session, project):
+    ).first():
+        return True
+    for nested in get_nested_submodules(session, project):
+        storage_locations += [
+            storage
+            for storage in get_project_storage_locations(session, nested)
+            if storage.folder is not None
+        ]
+    for storage in storage_locations:
         if storage.is_dedicated:
             continue
         base = storage.fs._strip_protocol(

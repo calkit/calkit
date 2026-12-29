@@ -638,6 +638,14 @@ def test_list_comments(tmp_dir):
     assert [c["id"] for c in listed] == ["bbbb0002"]
     assert "bbbb0002" not in ck("list", "comments", "-u")
     assert "paper/intro.tex:1 [aaaa0001]" in ck("list", "comments")
+    # One on text that's gone says so, with what it was if that's known
+    for highlight, shown in [
+        ('{text: "old", detached: true}', 'On text that\'s gone: "old"'),
+        ("{detached: true}", "On text that's gone\n"),
+    ]:
+        with open("docs/gone.md", "w") as f:
+            f.write(NOTE.replace("resolved=true", f"highlight={highlight}"))
+        assert shown in ck("list", "comments", "docs/gone.md")
     res = subprocess.run(
         ["calkit", "list", "comments", "missing.md"], capture_output=True
     )

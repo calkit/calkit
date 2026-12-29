@@ -5014,6 +5014,7 @@ Check things.
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
 | [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
+| [`document\|doc`](#subcommand-check-document-doc)           | Check documents (every check if none given).                                                                 |
 
 <a id="subcommand-check-repro"></a>
 
@@ -5486,6 +5487,58 @@ Options:
 | ------------- | ------- | -------- | ------- | -------------------------------------- |
 | `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
 
+<a id="subcommand-check-document-doc"></a>
+
+#### `calkit check document|doc`
+
+Check documents (every check if none given).
+
+Usage:
+
+```text
+calkit check document|doc COMMAND [ARGS]...
+```
+
+| Command                                           | Description                                                |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| [`values`](#subcommand-check-document-doc-values) | Check that every value in a document has a defined origin. |
+
+<a id="subcommand-check-document-doc-values"></a>
+
+##### `calkit check document|doc values`
+
+Check that every value in a document has a defined origin.
+
+A value has one if the document reads it, with \ckvalue from a file, e.g., a pipeline output or a config file with a setting, or with \ckrefval from a reference. This finds the numbers typed into a LaTeX document, and the files it inputs, instead, and fails if there are any that aren't marked with a '% calkit: ignore' comment on their line.
+
+Each is matched to the values in the JSON, YAML, and TOML files the pipeline writes, including those notebook stages save from their cells, to say what it could be read from. One a pipeline value only nearly rounds to, e.g., 235 where the pipeline says 235.85, is a likely mismatch. One that only a notebook's printed output has is shown with its cell, whose variable can be saved.
+
+Comments, the preamble but for an abstract, citations, cross-references, options, years, days of a month, names, e.g., GPT-4, and numbers naming, e.g., a figure or section, are skipped.
+
+'calkit fix document values' is the same as using --fix.
+
+Usage:
+
+```text
+calkit check document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                               |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to check: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                                                                                                                                   |
+| ------------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.                                                                                                                    |
+| `--json`                  | boolean | no       | False   | Output the report as JSON.                                                                                                                    |
+| `--fix`                   | boolean | no       | False   | In a terminal, go through each typed value, choosing a \ckvalue to replace it with or marking it to ignore. Otherwise, replace clear matches. |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.                                                                                                                    |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode.                                                                                                             |
+
 <a id="command-group-fix"></a>
 
 ### `calkit fix`
@@ -5497,6 +5550,7 @@ Fix things.
 | [`merge-conflicts`](#subcommand-fix-merge-conflicts) | Resolve merge conflicts in dvc.lock and stage run records.         |
 | [`storage`](#subcommand-fix-storage)                 | Move paths to where they're declared to be stored (Git or DVC).    |
 | [`line-endings`](#subcommand-fix-line-endings)       | Check text files out with the same line endings on every platform. |
+| [`document\|doc`](#subcommand-fix-document-doc)      | Fix documents.                                                     |
 
 <a id="subcommand-fix-merge-conflicts"></a>
 
@@ -5550,6 +5604,50 @@ Usage:
 ```text
 calkit fix line-endings
 ```
+
+<a id="subcommand-fix-document-doc"></a>
+
+#### `calkit fix document|doc`
+
+Fix documents.
+
+Usage:
+
+```text
+calkit fix document|doc COMMAND [ARGS]...
+```
+
+| Command                                         | Description                                         |
+| ----------------------------------------------- | --------------------------------------------------- |
+| [`values`](#subcommand-fix-document-doc-values) | Give values typed into a document a defined origin. |
+
+<a id="subcommand-fix-document-doc-values"></a>
+
+##### `calkit fix document|doc values`
+
+Give values typed into a document a defined origin.
+
+Same as 'calkit check document values --fix'.
+
+Usage:
+
+```text
+calkit fix document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                             |
+| -------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to fix: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                       |
+| ------------------------- | ------- | -------- | ------- | --------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.        |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.        |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode. |
 
 <a id="command-group-latex-tex"></a>
 

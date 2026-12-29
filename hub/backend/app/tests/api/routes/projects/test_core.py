@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import ANY, MagicMock, patch
 from urllib.parse import urlsplit
 
@@ -1736,6 +1737,21 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("export", file_id))
             return b"%PDF"
 
+        def get_comments(self, file_id):
+            return [
+                {
+                    "id": "c",
+                    "author": "Ian",
+                    "created": "t0",
+                    "text": "Why?",
+                    "resolved": False,
+                    "assignee": None,
+                    "replies": [
+                        {"author": "Pete", "created": "t1", "text": "OK"}
+                    ],
+                }
+            ]
+
         def get_document(self, file_id):
             return {"revision_id": "r1", "n_tabs": 1, "body": {}}
 
@@ -1828,8 +1844,9 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             (collab_headers, 200),
             (reader_headers, 403),
         ]:
-            r = client.get(f"{base}/google/docs/{pid}", headers=headers)
-            assert r.status_code == status_code, r.text
+            for path in (pid, f"{pid}/comments"):
+                r = client.get(f"{base}/google/docs/{path}", headers=headers)
+                assert r.status_code == status_code, r.text
             r = client.post(
                 f"{base}/google/docs/{pid}/edits",
                 headers=headers,
@@ -6154,6 +6171,412 @@ def test_post_project_git_repo_url_validation(
         )
 
 
+def test_project_collaborator_access(client: TestClient, db: Session) -> None:
+    from app.models import Org, UserOrgMembership
+
+    suffix = uuid.uuid4().hex[:8]
+    org = Org(
+        account=Account(
+            name=f"org{suffix}",
+            display_name="Org",
+            github_name=f"org{suffix}",
+        )
+    )
+    db.add(org)
+    db.commit()
+    db.refresh(org)
+    project = Project(
+        name=f"proj-{suffix}",
+        title="Project",
+        git_repo_url=f"https://github.com/org{suffix}/proj-{suffix}",
+        owner_account_id=org.account.id,
+    )
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    assert project.name is not None
+    # Each user's access on GitHub, their role in the org, their role on the
+    # project, and whether GitHub was asked about them before
+    cases: dict[str, tuple[str | None, str | None, str | None, bool]] = {
+        "admin": ("admin", "admin", None, False),
+        "member": ("write", "write", None, True),
+        "newmember": ("write", "read", None, False),
+        "outsider": ("read", None, None, True),
+        "granted": ("read", None, "write", True),
+        "native": (None, None, "read", True),
+        "orgonly": (None, "read", None, False),
+    }
+    made = {}
+    # More than fit on one page of GitHub's list
+    on_github: dict[str, str] = {f"filler{i}": "read" for i in range(100)}
+    on_github[f"nohub{suffix}"] = "maintain"
+    for name, (github, org_role, role, looked_up) in cases.items():
+        login = f"{name}{suffix}"
+        user = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{login}@example.com",
+                password="testpassword123",
+                account_name=login,
+                github_username=login,
+            ),
+        )
+        made[name] = user
+        if github is not None:
+            on_github[login] = github
+        if org_role is not None:
+            db.add(
+                UserOrgMembership(
+                    user=user, org=org, role_id=ROLE_IDS[org_role]
+                )
+            )
+        if looked_up:
+            db.add(
+                UserProjectAccess(
+                    user_id=user.id,
+                    project_id=project.id,
+                    github_access=github,
+                    role_id=None if role is None else ROLE_IDS[role],
+                )
+            )
+    db.commit()
+    headers = {
+        name: authentication_token_from_email(
+            client=client, email=user.email, db=db
+        )
+        for name, user in made.items()
+    }
+    ignores_changes = False
+    list_status = 200
+    permission_status = 200
+    puts = []
+
+    def get_permissions(role: str) -> dict[str, bool]:
+        rank = ["read", "write", "maintain", "admin"].index(role)
+        return {"pull": True, "push": rank >= 1, "admin": rank == 3}
+
+    def fake_get(url: str, **kwargs: Any) -> SimpleNamespace:
+        # The repo, with what whoever asks can do, who's only the admin here
+        if "/collaborators" not in url:
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "permissions": get_permissions("admin"),
+                    "id": 1,
+                    "owner": {"id": 2},
+                    "created_at": "2020-01-01T00:00:00Z",
+                },
+            )
+        rest = url.split("/collaborators", 1)[1].strip("/")
+        if not rest:
+            size = kwargs["params"]["per_page"]
+            start = (kwargs["params"]["page"] - 1) * size
+            return SimpleNamespace(
+                status_code=list_status,
+                json=lambda: [
+                    {
+                        "login": login,
+                        "type": "User",
+                        "role_name": role,
+                        "permissions": get_permissions(role),
+                    }
+                    for login, role in list(on_github.items())[
+                        start : start + size
+                    ]
+                ],
+                text="",
+            )
+        login = rest.removesuffix("/permission")
+        if rest.endswith("/permission"):
+            return SimpleNamespace(
+                status_code=permission_status,
+                # Which doesn't tell a maintainer from a writer
+                json=lambda: {
+                    "permission": on_github.get(login, "none").replace(
+                        "maintain", "write"
+                    )
+                },
+                headers={},
+            )
+        return SimpleNamespace(
+            status_code=204 if login in on_github else 404, text=""
+        )
+
+    def fake_delete(url: str, **kwargs: Any) -> SimpleNamespace:
+        on_github.pop(url.rsplit("/", 1)[1], None)
+        return SimpleNamespace(status_code=204, text="")
+
+    def fake_put(
+        url: str, json: dict[str, str], **kwargs: Any
+    ) -> SimpleNamespace:
+        login = url.rsplit("/", 1)[1]
+        puts.append((login, json["permission"]))
+        if not ignores_changes:
+            on_github[login] = {"pull": "read", "push": "write"}.get(
+                json["permission"], "admin"
+            )
+        return SimpleNamespace(status_code=204, text="")
+
+    base = f"/projects/org{suffix}/{project.name}"
+
+    def get_listed(by: str = "admin") -> dict[str, dict[str, Any]]:
+        resp = client.get(f"{base}/collaborators", headers=headers[by])
+        assert resp.status_code == 200, resp.text
+        return {
+            c["github_username"].removesuffix(suffix): c
+            for c in resp.json()
+            if not c["github_username"].startswith("filler")
+        }
+
+    def get_access(name: str) -> tuple[str | None, str | None]:
+        found = get_listed()[name]
+        return found["calkit_access"], found["github_access"]
+
+    def get_path(name: str) -> str:
+        by_id = name in ("native", "orgonly")
+        return f"by-user/{made[name].id}" if by_id else name + suffix
+
+    def patch_access(name: str, access: str, by: str = "admin") -> Any:
+        path = get_path(name)
+        return client.patch(
+            f"{base}/collaborators/{path}",
+            headers=headers[by],
+            json={"access": access},
+        )
+
+    with (
+        patch("app.users.get_github_token", return_value="token"),
+        patch("app.projects.requests.get", side_effect=fake_get),
+        patch("app.projects.requests.put", side_effect=fake_put),
+        patch("app.projects.requests.delete", side_effect=fake_delete),
+    ):
+        listed = get_listed()
+        assert {
+            name: (c["calkit_access"], c["github_access"])
+            for name, c in listed.items()
+        } == {
+            "admin": ("owner", "admin"),
+            "member": ("write", "write"),
+            "newmember": ("write", "write"),
+            "outsider": ("read", "read"),
+            "granted": ("write", "read"),
+            "native": ("read", "none"),
+            "orgonly": ("read", "none"),
+            "nohub": (None, "maintain"),
+        }
+        assert listed["member"]["user_id"] == str(made["member"].id)
+        assert listed["member"]["email"] == made["member"].email
+        # Those who can't write aren't told anyone's email
+        assert all(
+            c["email"] is None for c in get_listed(by="outsider").values()
+        )
+        # Nor are those outside the org told who else is in it
+        assert "orgonly" not in get_listed(by="outsider")
+        assert "orgonly" in get_listed(by="newmember")
+        # What's listed is what the hub enforces
+        for name, user in made.items():
+            db.expire_all()
+            enforced = projects_module.get_project(
+                session=db,
+                owner_name=f"org{suffix}",
+                project_name=project.name,
+                current_user=user,
+            ).current_user_access
+            assert enforced == listed[name]["calkit_access"], name
+        # Changing a GitHub collaborator's access changes both, including a
+        # role on the hub, which would otherwise outrank it
+        for name, access in [
+            ("member", "read"),
+            ("member", "admin"),
+            ("outsider", "write"),
+            ("granted", "read"),
+        ]:
+            resp = patch_access(name, access)
+            assert resp.status_code == 200, resp.text
+            assert get_access(name) == (access, access)
+        # Though not if it's the same there already, e.g., for a maintainer
+        n_puts = len(puts)
+        resp = client.patch(
+            f"{base}/collaborators/nohub{suffix}",
+            headers=headers["admin"],
+            json={"access": "write"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert len(puts) == n_puts
+        assert get_access("nohub") == (None, "maintain")
+        # One who has no account only has it changed on GitHub
+        resp = client.patch(
+            f"{base}/collaborators/nohub{suffix}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert get_access("nohub") == (None, "read")
+        # One who isn't on GitHub only has it changed on the hub
+        n_puts = len(puts)
+        for name in ["native", "orgonly"]:
+            assert patch_access(name, "write").status_code == 200
+            assert get_access(name) == ("write", "none")
+        # Someone with no access to it has to be added first
+        stranger = create_random_user(db)
+        resp = client.patch(
+            f"{base}/collaborators/by-user/{stranger.id}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 404
+        # And isn't invited there
+        resp = client.patch(
+            f"{base}/collaborators/native{suffix}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 404
+        # Only admins can change it, and not their own or an org admin's
+        assert patch_access("member", "read", by="outsider").status_code == 403
+        assert patch_access("native", "admin", by="native").status_code == 403
+        assert patch_access("admin", "read").status_code == 400
+        assert patch_access("admin", "read", by="member").status_code == 400
+        assert patch_access("outsider", "owner").status_code == 422
+        assert len(puts) == n_puts
+        # If GitHub keeps what they had, e.g., from a team, so does the hub
+        ignores_changes = True
+        resp = patch_access("outsider", "read")
+        assert resp.status_code == 400
+        assert "GitHub still gives write" in resp.json()["detail"]
+        # Though the hub keeps to what was asked for, even for someone it
+        # already gave less than GitHub, and agrees when listing projects
+        assert get_access("outsider") == ("read", "write")
+        assert patch_access("outsider", "read").status_code == 400
+        assert get_access("outsider") == ("read", "write")
+        for name, writable in [("outsider", False), ("newmember", True)]:
+            resp = client.get(
+                "/projects",
+                params={
+                    "owner_name": f"org{suffix}",
+                    "min_access_level": "write",
+                },
+                headers=headers[name],
+            )
+            assert resp.status_code == 200, resp.text
+            assert bool(resp.json()["data"]) == writable, name
+        # And isn't lowered from a role by a change that failed
+        db.expire_all()
+        row = db.get(UserProjectAccess, (made["outsider"].id, project.id))
+        assert row is not None
+        row.role_id = ROLE_IDS["admin"]
+        db.add(row)
+        db.commit()
+        resp = patch_access("outsider", "admin")
+        assert resp.status_code == 400
+        assert not resp.json()["detail"].startswith("Only changed")
+        assert get_access("outsider") == ("admin", "write")
+        ignores_changes = False
+        # If it won't say what they ended up with, it's what was asked for
+        permission_status = 502
+        assert patch_access("outsider", "read").status_code == 200
+        assert get_access("outsider") == ("read", "read")
+        permission_status = 200
+        # Someone's found whatever the case of their username, which goes in
+        # URLs, so can only be one
+        resp = client.patch(
+            f"{base}/collaborators/ADMIN{suffix}",
+            headers=headers["member"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 400
+        resp = client.patch(
+            f"{base}/collaborators/admin{suffix}%3F",
+            headers=headers["member"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 422
+        # Those the hub knows have access are still listed if GitHub can't be
+        # asked, e.g., since the app isn't installed on the repo, though it
+        # says what access whoever is asking has
+        assert all(c["github_listed"] for c in get_listed().values())
+        list_status = 403
+        assert not any(c["github_listed"] for c in get_listed().values())
+        assert {
+            name: (c["calkit_access"], c["github_access"])
+            for name, c in get_listed().items()
+        } == {
+            "admin": ("owner", "admin"),
+            "member": ("admin", None),
+            "newmember": ("write", None),
+            "outsider": ("read", None),
+            "granted": ("read", None),
+            "native": ("write", None),
+            "orgonly": ("write", None),
+        }
+        # Only members can see them, including those who can just read, and
+        # not everyone who can read a public project
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        headers["stranger"] = authentication_token_from_email(
+            client=client, email=stranger.email, db=db
+        )
+        for name, is_member in [
+            ("admin", True),
+            ("granted", True),
+            ("orgonly", True),
+            ("stranger", False),
+        ]:
+            resp = client.get(base, headers=headers[name])
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["current_user_is_member"] == is_member, name
+            resp = client.get(f"{base}/collaborators", headers=headers[name])
+            assert resp.status_code == (200 if is_member else 403), name
+        resp = client.get(base)
+        assert resp.status_code == 200, resp.text
+        assert not resp.json()["current_user_is_member"]
+        # Removing someone leaves them nothing on the hub, whether from a role
+        # there or what GitHub said before, even if their role was lowered
+        db.refresh(project)
+        project.is_public = False
+        db.add(project)
+        list_status = 200
+        for name in ["native", "granted"]:
+            row = db.get(UserProjectAccess, (made[name].id, project.id))
+            assert row is not None
+            row.github_access = "write"
+            row.role_id = ROLE_IDS["read"]
+            db.add(row)
+        db.commit()
+        for name in ["native", "granted"]:
+            url = f"{base}/collaborators/{get_path(name)}"
+            resp = client.delete(url, headers=headers["admin"])
+            assert resp.status_code == 200, resp.text
+            assert name not in get_listed()
+            resp = client.get(base, headers=headers[name])
+            assert resp.status_code == 403, name
+        # Being in the org isn't the project's to take away
+        row = db.get(UserProjectAccess, (made["orgonly"].id, project.id))
+        assert row is not None
+        db.refresh(row)
+        row.role_id = None
+        db.add(row)
+        db.commit()
+        resp = client.delete(
+            f"{base}/collaborators/{get_path('orgonly')}",
+            headers=headers["admin"],
+        )
+        assert resp.status_code == 400
+        assert "org membership" in resp.json()["detail"]
+        url = f"{base}/collaborators/{get_path('native')}"
+        assert client.delete(url, headers=headers["admin"]).status_code == 404
+        # Including someone the hub only knows about from GitHub
+        row = db.get(UserProjectAccess, (made["native"].id, project.id))
+        assert row is not None
+        db.refresh(row)
+        row.github_access = "write"
+        db.add(row)
+        db.commit()
+        assert client.delete(url, headers=headers["admin"]).status_code == 200
+        assert "native" not in get_listed()
+
+
 def test_post_project_org_repo_collaborator(
     client: TestClient, db: Session
 ) -> None:
@@ -6285,7 +6708,13 @@ def test_post_project_org_repo_collaborator(
             patch(
                 "app.projects.requests.get",
                 return_value=SimpleNamespace(
-                    status_code=200, json=lambda: {"permission": permission}
+                    status_code=200,
+                    json=lambda: {
+                        "permission": permission,
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
                 ),
             ),
         ):
@@ -7776,7 +8205,12 @@ def test_get_user_overleaf_sync_scans_lazily(
                 return_value=SimpleNamespace(
                     status_code=200,
                     text=json.dumps(ck_info),
-                    json=lambda: {"permission": "none"},
+                    json=lambda: {
+                        "permission": "none",
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
                 ),
             ),
             patch(
@@ -7919,7 +8353,9 @@ def test_patch_project_commits_title_and_description(
 
 
 def test_project_storage_follows_project(
-    client: TestClient, db: Session
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
 ) -> None:
     project, headers = _make_owner_with_project(db, client)
     base = f"/projects/{project.owner_account.name}/{project.name}"
@@ -8028,6 +8464,32 @@ def test_project_storage_follows_project(
         db.expire_all()
         project_after = db.get(Project, project_id)
         assert project_after is not None and project_after.is_public
+        # Once private, GitHub is asked again about those it said could read,
+        # which may only have been since anyone could
+        github.status_code = 200
+        user_ids = {}
+        for level in ["read", "write"]:
+            user = create_random_user(db)
+            user_ids[level] = user.id
+            db.add(
+                UserProjectAccess(
+                    user_id=user.id, project_id=project_id, github_access=level
+                )
+            )
+        db.commit()
+        response = client.patch(
+            base, headers=headers, json={"is_public": False}
+        )
+        assert response.status_code == 200, response.text
+        db.expire_all()
+        project_after = db.get(Project, project_id)
+        assert project_after is not None and not project_after.is_public
+        kept = {
+            level
+            for level, user_id in user_ids.items()
+            if db.get(UserProjectAccess, (user_id, project_id)) is not None
+        }
+        assert kept == {"write"}
     # Its subprojects, nested under it, go with it, while a project that
     # only shares its repo stays
     figs = Project(
@@ -8091,6 +8553,23 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+    # A superuser can delete anyone's, but nobody else can
+    _, other_headers = _make_owner_with_project(db, client)
+    for by_id in (True, False):
+        theirs, _ = _make_owner_with_project(db, client)
+        theirs_id = theirs.id
+        url = (
+            f"/projects/{theirs_id}"
+            if by_id
+            else f"/projects/{theirs.owner_account.name}/{theirs.name}"
+        )
+        assert client.delete(url, headers=other_headers).status_code == 403
+        db.expire_all()
+        assert db.get(Project, theirs_id) is not None
+        response = client.delete(url, headers=superuser_token_headers)
+        assert response.status_code == 200, response.text
+        db.expire_all()
+        assert db.get(Project, theirs_id) is None
 
 
 def test_make_comment_issue_footer() -> None:

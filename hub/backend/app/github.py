@@ -4,7 +4,7 @@ import os
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import jwt
@@ -256,6 +256,16 @@ def token_resp_text_to_dict(resp_text: str) -> dict:
         key, value = item.split("=")
         out[key] = value
     return out
+
+
+def made_before(info: dict[str, Any], when: datetime | None) -> bool:
+    """Whether a GitHub account or repo was made before a naive UTC time,
+    give or take differences between clocks.
+    """
+    made = datetime.fromisoformat(info["created_at"].replace("Z", "+00:00"))
+    return when is None or made.replace(tzinfo=None) <= when + timedelta(
+        minutes=5
+    )
 
 
 def has_verified_email(access_token: str, email: str) -> bool:

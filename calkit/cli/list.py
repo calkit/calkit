@@ -450,7 +450,12 @@ def list_comments(
     for c in out:
         status = " (resolved)" if c["resolved"] else ""
         typer.echo(f"{c['path']}:{c['line']} [{c['id'] or '-'}]{status}")
-        if c["highlight"]:
+        if c["highlight"] and c["highlight"].get("detached"):
+            text = c["highlight"]["text"]
+            typer.echo(
+                "  On text that's gone" + (f': "{text}"' if text else "")
+            )
+        elif c["highlight"]:
             typer.echo(f'  On "{c["highlight"]["text"]}"')
         for m in c["messages"]:
             typer.echo(f"  {m['author']}: {m['text']}")

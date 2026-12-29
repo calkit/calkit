@@ -307,8 +307,9 @@ def sync_all(
         if res["n_unsent_comments"]:
             warn(
                 f"{res['n_unsent_comments']} comment thread(s) in "
-                f"{sync.path} have something {app} doesn't, since comments "
-                "aren't sent there yet"
+                f"{sync.path} have something {app} doesn't, since what they "
+                "were on is gone there, or since comments aren't sent there "
+                "yet"
             )
         if res["n_conflicts"]:
             warn(

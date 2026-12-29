@@ -1736,6 +1736,21 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             self.calls.append(("export", file_id))
             return b"%PDF"
 
+        def get_comments(self, file_id):
+            return [
+                {
+                    "id": "c",
+                    "author": "Ian",
+                    "created": "t0",
+                    "text": "Why?",
+                    "resolved": False,
+                    "assignee": None,
+                    "replies": [
+                        {"author": "Pete", "created": "t1", "text": "OK"}
+                    ],
+                }
+            ]
+
         def get_document(self, file_id):
             return {"revision_id": "r1", "n_tabs": 1, "body": {}}
 
@@ -1828,8 +1843,9 @@ def test_project_google_presentations(client: TestClient, db: Session) -> None:
             (collab_headers, 200),
             (reader_headers, 403),
         ]:
-            r = client.get(f"{base}/google/docs/{pid}", headers=headers)
-            assert r.status_code == status_code, r.text
+            for path in (pid, f"{pid}/comments"):
+                r = client.get(f"{base}/google/docs/{path}", headers=headers)
+                assert r.status_code == status_code, r.text
             r = client.post(
                 f"{base}/google/docs/{pid}/edits",
                 headers=headers,

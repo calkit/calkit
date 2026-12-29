@@ -49,6 +49,16 @@ describe("latex comments", () => {
     const long = `Rename it to ${"some-very-long-hyphenated-name-".repeat(4)}x.`
     const wrapped = { ...t, entries: [{ ...t.entries[0], text: long }] }
     expect(parseComments(renderComment(wrapped))[0].entries[0].text).toBe(long)
+    // One on text that's gone, which may not be known, stays that way
+    for (const highlight of [
+      '{text: "a, b", occ: 1, detached: true}',
+      "{detached: true}",
+    ]) {
+      const lines = [`% COMMENT highlight=${highlight}`, "%   A:", "%     Hi."]
+      const [gone] = parseComments([...lines, "A paragraph."])
+      expect(gone.detached).toBe(true)
+      expect(renderComment({ ...gone, resolved: false })).toEqual(lines)
+    }
     // The plainest thread, a bare highlight, and a header on two lines
     const [plain, bare, split] = parseComments([
       "% COMMENT",

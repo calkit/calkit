@@ -2350,6 +2350,21 @@ def test_user_google_presentations(
                 "modified_time": "t3",
             }
 
+        def get_comments(self, file_id):
+            return [
+                {
+                    "id": "c",
+                    "author": "Ian",
+                    "created": "t0",
+                    "text": "Why?",
+                    "resolved": False,
+                    "assignee": None,
+                    "replies": [
+                        {"author": "Pete", "created": "t1", "text": "OK"}
+                    ],
+                }
+            ]
+
         def get_document(self, document_id):
             return {"revision_id": "r1", "n_tabs": 1, "body": {"content": []}}
 
@@ -2513,6 +2528,12 @@ def test_user_google_presentations(
         r = client.get(f"{docs_base}/{pid}", headers=normal_user_token_headers)
         assert r.status_code == 200, r.text
         assert r.json()["revision_id"] == "r1"
+        r = client.get(
+            f"{docs_base}/{pid}/comments", headers=normal_user_token_headers
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["text"] == "Why?"
+        assert r.json()[0]["replies"][0]["author"] == "Pete"
         edits = [{"insertText": {"location": {"index": 1}, "text": "a"}}]
         for revision_id, status_code in [("r1", 200), ("r0", 409)]:
             r = client.post(

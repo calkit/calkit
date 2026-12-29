@@ -3936,6 +3936,9 @@ class TexComment:
     entries: list[Entry]
     highlight: str | None = None
     highlight_occ: int = 0
+    # Whether the highlighted text, which may not be known, is gone, so the
+    # thread isn't about what's below it, and there's nothing to highlight
+    detached: bool = False
     resolved: bool = False
     lineno: int = 0
     nlines: int = 0
@@ -3995,11 +3998,15 @@ class TexComment:
             attrs.append(f"issue={fmt(self.issue)}")
         if self.assignee:
             attrs.append(f"assignee={fmt(self.assignee)}")
-        if self.highlight:
-            value = f"text: {json.dumps(self.highlight)}"
+        if self.highlight or self.detached:
+            items = []
+            if self.highlight:
+                items.append(f"text: {json.dumps(self.highlight)}")
             if self.highlight_occ:
-                value += f", occ: {self.highlight_occ}"
-            attrs.append("highlight={" + value + "}")
+                items.append(f"occ: {self.highlight_occ}")
+            if self.detached:
+                items.append("detached: true")
+            attrs.append("highlight={" + ", ".join(items) + "}")
         attrs += [f"{k}={fmt(v)}" for k, v in self.attrs.items()]
         first, indent = (
             ("<!-- COMMENT", "  ")
@@ -4127,10 +4134,10 @@ def parse_comments(
         if entries:
             attrs = _parse_header(header)
             highlight = attrs.pop("highlight", None)
-            if isinstance(highlight, dict):
-                text, occ = highlight.get("text"), highlight.get("occ", 0)
-            else:
-                text, occ = highlight, 0
+            if not isinstance(highlight, dict):
+                highlight = {"text": highlight}
+            text, occ = highlight.get("text"), highlight.get("occ", 0)
+            detached = str(highlight.get("detached")).lower() == "true"
             id_, issue = attrs.pop("id", None), attrs.pop("issue", None)
             assignee = attrs.pop("assignee", None)
             out.append(
@@ -4138,6 +4145,7 @@ def parse_comments(
                     entries,
                     str(text) if text else None,
                     int(occ or 0),
+                    detached,
                     str(attrs.pop("resolved", "")).lower() == "true",
                     start + 1,
                     i - start,
@@ -4195,7 +4203,9 @@ def file_blocks(path: str, lines: list[str]) -> list[Block]:
 
 def comment_anchor(blks: list[Block], tc: TexComment) -> Block | None:
     """The block a thread is about, from its file's blocks: the first one
-    below it."""
+    below it, unless what it was on is gone."""
+    if tc.detached:
+        return None
     return next((b for b in blks if b.lineno >= tc.lineno + tc.nlines), None)
 
 
@@ -4279,8 +4289,12 @@ def comment_to_dict(
         "issue": tc.issue,
         "assignee": tc.assignee,
         "highlight": (
-            {"text": tc.highlight, "occ": tc.highlight_occ}
-            if tc.highlight
+            {
+                "text": tc.highlight or "",
+                "occ": tc.highlight_occ,
+                **({"detached": True} if tc.detached else {}),
+            }
+            if tc.highlight or tc.detached
             else None
         ),
         "anchor": (

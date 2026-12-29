@@ -111,6 +111,19 @@ test("getThreadRange places each kind of thread", () => {
     lines,
   );
   assert.equal(textAt(lines, rendered), "Some");
+  // The thread itself when what it was on is gone, wherever else that is
+  const gone = { text: "text", occ: 0, detached: true };
+  for (const a of [anchor, null]) {
+    assert.deepEqual(
+      getThreadRange(
+        thread({ line: 1, nlines: 3, anchor: a, highlight: gone }),
+        lines,
+      ),
+      a
+        ? { startLine: 3, startChar: 0, endLine: 4, endChar: 14 }
+        : { startLine: 0, startChar: 0, endLine: 2, endChar: 9 },
+    );
+  }
   // Else the paragraph it's about, or with none below it, the thread
   assert.deepEqual(
     getThreadRange(

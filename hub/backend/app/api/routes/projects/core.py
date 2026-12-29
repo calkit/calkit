@@ -162,6 +162,7 @@ from app.models import (
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
     GoogleDocument,
+    GoogleDocumentComment,
     GoogleDocumentEditsPost,
     GoogleFigurePut,
     GoogleFile,
@@ -9637,6 +9638,30 @@ def get_project_google_document(
     return GoogleDocument.model_validate(document)
 
 
+@router.get(
+    "/projects/{owner_name}/{project_name}/google/docs/{file_id}/comments"
+)
+def get_project_google_document_comments(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> list[GoogleDocumentComment]:
+    """Get the comment threads on a project's Google Docs document,
+    including those on text that's since been removed, which its exports
+    leave out.
+    """
+    client = _get_project_google_client(
+        session, owner_name, project_name, file_id, current_user, "write"
+    )
+    try:
+        comments = client.get_comments(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleDocumentComment.model_validate(c) for c in comments]
+
+
 @router.post(
     "/projects/{owner_name}/{project_name}/google/docs/{file_id}/edits"
 )
@@ -9742,6 +9767,8 @@ def post_project_google_docs_sync(
         try:
             if request == "get docs":
                 return {"json": client.get_document(file_id)}
+            if request == "get docs/comments":
+                return {"json": client.get_comments(file_id)}
             assert request == "get files"
             return {"json": client.get_file_info(file_id)}
         except calkit.google.GoogleError as e:

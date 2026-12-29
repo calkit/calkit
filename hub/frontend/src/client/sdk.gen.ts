@@ -219,6 +219,8 @@ import type {
   GetProjectGitRemoteHeadResponses,
   GetProjectGitRepoErrors,
   GetProjectGitRepoResponses,
+  GetProjectGoogleDocumentCommentsErrors,
+  GetProjectGoogleDocumentCommentsResponses,
   GetProjectGoogleDocumentErrors,
   GetProjectGoogleDocumentResponses,
   GetProjectGoogleFileComponentsErrors,
@@ -326,6 +328,8 @@ import type {
   GetUserGithubReposResponses,
   GetUserGithubTokenErrors,
   GetUserGithubTokenResponses,
+  GetUserGoogleDocumentCommentsErrors,
+  GetUserGoogleDocumentCommentsResponses,
   GetUserGoogleDocumentErrors,
   GetUserGoogleDocumentResponses,
   GetUserGoogleFileErrors,
@@ -2991,6 +2995,41 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get User Google Document Comments
+   *
+   * Get a Google Docs document's comment threads, including those on text
+   * that's since been removed, which its exports leave out.
+   */
+  public static getUserGoogleDocumentComments<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleDocumentCommentsResponses,
+    GetUserGoogleDocumentCommentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleDocumentCommentsResponses,
+      GetUserGoogleDocumentCommentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/docs/{file_id}/comments",
       ...options,
       ...params,
     })
@@ -7177,6 +7216,52 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Google Document Comments
+   *
+   * Get the comment threads on a project's Google Docs document,
+   * including those on text that's since been removed, which its exports
+   * leave out.
+   */
+  public static getProjectGoogleDocumentComments<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleDocumentCommentsResponses,
+    GetProjectGoogleDocumentCommentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleDocumentCommentsResponses,
+      GetProjectGoogleDocumentCommentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/comments",
       ...options,
       ...params,
     })

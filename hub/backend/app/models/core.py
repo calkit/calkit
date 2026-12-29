@@ -2789,6 +2789,24 @@ class GoogleDocument(BaseModel):
     image_sizes: dict[str, list[float]] = {}
 
 
+class GoogleDocumentReply(BaseModel):
+    author: str
+    created: str
+    text: str
+
+
+class GoogleDocumentComment(GoogleDocumentReply):
+    """A comment thread on a Google Docs document."""
+
+    id: str
+    resolved: bool
+    # By email
+    assignee: str | None = None
+    # What it's on, or was
+    quoted: str | None = None
+    replies: list[GoogleDocumentReply] = []
+
+
 class GoogleDocumentEditsPost(BaseModel):
     # Docs API requests, which are refused if the document has been edited
     # since the revision

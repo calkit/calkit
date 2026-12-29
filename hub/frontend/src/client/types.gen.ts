@@ -3142,6 +3142,46 @@ export type GoogleDocument = {
 }
 
 /**
+ * GoogleDocumentComment
+ *
+ * A comment thread on a Google Docs document.
+ */
+export type GoogleDocumentComment = {
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Resolved
+   */
+  resolved: boolean
+  /**
+   * Assignee
+   */
+  assignee?: string | null
+  /**
+   * Quoted
+   */
+  quoted?: string | null
+  /**
+   * Replies
+   */
+  replies?: Array<GoogleDocumentReply>
+}
+
+/**
  * GoogleDocumentEditsPost
  */
 export type GoogleDocumentEditsPost = {
@@ -3161,6 +3201,24 @@ export type GoogleDocumentEditsPost = {
   images?: {
     [key: string]: string
   }
+}
+
+/**
+ * GoogleDocumentReply
+ */
+export type GoogleDocumentReply = {
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Text
+   */
+  text: string
 }
 
 /**
@@ -3817,6 +3875,10 @@ export type LatexCommentThread = {
    * Highlight
    */
   highlight?: string | null
+  /**
+   * Detached
+   */
+  detached?: boolean
   /**
    * Position
    */
@@ -13178,6 +13240,40 @@ export type GetUserGoogleDocumentResponses = {
 export type GetUserGoogleDocumentResponse =
   GetUserGoogleDocumentResponses[keyof GetUserGoogleDocumentResponses]
 
+export type GetUserGoogleDocumentCommentsData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/docs/{file_id}/comments"
+}
+
+export type GetUserGoogleDocumentCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleDocumentCommentsError =
+  GetUserGoogleDocumentCommentsErrors[keyof GetUserGoogleDocumentCommentsErrors]
+
+export type GetUserGoogleDocumentCommentsResponses = {
+  /**
+   * Response Users-Get User Google Document Comments
+   *
+   * Successful Response
+   */
+  200: Array<GoogleDocumentComment>
+}
+
+export type GetUserGoogleDocumentCommentsResponse =
+  GetUserGoogleDocumentCommentsResponses[keyof GetUserGoogleDocumentCommentsResponses]
+
 export type PostUserGoogleDocumentEditsData = {
   body: GoogleDocumentEditsPost
   path: {
@@ -16942,6 +17038,48 @@ export type GetProjectGoogleDocumentResponses = {
 
 export type GetProjectGoogleDocumentResponse =
   GetProjectGoogleDocumentResponses[keyof GetProjectGoogleDocumentResponses]
+
+export type GetProjectGoogleDocumentCommentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/comments"
+}
+
+export type GetProjectGoogleDocumentCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleDocumentCommentsError =
+  GetProjectGoogleDocumentCommentsErrors[keyof GetProjectGoogleDocumentCommentsErrors]
+
+export type GetProjectGoogleDocumentCommentsResponses = {
+  /**
+   * Response Projects-Get Project Google Document Comments
+   *
+   * Successful Response
+   */
+  200: Array<GoogleDocumentComment>
+}
+
+export type GetProjectGoogleDocumentCommentsResponse =
+  GetProjectGoogleDocumentCommentsResponses[keyof GetProjectGoogleDocumentCommentsResponses]
 
 export type PostProjectGoogleDocumentEditsData = {
   body: GoogleDocumentEditsPost

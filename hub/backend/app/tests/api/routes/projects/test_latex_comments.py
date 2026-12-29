@@ -103,6 +103,7 @@ def test_latex_comments(
             thread["key"] == "0a1b2c3d" and thread["path"] == "paper/intro.tex"
         )
         assert thread["highlight"] == "turbine wakes"
+        assert not thread["detached"]
         assert thread["position"]["pageNumber"] == 1
         assert thread["messages"][0]["author"] == "A. Reviewer"
         # A PDF no latex stage builds has no source to comment in
@@ -338,6 +339,50 @@ def test_latex_comments(
             "//     Typst too.",
             '#import "calkit.typ": *',
         ]
+
+
+def test_get_latex_comments_detached(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    """One on text that's gone is listed, but not placed on the PDF, even if
+    what's below it has the same text."""
+    repo, _ = _make_paper_repo(tmp_path)
+    intro = tmp_path / "repo" / "paper" / "intro.tex"
+    content = intro.read_text()
+    highlight = '{text: "turbine wakes"}'
+    assert highlight in content
+    intro.write_text(
+        content.replace(highlight, '{text: "turbine wakes", detached: true}')
+    )
+    repo.git.commit("-am", "Detach")
+    # Comments are read from the remote's branch
+    repo.git.push("origin", repo.active_branch.name)
+    project = SimpleNamespace(
+        path=None,
+        id=uuid.uuid4(),
+        address="p",
+        name="p",
+        owner_account=SimpleNamespace(name="o"),
+        owner_github_name="o",
+        git_repo_url="https://example.com/o/p",
+        github_repo=None,
+        current_user_access="write",
+    )
+    with (
+        patch(f"{MODULE}.app.projects.get_project", return_value=project),
+        patch(f"{MODULE}.get_repo", return_value=repo),
+    ):
+        resp = client.get(
+            URL,
+            params={"path": "paper/main.pdf"},
+            headers=normal_user_token_headers,
+        )
+    assert resp.status_code == 200, resp.text
+    (thread,) = resp.json()["threads"]
+    assert thread["detached"] and thread["position"] is None
+    assert thread["highlight"] == "turbine wakes"
 
 
 def test_post_project_latex_comments_move(

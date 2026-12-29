@@ -722,6 +722,8 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
 OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
+# Those an org member gets a token for all of their projects from
+ORG_MEMBER_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
 
 
 @router.post("/login/github-oidc")
@@ -864,9 +866,13 @@ def login_with_github_oidc(
         }
         is_own_code = claims.get("event_name") in OWN_CODE_EVENTS
         unbound = owner == github_username.lower() or (
-            in_org and (is_codespace or is_own_code)
+            in_org
+            and (
+                is_codespace
+                or claims.get("event_name") in ORG_MEMBER_FULL_TOKEN_EVENTS
+            )
         )
-        # Other runs in the org's repos, e.g., scheduled ones, get a token
+        # Other runs in the org's repos, e.g., of pull requests, get a token
         # that only works for the org's projects in the repo. So does anyone
         # else with write access to the repo owner's projects in it, e.g., a
         # collaborator on GitHub who isn't in the owner's org on the hub, but
@@ -905,6 +911,13 @@ def login_with_github_oidc(
                 f"OIDC actor {github_username} is not authorized for "
                 f"repository {repository}"
             )
+            if in_org:
+                raise HTTPException(
+                    403,
+                    f"No project for {repository} on the hub, which "
+                    f"{claims.get('event_name')} runs need without a saved "
+                    "Calkit token",
+                )
             raise HTTPException(
                 403,
                 f"{github_username} needs write access to a project in "

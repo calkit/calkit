@@ -1412,6 +1412,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     for event_name, is_bound in [
         ("push", False),
         ("workflow_dispatch", False),
+        ("pull_request", True),
         ("schedule", True),
         ("issue_comment", True),
     ]:
@@ -1423,6 +1424,13 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         assert payload.get("project_ids") == (
             [str(project.id)] if is_bound else None
         ), event_name
+    # Which there's nothing to bind to in a repo with no project
+    other_repository = f"{repository}-other"
+    r = login_from(f"member{suffix}", other_repository, "pull_request")
+    assert r.status_code == 403
+    assert "No project" in r.json()["detail"]
+    r = login_from(f"member{suffix}", other_repository, "push")
+    assert r.status_code == 200, r.text
     # Someone else's account with the same username isn't theirs
     r = login_from(f"member{suffix}", repository, "push", actor_id=1)
     assert r.status_code == 404

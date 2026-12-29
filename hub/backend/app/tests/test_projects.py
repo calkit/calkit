@@ -1228,6 +1228,44 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
     assert access(no_token) == "write"
     assert asked_with == []
     set_cached(None)
+    # A submodule's repo can be someone else's than the project's it's in, so
+    # it only has to be as old as it is
+    submodule = Project(
+        subproject_name="lib",
+        superproject_id=project.id,
+        title="Lib",
+        git_repo_url=f"https://github.com/other{suffix}/lib",
+        owner_account_id=owner.account.id,
+    )
+    db.add(submodule)
+    db.commit()
+    names[f"other{suffix}/lib"] = 3
+    repos[3] = {
+        "owner_id": base_id + 7,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+        "full_name": f"other{suffix}/lib",
+    }
+    for repo_id in [None, 3]:
+        submodule.github_repo_id = repo_id
+        db.add(submodule)
+        db.commit()
+        submodule.current_user_access = None
+        with (
+            patch("app.users.get_github_token", return_value="user"),
+            patch("app.projects.requests.get", side_effect=fake_get),
+        ):
+            app.projects._resolve_github_collaborator_access(
+                session=db, project=submodule, current_user=user
+            )
+        assert submodule.current_user_access == "admin"
+        db.delete(db.get(UserProjectAccess, (user.id, submodule.id)))
+        db.commit()
+    submodule.github_repo_id = None
+    with patch("app.projects.requests.get", side_effect=fake_get):
+        assert app.projects.save_github_repo_id(
+            session=db, project=submodule, token="app"
+        )
     # Nobody's asked about for someone who has no GitHub account
     user.account.github_name = None
     db.add(user.account)

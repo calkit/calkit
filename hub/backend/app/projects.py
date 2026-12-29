@@ -214,7 +214,7 @@ def _resolve_github_collaborator_access(
     github_id = current_user.account.github_id
     repo = project.github_repo
     repo_id = project.github_repo_id
-    owner_github_id = project.owner_account.github_id
+    owner_github_id = get_repo_owner_github_id(project)
     project_created = project.created
     is_unrelated = False
 
@@ -903,6 +903,16 @@ def normalize_project_path(path: str | None) -> str | None:
     return path
 
 
+def get_repo_owner_github_id(project: Project) -> int | None:
+    """The GitHub ID of who a project's repo should belong to, or None if
+    it's not known, e.g., for a submodule, which is listed under the owner of
+    the project it's in, but can be anyone's.
+    """
+    if project.superproject_id is not None and project.path is None:
+        return None
+    return project.owner_account.github_id
+
+
 def is_owners_repo(
     repo_info: dict[str, Any],
     owner_github_id: int | None,
@@ -941,7 +951,7 @@ def save_github_repo_id(
         info["full_name"].lower() != (project.github_repo or "").lower()
     )
     if not is_owners_repo(
-        info, project.owner_account.github_id, project.created
+        info, get_repo_owner_github_id(project), project.created
     ) and not (
         allow_moved
         and was_moved

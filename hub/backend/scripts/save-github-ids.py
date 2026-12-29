@@ -25,8 +25,10 @@ from sqlmodel import Session, col, select
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# How long to go on starting new ones
+# How long to go on starting new ones, with more the first time, since some
+# are only taken then
 TIME_LIMIT_SECONDS = 120
+FIRST_RUN_TIME_LIMIT_SECONDS = 600
 
 
 def save_repo_id(
@@ -98,7 +100,6 @@ def get_app_token(repos: list[str]) -> str | None:
 
 
 def main() -> None:
-    deadline = time.monotonic() + TIME_LIMIT_SECONDS
     with Session(engine) as session:
         is_first_run = (
             session.exec(
@@ -126,6 +127,9 @@ def main() -> None:
         project_ids = session.exec(
             select(Project.id).where(col(Project.github_repo_id).is_(None))
         ).all()
+    deadline = time.monotonic() + (
+        FIRST_RUN_TIME_LIMIT_SECONDS if is_first_run else TIME_LIMIT_SECONDS
+    )
     app_token = get_app_token(repos) if account_ids or project_ids else None
 
     def run(job: tuple) -> str:

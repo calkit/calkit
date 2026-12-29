@@ -6188,6 +6188,7 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         "outsider": ("read", None, None, True),
         "granted": ("read", None, "write", True),
         "native": (None, None, "read", True),
+        "orgonly": (None, "read", None, False),
     }
     made = {}
     on_github: dict[str, str] = {f"nohub{suffix}": "maintain"}
@@ -6249,6 +6250,7 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
                     }
                     for login, role in on_github.items()
                 ],
+                text="",
             )
         login = rest.removesuffix("/permission")
         if rest.endswith("/permission"):
@@ -6285,9 +6287,8 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         return found["calkit_access"], found["github_access"]
 
     def patch_access(name: str, access: str, by: str = "admin") -> Any:
-        path = (
-            f"by-user/{made[name].id}" if name == "native" else name + suffix
-        )
+        by_id = name in ("native", "orgonly")
+        path = f"by-user/{made[name].id}" if by_id else name + suffix
         return client.patch(
             f"{base}/collaborators/{path}",
             headers=headers[by],
@@ -6310,12 +6311,15 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
             "outsider": ("read", "read"),
             "granted": ("write", "read"),
             "native": ("read", "none"),
+            "orgonly": ("read", "none"),
             "nohub": (None, "maintain"),
         }
         assert listed["member"]["user_id"] == str(made["member"].id)
         assert listed["member"]["email"] == made["member"].email
-        # Those who can't write aren't told GitHub collaborators' emails
-        assert get_listed(by="outsider")["member"]["email"] is None
+        # Those who can't write aren't told anyone's email
+        assert all(
+            c["email"] is None for c in get_listed(by="outsider").values()
+        )
         # What's listed is what the hub enforces
         for name, user in made.items():
             db.expire_all()
@@ -6347,8 +6351,17 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         assert get_access("nohub") == (None, "read")
         # One who isn't on GitHub only has it changed on the hub
         n_puts = len(puts)
-        assert patch_access("native", "write").status_code == 200
-        assert get_access("native") == ("write", "none")
+        for name in ["native", "orgonly"]:
+            assert patch_access(name, "write").status_code == 200
+            assert get_access(name) == ("write", "none")
+        # Someone with no access to it has to be added first
+        stranger = create_random_user(db)
+        resp = client.patch(
+            f"{base}/collaborators/by-user/{stranger.id}",
+            headers=headers["admin"],
+            json={"access": "read"},
+        )
+        assert resp.status_code == 404
         # And isn't invited there
         resp = client.patch(
             f"{base}/collaborators/native{suffix}",
@@ -6369,13 +6382,21 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         assert resp.status_code == 400
         assert "still gives write" in resp.json()["detail"]
         assert get_access("outsider") == ("write", "write")
-        # Those with a role on the hub are still listed if GitHub can't be
-        # asked
+        # Those the hub knows have access are still listed if GitHub can't be
+        # asked, e.g., since the app isn't installed on the repo
         list_status = 403
         assert {
             name: (c["calkit_access"], c["github_access"])
             for name, c in get_listed().items()
-        } == {"granted": ("read", None), "native": ("write", None)}
+        } == {
+            "admin": ("owner", None),
+            "member": ("admin", None),
+            "newmember": ("write", None),
+            "outsider": ("write", None),
+            "granted": ("read", None),
+            "native": ("write", None),
+            "orgonly": ("write", None),
+        }
 
 
 def test_post_project_org_repo_collaborator(

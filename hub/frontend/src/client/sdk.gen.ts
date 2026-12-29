@@ -8100,7 +8100,8 @@ export class ProjectsService {
   /**
    * Patch Project Native Collaborator
    *
-   * Change the access of a collaborator who has a role on the hub.
+   * Change the role on the hub of someone who has access there, e.g., from
+   * an invite, or being in the org that owns the project.
    */
   public static patchProjectNativeCollaborator<
     ThrowOnError extends boolean = true,

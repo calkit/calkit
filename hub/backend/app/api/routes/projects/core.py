@@ -220,7 +220,6 @@ from app.models import (
 )
 from app.models.core import (
     ROLE_IDS,
-    ROLE_NAMES,
     SUBPROJECT_SEP,
     ArtifactComponent,
 )
@@ -11519,12 +11518,10 @@ def get_project_collaborators(
         )
 
     can_write = project.current_user_can_write
-    levels = {
-        user.id: level
-        for user, level in app.projects.get_project_user_levels(
-            session=session, project=project
-        )
-    }
+    user_levels = app.projects.get_project_user_levels(
+        session=session, project=project
+    )
+    levels = {user.id: level for user, level in user_levels}
     looked_up_user_ids = set(
         session.exec(
             select(UserProjectAccess.user_id).where(
@@ -11539,7 +11536,8 @@ def get_project_collaborators(
     listed_user_ids: set[uuid.UUID] = set()
     github_repo = project.github_repo
     # GitHub repo collaborators (best-effort: a GitHub-less viewer uses the App
-    # token; if listing fails we still return native members below rather than
+    # token; if listing fails, e.g., since the App isn't installed on the repo,
+    # we still return those the hub knows have access below rather than
     # erroring the whole page).
     token = (
         _github_token_for_repo(session, current_user, github_repo)
@@ -11587,17 +11585,12 @@ def get_project_collaborators(
                 collabs.append(Collaborator.model_validate(obj))
         else:
             logger.warning(
-                f"Could not list GitHub collaborators for {github_repo}: "
-                f"{resp.status_code}"
+                f"Could not list GitHub collaborators for {github_repo} "
+                f"({resp.status_code}): {resp.text}"
             )
-    # Native (GitHub-less) members granted via an invite or a direct add.
-    native = session.exec(
-        select(User, UserProjectAccess.role_id)
-        .join(UserProjectAccess, UserProjectAccess.user_id == User.id)  # type: ignore[arg-type]
-        .where(UserProjectAccess.project_id == project.id)
-        .where(UserProjectAccess.role_id.is_not(None))  # type: ignore
-    ).all()
-    for user, role_id in native:
+    # The rest of those with access on the hub, e.g., from an invite, a direct
+    # add, or being in the org that owns the project
+    for user, level in user_levels:
         if user.id in listed_user_ids:
             continue
         collabs.append(
@@ -11607,8 +11600,8 @@ def get_project_collaborators(
                     github_username=user.github_username,
                     account_name=user.account.name,
                     full_name=user.full_name,
-                    email=user.email,
-                    access_level=ROLE_NAMES[role_id],
+                    email=user.email if can_write else None,
+                    access_level=level,
                     calkit_access=get_calkit_access(user, None),
                     github_access="none" if github_listed else None,
                 )
@@ -11737,14 +11730,28 @@ def patch_project_native_collaborator(
     current_user: CurrentUser,
     session: SessionDep,
 ) -> Message:
-    """Change the access of a collaborator who has a role on the hub."""
+    """Change the role on the hub of someone who has access there, e.g., from
+    an invite, or being in the org that owns the project.
+    """
     project = _get_project_to_edit_access(
         session, current_user, owner_name, project_name
     )
-    access = session.get(UserProjectAccess, (user_id, project.id))
-    if access is None or access.role_id is None:
+    user = next(
+        (
+            u
+            for u, _ in app.projects.get_project_user_levels(
+                session=session, project=project
+            )
+            if u.id == user_id
+        ),
+        None,
+    )
+    if user is None:
         raise HTTPException(404, "Collaborator not found")
-    _check_access_editable(session, current_user, project, access.user)
+    _check_access_editable(session, current_user, project, user)
+    access = session.get(UserProjectAccess, (user_id, project.id))
+    if access is None:
+        access = UserProjectAccess(user_id=user_id, project_id=project.id)
     access.role_id = ROLE_IDS[req.access]
     session.add(access)
     session.commit()

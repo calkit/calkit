@@ -13,6 +13,7 @@ import {
   HStack,
   Heading,
   IconButton,
+  Link,
   Menu,
   MenuButton,
   MenuItem,
@@ -57,6 +58,7 @@ import TodoModal from "../../../../../components/Projects/TodoModal"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject from "../../../../../hooks/useProject"
+import { appName } from "../../../../../lib/core"
 import { handleError } from "../../../../../lib/errors"
 
 const searchSchema = z.object({
@@ -481,6 +483,11 @@ const ActionsMenu = ({
             onClick={deleteModal.onOpen}
             icon={<FiTrash fontSize="16px" />}
             color="ui.danger"
+            // They'd still have it as the owner or an org admin
+            isDisabled={
+              collaborator.calkit_access === "owner" &&
+              !getGithubUsername(collaborator)
+            }
           >
             Remove collaborator
           </MenuItem>
@@ -528,6 +535,7 @@ function Collaborators() {
       c.calkit_access !== "owner" &&
       c.user_id !== currentUser?.id,
   )
+  const githubUnavailable = collaborators?.some((c) => !c.github_access)
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>
@@ -630,6 +638,24 @@ function Collaborators() {
           )}
         </Table>
       </TableContainer>
+      {githubUnavailable && (
+        <Text color="ui.dim" fontSize="sm" mt={2}>
+          GitHub access unavailable, so some collaborators may be missing
+          {userHasAdminAccess && (
+            <>
+              ; check{" "}
+              <Link
+                href={`https://github.com/apps/${appName}/installations/new`}
+                isExternal
+                variant="blue"
+              >
+                GitHub app
+              </Link>{" "}
+              is installed on repo
+            </>
+          )}
+        </Text>
+      )}
       {userHasAdminAccess && edited && (
         <EditAccess
           key={edit_access}

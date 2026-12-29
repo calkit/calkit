@@ -3571,11 +3571,27 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
     """The block's lines rewritten so ``old`` reads as ``new``.
 
     Works at the word level: each changed span must be findable in the
-    source, else the edit touches markup and None is returned.
+    source, else the edit touches markup and None is returned. An edit to
+    what one of calkit.sty's commands shows does, too.
     """
+    # Each command is set aside as a character of its own, so text it shows,
+    # e.g., 2, isn't found in its path or key, e.g., results/run-2.json
+    commands: list[str] = []
+
+    def set_aside(m: re.Match[str]) -> str:
+        commands.append(m.group(0))
+        return chr(0xE000 + len(commands) - 1)
+
+    def in_doubt(pattern: str) -> bool:
+        # Whether text found once in the source may be what a command shows,
+        # since it's in the document more than once
+        return bool(commands) and len(re.findall(pattern, " ".join(ow))) > 1
+
     ow, nw = old.split(), new.split()
     sm = difflib.SequenceMatcher(a=ow, b=nw, autojunk=False)
     src = "\n".join(ln.text for ln in block.lines)
+    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE):
+        src = command_re.sub(set_aside, src)
     for tag, i1, i2, j1, j2 in reversed(sm.get_opcodes()):
         if tag == "equal":
             continue
@@ -3595,7 +3611,7 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
                         + r"(?![A-Za-z])"
                     )
                     found = list(re.finditer(pattern, src))
-                    if len(found) == 1:
+                    if len(found) == 1 and not in_doubt(pattern):
                         hits = found
                         break
                     if not found:
@@ -3618,6 +3634,12 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
                     continue
                 src = src[:at] + new_span + " " + src[at:]
             continue
+        if in_doubt(
+            r"(?<![A-Za-z])"
+            + r"\s+".join(re.escape(w) for w in ow[i1:i2])
+            + r"(?![A-Za-z])"
+        ):
+            return None
         span = _find_span(src, ow[i1:i2])
         if span is not None:
             src = src[: span[0]] + new_span + src[span[1] :]
@@ -3626,6 +3648,10 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
         if through is None:
             return None
         src = through
+    for i, command in enumerate(commands):
+        if chr(0xE000 + i) not in src:
+            return None
+        src = src.replace(chr(0xE000 + i), command)
     # A line emptied by a deletion goes, since a blank line would split
     # the paragraph
     return [ln.rstrip() for ln in src.split("\n") if ln.strip()]

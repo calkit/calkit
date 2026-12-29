@@ -1,8 +1,11 @@
 """Tests for app.api.routes.projects.core endpoints."""
 
 import base64
+import hashlib
+import io
 import json
 import os
+import posixpath
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,17 +37,22 @@ from app.models import (
     Project,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
+    User,
     UserCreate,
 )
 from app.models.core import (
     ROLE_IDS,
     Account,
     ContentsItem,
+    ProjectAccessLink,
+    ProjectPartAccess,
     UserProjectAccess,
 )
+from app.models.releases import Release, ReleaseShareToken
 from app.pipeline import PipelineAtRef
 from app.pipeline import StageStatus as PipelineStageStatus
 from app.projects import CkInfoAndOuts
+from app.security import hash_refresh_token
 from app.tests import authentication_token_from_email, create_random_user
 
 
@@ -133,7 +141,7 @@ def test_get_project_content_paths_merges_git_and_dvc(
         patch("app.api.routes.projects.core.get_repo", return_value=fake_repo),
         patch(
             "app.api.routes.projects.core.app.projects.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects"
@@ -385,7 +393,7 @@ def test_get_project_figures_paginates(client: TestClient) -> None:
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     paths = [f"figures/fig{i}.png" for i in range(5)]
     blobs = [_make_fake_blob(p) for p in paths]
     fake_commit = SimpleNamespace()
@@ -506,7 +514,7 @@ def test_get_project_figures_search_content_and_single(
         ),
         patch(
             "app.api.routes.projects.core.app.projects.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects."
@@ -575,7 +583,7 @@ def test_get_project_figures_autodetects_deeply_nested(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     # Blobs that should be detected: file is inside a 'figures' directory
     # at various depths.
     detected_paths = [
@@ -672,7 +680,7 @@ def test_get_project_figures_autodetects_dvc_stored(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     fake_repo = SimpleNamespace()
     # Repo has no git-tracked blobs
     fake_commit = SimpleNamespace()
@@ -758,7 +766,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     shared_path = "figures/shared.png"
     fake_blob = _make_fake_blob(shared_path)
     fake_commit = SimpleNamespace()
@@ -833,7 +841,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     fake_repo = SimpleNamespace()
     # Blobs that are .dvc pointer files whose derived paths are figures
     dvc_pointer_detected = [
@@ -925,7 +933,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     shared_path = "figures/shared.png"
     # Git tree contains a .dvc pointer blob for the same figure
     fake_blob = _make_fake_blob(shared_path + ".dvc")
@@ -2600,6 +2608,7 @@ def test_build_question_evidence_resolves_figures_and_results() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert len(evidence) == 4
     assert evidence[0].kind == "figure"
@@ -2693,6 +2702,7 @@ def test_question_evidence_carries_pipeline_stage_status() -> None:
             ),
         },
         result_value_cache={},
+        current_user=None,
     )
     assert evidence[0].stage == "plot-declared"
     assert evidence[0].stage_status is not None
@@ -4952,7 +4962,7 @@ def test_get_project_tables_declares_detects_and_resolves(
         ),
         patch(
             "app.api.routes.projects.core.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects"
@@ -5044,6 +5054,7 @@ def test_build_question_evidence_keyed_results_and_tables() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is None
     assert evidence[1].kind == "table"
@@ -5124,6 +5135,7 @@ def test_a_table_and_a_result_at_one_path_stay_distinct() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is not None
     assert evidence[0].result.title == "Summary statistic"
@@ -5168,6 +5180,7 @@ def test_evidence_citing_an_undeclared_key_resolves_to_nothing() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].result is None
 
@@ -5205,7 +5218,7 @@ def test_evidence_resolves_at_its_own_git_ref() -> None:
     ]
     values = {None: 2.0, "v1.0": 1.0}
 
-    def fake_contents(project, repo, path, ref):
+    def fake_contents(project, repo, path, ref, **kwargs):
         return ContentsItem(
             name="summary.json",
             path=path,
@@ -5249,6 +5262,7 @@ def test_evidence_resolves_at_its_own_git_ref() -> None:
                 ),
             },
             result_value_cache={},
+            current_user=None,
         )
     assert evidence[0].git_ref is None
     assert evidence[0].figure is not None
@@ -5349,7 +5363,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
         {"path": "logs/gone.log"},
     ]
 
-    def fake_contents(project, repo, path, ref):
+    def fake_contents(project, repo, path, ref, **kwargs):
         return ContentsItem(
             name="summary.json",
             path=path,
@@ -5394,6 +5408,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
                 )
             },
             result_value_cache={},
+            current_user=None,
         )
         template_values = _evidence_values(
             project=SimpleNamespace(),
@@ -5401,6 +5416,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
             ref=None,
             evidence_ck=evidence_ck,
             cache={},
+            current_user=None,
         )
     # The templates see every named value, typed as the file holds them
     assert template_values == {
@@ -5689,6 +5705,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
         ),
     ):
         tables = _build_tables(
+            session=MagicMock(),
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="someone",
@@ -5699,6 +5716,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
             repo=SimpleNamespace(),
             ref=None,
             resolve_content=False,
+            current_user=None,
         )
     paths = [t.path for t in tables]
     assert "tables/here.csv" in paths
@@ -5926,6 +5944,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
         ),
     ):
         tables = _build_tables(
+            session=MagicMock(),
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="o",
@@ -5936,6 +5955,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
             repo=repo,
             ref=None,
             resolve_content=False,
+            current_user=None,
         )
     assert [t.path for t in tables] == ["tables/t.csv"]
 
@@ -8622,6 +8642,268 @@ def test_make_comment_issue_footer() -> None:
     )
     assert footer.startswith("<!-- calkit-comment\n")
     assert "rev:" not in footer
+
+
+def test_imported_files_follow_source_access(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    from fsspec.implementations.memory import (  # type: ignore[import-untyped]
+        MemoryFileSystem,
+    )
+    from PIL import Image
+
+    from app.git import get_repo_tree_for_ref
+    from app.storage import ProjectStorage
+
+    source, owner_headers = _make_owner_with_project(db, client)
+    owner_name = source.owner_account.name
+    # A public project of the same owner, with a figure, a table, and a
+    # result from the private one
+    project = Project(
+        name=f"public-{uuid.uuid4().hex[:8]}",
+        title="Public",
+        git_repo_url=f"https://github.com/{owner_name}/public",
+        owner_account_id=source.owner_account_id,
+        is_public=True,
+    )
+    db.add(project)
+    db.commit()
+    reader_project, reader_headers = _make_owner_with_project(db, client)
+    other_project, other_headers = _make_owner_with_project(db, client)
+    reader = reader_project.owner
+    assert isinstance(reader, User)
+    source_owner = source.owner
+    assert isinstance(source_owner, User)
+    other = other_project.owner
+    assert isinstance(other, User)
+    # Access to the public project doesn't give any to the source
+    db.add_all(
+        [
+            UserProjectAccess(
+                user_id=reader.id,
+                project_id=source.id,
+                role_id=ROLE_IDS["read"],
+            ),
+            UserProjectAccess(
+                user_id=other.id,
+                project_id=project.id,
+                role_id=ROLE_IDS["write"],
+            ),
+        ]
+    )
+    db.commit()
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(png, format="PNG")
+    files = {
+        "figures/wake.png": png.getvalue(),
+        # More than one is read on worker threads
+        "figures/power.png": png.getvalue(),
+        "tables/runs.csv": b"a,b\n1,2\n",
+        "tables/cited.csv": b"a,b\n3,4\n",
+        "results/summary.json": b'{"speedup": 42}',
+    }
+    repo = git.Repo.init(tmp_path)
+    storage = ProjectStorage(
+        backend="s3", fs=MemoryFileSystem(), data_prefix=f"/{project.name}"
+    )
+    for path, content in files.items():
+        md5 = hashlib.md5(content).hexdigest()
+        storage.fs.pipe(
+            storage.make_project_path(
+                owner_name, source.address, f"files/md5/{md5[:2]}/{md5[2:]}"
+            ),
+            content,
+        )
+        out = {
+            "md5": md5,
+            "size": len(content),
+            "hash": "md5",
+            "push": False,
+            "remote": f"calkit:{owner_name}/{source.name}",
+        }
+        pointer = tmp_path / f"{path}.dvc"
+        pointer.parent.mkdir(exist_ok=True)
+        # A pipeline's outputs can be imported too
+        if path == "figures/power.png":
+            stage = {"cmd": "calkit import", "outs": [{"path": path} | out]}
+            (tmp_path / "dvc.lock").write_text(
+                json.dumps({"schema": "2.0", "stages": {"import": stage}})
+            )
+            continue
+        pointer.write_text(
+            json.dumps({"outs": [{"path": pointer.stem} | out]})
+        )
+    (tmp_path / "calkit.yaml").write_text(
+        """
+figures:
+  - path: figures/wake.png
+    title: Wake
+  - path: figures/power.png
+    title: Power
+tables:
+  - path: tables/runs.csv
+    title: Runs
+  - path: tables/conflicted.csv
+    title: Conflicted
+  - path: tables/linked.csv
+    title: Linked
+results:
+  - path: results/summary.json
+    title: Summary
+questions:
+  - question: How much faster is it?
+    answer: It's {speedup} times faster
+    evidence:
+      - kind: value
+        path: results/summary.json
+        key: speedup
+      - kind: table
+        path: ./tables/cited.csv
+"""
+    )
+    # A pointer that can't be read doesn't hide the other tables
+    (tmp_path / "tables" / "linked.csv.dvc").symlink_to("/etc/hosts")
+    (tmp_path / "tables" / "conflicted.csv.dvc").write_text(
+        "outs:\n<<<<<<< HEAD\n- md5: a\n=======\n- md5: b\n>>>>>>> other\n"
+    )
+    repo.git.add("-A")
+    repo.git.commit(["-m", "Import files"])
+    # Paths in calkit.yaml may not be normalized
+    assert projects_module.get_file_import_sources(
+        get_repo_tree_for_ref(repo, "HEAD"),
+        "./tables/cited.csv",
+        {},
+    ) == [(owner_name, source.name)]
+    url = f"/projects/{owner_name}/{project.name}"
+    # A link anyone can read the source with, and a release of the public
+    # project, which has a link of its own
+    link = ProjectAccessLink(
+        project_id=source.id,
+        token_hash=hash_refresh_token("source-link"),
+        identity="anyone",
+    )
+    release = Release(
+        project_id=project.id,
+        created_by_user_id=reader.id,
+        name="v1",
+        kind="project",
+        git_rev=repo.head.commit.hexsha,
+    )
+    figure_release = Release(
+        project_id=project.id,
+        created_by_user_id=reader.id,
+        name="wake",
+        kind="figure",
+        path="figures/wake.png",
+        git_rev=repo.head.commit.hexsha,
+    )
+    db.add_all([link, release, figure_release])
+    db.commit()
+    db.add_all(
+        [
+            ProjectPartAccess(
+                project_id=source.id, link_id=link.id, action="view"
+            ),
+            ReleaseShareToken(
+                release_id=release.id,
+                created_by_user_id=source_owner.id,
+                token_hash=hashlib.sha256(b"release-link").hexdigest(),
+            ),
+            ReleaseShareToken(
+                release_id=figure_release.id,
+                created_by_user_id=source_owner.id,
+                token_hash=hashlib.sha256(b"figure-link").hexdigest(),
+            ),
+        ]
+    )
+    db.commit()
+    cached: dict[str, Any] = {}
+    with (
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch("app.api.routes.projects.releases.get_repo", return_value=repo),
+        patch("app.api.routes.projects.datasets.get_repo", return_value=repo),
+        patch("app.storage.get_internal_storage", return_value=storage),
+        patch(
+            "app.projects.get_project_object_url",
+            return_value="https://signed",
+        ),
+        patch.object(projects_module, "_resolve_github_collaborator_access"),
+        patch("app.cache.get_json", side_effect=cached.get),
+        patch("app.cache.set_json", side_effect=cached.__setitem__),
+    ):
+        # Those who can read the source come first, so anything cached from
+        # their views would show up in the others'
+        for headers, can_read in [
+            (owner_headers, True),
+            (reader_headers, True),
+            ({"X-Access-Link-Token": "source-link"}, True),
+            (other_headers, False),
+            ({}, False),
+        ]:
+
+            def get(route: str, /, **params: Any) -> Any:
+                response = client.get(
+                    f"{url}/{route}", headers=headers, params=params
+                )
+                assert response.status_code == 200, response.text
+                return response.json()
+
+            for path, content in files.items():
+                item = get(f"contents/{path}")
+                assert item["path"] == path
+                assert (item["url"] is not None) == can_read
+                assert item["content"] == (
+                    base64.b64encode(content).decode() if can_read else None
+                )
+            with patch.object(
+                projects_module,
+                "get_project",
+                side_effect=projects_module.get_project,
+            ) as get_project:
+                figures = get("figures", thumbnails=True)["items"]
+            assert len(figures) == 2
+            for figure in figures:
+                assert bool(figure.get("thumbnail")) == can_read
+                assert (figure.get("url") is not None) == can_read
+            # Access to the source is only worked out once
+            assert [
+                c.kwargs["project_name"] for c in get_project.call_args_list
+            ] == [project.name, source.name]
+            for figure in get("figures")["items"]:
+                assert (figure["content"] is not None) == can_read
+            # A release shows what its viewer can read, unless it's shared
+            # with a link, which shows what whoever made that can
+            for route, params in [
+                ("releases/v1/contents", {"path": "figures/wake.png"}),
+                ("releases/wake/content", {}),
+            ]:
+                item = get(route, **params)
+                assert (item["url"] is not None) == can_read
+                token = "figure-link" if "wake" in route else "release-link"
+                item = get(route, token=token, **params)
+                assert item["url"] is not None
+            response = client.get(
+                f"{url}/dataset-csv/tables/runs.csv", headers=headers
+            )
+            assert (response.status_code == 200) == can_read, response.text
+            for params in [{}, {"ref": repo.head.commit.hexsha}]:
+                shown_tables = {
+                    posixpath.normpath(t["path"]): t["content"] is not None
+                    for t in get("tables", **params)
+                }
+                assert shown_tables == {
+                    "tables/runs.csv": can_read,
+                    "tables/cited.csv": can_read,
+                    "tables/conflicted.csv": False,
+                    "tables/linked.csv": False,
+                }
+            (question,) = get("questions")
+            assert question["answer"] == (
+                "It's 42 times faster"
+                if can_read
+                else "It's {speedup} times faster"
+            )
+    assert not any("figthumb" in key for key in cached)
 
 
 def test_delete_subproject_storage(client: TestClient, db: Session) -> None:

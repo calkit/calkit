@@ -724,10 +724,9 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
 OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
-# Those that can get a token for all of the actor's projects on the default
-# branch, in an org's repo and in their own
-ORG_REPO_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
-OWN_REPO_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch", "schedule"}
+# Those that can get a token for all of the actor's projects, if on the
+# default branch of their own repo or their org's
+FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
 
 
 @router.post("/login/github-oidc")
@@ -914,26 +913,16 @@ def login_with_github_oidc(
                     return False
             return False
 
-        if is_codespace:
-            unbound = is_own_repo or in_org
-        else:
-            unbound = (
-                event_name
-                in (
-                    OWN_REPO_FULL_TOKEN_EVENTS
-                    if is_own_repo
-                    else ORG_REPO_FULL_TOKEN_EVENTS
-                    if in_org
-                    else ()
-                )
-                and is_on_default_branch()
-            )
-        # Other runs in their own or the org's repos, e.g., of an org's pull
-        # requests, get a token that only works for its owner's projects in
-        # the repo. So does anyone else with write access to those, e.g., a
-        # collaborator on GitHub who isn't in the owner's org on the hub, but
-        # only from runs of code the actor pushed or started, rather than,
-        # e.g., a comment or review that runs someone else's
+        unbound = (is_own_repo or in_org) and (
+            is_codespace
+            or (event_name in FULL_TOKEN_EVENTS and is_on_default_branch())
+        )
+        # Other runs in their own or the org's repos, e.g., of pull requests
+        # or on a schedule, get a token that only works for its owner's
+        # projects in the repo. So does anyone else with write access to
+        # those, e.g., a collaborator on GitHub who isn't in the owner's org
+        # on the hub, but only from runs of code the actor pushed or started,
+        # rather than, e.g., a comment or review that runs someone else's
         bound_project_ids: list[str] = []
         if (
             not unbound

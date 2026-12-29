@@ -86,11 +86,9 @@ to the same branch at the same time.
 
 The action signs in to the Calkit Hub as whoever started the run,
 without needing a saved token.
-Pushes and manual runs on the default branch,
-and in your own repo, scheduled ones,
-can use all of your projects.
-Runs on other branches and pull requests can only pull and push the projects
-in the same repo.
+Pushes and manual runs on the default branch can use all of your projects.
+Other runs, e.g., scheduled ones and those for pull requests,
+can only pull and push the projects in the same repo.
 If they use other private projects, e.g., as submodules,
 create a Calkit token, save it as a secret in the repo, e.g., `CALKIT_TOKEN`,
 and give it to the action:

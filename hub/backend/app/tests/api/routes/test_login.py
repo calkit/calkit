@@ -1431,7 +1431,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     for event_name, event_ref, expected in [
         ("push", None, None),
         ("workflow_dispatch", None, None),
-        ("schedule", None, None),
+        ("schedule", None, bound),
         ("push", branch, bound),
         ("push", "refs/tags/main", bound),
         ("push", "refs/heads/refs/heads/main", bound),

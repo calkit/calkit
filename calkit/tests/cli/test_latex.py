@@ -678,27 +678,39 @@ def test_build_ck_components(tmp_dir):
         )
     cases = {
         "grouped": (
-            "\\textsf{\\ckvalue[,d]{results/metrics.json}{big}}",
-            "\\textsf{1,234,567}",
+            "\\texttt{\\ckvalue[,d]{results/metrics.json}{big}}",
+            "\\texttt{1,234,567}",
         ),
         "bold": (
             "\\textbf{\\ckvalue[.2f]{results/metrics.json}{rmse}}",
             "\\textbf{0.12}",
         ),
+        "italic": (
+            "\\itshape\\ckvalue[.2f]{results/metrics.json}{rmse}",
+            "\\itshape 0.12",
+        ),
         "unformatted": (
-            "\\textsf{\\ckvalue{results/metrics.json}{half}}",
-            "\\textsf{0.5}",
+            "\\texttt{\\ckvalue{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
+        ),
+        "unknown": (
+            "\\texttt{\\ckvalue[.2q]{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
         ),
         "negative": (
-            "\\textsf{\\ckvalue[.2f]{results/metrics.json}{neg}}",
-            "\\textsf{$-$0.14}",
+            "\\texttt{\\ckvalue[.2f]{results/metrics.json}{neg}}",
+            "\\texttt{$-$0.14}",
+        ),
+        "surround": (
+            "\\mathsurround=4pt\\ckvalue[.1m]{results/metrics.json}{neg}",
+            "\\ckvalue[.1m]{results/metrics.json}{neg}",
         ),
         "math": (
-            "\\textsf{$\\ckvalue[.2f]{results/metrics.json}{neg}$}",
+            "\\texttt{$\\ckvalue[.2f]{results/metrics.json}{neg}$}",
             "$-0.14$",
         ),
         "option": (
-            "\\textsf{\\ckvalue[mode=math]{results/metrics.json}{half}}",
+            "\\texttt{\\ckvalue[mode=math]{results/metrics.json}{half}}",
             "$0.5$",
         ),
     }
@@ -715,7 +727,30 @@ def test_build_ck_components(tmp_dir):
             "\\ckfigure[width=1cm]{figures/b.pdf}\n"
             "\\end{document}\n"
         )
-    for name in ["group", "fonts"]:
+    # A document can keep every number in the math font, which some siunitx
+    # settings need, and siunitx's version 2 lacks the options to match text
+    for name, preamble, shown in [
+        (
+            "mathfont",
+            "\\usepackage[math]{calkit}\n"
+            "\\sisetup{exponent-product=\\mathbin{\\cdot}}\n",
+            "\\ckvalue[.1m]{results/metrics.json}{neg}",
+        ),
+        (
+            "siunitx2",
+            "\\usepackage{siunitx}[=v2]\n\\usepackage{calkit}\n",
+            "\\ckvalue{results/metrics.json}{neg}",
+        ),
+    ]:
+        with open(f"paper/{name}.tex", "w") as f:
+            f.write(
+                f"\\documentclass{{article}}\n{preamble}"
+                f"\\begin{{document}}\n\\setbox0\\hbox{{\\texttt{{{shown}}}}}\n"
+                "\\setbox2\\hbox{$-1.4\\cdot10^{-1}$}\n"
+                "\\typeout{Width all: \\the\\wd0/\\the\\wd2}\nText.\n"
+                "\\end{document}\n"
+            )
+    for name in ["group", "fonts", "mathfont", "siunitx2"]:
         out = subprocess.run(
             ["calkit", "latex", "build", f"paper/{name}.tex"],
             capture_output=True,
@@ -737,21 +772,31 @@ def test_build_ck_components(tmp_dir):
     for name, (shown, typed) in widths.items():
         assert shown == typed, name
     assert "_calkit/figures/b.pdf" in log
-    assert "multiple pdfs with page group" not in log
+    # TeX wraps its log's lines
+    assert "multiple pdfs with page group" not in log.replace("\n", "")
+    with open("paper/mathfont.log", errors="replace") as f:
+        m = re.search(r"Width all: (\S+)/(\S+)", f.read())
+    assert m is not None and m.group(1) == m.group(2)
     # A Word copy has the same signs, as text, and its figure, though the
-    # document leaves loading graphicx to calkit
+    # document leaves loading graphicx to calkit, and inputs a document of
+    # its own
     soffice = calkit.docx.find_soffice()
     if soffice and calkit.docx.libreoffice_has_math(soffice):
         with open("paper/word.tex", "w") as f:
             f.write(
-                "\\documentclass{article}\n\\usepackage{calkit}\n"
-                "\\begin{document}\n"
+                "\\documentclass{article}\n\\usepackage{standalone}\n"
+                "\\usepackage{calkit}\n\\begin{document}\n\\input{child}\n"
                 "Signs: \\ckvalue[.1m]{results/metrics.json}{neg}.\n\n"
                 "\\ckfigure[width=1cm]{figures/plot.png}\n"
                 "\\end{document}\n"
             )
+        with open("paper/child.tex", "w") as f:
+            f.write(
+                "\\documentclass{standalone}\n\\begin{document}\nChild.\n"
+                "\\end{document}\n"
+            )
         for args in [
-            ["map-components", "paper/word.tex"],
+            ["build", "paper/word.tex"],
             [
                 "to-docx",
                 "--engine=libreoffice",
@@ -767,7 +812,9 @@ def test_build_ck_components(tmp_dir):
             assert any(n.startswith("word/media/") for n in z.namelist())
             xml = z.read("word/document.xml").decode()
         shown = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))
-        assert "Signs:\u22121.4\u00d710\u22121." in "".join(shown.split())
+        assert "".join(shown.split()) == (
+            "Child.Signs:\u22121.4\u00d710\u22121."
+        )
 
 
 @skipif_windows_default_tex

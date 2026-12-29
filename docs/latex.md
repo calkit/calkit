@@ -316,7 +316,7 @@ Markdown, Quarto, Google Docs and Slides, and question answers take it too.
 <!-- TODO: needs human review -->
 
 `m`, for math, is the same as `e` in LaTeX, where siunitx always writes
-scientific notation as math.
+scientific notation with × and a raised exponent.
 It's for documents where `e` would write, e.g., 1.23e-04:
 Markdown, Quarto, MyST, and question answers write it as inline math,
 e.g., `$1.23 \times 10^{-4}$`,
@@ -352,7 +352,8 @@ A number prints in the font of the text around it, e.g., bold in a heading,
 with a minus sign rather than a hyphen.
 For the math font, put it in math, e.g.,
 `$x = \ckvalue[.2f]{results/metrics.json}{x}$`,
-or use siunitx's `mode=math` as the format.
+or load the package with `\usepackage[math]{calkit}` for every number.
+`\sisetup` can't change the font of Calkit's numbers without that option.
 
 `\ckvalue` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.

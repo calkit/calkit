@@ -357,6 +357,8 @@ def test_get_latex_comments_detached(
         content.replace(highlight, '{text: "turbine wakes", detached: true}')
     )
     repo.git.commit("-am", "Detach")
+    # Comments are read from the remote's branch
+    repo.git.push("origin", repo.active_branch.name)
     project = SimpleNamespace(
         path=None,
         id=uuid.uuid4(),

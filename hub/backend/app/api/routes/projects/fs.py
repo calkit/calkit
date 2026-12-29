@@ -332,26 +332,32 @@ def post_project_fs_op(
             project_prefix = ""
             if st.is_dedicated:
                 project_prefix = f"{owner_name}/{project_name}/"
+            # And under the project's name when the folder is named otherwise
+            stored_prefix = (
+                st.make_container_path(owner_name, project_name) + "/"
+            )
+
+            def make_name(stored_path: str) -> str:
+                name = _strip_data_prefix(stored_path, data_prefix)
+                if not st.is_dedicated and name.startswith(stored_prefix):
+                    rest = name.removeprefix(stored_prefix)
+                    return f"{owner_name}/{project_name}/{rest}"
+                return project_prefix + name
+
             for item in found:
                 if req.detail:
                     if isinstance(item, str):
                         item = {"name": item, "Key": item}
-                    name = project_prefix + _strip_data_prefix(
-                        item.get("name", ""), data_prefix
-                    )
+                    name = make_name(item.get("name", ""))
                     item = item | {
                         "name": name,
-                        "Key": project_prefix
-                        + _strip_data_prefix(
-                            item.get("Key", item.get("name", "")),
-                            data_prefix,
+                        "Key": make_name(
+                            item.get("Key", item.get("name", ""))
                         ),
                     }
                     merged.setdefault(name, item)
                 else:
-                    name = project_prefix + _strip_data_prefix(
-                        item, data_prefix
-                    )
+                    name = make_name(item)
                     merged.setdefault(name, name)
         return FsOpResponse(
             backend=backend,

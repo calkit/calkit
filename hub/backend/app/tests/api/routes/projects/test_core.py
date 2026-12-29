@@ -8858,3 +8858,67 @@ questions:
                 else "It's {speedup} times faster"
             )
     assert not any("figthumb" in key for key in cached)
+
+
+def test_delete_subproject_storage(client: TestClient, db: Session) -> None:
+    def add_nested(name: str, path: str | None) -> Project:
+        nested = Project(
+            subproject_name=name,
+            title=name,
+            git_repo_url=(
+                project.git_repo_url
+                if path
+                else f"https://github.com/someone/{name}"
+            ),
+            path=path,
+            owner_account_id=project.owner_account_id,
+            superproject_id=project.id,
+        )
+        db.add(nested)
+        db.commit()
+        return nested
+
+    project, headers = _make_owner_with_project(db, client)
+    owner_name = project.owner_account.name
+    # A folder's files are its superproject's, so they always stay, and a
+    # submodule's are only deleted by someone who can write to its repo
+    for by_id in (True, False):
+        for name, path, access, status_code, deleted in [
+            ("figs", "figs", None, 200, False),
+            ("solver", None, None, 403, False),
+            ("solver", None, "read", 403, False),
+            ("solver", None, "write", 200, True),
+        ]:
+            nested = projects_module.find_project(
+                db, owner_name, f"{project.name}~{name}"
+            ) or add_nested(name, path)
+            nested_id = nested.id
+            url = (
+                f"/projects/{nested_id}"
+                if by_id
+                else f"/projects/{owner_name}/{nested.address}"
+            )
+
+            def set_access(session: Any, project: Project, user: Any) -> None:
+                project.current_user_access = access  # type: ignore[assignment]
+
+            with (
+                patch("app.storage.delete_project_objects") as delete_objects,
+                patch.object(
+                    projects_module,
+                    "_resolve_github_collaborator_access",
+                    side_effect=set_access,
+                ),
+                patch("app.github.repo_is_public", return_value=False),
+            ):
+                response = client.delete(
+                    url, headers=headers, params={"delete_hub_storage": True}
+                )
+            assert response.status_code == status_code, response.text
+            assert delete_objects.called == deleted
+            db.expire_all()
+            assert (db.get(Project, nested_id) is None) == (status_code == 200)
+    # Taking it off the hub without its files only takes owning the project
+    nested_id = add_nested("solver", None).id
+    response = client.delete(f"/projects/{nested_id}", headers=headers)
+    assert response.status_code == 200, response.text

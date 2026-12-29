@@ -28,6 +28,7 @@ def _fake_project(
         id=uuid.uuid4(),
         dvc_storage_id=dvc_storage_id,
         storage_history=storage_history or [],
+        superproject_id=None,
     )
 
 
@@ -84,6 +85,7 @@ def test_get_dvc_file_lowercases_owner_and_project_name(
         project_name="testproject",
         idx=IDX,
         md5=MD5,
+        folder=None,
     )
 
 
@@ -171,6 +173,7 @@ def test_post_dvc_file_lowercases_owner_and_project_name(
         project_name="myproject",
         idx=idx,
         md5=md5,
+        folder=None,
     )
     mock_invalidate.assert_called_once_with("myorg")
 
@@ -303,3 +306,68 @@ def test_dvc_file_refused_for_external_storage(
         resp = client.get(GET_URL, headers=headers)
     assert resp.status_code == 400
     assert "ck://" in resp.json()["detail"]
+
+
+def test_dvc_file_nested_submodule(
+    client: TestClient, normal_user_token_headers: dict[str, str]
+) -> None:
+    from fsspec.implementations.memory import (  # type: ignore[import-untyped]
+        MemoryFileSystem,
+    )
+
+    headers = _dvc_scope_headers(client, normal_user_token_headers)
+    project = _fake_project()
+    project.superproject_id = uuid.uuid4()
+    project.path = None
+    project.git_repo_url = "https://github.com/someone/solver"
+    project.root = SimpleNamespace(address="paper")
+    project.superproject = project.root
+    project.root.superproject_id = None
+    fs = MemoryFileSystem()
+    prefix = f"/{project.id.hex}"
+
+    def make_url(content: bytes, project_name: str = "paper~solver") -> str:
+        digest = hashlib.md5(content).hexdigest()
+        return (
+            f"/projects/someone/{project_name}/dvc/files/md5/"
+            f"{digest[:2]}/{digest[2:]}"
+        )
+
+    with (
+        patch(
+            "app.api.routes.projects.dvc.app.projects.get_project",
+            return_value=project,
+        ) as get_project,
+        patch("app.api.routes.projects.dvc.mixpanel"),
+        patch("app.api.routes.projects.dvc.get_object_fs", return_value=fs),
+        patch(
+            "app.api.routes.projects.dvc.get_storage_usage", return_value=0.1
+        ),
+        patch("app.storage.get_data_prefix", return_value=prefix),
+        patch(
+            "app.api.routes.projects.dvc.get_data_prefix", return_value=prefix
+        ),
+        patch("app.api.routes.projects.dvc.remove_gcs_content_type"),
+    ):
+        # Its files go in its own folder
+        response = client.post(
+            make_url(b"new"), headers=headers, content=b"new"
+        )
+        assert response.status_code == 200, response.text
+        (stored,) = fs.find(prefix)
+        assert stored.startswith(f"{prefix}/someone/paper~someone~solver/")
+        # Ones pushed before it had one are still found
+        digest = hashlib.md5(b"old").hexdigest()
+        fs.pipe(
+            f"{prefix}/someone/paper/files/md5/{digest[:2]}/{digest[2:]}",
+            b"old",
+        )
+        for content in (b"new", b"old"):
+            response = client.get(make_url(content), headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.content == content
+        # Its superproject only has its own
+        get_project.return_value = _fake_project()
+        for content, status_code in [(b"new", 404), (b"old", 200)]:
+            response = client.get(make_url(content, "paper"), headers=headers)
+            assert response.status_code == status_code

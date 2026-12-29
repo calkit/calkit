@@ -257,7 +257,7 @@ def make_md5_fpaths(
     """Paths a DVC object may be at in one storage, current layout first.
 
     Only the hub's own storage has objects in the legacy layout, without
-    ``files/md5``.
+    ``files/md5``, all of them from before any project had its own folder.
     """
     idx, rest = md5[:2], md5[2:]
     fpaths = [
@@ -265,7 +265,7 @@ def make_md5_fpaths(
             owner_name, project_name, f"files/md5/{idx}/{rest}"
         )
     ]
-    if storage.resource is None:
+    if storage.resource is None and storage.folder is None:
         top_name = project_name.split(SUBPROJECT_SEP, 1)[0]
         fpaths.append(
             f"{storage.data_prefix}/{owner_name}/{top_name}/{idx}/{rest}"

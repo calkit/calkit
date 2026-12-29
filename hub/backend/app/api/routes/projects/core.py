@@ -2175,9 +2175,8 @@ def delete_project(
             current_user=current_user,
             min_access_level="owner",
         )
-    # A subproject's objects are its superproject's, so they stay
-    if delete_hub_storage and project.superproject_id is None:
-        _delete_project_objects(project)
+    if delete_hub_storage:
+        _delete_project_objects(session, project, current_user)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,
@@ -2240,10 +2239,25 @@ def _delete_with_subprojects(session: Session, project: Project) -> None:
     )
 
 
-def _delete_project_objects(project: Project) -> None:
+def _delete_project_objects(
+    session: Session, project: Project, current_user: User
+) -> None:
+    if project.superproject_id is not None:
+        # A subproject's objects are its superproject's, so they stay
+        if project.path is not None:
+            return
+        # A submodule's are its own, so they're for those who can write to it
+        if not current_user.is_superuser:
+            app.projects.get_project(
+                session=session,
+                owner_name=project.owner_account_name,
+                project_name=project.address,
+                current_user=current_user,
+                min_access_level="write",
+            )
     # Before the project itself, so a failure leaves it to try again
     try:
-        app.storage.delete_project_objects(project)
+        app.storage.delete_project_objects(session, project)
     except Exception:
         logger.exception(f"Failed to delete storage for {project.address}")
         raise HTTPException(502, "Failed to delete project storage")
@@ -2265,9 +2279,8 @@ def delete_project_by_id(
     # TODO: Check for collaborator access
     if project.owner != current_user and not current_user.is_superuser:
         raise HTTPException(403)
-    # A subproject's objects are its superproject's, so they stay
-    if delete_hub_storage and project.superproject_id is None:
-        _delete_project_objects(project)
+    if delete_hub_storage:
+        _delete_project_objects(session, project, current_user)
     mixpanel.user_deleted_project(
         current_user,
         project.owner_account_name,

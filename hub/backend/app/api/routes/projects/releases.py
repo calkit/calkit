@@ -561,6 +561,7 @@ def post_project_release(
                     ck_info=ck_info,
                     dvc_lock_outs=dvc_lock_outs,
                     zip_path_map=zip_path_map,
+                    current_user=current_user,
                 )
             except Exception:
                 raise HTTPException(
@@ -847,6 +848,7 @@ def post_github_release(
                 ck_info=tree_ck_info,
                 dvc_lock_outs=dvc_lock_outs,
                 zip_path_map=zip_path_map,
+                current_user=current_user,
             )
         except Exception:
             raise HTTPException(
@@ -2085,6 +2087,7 @@ def get_release_content(
         ck_info=ck_info,
         dvc_lock_outs=dvc_lock_outs,
         zip_path_map=zip_path_map,
+        current_user=release.created_by,
     )
     return item
 
@@ -2128,6 +2131,7 @@ def get_release_contents(
         repo=repo,
         path=path,
         ref=release.git_rev,
+        current_user=release.created_by,
     )
 
 

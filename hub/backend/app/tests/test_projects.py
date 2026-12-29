@@ -19,8 +19,16 @@ import app.storage
 import app.users
 from app.config import settings
 from app.core import utcnow
-from app.models import Account, Project, StorageResource, UserCreate
+from app.models import (
+    ROLE_IDS,
+    Account,
+    Project,
+    StorageResource,
+    UserCreate,
+    UserProjectAccess,
+)
 from app.storage import ProjectStorage
+from app.tests import create_random_user
 
 
 def _make_project() -> Project:
@@ -2142,7 +2150,7 @@ def test_drop_stale_lock_stages() -> None:
     assert drop_stale_lock_stages({}, dvc_yaml) == {}
 
 
-def test_find_out_object(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str, str, list[ProjectStorage]]] = []
     storage = ProjectStorage(backend="s3", fs=None, data_prefix="s3://b/data")
 
@@ -2166,15 +2174,64 @@ def test_find_out_object(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert calls[-1][3] == [storage]
     # An import from another Calkit project is a pointer whose bytes only
-    # live in the source project's storage, which is the hub's own when the
-    # source isn't found
-    out = {"md5": "def", "remote": "calkit:them/source", "push": False}
-    assert app.projects.find_out_object(project, out, [storage]) == (
-        storage,
-        "/them/source/def",
+    # live in the source project's storage, for those who can read it
+    them, reader, other = (create_random_user(db) for _ in range(3))
+    them_name = them.account.name
+    source = Project(
+        name=f"source-{uuid.uuid4().hex[:8]}",
+        title="Source",
+        git_repo_url="https://github.com/someone/source",
+        owner_account_id=them.account.id,
+        is_public=False,
     )
+    db.add(source)
+    db.commit()
+    db.add(
+        UserProjectAccess(
+            user_id=reader.id, project_id=source.id, role_id=ROLE_IDS["read"]
+        )
+    )
+    db.commit()
+    source_name = source.name
+    out = {"md5": "def", "remote": f"calkit:{them_name}/{source_name}"}
+    found = (storage, f"/{them_name}/{source_name}/def")
+    n_lookups = len(calls)
+    monkeypatch.setattr(
+        app.projects, "_resolve_github_collaborator_access", lambda *a: None
+    )
+    for is_public in (False, True):
+        source.is_public = is_public
+        db.add(source)
+        db.commit()
+        for user, can_read in [
+            (them, True),
+            (reader, True),
+            (other, is_public),
+            (None, is_public),
+        ]:
+            assert app.projects.find_out_object(
+                project, out, [storage], current_user=user
+            ) == (found if can_read else None)
+    assert [c[:2] for c in calls[n_lookups:]] == [(them_name, source_name)] * 6
+    # It's looked up in the source's storage, not the importing project's
     assert [s.resource for s in calls[-1][3]] == [None]
     assert calls[-1][3] != [storage]
+    # One that's not on the hub has none
+    out = {"md5": "def", "remote": "calkit:them/missing", "push": False}
+    assert (
+        app.projects.find_out_object(
+            project, out, [storage], current_user=them
+        )
+        is None
+    )
+    # One naming the project itself is its own
+    out = {"md5": "def", "remote": f"calkit:{owner}/project-name"}
+    assert app.projects.find_out_object(project, out, [storage]) == (
+        storage,
+        f"/{owner}/project-name/def",
+    )
+    assert calls[-1][3] == [storage]
+    n_lookups = len(calls)
     # Other remotes (a plain DVC remote name) stay local, and no md5 means
     # nothing to look up
     out = {"md5": "ghi", "remote": "s3"}
@@ -2183,11 +2240,7 @@ def test_find_out_object(monkeypatch: pytest.MonkeyPatch) -> None:
         f"/{owner}/project-name/ghi",
     )
     assert app.projects.find_out_object(project, {}, [storage]) is None
-    assert [c[:2] for c in calls] == [
-        (owner, "project-name"),
-        ("them", "source"),
-        (owner, "project-name"),
-    ]
+    assert [c[:2] for c in calls[n_lookups:]] == [(owner, "project-name")]
 
 
 def test_dvc_objects_fall_back_through_storage_locations(

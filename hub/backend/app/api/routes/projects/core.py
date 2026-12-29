@@ -2700,6 +2700,7 @@ def get_project_contents(
             repo=repo,
             path=path,
             ref=ref,
+            current_user=current_user,
         )
     )
     # With no ref, contents come from the live checkout, which is HEAD
@@ -2832,6 +2833,8 @@ def get_project_dvc_output_text_diff(
                 ),
                 path,
                 pdftext.MAX_PDF_BYTES,
+                session=session,
+                current_user=current_user,
                 dvc_only=True,
             )
         except HTTPException as e:
@@ -3075,6 +3078,7 @@ def _resolve_result_value(
     path: str,
     key: str,
     cache: dict[tuple[str | None, str], dict | None],
+    current_user: User | None = None,
 ) -> str | None:
     """Read a result file and return the value at ``key`` as a string.
 
@@ -3089,7 +3093,11 @@ def _resolve_result_value(
         data: dict | None = None
         try:
             item = app.projects.get_contents_from_repo(
-                project=project, repo=repo, path=path, ref=ref
+                project=project,
+                repo=repo,
+                path=path,
+                ref=ref,
+                current_user=current_user,
             )
             if item.content is not None:
                 text = base64.b64decode(item.content).decode("utf-8")
@@ -3125,6 +3133,7 @@ def _evidence_values(
     ref: str | None,
     evidence_ck: list,
     cache: dict[tuple[str | None, str], dict | None],
+    current_user: User | None = None,
 ) -> dict[str, Any]:
     """What a question's templates can refer to, keyed by evidence name.
 
@@ -3152,6 +3161,7 @@ def _evidence_values(
                 path=path,
                 key=next(iter(keys.values())),
                 cache=cache,
+                current_user=current_user,
             )
         data = cache.get(cache_key)
         if not isinstance(data, dict):
@@ -3364,6 +3374,7 @@ def _build_question_evidence(
     evidence_ck: list,
     lookups_by_ref: dict[str | None, _EvidenceLookups],
     result_value_cache: dict[tuple[str | None, str], dict | None],
+    current_user: User | None = None,
 ) -> list[QuestionEvidence]:
     """Turn calkit.yaml evidence entries into resolved QuestionEvidence.
 
@@ -3450,6 +3461,7 @@ def _build_question_evidence(
                     path=path,
                     key=item.key,
                     cache=result_value_cache,
+                    current_user=current_user,
                 )
             elif item.kind == "result" and isinstance(ev.get("values"), dict):
                 item.values = [
@@ -3463,6 +3475,7 @@ def _build_question_evidence(
                             path=path,
                             key=key,
                             cache=result_value_cache,
+                            current_user=current_user,
                         ),
                     )
                     for name, key in calkit.questions.named_keys(ev).items()
@@ -3482,6 +3495,7 @@ def _build_questions_public(
     session: Session,
     ref: str | None,
     ck_info: dict,
+    current_user: User | None = None,
 ) -> list[QuestionPublic]:
     """Merge synced DB questions (for id/number) with the richer calkit.yaml
     question objects, resolving any figure/result evidence.
@@ -3586,6 +3600,7 @@ def _build_questions_public(
                     ref=ev_ref,
                     ctx=fig_ctx,
                     figures=cited,
+                    current_user=current_user,
                 )
             }
         results_by_path: dict[tuple[str, str | None], Result] = {}
@@ -3753,6 +3768,7 @@ def _build_questions_public(
             ref=ref,
             evidence_ck=_evidence_of(q_ck),
             cache=result_value_cache,
+            current_user=current_user,
         )
         hypothesis = _render_template(hypothesis, values)
         approach = _render_template(approach, values)
@@ -3764,6 +3780,7 @@ def _build_questions_public(
             evidence_ck=_evidence_of(q_ck),
             lookups_by_ref=lookups_by_ref,
             result_value_cache=result_value_cache,
+            current_user=current_user,
         )
         for item in evidence:
             item.explanation = _render_template(item.explanation, values)
@@ -3848,6 +3865,7 @@ def get_project_questions(
         session=session,
         ref=ref,
         ck_info=ck_info,
+        current_user=current_user,
     )
 
 
@@ -4022,6 +4040,7 @@ def put_project_question(
                 ref=None,
                 evidence_ck=existing.get("evidence") or [],
                 cache={},
+                current_user=current_user,
             ),
         )
     ck_questions[idx] = _apply_question_update(
@@ -4042,6 +4061,7 @@ def put_project_question(
         session=session,
         ref=None,
         ck_info=ck_info,
+        current_user=current_user,
     )[idx]
 
 
@@ -4267,6 +4287,7 @@ def _resolve_figures(
     figures: list[dict[str, Any]],
     resolve_content: bool = True,
     thumbnails: bool = False,
+    current_user: User | None = None,
 ) -> list[Figure]:
     """Resolve content, comment counts and stage status for ``figures``.
 
@@ -4295,6 +4316,7 @@ def _resolve_figures(
     _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
+    _ = current_user.id if current_user is not None else None
     # Build comment count map from DB, restricted to the figures we're
     # actually returning.
     paths = [fig["path"] for fig in figures]
@@ -4354,7 +4376,14 @@ def _resolve_figures(
         # parent's commits but not its DVC storage, so a figure tracked by
         # DVC is a different file at the same commit and path. Without this
         # a public fork could be served a private parent's thumbnail.
-        if not sha or project.id is None:
+        #
+        # One imported from another project isn't shared either, since not
+        # everyone who can read this one can read that one.
+        if (
+            not sha
+            or project.id is None
+            or app.projects.file_is_imported(tree, path, ctx.dvc_lock_outs)
+        ):
             return None
         return cache.make_key("figthumb", str(project.id), sha, path)
 
@@ -4378,6 +4407,7 @@ def _resolve_figures(
             dvc_lock_outs=ctx.dvc_lock_outs,
             zip_path_map=ctx.zip_path_map,
             storage_locations=storage_locations,
+            current_user=current_user,
         )
         fig["content"] = item.content
         fig["url"] = item.url
@@ -4515,6 +4545,7 @@ def get_project_figures(
         figures=page,
         resolve_content=include_content or thumbnails,
         thumbnails=thumbnails,
+        current_user=current_user,
     )
     return FiguresPage(
         items=items,
@@ -4646,6 +4677,7 @@ def _build_tables(
     repo: git.Repo,
     ref: str | None,
     resolve_content: bool = True,
+    current_user: User | None = None,
 ) -> list[Table]:
     """Build the list of project tables, declared and auto-detected.
 
@@ -4758,6 +4790,7 @@ def _build_tables(
     _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
+    _ = current_user.id if current_user is not None else None
     # Staleness is best-effort: never let it block the listing.
     stage_statuses = {}
     try:
@@ -4796,6 +4829,7 @@ def _build_tables(
                 dvc_lock_outs=dvc_lock_outs,
                 zip_path_map=zip_path_map,
                 storage_locations=storage_locations,
+                current_user=current_user,
             )
         except Exception as e:
             # A declared table can point at a path that no longer exists at
@@ -4854,6 +4888,7 @@ def get_project_tables(
         repo=repo,
         ref=ref,
         resolve_content=include_content,
+        current_user=current_user,
     )
 
 
@@ -4971,6 +5006,7 @@ def get_project_figure(
         ref=ref,
         ctx=ctx,
         figures=matched[:1],
+        current_user=current_user,
     )[0]
 
 
@@ -6890,6 +6926,7 @@ def get_project_publications(
                     ck_info=ck_info_full,
                     dvc_lock_outs=dvc_lock_outs,
                     zip_path_map=zip_path_map,
+                    current_user=current_user,
                 )
                 # Only worth omitting when there's a URL to fetch it from:
                 # a file small enough to live in Git rather than object
@@ -6959,6 +6996,7 @@ def get_project_publications(
                         ck_info=ck_info_full,
                         dvc_lock_outs=dvc_lock_outs,
                         zip_path_map=zip_path_map,
+                        current_user=current_user,
                     )
                     diff["content"] = (
                         item.content
@@ -9261,6 +9299,7 @@ def get_project_presentations(
                     ck_info=ck_info_full,
                     dvc_lock_outs=dvc_lock_outs,
                     zip_path_map=zip_path_map,
+                    current_user=current_user,
                 )
                 pres["content"] = item.content
                 pres["storage"] = item.storage
@@ -12578,6 +12617,7 @@ def get_project_references(
                             repo=repo,
                             path=file_path,
                             ref=ref,
+                            current_user=current_user,
                         )
                         url = contents_item.url
                     except HTTPException as e:
@@ -14315,6 +14355,7 @@ def get_project_notebooks(
                 ck_info=ck_info_full,
                 dvc_lock_outs=dvc_lock_outs,
                 zip_path_map=zip_path_map,
+                current_user=current_user,
             )
         except HTTPException:
             continue
@@ -14335,6 +14376,7 @@ def get_project_notebooks(
                         path=html_path,
                         ck_info=ck_info_full,
                         dvc_lock_outs=dvc_lock_outs,
+                        current_user=current_user,
                     )
                     notebook["output_format"] = "html"
                     break
@@ -14807,6 +14849,7 @@ def get_project_showcase(
                         repo=repo,
                         path=element_in.figure,
                         ref=ref,
+                        current_user=current_user,
                     )
                 )
             except Exception as e:
@@ -14824,6 +14867,7 @@ def get_project_showcase(
                         repo=repo,
                         path=element_in.publication,
                         ref=ref,
+                        current_user=current_user,
                     )
                 )
                 pub = element_out.publication
@@ -14903,6 +14947,7 @@ def get_project_showcase(
                         repo=repo,
                         path=element_in.notebook,
                         ref=ref,
+                        current_user=current_user,
                     )
                 )
             except Exception as e:

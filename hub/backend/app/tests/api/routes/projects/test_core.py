@@ -1,6 +1,8 @@
 """Tests for app.api.routes.projects.core endpoints."""
 
 import base64
+import hashlib
+import io
 import json
 import os
 import uuid
@@ -34,6 +36,7 @@ from app.models import (
     Project,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
+    User,
     UserCreate,
 )
 from app.models.core import (
@@ -5205,7 +5208,7 @@ def test_evidence_resolves_at_its_own_git_ref() -> None:
     ]
     values = {None: 2.0, "v1.0": 1.0}
 
-    def fake_contents(project, repo, path, ref):
+    def fake_contents(project, repo, path, ref, **kwargs):
         return ContentsItem(
             name="summary.json",
             path=path,
@@ -5349,7 +5352,7 @@ def test_question_evidence_values_documents_and_publications() -> None:
         {"path": "logs/gone.log"},
     ]
 
-    def fake_contents(project, repo, path, ref):
+    def fake_contents(project, repo, path, ref, **kwargs):
         return ContentsItem(
             name="summary.json",
             path=path,
@@ -8622,3 +8625,138 @@ def test_make_comment_issue_footer() -> None:
     )
     assert footer.startswith("<!-- calkit-comment\n")
     assert "rev:" not in footer
+
+
+def test_imported_files_follow_source_access(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    from fsspec.implementations.memory import (  # type: ignore[import-untyped]
+        MemoryFileSystem,
+    )
+    from PIL import Image
+
+    from app.storage import ProjectStorage
+
+    source, owner_headers = _make_owner_with_project(db, client)
+    owner_name = source.owner_account.name
+    # A public project of the same owner, with a figure, a table, and a
+    # result from the private one
+    project = Project(
+        name=f"public-{uuid.uuid4().hex[:8]}",
+        title="Public",
+        git_repo_url=f"https://github.com/{owner_name}/public",
+        owner_account_id=source.owner_account_id,
+        is_public=True,
+    )
+    db.add(project)
+    db.commit()
+    reader_project, reader_headers = _make_owner_with_project(db, client)
+    _, other_headers = _make_owner_with_project(db, client)
+    reader = reader_project.owner
+    assert isinstance(reader, User)
+    db.add(
+        UserProjectAccess(
+            user_id=reader.id, project_id=source.id, role_id=ROLE_IDS["read"]
+        )
+    )
+    db.commit()
+    png = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(png, format="PNG")
+    files = {
+        "figures/wake.png": png.getvalue(),
+        "tables/runs.csv": b"a,b\n1,2\n",
+        "results/summary.json": b'{"speedup": 42}',
+    }
+    repo = git.Repo.init(tmp_path)
+    storage = ProjectStorage(
+        backend="s3", fs=MemoryFileSystem(), data_prefix=f"/{project.name}"
+    )
+    for path, content in files.items():
+        md5 = hashlib.md5(content).hexdigest()
+        storage.fs.pipe(
+            storage.make_project_path(
+                owner_name, source.address, f"files/md5/{md5[:2]}/{md5[2:]}"
+            ),
+            content,
+        )
+        pointer = tmp_path / f"{path}.dvc"
+        pointer.parent.mkdir(exist_ok=True)
+        pointer.write_text(
+            f"outs:\n- md5: {md5}\n  size: {len(content)}\n  hash: md5\n"
+            f"  path: {pointer.stem}\n  push: false\n"
+            f"  remote: calkit:{owner_name}/{source.name}\n"
+        )
+    (tmp_path / "calkit.yaml").write_text(
+        """
+figures:
+  - path: figures/wake.png
+    title: Wake
+tables:
+  - path: tables/runs.csv
+    title: Runs
+results:
+  - path: results/summary.json
+    title: Summary
+questions:
+  - question: How much faster is it?
+    answer: It's {speedup} times faster
+    evidence:
+      - kind: value
+        path: results/summary.json
+        key: speedup
+"""
+    )
+    repo.git.add("-A")
+    repo.git.commit(["-m", "Import files"])
+    url = f"/projects/{owner_name}/{project.name}"
+    cached: dict[str, Any] = {}
+    with (
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch("app.storage.get_internal_storage", return_value=storage),
+        patch(
+            "app.projects.get_project_object_url",
+            return_value="https://signed",
+        ),
+        patch.object(projects_module, "_resolve_github_collaborator_access"),
+        patch("app.cache.get_json", side_effect=cached.get),
+        patch("app.cache.set_json", side_effect=cached.__setitem__),
+    ):
+        # Those who can read the source come first, so anything cached from
+        # their views would show up in the others'
+        for headers, can_read in [
+            (owner_headers, True),
+            (reader_headers, True),
+            (other_headers, False),
+            ({}, False),
+        ]:
+
+            def get(path: str, **params: Any) -> Any:
+                response = client.get(
+                    f"{url}/{path}", headers=headers, params=params
+                )
+                assert response.status_code == 200, response.text
+                return response.json()
+
+            for path, content in files.items():
+                item = get(f"contents/{path}")
+                assert item["path"] == path
+                assert (item["url"] is not None) == can_read
+                assert item["content"] == (
+                    base64.b64encode(content).decode() if can_read else None
+                )
+            (figure,) = get("figures", thumbnails=True)["items"]
+            assert bool(figure.get("thumbnail")) == can_read
+            assert (figure.get("url") is not None) == can_read
+            (figure,) = get("figures")["items"]
+            assert (figure["content"] is not None) == can_read
+            table = next(
+                t for t in get("tables") if t["path"] == "tables/runs.csv"
+            )
+            assert (table["content"] is not None) == can_read
+            (question,) = get("questions")
+            assert question["answer"] == (
+                "It's 42 times faster"
+                if can_read
+                else "It's {speedup} times faster"
+            )
+    assert not any("figthumb" in key for key in cached)

@@ -249,6 +249,7 @@ def post_org(
             name=org_name,
             display_name=display_name,
             github_name=req.github_name,
+            github_id=org_resp.json().get("id"),
         ),
         user_memberships=[
             UserOrgMembership(user=current_user, role_id=ROLE_IDS["owner"])

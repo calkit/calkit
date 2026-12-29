@@ -6244,7 +6244,12 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         if "/collaborators" not in url:
             return SimpleNamespace(
                 status_code=200,
-                json=lambda: {"permissions": get_permissions("admin")},
+                json=lambda: {
+                    "permissions": get_permissions("admin"),
+                    "id": 1,
+                    "owner": {"id": 2},
+                    "created_at": "2020-01-01T00:00:00Z",
+                },
             )
         rest = url.split("/collaborators", 1)[1].strip("/")
         if not rest:
@@ -6687,7 +6692,13 @@ def test_post_project_org_repo_collaborator(
             patch(
                 "app.projects.requests.get",
                 return_value=SimpleNamespace(
-                    status_code=200, json=lambda: {"permission": permission}
+                    status_code=200,
+                    json=lambda: {
+                        "permission": permission,
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
                 ),
             ),
         ):
@@ -8178,7 +8189,12 @@ def test_get_user_overleaf_sync_scans_lazily(
                 return_value=SimpleNamespace(
                     status_code=200,
                     text=json.dumps(ck_info),
-                    json=lambda: {"permission": "none"},
+                    json=lambda: {
+                        "permission": "none",
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
                 ),
             ),
             patch(

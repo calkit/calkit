@@ -1512,6 +1512,7 @@ def post_project(
                         name=github_name.lower(),
                         display_name=github_name,
                         github_name=github_name,
+                        github_id=repo["owner"].get("id"),
                     ),
                     subscription=OrgSubscription(
                         plan_id=0,

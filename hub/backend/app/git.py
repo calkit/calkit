@@ -243,6 +243,15 @@ def shared_read_clone_dir(project: Project) -> str:
     )
 
 
+def _get_checkout_project_id(base_dir: str) -> str | None:
+    """The ID of the project whose checkout *base_dir* was last claimed for."""
+    try:
+        with open(os.path.join(base_dir, "project.txt")) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
 def _claim_checkout_dir(project: Project, base_dir: str) -> None:
     """Empty *base_dir* if what's in it is from another project, since it's
     named for the project's owner and name, which can both be reused.
@@ -254,27 +263,21 @@ def _claim_checkout_dir(project: Project, base_dir: str) -> None:
     project_id = str(project.id)
     marker = os.path.join(base_dir, "project.txt")
     lock_name = "updating.lock"
-
-    def read_marker() -> str | None:
-        try:
-            with open(marker) as f:
-                return f.read()
-        except FileNotFoundError:
-            return None
-
-    if read_marker() == project_id:
+    if _get_checkout_project_id(base_dir) == project_id:
         return
     with FileLock(os.path.join(base_dir, lock_name), timeout=5):
-        claimed_by = read_marker()
+        claimed_by = _get_checkout_project_id(base_dir)
         if claimed_by == project_id:
             return
-        is_ours = False
-        if claimed_by is None:
+        repo_dir = os.path.join(base_dir, "repo")
+        # There may only be a clone from Overleaf in it, which is fine
+        is_ours = claimed_by is None and not os.path.isdir(repo_dir)
+        if claimed_by is None and not is_ours:
             # From before these were marked, so go by whether it was cloned,
             # which is when Git writes this file, after the project was made
             try:
                 cloned = os.path.getmtime(
-                    os.path.join(base_dir, "repo", ".git", "description")
+                    os.path.join(repo_dir, ".git", "description")
                 )
                 is_ours = (
                     project.created is None
@@ -578,6 +581,16 @@ def get_repo(
                 # Whoever holds the lock owns this directory, so re-check
                 # inside it: another worker may have finished the clone while
                 # we waited, in which case there is nothing left to do.
+                # Or claimed it for another project with the same name.
+                if project.id is not None and _get_checkout_project_id(
+                    base_dir
+                ) != str(project.id):
+                    raise HTTPException(
+                        503,
+                        "This project is still being prepared. Try again in "
+                        "a moment.",
+                        headers={"Retry-After": "5"},
+                    )
                 if not os.path.isfile(updated_fpath):
                     # Clone alongside the destination and move it into place
                     # only once git says it finished. `repo_dir` then either

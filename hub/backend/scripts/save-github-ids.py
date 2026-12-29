@@ -2,6 +2,10 @@
 
 Runs on each deploy, and does nothing for those that do. Anything it can't
 find out is left for next time, and never stops the deploy.
+
+The first time, when there are none, accounts whose saved GitHub sign-in has
+expired are matched by username, as they were until then. After that it could
+be someone else's.
 """
 
 import logging
@@ -25,7 +29,9 @@ logger = logging.getLogger(__name__)
 TIME_LIMIT_SECONDS = 120
 
 
-def save_repo_id(project_id: uuid.UUID) -> bool:
+def save_repo_id(
+    project_id: uuid.UUID, app_token: str | None, is_first_run: bool
+) -> bool:
     with Session(engine) as session:
         project = session.get(Project, project_id)
         if project is None or not project.github_repo:
@@ -45,45 +51,91 @@ def save_repo_id(project_id: uuid.UUID) -> bool:
                 except HTTPException:
                     pass
         return save_github_repo_id(
-            session=session, project=project, token=token
+            session=session,
+            project=project,
+            token=token or app_token,
+            allow_moved=is_first_run,
         )
 
 
-def save_account_id(account_id: uuid.UUID) -> bool:
+def save_account_id(
+    account_id: uuid.UUID, app_token: str | None, is_first_run: bool
+) -> bool:
     with Session(engine) as session:
         account = session.get(Account, account_id)
         if account is None:
             return False
-        if (
-            account.user is not None
-            and users.get_github_id(session=session, user=account.user)
-            is not None
-        ):
-            return account.github_id is not None
-        return users.save_github_id_from_username(
-            session=session, account=account
+        if account.user is not None:
+            try:
+                users.get_github_token(session, account.user)
+            except HTTPException as e:
+                # Rather than GitHub being down, when it may still work
+                if e.status_code != 401:
+                    return False
+            else:
+                users.get_github_id(session=session, user=account.user)
+                return account.github_id is not None
+        return is_first_run and users.save_github_id_from_username(
+            session=session, account=account, token=app_token
         )
+
+
+def get_app_token(repos: list[str]) -> str | None:
+    """A token for looking up public things, since GitHub allows few lookups
+    without one, from the first of some repos the app is installed on.
+    """
+    for repo in repos[:20]:
+        owner_name, repo_name = repo.split("/", 1)
+        try:
+            return github.get_app_installation_token(
+                owner_name, repo_name, read_only=True
+            )
+        except github.GitHubAppNotConfigured:
+            return None
+        except (HTTPException, requests.RequestException):
+            continue
+    return None
 
 
 def main() -> None:
     deadline = time.monotonic() + TIME_LIMIT_SECONDS
     with Session(engine) as session:
-        account_ids = session.exec(
-            select(Account.id).where(
-                col(Account.github_id).is_(None),
-                col(Account.github_name).is_not(None),
-            )
-        ).all()
+        is_first_run = (
+            session.exec(
+                select(Account.id).where(col(Account.github_id).is_not(None))
+            ).first()
+            is None
+        )
+        # Project owners first, since their projects' repos are checked
+        # against theirs, and their CI runs sign in with it
+        owner_ids = set(session.exec(select(Project.owner_account_id)).all())
+        account_ids = sorted(
+            session.exec(
+                select(Account.id).where(
+                    col(Account.github_id).is_(None),
+                    col(Account.github_name).is_not(None),
+                )
+            ).all(),
+            key=lambda i: i not in owner_ids,
+        )
+        repos = [
+            p.github_repo
+            for p in session.exec(select(Project)).all()
+            if p.github_repo
+        ]
         project_ids = session.exec(
             select(Project.id).where(col(Project.github_repo_id).is_(None))
         ).all()
+    app_token = get_app_token(repos) if account_ids or project_ids else None
 
     def run(job: tuple) -> str:
         save, row_id = job
         if time.monotonic() > deadline:
             return "skipped"
         try:
-            return "saved" if save(row_id) else "unknown"
+            return (
+                "saved" if save(row_id, app_token, is_first_run) else "unknown"
+            )
         except (requests.RequestException, HTTPException) as e:
             logger.info(f"No GitHub ID for {row_id}: {e}")
             return "unknown"

@@ -215,6 +215,8 @@ def _resolve_github_collaborator_access(
     repo = project.github_repo
     repo_id = project.github_repo_id
     owner_github_id = project.owner_account.github_id
+    project_created = project.created
+    is_unrelated = False
 
     def save_cached(github_access: str | None, updated: datetime) -> None:
         # Unless it's been changed since, e.g., by an admin removing them
@@ -231,39 +233,38 @@ def _resolve_github_collaborator_access(
         project.current_user_access = cast(Any, github_access)
 
     def ask_github(token: str) -> requests.Response:
-        nonlocal repo_id
+        nonlocal repo_id, is_unrelated
         headers = {"Authorization": f"Bearer {token}"}
         timeout = 5 if is_cached else 15
 
         def get_permission() -> requests.Response:
-            # By ID if it's known, since another repo can take its name
-            repo_path = (
-                f"repositories/{repo_id}" if repo_id else f"repos/{repo}"
-            )
+            # By ID, since another repo can take its name
             return requests.get(
-                f"https://api.github.com/{repo_path}"
+                f"https://api.github.com/repositories/{repo_id}"
                 f"/collaborators/{github_username}/permission",
                 headers=headers,
                 timeout=timeout,
             )
 
-        resp = get_permission()
-        if resp.status_code != 404 or not repo_id or not owner_github_id:
+        resp = get_permission() if repo_id else None
+        if resp is not None and (
+            resp.status_code != 404 or not owner_github_id
+        ):
             return resp
-        # Its owner may have deleted it and made it again
+        # Its ID isn't known, or its owner may have made it again
         repo_resp = requests.get(
             f"https://api.github.com/repos/{repo}",
             headers=headers,
             timeout=timeout,
         )
         if repo_resp.status_code != 200:
-            return resp
+            return repo_resp if resp is None else resp
         repo_info = repo_resp.json()
-        if (
-            repo_info["id"] == repo_id
-            or repo_info["owner"]["id"] != owner_github_id
+        if repo_info["id"] == repo_id or not is_owners_repo(
+            repo_info, owner_github_id, project_created
         ):
-            return resp
+            is_unrelated = resp is None
+            return repo_resp if resp is None else resp
         repo_id = repo_info["id"]
         session.exec(
             sqlalchemy.update(Project)
@@ -276,13 +277,31 @@ def _resolve_github_collaborator_access(
     # Query GitHub for permissions
     logger.info("Fetching permissions from GitHub")
     resp = None
+    is_down = False
     try:
         resp = ask_github(app.users.get_github_token(session, current_user))
     except (HTTPException, requests.RequestException) as e:
         logger.warning(f"Failed to fetch permissions from GitHub: {e}")
-    # The user's own token can't always say, e.g., if they've signed out of
-    # the app on GitHub, but the app's can if it's installed on the repo
-    if is_cached and repo and (resp is None or resp.status_code != 200):
+        is_down = not isinstance(e, HTTPException) or e.status_code >= 500
+    # The user's own token can't always say if they still have access, e.g.,
+    # if they've signed out of the app on GitHub, but the app's can if it's
+    # installed on the repo and it's certain who they are there
+    if (
+        cached_access is not None
+        and github_id
+        and repo
+        and not is_down
+        and not is_unrelated
+        and (
+            resp is None
+            or (
+                resp.status_code != 200
+                and not (
+                    resp.status_code == 403 and "push access" in resp.text
+                )
+            )
+        )
+    ):
         repo_owner, repo_name = repo.split("/", 1)
         try:
             app_resp = ask_github(
@@ -292,11 +311,16 @@ def _resolve_github_collaborator_access(
             )
             if app_resp.status_code == 200:
                 resp = app_resp
-        except (
-            app.github.GitHubAppNotConfigured,
-            HTTPException,
-            requests.RequestException,
-        ) as e:
+                # Anyone can read a public repo, which says nothing about a
+                # project that isn't
+                app_says_read = app_resp.json().get("permission") == "read"
+                if (
+                    app_says_read
+                    and not project.is_public
+                    and app.github.repo_is_public(repo) is not False
+                ):
+                    is_unrelated = True
+        except Exception as e:
             logger.info(f"No answer from GitHub for the app: {e}")
     # Not an answer about the user, so not one to keep, nor a reason to take
     # away access they had, unless it's that they can't push
@@ -320,7 +344,10 @@ def _resolve_github_collaborator_access(
                 cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
             )
         return
-    if resp.status_code == 200:
+    if is_unrelated:
+        permissions = None
+        logger.info("GitHub's answer isn't about this project")
+    elif resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
         permission_info = resp.json()
         permissions = permission_info["permission"]
@@ -876,11 +903,31 @@ def normalize_project_path(path: str | None) -> str | None:
     return path
 
 
-def save_github_repo_id(
-    *, session: Session, project: Project, token: str | None = None
+def is_owners_repo(
+    repo_info: dict[str, Any],
+    owner_github_id: int | None,
+    project_created: datetime | None,
 ) -> bool:
-    """Save the ID of a project's GitHub repo, unless the repo is newer than
-    the project, since it's then not the one it was made from.
+    """Whether the GitHub repo with a project's repo's name is its owner's,
+    rather than one of someone who has the name now, or if it's not known who
+    its owner is on GitHub, whether it's at least as old as the project.
+    """
+    if owner_github_id is not None:
+        return bool(repo_info["owner"]["id"] == owner_github_id)
+    return app.github.made_before(repo_info, project_created)
+
+
+def save_github_repo_id(
+    *,
+    session: Session,
+    project: Project,
+    token: str | None = None,
+    allow_moved: bool = False,
+) -> bool:
+    """Save the ID of a project's GitHub repo, unless it's not its owner's.
+
+    ``allow_moved`` also takes one GitHub redirects to, e.g., since it was
+    transferred, if it's at least as old as the project.
     """
     resp = requests.get(
         f"https://api.github.com/repos/{project.github_repo}",
@@ -890,7 +937,16 @@ def save_github_repo_id(
     if resp.status_code != 200:
         return False
     info = resp.json()
-    if not app.github.made_before(info, project.created):
+    was_moved = (
+        info["full_name"].lower() != (project.github_repo or "").lower()
+    )
+    if not is_owners_repo(
+        info, project.owner_account.github_id, project.created
+    ) and not (
+        allow_moved
+        and was_moved
+        and app.github.made_before(info, project.created)
+    ):
         return False
     project.github_repo_id = info["id"]
     session.add(project)

@@ -889,7 +889,12 @@ def test_get_project_org_owned(db: Session) -> None:
                 "app.projects.requests.get",
                 return_value=SimpleNamespace(
                     status_code=github_status,
-                    json=lambda: {"permission": github_permission},
+                    json=lambda: {
+                        "permission": github_permission,
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
                     headers={},
                     text=github_text,
                 ),
@@ -1054,12 +1059,14 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
     repos: dict[int, dict[str, Any]] = {}
     names: dict[str, int] = {}
     asked_with: list[str] = []
+    is_public_repo = False
 
     def fake_get(
         url: str, headers: dict[str, str], timeout: int
     ) -> SimpleNamespace:
         token = headers["Authorization"].removeprefix("Bearer ")
-        asked_with.append(token)
+        if token not in asked_with:
+            asked_with.append(token)
         path = url.removeprefix("https://api.github.com/")
         parts = path.split("/")
         if parts[0] == "repositories":
@@ -1067,7 +1074,7 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
         else:
             repo_id = names.get("/".join(parts[1:3]))
         info = repos.get(repo_id or 0)
-        if info is None:
+        if info is None or token in info.get("hidden_from", []):
             return SimpleNamespace(
                 status_code=404, json=dict, text="", headers={}
             )
@@ -1079,6 +1086,7 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
         else:
             body = {
                 "id": repo_id,
+                "full_name": info.get("full_name", repo),
                 "owner": {"id": info["owner_id"]},
                 "created_at": info["created_at"],
             }
@@ -1096,6 +1104,7 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
             patch("app.users.get_github_token", side_effect=[token]),
             patch("app.projects.requests.get", side_effect=fake_get),
             patch("app.github.get_app_installation_token", return_value="app"),
+            patch("app.github.repo_is_public", return_value=is_public_repo),
         ):
             try:
                 return app.projects.get_project(
@@ -1108,24 +1117,56 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
                 assert e.status_code == 403
                 return None
 
-    def save_repo_id() -> bool:
+    def save_repo_id(allow_moved: bool = False) -> bool:
         with patch("app.projects.requests.get", side_effect=fake_get):
             return app.projects.save_github_repo_id(
-                session=db, project=project, token="app"
+                session=db,
+                project=project,
+                token="app",
+                allow_moved=allow_moved,
             )
 
+    def set_ids(owner_github_id: int | None, repo_id: int | None) -> None:
+        owner.account.github_id = owner_github_id
+        project.github_repo_id = repo_id
+        db.add(owner.account)
+        db.add(project)
+        db.commit()
+
     username = f"user{suffix}"
-    # A repo newer than the project isn't the one it was made from
+    # Before the repo's ID is known, one that isn't its owner's says nothing,
+    # however old it is
     names[repo] = 1
+    repos[1] = {
+        "owner_id": base_id + 1,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+    }
+    assert access() is None
+    assert not save_repo_id()
+    assert not save_repo_id(allow_moved=True)
+    # Nor one newer than the project, if it's not known who its owner is
+    set_ids(None, None)
+    repos[1]["created_at"] = (
+        f"{created + timedelta(days=1):%Y-%m-%dT%H:%M:%S}Z"
+    )
+    assert access() is None
+    assert not save_repo_id()
+    repos[1]["created_at"] = "2020-01-01T00:00:00Z"
+    assert access() == "admin"
+    db.refresh(project)
+    assert project.github_repo_id == 1
+    # One that's been transferred is only taken when that's allowed
+    set_ids(base_id, None)
+    repos[1]["full_name"] = f"other/{name}"
+    assert not save_repo_id()
+    assert save_repo_id(allow_moved=True)
+    set_ids(base_id, None)
     repos[1] = {
         "owner_id": base_id,
         "access": {username: "write"},
-        "created_at": f"{created + timedelta(days=1):%Y-%m-%dT%H:%M:%S}Z",
+        "created_at": "2020-01-01T00:00:00Z",
     }
-    assert not save_repo_id()
-    repos[1]["created_at"] = f"{created:%Y-%m-%dT%H:%M:%S}Z"
-    assert save_repo_id()
-    assert project.github_repo_id == 1
     assert access() == "write"
     # Another repo with its name says nothing about it
     names[repo] = 2
@@ -1147,24 +1188,53 @@ def test_get_project_checks_github_repo_by_id(db: Session) -> None:
     assert access() is None
     del repos[2]["answer_id"]
     assert access() == "admin"
-    # The app is asked if their own token can't be used, whatever the reason
-    for error in [
-        HTTPException(401, "GitHub token refresh failed"),
-        HTTPException(502, "Couldn't reach GitHub"),
-        requests.ConnectionError("down"),
-    ]:
+    # The app is asked if their own token can't be used, unless that's from
+    # GitHub being down
+    no_token = HTTPException(401, "GitHub token refresh failed")
+    cases: list[tuple[Exception, list[str]]] = [
+        (no_token, ["app"]),
+        (HTTPException(502, "Couldn't reach GitHub"), []),
+        (requests.ConnectionError("down"), []),
+    ]
+    for error, expected in cases:
         asked_with.clear()
         assert access(error) == "admin"
-        assert asked_with == ["app"]
+        assert asked_with == expected
     repos[2]["access"] = {}
-    assert access(HTTPException(401, "GitHub token refresh failed")) is None
+    assert access(no_token) is None
+
+    def set_cached(github_access: str | None) -> None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        assert row is not None
+        row.github_access = github_access
+        db.add(row)
+        db.commit()
+
+    # It isn't asked about someone who had no access, and that anyone can
+    # read a public repo doesn't let them read a project that isn't
+    repos[2] |= {"access": {username: "read"}, "hidden_from": ["user"]}
+    asked_with.clear()
+    assert access() is None
+    assert asked_with == ["user"]
+    for is_public_repo, level in [(False, "read"), (True, None)]:
+        set_cached("write")
+        assert access() == level
+    # Nor about someone it isn't certain of
+    set_cached("write")
+    user.account.github_id = None
+    db.add(user.account)
+    db.commit()
+    asked_with.clear()
+    assert access(no_token) == "write"
+    assert asked_with == []
+    set_cached(None)
     # Nobody's asked about for someone who has no GitHub account
     user.account.github_name = None
     db.add(user.account)
     db.commit()
     repos[2]["access"] = {"None": "admin"}
     asked_with.clear()
-    assert access(HTTPException(401, "No GitHub token")) is None
+    assert access(no_token) is None
     assert asked_with == []
 
 
@@ -1207,6 +1277,7 @@ def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:
         name=f"race-{suffix}",
         title="Race",
         git_repo_url=f"https://github.com/owner{suffix}/race-{suffix}",
+        github_repo_id=1,
         owner_account_id=owner.account.id,
         is_public=True,
     )
@@ -1228,7 +1299,13 @@ def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:
             )
             other.commit()
         return SimpleNamespace(
-            status_code=200, json=lambda: {"permission": "write"}
+            status_code=200,
+            json=lambda: {
+                "permission": "write",
+                "id": 1,
+                "owner": {"id": 2},
+                "created_at": "2020-01-01T00:00:00Z",
+            },
         )
 
     try:

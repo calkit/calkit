@@ -1317,7 +1317,28 @@ def test_get_repo_discards_another_projects_checkout(
     second = make_project("second")
     assert read(second) == "second"
     assert not kept.exists()
-    # As it does if an unmarked one is older than it
+    # Unless it's claimed again while waiting to clone
+    third = make_project("first")
+    claim = app.git._claim_checkout_dir
+
+    def claim_then_lose(project: Any, base_dir: str) -> None:
+        claim(project, base_dir)
+        claim(second, base_dir)
+
+    with monkeypatch.context() as m:
+        m.setattr(app.git, "_claim_checkout_dir", claim_then_lose)
+        with pytest.raises(HTTPException) as e:
+            read(third)
+    assert e.value.status_code == 503
+    assert read(second) == "second"
+    # What's there without a checkout, e.g., an Overleaf project, is kept
+    (base_dir / "project.txt").unlink()
+    (base_dir / "updated.txt").unlink()
+    (base_dir / "repo").rename(tmp_path / "moved")
+    (base_dir / "overleaf").mkdir()
+    assert read(second) == "second"
+    assert (base_dir / "overleaf").is_dir()
+    # It also gets its own if an unmarked one is older than it
     (base_dir / "project.txt").unlink()
     description = base_dir / "repo" / ".git" / "description"
     os.utime(description, (0, 0))

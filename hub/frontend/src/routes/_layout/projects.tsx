@@ -4,6 +4,7 @@ import {
   Container,
   Flex,
   Heading,
+  IconButton,
   Link,
   SkeletonText,
   Table,
@@ -21,11 +22,14 @@ import {
   useNavigate,
 } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
+import { FiTrash } from "react-icons/fi"
 import { useDebounce } from "use-debounce"
 import { z } from "zod"
 
-import { ProjectsService } from "../../client"
+import { type ProjectPublic, ProjectsService } from "../../client"
 import ClearableInput from "../../components/Common/ClearableInput"
+import Delete from "../../components/Common/DeleteAlert"
+import useAuth from "../../hooks/useAuth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 import { safeHref } from "../../lib/strings"
 
@@ -67,6 +71,8 @@ function PublicProjectsTable() {
     navigate({ search: (prev) => ({ ...prev, page }) })
   const [searchForText, setSearchForText] = useState("")
   const [searchFor] = useDebounce(searchForText, 400)
+  const { user } = useAuth()
+  const [deleting, setDeleting] = useState<ProjectPublic>()
 
   const {
     data: projects,
@@ -109,6 +115,7 @@ function PublicProjectsTable() {
               <Th>GitHub URL</Th>
               <Th>Description</Th>
               <Th>Last updated</Th>
+              {user?.is_superuser && <Th />}
             </Tr>
           </Thead>
           {isPending ? (
@@ -151,12 +158,38 @@ function PublicProjectsTable() {
                   <Td whiteSpace="nowrap">
                     {formatDate(project.updated ?? project.created)}
                   </Td>
+                  {user?.is_superuser && (
+                    <Td>
+                      <IconButton
+                        size="xs"
+                        variant="ghost"
+                        color="ui.danger"
+                        aria-label="Delete project"
+                        title="Delete project"
+                        icon={<FiTrash />}
+                        onClick={() => setDeleting(project)}
+                      />
+                    </Td>
+                  )}
                 </Tr>
               ))}
             </Tbody>
           )}
         </Table>
       </TableContainer>
+      {deleting && (
+        <Delete
+          type="Project"
+          id={deleting.id}
+          projectOwner={deleting.owner_account_name}
+          projectName={deleting.name}
+          isOpen
+          onClose={() => setDeleting(undefined)}
+          onDeleted={() =>
+            queryClient.invalidateQueries({ queryKey: ["projects-all"] })
+          }
+        />
+      )}
       <Flex
         gap={4}
         alignItems="center"

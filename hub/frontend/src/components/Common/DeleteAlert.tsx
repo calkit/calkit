@@ -200,6 +200,11 @@ const Delete = ({
               Are you sure? You will not be able to undo this action.
               {type === "Project" && (
                 <>
+                  {projectOwner && projectName && (
+                    <Text mt={2} fontWeight="bold">
+                      {projectOwner}/{projectName}
+                    </Text>
+                  )}
                   <Text mt={2}>Its subprojects are deleted too.</Text>
                   <Checkbox
                     mt={4}

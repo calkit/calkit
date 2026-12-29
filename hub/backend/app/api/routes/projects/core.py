@@ -2145,13 +2145,14 @@ def delete_project(
     # Whoever owns a subproject's top-level project owns it, even a submodule
     # whose repo GitHub won't let them write to, since deleting it only
     # removes the hub's view of that
-    app.projects.get_project(
-        session=session,
-        owner_name=owner_name,
-        project_name=project.root.address,
-        current_user=current_user,
-        min_access_level="owner",
-    )
+    if not current_user.is_superuser:
+        app.projects.get_project(
+            session=session,
+            owner_name=owner_name,
+            project_name=project.root.address,
+            current_user=current_user,
+            min_access_level="owner",
+        )
     # A subproject's objects are its superproject's, so they stay
     if delete_hub_storage and project.superproject_id is None:
         _delete_project_objects(project)
@@ -2240,7 +2241,7 @@ def delete_project_by_id(
     if project is None:
         raise HTTPException(404)
     # TODO: Check for collaborator access
-    if project.owner != current_user:
+    if project.owner != current_user and not current_user.is_superuser:
         raise HTTPException(403)
     # A subproject's objects are its superproject's, so they stay
     if delete_hub_storage and project.superproject_id is None:

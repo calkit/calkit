@@ -8195,7 +8195,9 @@ def test_patch_project_commits_title_and_description(
 
 
 def test_project_storage_follows_project(
-    client: TestClient, db: Session
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
 ) -> None:
     project, headers = _make_owner_with_project(db, client)
     base = f"/projects/{project.owner_account.name}/{project.name}"
@@ -8367,6 +8369,23 @@ def test_project_storage_follows_project(
         )
         assert response.status_code == 200
         delete_objects.assert_not_called()
+    # A superuser can delete anyone's, but nobody else can
+    _, other_headers = _make_owner_with_project(db, client)
+    for by_id in (True, False):
+        theirs, _ = _make_owner_with_project(db, client)
+        theirs_id = theirs.id
+        url = (
+            f"/projects/{theirs_id}"
+            if by_id
+            else f"/projects/{theirs.owner_account.name}/{theirs.name}"
+        )
+        assert client.delete(url, headers=other_headers).status_code == 403
+        db.expire_all()
+        assert db.get(Project, theirs_id) is not None
+        response = client.delete(url, headers=superuser_token_headers)
+        assert response.status_code == 200, response.text
+        db.expire_all()
+        assert db.get(Project, theirs_id) is None
 
 
 def test_make_comment_issue_footer() -> None:

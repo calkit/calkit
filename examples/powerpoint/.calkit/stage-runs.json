@@ -19,14 +19,14 @@
     }
   },
   "build-paper": {
-    "start_time": "2026-12-29T01:52:29.355000",
-    "end_time": "2026-12-29T01:52:30.275000",
+    "start_time": "2026-12-29T02:45:09.004000",
+    "end_time": "2026-12-29T02:45:09.938000",
     "environment": "tex",
-    "git_rev": "5e87ee4d75582982a82514c530b6e79a293fadbf",
+    "git_rev": "48c0581ad5d269936e15831c1065608c693d5982",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:bc4d4c6b45cd4d7fa923651762d88d60280dcd366a3e575a4f709e16f771a316",
-    "calkit_version": "0.57.2.dev10+g5e87ee4d7",
-    "calkit_git_rev": "5e87ee4d75582982a82514c530b6e79a293fadbf",
+    "dvc_lock_hash": "sha256:6ae610b26ad33db29f8994add6bb7f6ce0b2fa5aafb9fa32884f64b35a8a317d",
+    "calkit_version": "0.57.2.dev13+g48c0581ad",
+    "calkit_git_rev": "48c0581ad5d269936e15831c1065608c693d5982",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",

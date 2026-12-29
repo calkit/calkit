@@ -1101,6 +1101,16 @@ def test_login_with_github_creates_user_for_a_new_email(
     user = users.get_user_by_email(session=db, email=email)
     assert user is not None
     assert user.account.github_name == username
+    # A GitHub account named for one of the hub's pages is refused
+    reserved_email = f"reserved-{uuid.uuid4().hex[:8]}@example.com"
+    r = _github_login(
+        client,
+        "Privacy",
+        [{"email": reserved_email, "primary": True, "verified": True}],
+    )
+    assert r.status_code == 403
+    assert "reserved" in r.json()["detail"]
+    assert users.get_user_by_email(session=db, email=reserved_email) is None
     # A GitHub username already taken as an account name doesn't block the
     # signup; the account name gets a suffix instead.
     other_email = f"new2-{uuid.uuid4().hex[:8]}@example.com"

@@ -109,6 +109,7 @@ from app.config import settings
 from app.core import (
     CATEGORIES_PLURAL_TO_SINGULAR,
     CATEGORIES_SINGULAR_TO_PLURAL,
+    INVALID_ACCOUNT_NAMES,
     get_cli_env,
     get_title_from_text,
     load_yaml_fast,
@@ -1474,6 +1475,9 @@ def post_project(
                     "admin" if permissions.get("admin") else "write"
                 )
             if org is None:
+                # An org named for one of the hub's pages can't have an account
+                if owner_name.lower() in INVALID_ACCOUNT_NAMES:
+                    raise HTTPException(422, "Invalid account name")
                 # The app installed on the repo stands in for an org owner's
                 # approval; the org has no members here until one claims it
                 install_resp = requests.get(

@@ -12,7 +12,7 @@ export const Route = createFileRoute("/privacy")({
 function Privacy() {
   return (
     <Container maxW="3xl" py={8}>
-      <Markdown>{privacy}</Markdown>
+      <Markdown headingIds>{privacy}</Markdown>
     </Container>
   )
 }

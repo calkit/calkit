@@ -10,10 +10,6 @@
 \newif\ifck@links \ck@linksfalse
 \DeclareOption{links}{\ck@linkstrue}
 \DeclareOption{nolinks}{\ck@linksfalse}
-% Numbers print in the font of the text around them, or always in the math
-% font with this
-\newif\ifck@math \ck@mathfalse
-\DeclareOption{math}{\ck@mathtrue}
 \ProcessOptions\relax
 \RequirePackage{siunitx}
 % Loaded at the end of the preamble, so options the document gives graphicx
@@ -97,17 +93,14 @@
 % siunitx's options for the font of the text around a number, or of math in
 % math, which its version 2 doesn't have
 \tl_new:N \l__calkit_font_tl
-\legacy_if:nF { ck@math }
+\keys_if_exist:nnT { siunitx } { reset-text-family }
   {
-    \keys_if_exist:nnT { siunitx } { reset-text-family }
+    \tl_set:Nn \l__calkit_font_tl
       {
-        \tl_set:Nn \l__calkit_font_tl
-          {
-            mode = match ,
-            reset-text-family = false ,
-            reset-text-series = false ,
-            reset-text-shape = false ,
-          }
+        mode = match ,
+        reset-text-family = false ,
+        reset-text-series = false ,
+        reset-text-shape = false ,
       }
   }
 \cs_new_protected:Npn \__calkit_num_with:nn #1#2

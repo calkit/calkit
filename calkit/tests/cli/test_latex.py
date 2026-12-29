@@ -727,14 +727,14 @@ def test_build_ck_components(tmp_dir):
             "\\ckfigure[width=1cm]{figures/b.pdf}\n"
             "\\end{document}\n"
         )
-    # A document can keep every number in the math font, which some siunitx
-    # settings need, and siunitx's version 2 lacks the options to match text
+    # Some siunitx settings only work in math, and siunitx's version 2 lacks
+    # the options to match text
     for name, preamble, shown in [
         (
             "mathfont",
-            "\\usepackage[math]{calkit}\n"
+            "\\usepackage{calkit}\n"
             "\\sisetup{exponent-product=\\mathbin{\\cdot}}\n",
-            "\\ckvalue[.1m]{results/metrics.json}{neg}",
+            "$\\ckvalue[.1m]{results/metrics.json}{neg}$",
         ),
         (
             "siunitx2",

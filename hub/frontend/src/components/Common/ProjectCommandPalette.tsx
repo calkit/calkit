@@ -15,7 +15,6 @@ import {
 import { getRouteApi, useNavigate, useSearch } from "@tanstack/react-router"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import useAuth from "../../hooks/useAuth"
 import useProject from "../../hooks/useProject"
 import { projectNavItems } from "./SidebarItems"
 
@@ -25,7 +24,6 @@ const ProjectCommandPalette = () => {
   const routeApi = getRouteApi("/_layout/$accountName/$projectName")
   const { accountName, projectName } = routeApi.useParams()
   const navigate = useNavigate()
-  const { user } = useAuth()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const layoutSearch = useSearch({
     from: "/_layout/$accountName/$projectName/_layout" as any,
@@ -67,12 +65,8 @@ const ProjectCommandPalette = () => {
   // Mirror the sidebar: don't surface sections the user can't reach
   const availableItems = useMemo(
     () =>
-      projectNavItems.filter(
-        (item) =>
-          (user || !item.requiresLogin) &&
-          (isMember || !item.requiresMembership),
-      ),
-    [user, isMember],
+      projectNavItems.filter((item) => isMember || !item.requiresMembership),
+    [isMember],
   )
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

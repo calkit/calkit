@@ -54,9 +54,8 @@ export interface ProjectNavItem {
   icon: IconType
   title: string
   path: string
-  // Hidden from the sidebar and command palette when logged out.
-  requiresLogin?: boolean
-  // Hidden from those who only have access because the project is public
+  // Hidden from the sidebar and command palette for those who only have
+  // access because the project is public
   requiresMembership?: boolean
   // Under More in the sidebar, since few people look at it
   more?: boolean
@@ -106,14 +105,14 @@ export const projectNavItems: ProjectNavItem[] = [
     icon: FiServer,
     title: "Workspaces",
     path: "/workspaces",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
   {
     icon: FiSettings,
     title: "Settings",
     path: "/settings",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
 ]
@@ -201,18 +200,11 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   }, [onMorePage])
   const lineColor = useColorModeValue("gray.300", "gray.600")
   const renderItem = (
-    {
-      icon,
-      title,
-      path,
-      requiresLogin,
-      requiresMembership,
-      nested,
-    }: ProjectNavItem,
+    { icon, title, path, requiresMembership, nested }: ProjectNavItem,
     index: number,
     items: ProjectNavItem[],
   ) => {
-    if ((requiresLogin && !user) || (requiresMembership && !isMember)) {
+    if (requiresMembership && !isMember) {
       return null
     }
 

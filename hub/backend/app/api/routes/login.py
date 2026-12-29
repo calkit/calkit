@@ -3,6 +3,7 @@
 import logging
 import secrets
 import uuid
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Annotated, Any
 
@@ -722,8 +723,10 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
 OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
-# Those an org member gets a token for all of their projects from
-ORG_MEMBER_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
+# Those that can get a token for all of the actor's projects, in an org's
+# repo and in their own
+ORG_REPO_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
+OWN_REPO_FULL_TOKEN_EVENTS = OWN_CODE_EVENTS | {"schedule"}
 
 
 @router.post("/login/github-oidc")
@@ -864,22 +867,86 @@ def login_with_github_oidc(
             (membership.org.account.github_name or "").lower()
             for membership in user.org_memberships
         }
-        is_own_code = claims.get("event_name") in OWN_CODE_EVENTS
-        unbound = owner == github_username.lower() or (
-            in_org
-            and (
-                is_codespace
-                or claims.get("event_name") in ORG_MEMBER_FULL_TOKEN_EVENTS
+        is_own_repo = owner == github_username.lower()
+        event_name = claims.get("event_name")
+        is_own_code = event_name in OWN_CODE_EVENTS
+
+        def is_accepted_code() -> bool:
+            """Whether the run is of the repo's default branch, or the actor
+            is the only one who can push to it.
+            """
+
+            def get_tokens() -> Iterator[str | None]:
+                try:
+                    yield users.get_github_token(session=session, user=user)
+                except HTTPException:
+                    pass
+                repo_owner, repo_name = repository.split("/", 1)
+                try:
+                    yield github.get_app_installation_token(
+                        repo_owner, repo_name, read_only=True
+                    )
+                except Exception as e:
+                    logger.info(f"No app token for {repository}: {e}")
+                # Enough for a public repo
+                yield None
+
+            repo_url = f"https://api.github.com/repos/{repository}"
+            for github_token in get_tokens():
+                headers = (
+                    {"Authorization": f"Bearer {github_token}"}
+                    if github_token
+                    else {}
+                )
+                try:
+                    resp = requests.get(repo_url, headers=headers, timeout=10)
+                    if resp.status_code != 200:
+                        continue
+                    default_branch = resp.json()["default_branch"]
+                    if claims.get("ref") == f"refs/heads/{default_branch}":
+                        return True
+                    if not is_own_repo:
+                        return False
+                    resp = requests.get(
+                        f"{repo_url}/collaborators",
+                        headers=headers,
+                        params={"per_page": 2},
+                        timeout=10,
+                    )
+                    if resp.status_code == 200:
+                        return [c["id"] for c in resp.json()] == [
+                            int(github_id)
+                        ]
+                except requests.RequestException as e:
+                    logger.warning(f"Couldn't look up {repository}: {e}")
+            return False
+
+        if is_codespace:
+            unbound = is_own_repo or in_org
+        else:
+            unbound = (
+                event_name
+                in (
+                    OWN_REPO_FULL_TOKEN_EVENTS
+                    if is_own_repo
+                    else ORG_REPO_FULL_TOKEN_EVENTS
+                    if in_org
+                    else ()
+                )
+                and is_accepted_code()
             )
-        )
-        # Other runs in the org's repos, e.g., of pull requests, get a token
-        # that only works for the org's projects in the repo. So does anyone
-        # else with write access to the repo owner's projects in it, e.g., a
+        # Other runs in their own or the org's repos, e.g., of an org's pull
+        # requests, get a token that only works for its owner's projects in
+        # the repo. So does anyone else with write access to those, e.g., a
         # collaborator on GitHub who isn't in the owner's org on the hub, but
         # only from runs of code the actor pushed or started, rather than,
         # e.g., a comment or review that runs someone else's
         bound_project_ids: list[str] = []
-        if not unbound and not is_codespace and (in_org or is_own_code):
+        if (
+            not unbound
+            and not is_codespace
+            and (is_own_repo or in_org or is_own_code)
+        ):
             for project in projects.get_repo_projects(
                 session, f"https://github.com/{repository}"
             ):
@@ -895,7 +962,9 @@ def login_with_github_oidc(
                         owner_name=project.owner_account.name,
                         project_name=project.address,
                         current_user=user,
-                        min_access_level="read" if in_org else "write",
+                        min_access_level=(
+                            "read" if is_own_repo or in_org else "write"
+                        ),
                     )
                 except HTTPException:
                     continue
@@ -911,12 +980,11 @@ def login_with_github_oidc(
                 f"OIDC actor {github_username} is not authorized for "
                 f"repository {repository}"
             )
-            if in_org:
+            if is_own_repo or in_org:
                 raise HTTPException(
                     403,
-                    f"No project for {repository} on the hub, which "
-                    f"{claims.get('event_name')} runs need without a saved "
-                    "Calkit token",
+                    f"No project for {repository} on the hub; add one, or "
+                    "give the run a saved Calkit token",
                 )
             raise HTTPException(
                 403,

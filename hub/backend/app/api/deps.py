@@ -178,7 +178,8 @@ def check_repo_bound_token(
     refused = RepoBoundTokenRefused(
         403,
         "Token only works for pulling and pushing projects in "
-        f"{payload['github_repo']}",
+        f"{payload['github_repo']}; give the run a saved Calkit token for "
+        "others",
     )
     if request is None:
         raise refused

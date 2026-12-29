@@ -1207,6 +1207,14 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     def get_jwks(url: str, *args: Any, **kwargs: Any) -> Any:
         if "api.github.com/user/" in url:
             return _FakeGitHubResp(200, {"login": f"moved{suffix}"})
+        if url.endswith("/collaborators"):
+            return _FakeGitHubResp(
+                github_status, [{"id": i} for i in collaborator_ids]
+            )
+        if url.endswith("/installation"):
+            return _FakeGitHubResp(404, {})
+        if "api.github.com/repos/" in url:
+            return _FakeGitHubResp(github_status, {"default_branch": "main"})
         assert url.endswith("/.well-known/jwks"), url
         return Jwks()
 
@@ -1215,8 +1223,16 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         repository: str,
         event_name: str = "pull_request",
         actor_id: int | None = None,
+        ref: str | None = None,
     ) -> Response:
+        if ref is None:
+            ref = (
+                "refs/pull/1/merge"
+                if event_name == "pull_request"
+                else "refs/heads/main"
+            )
         claims = {
+            "ref": ref,
             "iss": "https://token.actions.githubusercontent.com",
             "aud": settings.DOMAIN,
             "exp": utcnow() + timedelta(minutes=5),
@@ -1235,6 +1251,9 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
                 "/login/github-oidc",
                 headers={"Authorization": f"Bearer {oidc_token}"},
             )
+
+    github_status = 200
+    collaborator_ids: list[int] = []
 
     def make_user(prefix: str) -> User:
         user = users.create_user(
@@ -1390,17 +1409,57 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     r = client.get(f"/projects/other{suffix}/public", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["current_user_access"] == "read"
-    # A run in the writer's own repo still gets a token for everything
-    r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "issue_comment")
-    assert r.status_code == 200, r.text
+    # A run in the writer's own repo gets a token for everything if it's of
+    # the default branch, or nobody else can push there, and otherwise one
+    # bound to their project there
+
+    def get_project_ids(r: Response) -> list[str] | None:
+        assert r.status_code == 200, r.text
+        payload = jwt.decode(
+            r.json()["access_token"], options={"verify_signature": False}
+        )
+        ids: list[str] | None = payload.get("project_ids")
+        return ids
+
+    writer_id = zlib.crc32(f"writer{suffix}".encode())
+    branch = "refs/heads/feature"
+    bound = [str(own.id)]
+    for event_name, event_ref, others, expected in [
+        ("push", None, [1], None),
+        ("workflow_dispatch", None, [1], None),
+        ("schedule", None, [1], None),
+        ("push", branch, [1], bound),
+        ("workflow_dispatch", branch, [1], bound),
+        ("pull_request", None, [1], bound),
+        ("issue_comment", None, [1], bound),
+        ("push", branch, [], None),
+        ("pull_request", None, [], None),
+        ("issue_comment", None, [], bound),
+        ("pull_request_target", None, [], bound),
+    ]:
+        collaborator_ids = [writer_id, *others]
+        r = login_from(
+            f"writer{suffix}",
+            f"writer{suffix}/mine",
+            event_name,
+            ref=event_ref,
+        )
+        assert get_project_ids(r) == expected, (event_name, event_ref, others)
+    # Or if GitHub can't say which it is
+    github_status = 503
+    r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "push")
+    assert get_project_ids(r) == bound
+    github_status = 200
+    r = login_from(f"writer{suffix}", f"writer{suffix}/new", "issue_comment")
+    assert r.status_code == 403
+    assert "No project" in r.json()["detail"]
+    r = login_from(f"writer{suffix}", f"writer{suffix}/mine", "push")
     token = r.json()["access_token"]
-    assert "github_repo" not in jwt.decode(
-        token, options={"verify_signature": False}
-    )
     r = client.get("/user", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200
-    # As does an org member's in the org's, if it's of their own code, while
-    # others, e.g., scheduled ones, get one bound to its project there
+    # As does an org member's in the org's, if it's of their own code on the
+    # default branch, while others, e.g., scheduled ones, get one bound to its
+    # project there, even if nobody else can push
     member = make_user("member")
     db.add(UserOrgMembership(user=member, org=org, role_id=ROLE_IDS["read"]))
     db.add(
@@ -1409,21 +1468,22 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         )
     )
     db.commit()
-    for event_name, is_bound in [
-        ("push", False),
-        ("workflow_dispatch", False),
-        ("pull_request", True),
-        ("schedule", True),
-        ("issue_comment", True),
+    collaborator_ids = [zlib.crc32(f"member{suffix}".encode())]
+    for event_name, event_ref, is_bound in [
+        ("push", None, False),
+        ("workflow_dispatch", None, False),
+        ("push", branch, True),
+        ("workflow_dispatch", branch, True),
+        ("pull_request", None, True),
+        ("schedule", None, True),
+        ("issue_comment", None, True),
     ]:
-        r = login_from(f"member{suffix}", repository, event_name)
-        assert r.status_code == 200, r.text
-        payload = jwt.decode(
-            r.json()["access_token"], options={"verify_signature": False}
+        r = login_from(
+            f"member{suffix}", repository, event_name, ref=event_ref
         )
-        assert payload.get("project_ids") == (
+        assert get_project_ids(r) == (
             [str(project.id)] if is_bound else None
-        ), event_name
+        ), (event_name, event_ref)
     # Which there's nothing to bind to in a repo with no project
     other_repository = f"{repository}-other"
     r = login_from(f"member{suffix}", other_repository, "pull_request")

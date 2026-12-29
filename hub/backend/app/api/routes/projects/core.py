@@ -4313,6 +4313,14 @@ def _resolve_figures(
     # which also needs the project's storage locations. Those go first,
     # since refreshing a token for one commits, which expires the rest.
     storage_locations = app.projects.get_storage_locations_for_project(project)
+    if resolve_content:
+        app.projects.load_import_sources(
+            session,
+            tree,
+            [fig["path"] for fig in figures],
+            ctx.dvc_lock_outs,
+            current_user,
+        )
     _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
@@ -4382,7 +4390,9 @@ def _resolve_figures(
         if (
             not sha
             or project.id is None
-            or app.projects.file_is_imported(tree, path, ctx.dvc_lock_outs)
+            or app.projects.get_file_import_sources(
+                tree, path, ctx.dvc_lock_outs
+            )
         ):
             return None
         return cache.make_key("figthumb", str(project.id), sha, path)
@@ -4675,6 +4685,7 @@ def _is_table_path(path: str) -> bool:
 def _build_tables(
     project: Project,
     repo: git.Repo,
+    session: Session,
     ref: str | None,
     resolve_content: bool = True,
     current_user: User | None = None,
@@ -4787,6 +4798,14 @@ def _build_tables(
     # Resolved here, since the Session isn't safe to use from the pool below,
     # storage locations first, since refreshing a token for one commits
     storage_locations = app.projects.get_storage_locations_for_project(project)
+    if resolve_content:
+        app.projects.load_import_sources(
+            session,
+            tree,
+            [tbl["path"] for tbl in tables],
+            dvc_lock_outs,
+            current_user,
+        )
     _ = project.address
     _ = project.owner_account_name
     _ = len(project.file_locks)
@@ -4886,6 +4905,7 @@ def get_project_tables(
     return _build_tables(
         project=project,
         repo=repo,
+        session=session,
         ref=ref,
         resolve_content=include_content,
         current_user=current_user,

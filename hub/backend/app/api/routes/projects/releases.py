@@ -2057,7 +2057,7 @@ def get_release_content(
     session: SessionDep,
     token: str | None = None,
 ) -> ContentsItem:
-    release, _permission, _share = _authorize_release(
+    release, _permission, share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
     if not release.path or release.path == ".":
@@ -2087,7 +2087,7 @@ def get_release_content(
         ck_info=ck_info,
         dvc_lock_outs=dvc_lock_outs,
         zip_path_map=zip_path_map,
-        current_user=release.created_by,
+        current_user=share.created_by if share is not None else current_user,
     )
     return item
 
@@ -2111,7 +2111,7 @@ def get_release_contents(
     Restricted to whole-project releases; single-artifact releases must not
     expose the rest of the repo, so they 403 here (use ``/content`` instead).
     """
-    release, _permission, _share = _authorize_release(
+    release, _permission, share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
     if release.path and release.path != ".":
@@ -2131,7 +2131,7 @@ def get_release_contents(
         repo=repo,
         path=path,
         ref=release.git_rev,
-        current_user=release.created_by,
+        current_user=share.created_by if share is not None else current_user,
     )
 
 

@@ -591,18 +591,78 @@ def get_import_source(dvc_out: dict[str, Any]) -> tuple[str, str] | None:
     return owner_name, project_name
 
 
-def file_is_imported(
+def get_file_import_sources(
     tree: RepoTree, path: str, dvc_lock_outs: dict[str, Any]
-) -> bool:
-    """Whether a file's bytes are another project's, so who can read it
-    depends on that project too.
+) -> list[tuple[str, str]]:
+    """The projects a file's bytes may be from, if they aren't this one's, so
+    who can read it depends on them too.
     """
     outs = [dvc_lock_outs.get(path)]
     if tree.is_file(path + ".dvc"):
         outs += (_yaml_load(tree.read_text(path + ".dvc")) or {}).get(
             "outs"
         ) or []
-    return any(isinstance(o, dict) and get_import_source(o) for o in outs)
+    sources = [get_import_source(o) for o in outs if isinstance(o, dict)]
+    return [source for source in sources if source is not None]
+
+
+def get_import_storage_locations(
+    session: Session,
+    owner_name: str,
+    project_name: str,
+    current_user: User | None,
+) -> list[ProjectStorage] | None:
+    """Every storage an import's source project may have it in, or None if
+    ``current_user``, or anyone when it's None, can't read that project.
+
+    Worked out once per session, since a page can have many imports from one
+    project, and working out access can mean asking GitHub.
+    """
+    found: dict[Any, list[ProjectStorage] | None] = session.info.setdefault(
+        "import_storage_locations", {}
+    )
+    key = (
+        current_user.id if current_user is not None else None,
+        owner_name.lower(),
+        project_name.lower(),
+    )
+    if key not in found:
+        try:
+            source = get_project(
+                session=session,
+                owner_name=owner_name,
+                project_name=project_name,
+                current_user=current_user,
+                min_access_level="read",
+            )
+        except HTTPException as e:
+            logger.info(
+                f"Can't read import from {owner_name}/{project_name}: "
+                f"{e.detail}"
+            )
+            found[key] = None
+        else:
+            found[key] = get_storage_locations_for_project(source)
+    return found[key]
+
+
+def load_import_sources(
+    session: Session,
+    tree: RepoTree,
+    paths: list[str],
+    dvc_lock_outs: dict[str, Any],
+    current_user: User | None,
+) -> None:
+    """Work out where files' imports are before reading them on worker
+    threads, which can't use the session.
+    """
+    for path in paths:
+        for owner_name, project_name in get_file_import_sources(
+            tree, path, dvc_lock_outs
+        ):
+            get_import_storage_locations(
+                session, owner_name, project_name, current_user
+            )
 
 
 def find_out_object(
@@ -619,6 +679,8 @@ def find_out_object(
     storage locations. That is where such a lookup goes, if ``current_user``
     can read that project, or anyone can when it's None; anything else is
     looked up in ``storage_locations``, which default to this project's.
+
+    On a worker thread, ``load_import_sources`` must come first.
     """
     md5 = dvc_out.get("md5")
     if not md5:
@@ -629,33 +691,31 @@ def find_out_object(
         project.address.lower(),
     ]:
         owner_name, project_name = source_names
-        user_id = current_user.id if current_user is not None else None
-        # A session of its own, since this may run on a worker thread
-        with Session(engine) as session:
-            try:
-                source = get_project(
-                    session=session,
-                    owner_name=owner_name,
-                    project_name=project_name,
-                    current_user=(
-                        session.get(User, user_id)
-                        if user_id is not None
-                        else None
-                    ),
-                    min_access_level="read",
-                )
-            except HTTPException as e:
-                logger.info(
-                    f"Can't read import from {owner_name}/{project_name}: "
-                    f"{e.detail}"
-                )
-                return None
-            return find_md5_object(
-                owner_name=owner_name,
-                project_name=project_name,
-                md5=md5,
-                storage_locations=get_storage_locations_for_project(source),
+        state = sqlalchemy.inspect(project, raiseerr=False)
+        session = state.session if state is not None else None
+        if session is not None:
+            source_storage_locations = get_import_storage_locations(
+                session, owner_name, project_name, current_user
             )
+        else:
+            # Not from the database, so there's no session to use
+            with Session(engine) as session:
+                source_storage_locations = get_import_storage_locations(
+                    session,
+                    owner_name,
+                    project_name,
+                    session.get(User, current_user.id)
+                    if current_user is not None
+                    else None,
+                )
+        if source_storage_locations is None:
+            return None
+        return find_md5_object(
+            owner_name=owner_name,
+            project_name=project_name,
+            md5=md5,
+            storage_locations=source_storage_locations,
+        )
     if storage_locations is None:
         storage_locations = get_storage_locations_for_project(project)
     return find_md5_object(

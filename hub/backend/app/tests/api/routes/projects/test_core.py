@@ -43,11 +43,15 @@ from app.models.core import (
     ROLE_IDS,
     Account,
     ContentsItem,
+    ProjectAccessLink,
+    ProjectPartAccess,
     UserProjectAccess,
 )
+from app.models.releases import Release, ReleaseShareToken
 from app.pipeline import PipelineAtRef
 from app.pipeline import StageStatus as PipelineStageStatus
 from app.projects import CkInfoAndOuts
+from app.security import hash_refresh_token
 from app.tests import authentication_token_from_email, create_random_user
 
 
@@ -136,7 +140,7 @@ def test_get_project_content_paths_merges_git_and_dvc(
         patch("app.api.routes.projects.core.get_repo", return_value=fake_repo),
         patch(
             "app.api.routes.projects.core.app.projects.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects"
@@ -388,7 +392,7 @@ def test_get_project_figures_paginates(client: TestClient) -> None:
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     paths = [f"figures/fig{i}.png" for i in range(5)]
     blobs = [_make_fake_blob(p) for p in paths]
     fake_commit = SimpleNamespace()
@@ -509,7 +513,7 @@ def test_get_project_figures_search_content_and_single(
         ),
         patch(
             "app.api.routes.projects.core.app.projects.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects."
@@ -578,7 +582,7 @@ def test_get_project_figures_autodetects_deeply_nested(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     # Blobs that should be detected: file is inside a 'figures' directory
     # at various depths.
     detected_paths = [
@@ -675,7 +679,7 @@ def test_get_project_figures_autodetects_dvc_stored(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     fake_repo = SimpleNamespace()
     # Repo has no git-tracked blobs
     fake_commit = SimpleNamespace()
@@ -761,7 +765,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     shared_path = "figures/shared.png"
     fake_blob = _make_fake_blob(shared_path)
     fake_commit = SimpleNamespace()
@@ -836,7 +840,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     fake_repo = SimpleNamespace()
     # Blobs that are .dvc pointer files whose derived paths are figures
     dvc_pointer_detected = [
@@ -928,7 +932,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
         name="test-project",
         file_locks=[],
     )
-    fake_tree = SimpleNamespace()
+    fake_tree = SimpleNamespace(is_file=lambda path: False)
     shared_path = "figures/shared.png"
     # Git tree contains a .dvc pointer blob for the same figure
     fake_blob = _make_fake_blob(shared_path + ".dvc")
@@ -4955,7 +4959,7 @@ def test_get_project_tables_declares_detects_and_resolves(
         ),
         patch(
             "app.api.routes.projects.core.get_repo_tree_for_ref",
-            return_value=SimpleNamespace(),
+            return_value=SimpleNamespace(is_file=lambda path: False),
         ),
         patch(
             "app.api.routes.projects.core.app.projects"
@@ -5692,6 +5696,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
         ),
     ):
         tables = _build_tables(
+            session=MagicMock(),
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="someone",
@@ -5929,6 +5934,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
         ),
     ):
         tables = _build_tables(
+            session=MagicMock(),
             project=SimpleNamespace(
                 path=None,
                 owner_account_name="o",
@@ -8654,6 +8660,8 @@ def test_imported_files_follow_source_access(
     _, other_headers = _make_owner_with_project(db, client)
     reader = reader_project.owner
     assert isinstance(reader, User)
+    source_owner = source.owner
+    assert isinstance(source_owner, User)
     db.add(
         UserProjectAccess(
             user_id=reader.id, project_id=source.id, role_id=ROLE_IDS["read"]
@@ -8664,6 +8672,8 @@ def test_imported_files_follow_source_access(
     Image.new("RGB", (8, 8), "red").save(png, format="PNG")
     files = {
         "figures/wake.png": png.getvalue(),
+        # More than one is read on worker threads
+        "figures/power.png": png.getvalue(),
         "tables/runs.csv": b"a,b\n1,2\n",
         "results/summary.json": b'{"speedup": 42}',
     }
@@ -8691,6 +8701,8 @@ def test_imported_files_follow_source_access(
 figures:
   - path: figures/wake.png
     title: Wake
+  - path: figures/power.png
+    title: Power
 tables:
   - path: tables/runs.csv
     title: Runs
@@ -8709,9 +8721,39 @@ questions:
     repo.git.add("-A")
     repo.git.commit(["-m", "Import files"])
     url = f"/projects/{owner_name}/{project.name}"
+    # A link anyone can read the source with, and a release of the public
+    # project, which has a link of its own
+    link = ProjectAccessLink(
+        project_id=source.id,
+        token_hash=hash_refresh_token("source-link"),
+        identity="anyone",
+    )
+    release = Release(
+        project_id=project.id,
+        created_by_user_id=reader.id,
+        name="v1",
+        kind="project",
+        git_rev=repo.head.commit.hexsha,
+    )
+    db.add_all([link, release])
+    db.commit()
+    db.add_all(
+        [
+            ProjectPartAccess(
+                project_id=source.id, link_id=link.id, action="view"
+            ),
+            ReleaseShareToken(
+                release_id=release.id,
+                created_by_user_id=source_owner.id,
+                token_hash=hashlib.sha256(b"release-link").hexdigest(),
+            ),
+        ]
+    )
+    db.commit()
     cached: dict[str, Any] = {}
     with (
         patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch("app.api.routes.projects.releases.get_repo", return_value=repo),
         patch("app.storage.get_internal_storage", return_value=storage),
         patch(
             "app.projects.get_project_object_url",
@@ -8726,13 +8768,14 @@ questions:
         for headers, can_read in [
             (owner_headers, True),
             (reader_headers, True),
+            ({"X-Access-Link-Token": "source-link"}, True),
             (other_headers, False),
             ({}, False),
         ]:
 
-            def get(path: str, **params: Any) -> Any:
+            def get(route: str, /, **params: Any) -> Any:
                 response = client.get(
-                    f"{url}/{path}", headers=headers, params=params
+                    f"{url}/{route}", headers=headers, params=params
                 )
                 assert response.status_code == 200, response.text
                 return response.json()
@@ -8744,11 +8787,31 @@ questions:
                 assert item["content"] == (
                     base64.b64encode(content).decode() if can_read else None
                 )
-            (figure,) = get("figures", thumbnails=True)["items"]
-            assert bool(figure.get("thumbnail")) == can_read
-            assert (figure.get("url") is not None) == can_read
-            (figure,) = get("figures")["items"]
-            assert (figure["content"] is not None) == can_read
+            with patch.object(
+                projects_module,
+                "get_project",
+                side_effect=projects_module.get_project,
+            ) as get_project:
+                figures = get("figures", thumbnails=True)["items"]
+            assert len(figures) == 2
+            for figure in figures:
+                assert bool(figure.get("thumbnail")) == can_read
+                assert (figure.get("url") is not None) == can_read
+            # Access to the source is only worked out once
+            assert [
+                c.kwargs["project_name"] for c in get_project.call_args_list
+            ] == [project.name, source.name]
+            for figure in get("figures")["items"]:
+                assert (figure["content"] is not None) == can_read
+            # A release shows what its viewer can read, unless it's shared
+            # with a link, which shows what whoever made that can
+            for token, shown in [(None, can_read), ("release-link", True)]:
+                item = get(
+                    "releases/v1/contents",
+                    path="figures/wake.png",
+                    **({"token": token} if token else {}),
+                )
+                assert (item["url"] is not None) == shown
             table = next(
                 t for t in get("tables") if t["path"] == "tables/runs.csv"
             )

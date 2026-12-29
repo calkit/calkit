@@ -169,7 +169,7 @@ def from_json(
                 field_string += f":{format_spec}"
             format_parts.append(f"{{{field_string}}}")
             formatted[tex_var_name] = "".join(format_parts).format(
-              **data_for_formatting
+                **data_for_formatting
             )
         except TypeError as e:
             none_msg = (

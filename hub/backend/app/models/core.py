@@ -64,6 +64,11 @@ class Account(SQLModel, table=True):
     # owners must still have a github_name until git hosting is decoupled from
     # GitHub; collaborators need not.
     github_name: str | None = Field(default=None)
+    # Of a user's GitHub account, which keeps it when it's renamed; null until
+    # it's known
+    github_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger, index=True
+    )
     # Relationships
     owned_projects: list["Project"] = Relationship(
         back_populates="owner_account",

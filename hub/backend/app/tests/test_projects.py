@@ -2,6 +2,7 @@
 
 import base64
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import git
@@ -14,6 +15,7 @@ import app.github
 import app.projects
 import app.storage
 from app.config import settings
+from app.core import utcnow
 from app.models import Account, Project, StorageResource
 from app.storage import ProjectStorage
 
@@ -867,6 +869,7 @@ def test_get_project_org_owned(db: Session) -> None:
     db.commit()
     github_permission = "write"
     github_status = 200
+    github_text = ""
 
     def make_user(name: str):
         return users.create_user(
@@ -888,6 +891,7 @@ def test_get_project_org_owned(db: Session) -> None:
                     status_code=github_status,
                     json=lambda: {"permission": github_permission},
                     headers={},
+                    text=github_text,
                 ),
             ),
         ):
@@ -946,6 +950,40 @@ def test_get_project_org_owned(db: Session) -> None:
     grant.role_id = ROLE_IDS["write"]
     db.add(grant)
     db.commit()
+    assert access(reader) == "write"
+    # What GitHub said is checked again after a day, but kept if it can't
+    # answer, e.g., since the app isn't installed on the repo anymore
+    outsider = make_user("outsider")
+    github_permission = "write"
+    assert access(outsider) == "write"
+    github_permission = "none"
+    assert access(outsider) == "write"
+
+    def make_old(user: User) -> None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        assert row is not None
+        row.updated = utcnow() - timedelta(days=2)
+        db.add(row)
+        db.commit()
+
+    for github_status, github_text in [
+        (503, ""),
+        (401, "Bad credentials"),
+        (403, "Resource not accessible by integration"),
+    ]:
+        make_old(outsider)
+        assert access(outsider) == "write"
+    # Not asking again right away
+    github_status, github_text = 200, ""
+    assert access(outsider) == "write"
+    make_old(outsider)
+    make_old(member)
+    with pytest.raises(HTTPException) as e:
+        access(outsider)
+    assert e.value.status_code == 403
+    assert access(member) == "read"
+    # Nor does it matter for a role granted on the hub
+    make_old(reader)
     assert access(reader) == "write"
     # An org admin has full access whatever GitHub says
     admin = make_user("admin")

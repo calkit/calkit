@@ -15,6 +15,7 @@ from fastapi import HTTPException, Response
 from requests.exceptions import JSONDecodeError
 from sqlmodel import Session, col, func, select
 
+import app.github
 import app.stripe
 import calkit.google
 import calkit.presentations
@@ -604,18 +605,125 @@ def confirm_email_verification_token(*, session: Session, token: str) -> User:
 
 
 def link_github_account(
-    *, session: Session, user: User, github_username: str
+    *,
+    session: Session,
+    user: User,
+    github_username: str,
+    github_id: int | None = None,
 ) -> None:
     """Attach a GitHub identity to an account.
 
-    Only ``github_name`` changes: account names are immutable, since every
-    project URL, configured DVC remote, and object storage path is keyed
-    by them.
+    Only the GitHub name and ID change: account names are immutable, since
+    every project URL, configured DVC remote, and object storage path is
+    keyed by them.
     """
     user.account.github_name = github_username
+    user.account.github_id = github_id
     session.add(user.account)
     session.commit()
     session.refresh(user)
+
+
+def get_github_id(*, session: Session, user: User) -> int | None:
+    """The ID of the GitHub account a user has linked, or None if it isn't
+    known, saving it if it's only now been found from their GitHub token.
+    """
+    if user.account.github_id is None and user.account.github_name is not None:
+        try:
+            token = get_github_token(session=session, user=user)
+            resp = requests.get(
+                "https://api.github.com/user",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=10,
+            )
+        except (HTTPException, requests.RequestException) as e:
+            logger.info(f"Couldn't get GitHub ID of user {user.id}: {e}")
+            return None
+        if resp.status_code == 200:
+            user.account.github_id = resp.json().get("id")
+            session.add(user.account)
+            session.commit()
+    return user.account.github_id
+
+
+def refresh_github_username(*, session: Session, user: User) -> None:
+    """Update the GitHub username of a user whose old one is now someone
+    else's.
+    """
+    try:
+        resp = requests.get(
+            f"https://api.github.com/user/{user.account.github_id}",
+            timeout=10,
+        )
+        login = resp.json().get("login") if resp.status_code == 200 else None
+    except requests.RequestException:
+        login = None
+    if login is None or login == user.account.github_name:
+        raise HTTPException(
+            409, "GitHub username in use by another Calkit account"
+        )
+    user.account.github_name = login
+    session.add(user.account)
+    session.commit()
+
+
+def get_user_by_github_account(
+    *,
+    session: Session,
+    github_id: int,
+    github_username: str,
+    access_token: str | None = None,
+) -> User | None:
+    """Get the user a GitHub account belongs to, by its ID, since usernames
+    can change hands, bringing their username up to date.
+
+    For one linked before IDs were saved, that's confirmed with the token
+    they linked it with, or the emails ``access_token`` can see.
+    """
+    holder = get_user_by_github_username(
+        session=session, github_username=github_username
+    )
+    user = session.exec(
+        select(User).join(Account).where(Account.github_id == github_id)
+    ).first()
+    if user is None and holder is not None:
+        known_id = get_github_id(session=session, user=holder)
+        if (
+            known_id is None
+            and access_token is not None
+            and app.github.has_verified_email(access_token, holder.email)
+        ):
+            known_id = github_id
+        if known_id is None:
+            raise HTTPException(
+                400,
+                "Can't confirm GitHub account; "
+                + (
+                    "sign in to Calkit with GitHub, then try again"
+                    if access_token is None
+                    else "sign in with email, then reconnect GitHub in "
+                    "settings"
+                ),
+            )
+        if known_id == github_id:
+            user = holder
+        else:
+            refresh_github_username(session=session, user=holder)
+    elif user is not None and holder is not None and holder.id != user.id:
+        if get_github_id(session=session, user=holder) in (None, github_id):
+            return user
+        refresh_github_username(session=session, user=holder)
+    if user is not None and (
+        user.account.github_name != github_username
+        or user.account.github_id != github_id
+    ):
+        link_github_account(
+            session=session,
+            user=user,
+            github_username=github_username,
+            github_id=github_id,
+        )
+    return user
 
 
 def get_user_by_github_username(

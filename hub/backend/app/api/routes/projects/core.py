@@ -11828,6 +11828,7 @@ def patch_project_collaborator(
         if access is None:
             access = UserProjectAccess(user_id=user.id, project_id=project.id)
         access.github_access = level
+        access.updated = utcnow()
         # A role on the hub outranks access from GitHub, so it's what keeps
         # them to what was asked for if GitHub gives more
         if exceeds or (access.role_id is not None and level == req.access):
@@ -11943,6 +11944,7 @@ def put_project_collaborator(
     ).first()
     if access is not None:
         access.github_access = "write"
+        access.updated = utcnow()
     else:
         session.add(
             UserProjectAccess(

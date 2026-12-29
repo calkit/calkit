@@ -13,6 +13,7 @@ import uuid
 from collections import OrderedDict
 from contextvars import ContextVar
 from copy import deepcopy
+from datetime import datetime, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 import git
@@ -165,19 +166,27 @@ _ck_dvc_cache: OrderedDict[str, tuple[float, CkInfoAndOuts]] = OrderedDict()
 _ck_dvc_cache_lock = threading.Lock()
 
 
+# How long what GitHub says about someone's access is relied on, which is less
+# if it's none, since they may be about to accept an invitation
+GITHUB_ACCESS_MAX_AGE = timedelta(days=1)
+GITHUB_NO_ACCESS_MAX_AGE = timedelta(hours=1)
+GITHUB_ACCESS_RETRY_AFTER = timedelta(minutes=10)
+
+
 def _resolve_github_collaborator_access(
     session: Session, project: Project, current_user: User
 ) -> None:
-    """Resolve a non-member user's access from the cached GitHub permission,
-    querying GitHub and caching the result on a miss. Sets
+    """Resolve a user's access from the cached GitHub permission, querying
+    GitHub and caching the result if there's none or it's old, in which case
+    it's kept if GitHub doesn't answer. Sets
     ``project.current_user_access`` (left None if it can't be determined).
     """
     # Plain read, deliberately not SELECT ... FOR UPDATE. The row lock would
     # be held until the request's session closes, so every concurrent request
     # for this (user, project) would serialize behind whichever one is doing
-    # the slowest Git/object-storage work. Nothing here needs the lock: the
-    # row is write-once, and the insert race below is settled by catching the
-    # unique violation.
+    # the slowest Git/object-storage work. Nothing here needs the lock:
+    # concurrent updates write the same answer, and the insert race below is
+    # settled by catching the unique violation.
     access_query = (
         select(UserProjectAccess)
         .where(UserProjectAccess.project_id == project.id)
@@ -186,7 +195,37 @@ def _resolve_github_collaborator_access(
     access = session.exec(access_query).first()
     if access is not None:
         project.current_user_access = access.github_access
-        return
+        max_age = (
+            GITHUB_NO_ACCESS_MAX_AGE
+            if access.github_access is None
+            else GITHUB_ACCESS_MAX_AGE
+        )
+        if utcnow() - access.updated < max_age:
+            return
+    is_cached = access is not None
+    # Kept from before anything's committed, which expires them
+    user_id = current_user.id
+    project_id = project.id
+    cached_access = project.current_user_access
+
+    def save_cached(github_access: str | None, updated: datetime) -> None:
+        session.exec(
+            sqlalchemy.update(UserProjectAccess)
+            .where(
+                col(UserProjectAccess.project_id) == project_id,
+                col(UserProjectAccess.user_id) == user_id,
+            )
+            .values(github_access=github_access, updated=updated)
+        )
+        session.commit()
+        project.current_user_access = cast(Any, github_access)
+
+    def keep_cached() -> None:
+        if is_cached:
+            save_cached(
+                cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
+            )
+
     # Query GitHub for permissions
     try:
         github_token = app.users.get_github_token(session, current_user)
@@ -194,6 +233,7 @@ def _resolve_github_collaborator_access(
         github_token = None
         logger.info(f"User {current_user.email} has no GitHub token")
     if github_token is None:
+        keep_cached()
         return
     logger.info("Fetching permissions from GitHub")
     url = (
@@ -204,10 +244,11 @@ def _resolve_github_collaborator_access(
         resp = requests.get(
             url,
             headers={"Authorization": f"Bearer {github_token}"},
-            timeout=15,
+            timeout=5 if is_cached else 15,
         )
     except requests.RequestException as e:
         logger.warning(f"Failed to fetch permissions from GitHub: {e}")
+        keep_cached()
         return
     # Not an answer about the user, so not one to keep
     if (
@@ -217,8 +258,21 @@ def _resolve_github_collaborator_access(
             resp.status_code == 403
             and resp.headers.get("x-ratelimit-remaining") == "0"
         )
+        # Nor is the token having expired, or the app not being installed on
+        # the repo, a reason to take away access they had
+        or (
+            is_cached
+            and (
+                resp.status_code == 401
+                or (
+                    resp.status_code == 403
+                    and "not accessible by integration" in resp.text
+                )
+            )
+        )
     ):
         logger.warning(f"No answer from GitHub ({resp.status_code})")
+        keep_cached()
         return
     if resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
@@ -231,13 +285,15 @@ def _resolve_github_collaborator_access(
             f"Failed to fetch permissions from GitHub ({resp.status_code})"
         )
     project.current_user_access = permissions
-    # Read off the instances before the commit that may fail. A failed flush
-    # expires every attribute and refuses to load one back until the session
-    # is rolled back, so reading `current_user.id` in the handler below is a
-    # second, uncatchable error on top of the first -- which is what turned
-    # this race into a 500 rather than the no-op it is meant to be.
-    user_id = current_user.id
-    project_id = project.id
+    if is_cached:
+        save_cached(permissions, utcnow())
+        return
+    # The IDs were read off the instances before the commit that may fail. A
+    # failed flush expires every attribute and refuses to load one back until
+    # the session is rolled back, so reading `current_user.id` in the handler
+    # below is a second, uncatchable error on top of the first -- which is
+    # what turned this race into a 500 rather than the no-op it is meant to
+    # be.
     # Concurrent requests for the same user and project can both get here and
     # try to insert. Losing that race is harmless (the winner cached the same
     # permission), but the unique violation would otherwise 500 the request.

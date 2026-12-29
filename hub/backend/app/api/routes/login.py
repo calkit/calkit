@@ -442,9 +442,12 @@ def login_with_github(req: OAuthCodeExchange, session: SessionDep) -> Token:
         f"Using GitHub email {github_email} (verified: {email_verified})"
     )
     users.check_email_allowed(github_email)
-    # First check to find user based on their GitHub username
-    user = users.get_user_by_github_username(
-        session=session, github_username=github_username
+    # First check to find user based on their GitHub account
+    user = users.get_user_by_github_account(
+        session=session,
+        github_id=gh_user["id"],
+        github_username=github_username,
+        access_token=out["access_token"],
     )
     is_new = False
     if user is None:
@@ -454,7 +457,11 @@ def login_with_github(req: OAuthCodeExchange, session: SessionDep) -> Token:
         # the database won't take twice.
         existing = users.get_user_by_email(session=session, email=github_email)
         if existing is not None:
-            if existing.github_username is not None:
+            if (
+                existing.github_username is not None
+                and users.get_github_id(session=session, user=existing)
+                != gh_user["id"]
+            ):
                 # Two GitHub identities claiming one account: joining them
                 # would silently move the account's repos to a different
                 # GitHub owner.
@@ -510,6 +517,7 @@ def login_with_github(req: OAuthCodeExchange, session: SessionDep) -> Token:
                 session=session,
                 user=existing,
                 github_username=github_username,
+                github_id=gh_user["id"],
             )
             # GitHub vouched for the address, which is as good as a code
             users.mark_email_verified(session=session, user=existing)
@@ -521,6 +529,12 @@ def login_with_github(req: OAuthCodeExchange, session: SessionDep) -> Token:
                 email=github_email,
                 full_name=gh_user["name"],
                 github_username=github_username,
+            )
+            users.link_github_account(
+                session=session,
+                user=user,
+                github_username=github_username,
+                github_id=gh_user["id"],
             )
             if email_verified:
                 users.mark_email_verified(session=session, user=user)
@@ -653,6 +667,7 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
             # As is a GitHub account they linked, which signs in by itself
             if user.account.github_name is not None:
                 user.account.github_name = None
+                user.account.github_id = None
                 session.add(user.account)
             for external in user.external_credentials:
                 if external.provider == "github":
@@ -706,7 +721,7 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # requesting review on a pull request also counts as pull_request, which
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
-BOUND_TOKEN_EVENTS = {"push", "pull_request", "workflow_dispatch"}
+OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
 
 
 @router.post("/login/github-oidc")
@@ -813,9 +828,19 @@ def login_with_github_oidc(
             f"Looking up user for GitHub username: {github_username} "
             f"(repository: {repository}, owner: {repository_owner})"
         )
-        # Find the user by GitHub username
-        user = users.get_user_by_github_username(
-            session=session, github_username=github_username
+        github_id = claims.get("actor_id")
+        if not github_id:
+            actor_response = requests.get(
+                f"https://api.github.com/users/{github_username}", timeout=10
+            )
+            if actor_response.status_code != 200:
+                raise HTTPException(400, "No actor ID in token")
+            github_id = actor_response.json()["id"]
+        # Find the user by GitHub account
+        user = users.get_user_by_github_account(
+            session=session,
+            github_id=int(github_id),
+            github_username=github_username,
         )
         if not user:
             logger.warning(
@@ -833,22 +858,22 @@ def login_with_github_oidc(
         # repository owner to be the actor's own namespace or a Calkit org they
         # belong to, so the run had to occur in a repo the user controls.
         owner = (repository_owner or "").lower()
-        allowed_owners = {github_username.lower()}
-        for membership in user.org_memberships:
-            org_github_name = membership.org.account.github_name
-            if org_github_name:
-                allowed_owners.add(org_github_name.lower())
-        # Anyone else with write access to the repo owner's projects in it,
-        # e.g., a collaborator on GitHub who isn't in the owner's org on the
-        # hub, gets a token that only works for those, and only from runs
-        # of code the actor pushed or started, rather than, e.g., a comment
-        # or review that runs someone else's
+        in_org = owner in {
+            (membership.org.account.github_name or "").lower()
+            for membership in user.org_memberships
+        }
+        is_own_code = claims.get("event_name") in OWN_CODE_EVENTS
+        unbound = owner == github_username.lower() or (
+            in_org and (is_codespace or is_own_code)
+        )
+        # Other runs in the org's repos, e.g., scheduled ones, get a token
+        # that only works for the org's projects in the repo. So does anyone
+        # else with write access to the repo owner's projects in it, e.g., a
+        # collaborator on GitHub who isn't in the owner's org on the hub, but
+        # only from runs of code the actor pushed or started, rather than,
+        # e.g., a comment or review that runs someone else's
         bound_project_ids: list[str] = []
-        if (
-            owner not in allowed_owners
-            and not is_codespace
-            and claims.get("event_name") in BOUND_TOKEN_EVENTS
-        ):
+        if not unbound and not is_codespace and (in_org or is_own_code):
             for project in projects.get_repo_projects(
                 session, f"https://github.com/{repository}"
             ):
@@ -864,7 +889,7 @@ def login_with_github_oidc(
                         owner_name=project.owner_account.name,
                         project_name=project.address,
                         current_user=user,
-                        min_access_level="write",
+                        min_access_level="read" if in_org else "write",
                     )
                 except HTTPException:
                     continue
@@ -875,7 +900,7 @@ def login_with_github_oidc(
                     )
                     continue
                 bound_project_ids.append(str(project.id))
-        if owner not in allowed_owners and not bound_project_ids:
+        if not unbound and not bound_project_ids:
             logger.warning(
                 f"OIDC actor {github_username} is not authorized for "
                 f"repository {repository}"
@@ -954,9 +979,12 @@ def login_with_github_token(
     github_username = user_data.get("login")
     if not github_username:
         raise HTTPException(400, "No username found in token")
-    # Find the user by GitHub username
-    user = users.get_user_by_github_username(
-        session=session, github_username=github_username
+    # Find the user by GitHub account
+    user = users.get_user_by_github_account(
+        session=session,
+        github_id=user_data["id"],
+        github_username=github_username,
+        access_token=token,
     )
     if not user:
         logger.warning(f"No user found for GitHub username: {github_username}")

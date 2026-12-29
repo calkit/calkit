@@ -13,6 +13,7 @@ import uuid
 from collections import OrderedDict
 from contextvars import ContextVar
 from copy import deepcopy
+from datetime import datetime, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 import git
@@ -165,19 +166,27 @@ _ck_dvc_cache: OrderedDict[str, tuple[float, CkInfoAndOuts]] = OrderedDict()
 _ck_dvc_cache_lock = threading.Lock()
 
 
+# How long what GitHub says about someone's access is relied on, which is less
+# if it's none, since they may be about to accept an invitation
+GITHUB_ACCESS_MAX_AGE = timedelta(days=1)
+GITHUB_NO_ACCESS_MAX_AGE = timedelta(hours=1)
+GITHUB_ACCESS_RETRY_AFTER = timedelta(minutes=10)
+
+
 def _resolve_github_collaborator_access(
     session: Session, project: Project, current_user: User
 ) -> None:
-    """Resolve a non-member user's access from the cached GitHub permission,
-    querying GitHub and caching the result on a miss. Sets
+    """Resolve a user's access from the cached GitHub permission, querying
+    GitHub and caching the result if there's none or it's old, in which case
+    it's kept if GitHub doesn't answer. Sets
     ``project.current_user_access`` (left None if it can't be determined).
     """
     # Plain read, deliberately not SELECT ... FOR UPDATE. The row lock would
     # be held until the request's session closes, so every concurrent request
     # for this (user, project) would serialize behind whichever one is doing
-    # the slowest Git/object-storage work. Nothing here needs the lock: the
-    # row is write-once, and the insert race below is settled by catching the
-    # unique violation.
+    # the slowest Git/object-storage work. Nothing here needs the lock:
+    # concurrent updates write the same answer, and the insert race below is
+    # settled by catching the unique violation.
     access_query = (
         select(UserProjectAccess)
         .where(UserProjectAccess.project_id == project.id)
@@ -186,29 +195,167 @@ def _resolve_github_collaborator_access(
     access = session.exec(access_query).first()
     if access is not None:
         project.current_user_access = access.github_access
+        max_age = (
+            GITHUB_NO_ACCESS_MAX_AGE
+            if access.github_access is None
+            else GITHUB_ACCESS_MAX_AGE
+        )
+        if utcnow() - access.updated < max_age:
+            return
+    if current_user.github_username is None:
         return
+    is_cached = access is not None
+    # Kept from before anything's committed, which expires them
+    user_id = current_user.id
+    project_id = project.id
+    cached_access = project.current_user_access
+    cached_at = access.updated if access is not None else None
+    github_username = current_user.github_username
+    github_id = current_user.account.github_id
+    repo = project.github_repo
+    repo_id = project.github_repo_id
+    owner_github_id = get_repo_owner_github_id(project)
+    project_created = project.created
+    is_unrelated = False
+
+    def save_cached(github_access: str | None, updated: datetime) -> None:
+        # Unless it's been changed since, e.g., by an admin removing them
+        session.exec(
+            sqlalchemy.update(UserProjectAccess)
+            .where(
+                col(UserProjectAccess.project_id) == project_id,
+                col(UserProjectAccess.user_id) == user_id,
+                col(UserProjectAccess.updated) == cached_at,
+            )
+            .values(github_access=github_access, updated=updated)
+        )
+        session.commit()
+        project.current_user_access = cast(Any, github_access)
+
+    def ask_github(token: str) -> requests.Response:
+        nonlocal repo_id, is_unrelated
+        headers = {"Authorization": f"Bearer {token}"}
+        timeout = 5 if is_cached else 15
+
+        def get_permission() -> requests.Response:
+            # By ID, since another repo can take its name
+            return requests.get(
+                f"https://api.github.com/repositories/{repo_id}"
+                f"/collaborators/{github_username}/permission",
+                headers=headers,
+                timeout=timeout,
+            )
+
+        resp = get_permission() if repo_id else None
+        if resp is not None and (
+            resp.status_code != 404 or not owner_github_id
+        ):
+            return resp
+        # Its ID isn't known, or its owner may have made it again
+        repo_resp = requests.get(
+            f"https://api.github.com/repos/{repo}",
+            headers=headers,
+            timeout=timeout,
+        )
+        if repo_resp.status_code != 200:
+            return repo_resp if resp is None else resp
+        repo_info = repo_resp.json()
+        if repo_info["id"] == repo_id or not is_owners_repo(
+            repo_info, owner_github_id, project_created
+        ):
+            is_unrelated = resp is None
+            return repo_resp if resp is None else resp
+        repo_id = repo_info["id"]
+        session.exec(
+            sqlalchemy.update(Project)
+            .where(col(Project.id) == project_id)
+            .values(github_repo_id=repo_id)
+        )
+        session.commit()
+        return get_permission()
+
     # Query GitHub for permissions
-    try:
-        github_token = app.users.get_github_token(session, current_user)
-    except HTTPException:
-        github_token = None
-        logger.info(f"User {current_user.email} has no GitHub token")
-    if github_token is None:
-        return
     logger.info("Fetching permissions from GitHub")
-    url = (
-        f"https://api.github.com/repos/{project.github_repo}"
-        f"/collaborators/{current_user.github_username}/permission"
-    )
-    resp = requests.get(
-        url,
-        headers={"Authorization": f"Bearer {github_token}"},
-        timeout=15,
-    )
-    if resp.status_code == 200:
+    resp = None
+    is_down = False
+    try:
+        resp = ask_github(app.users.get_github_token(session, current_user))
+    except (HTTPException, requests.RequestException) as e:
+        logger.warning(f"Failed to fetch permissions from GitHub: {e}")
+        is_down = not isinstance(e, HTTPException) or e.status_code >= 500
+    # The user's own token can't always say if they still have access, e.g.,
+    # if they've signed out of the app on GitHub, but the app's can if it's
+    # installed on the repo and it's certain who they are there
+    if (
+        cached_access is not None
+        and github_id
+        and repo
+        and not is_down
+        and not is_unrelated
+        and (
+            resp is None
+            or (
+                resp.status_code != 200
+                and not (
+                    resp.status_code == 403 and "push access" in resp.text
+                )
+            )
+        )
+    ):
+        repo_owner, repo_name = repo.split("/", 1)
+        try:
+            app_resp = ask_github(
+                app.github.get_app_installation_token(
+                    repo_owner, repo_name, read_only=True
+                )
+            )
+            if app_resp.status_code == 200:
+                resp = app_resp
+                # Anyone can read a public repo, which says nothing about a
+                # project that isn't
+                app_says_read = app_resp.json().get("permission") == "read"
+                if (
+                    app_says_read
+                    and not project.is_public
+                    and app.github.repo_is_public(repo) is not False
+                ):
+                    is_unrelated = True
+        except Exception as e:
+            logger.info(f"No answer from GitHub for the app: {e}")
+    # Not an answer about the user, so not one to keep, nor a reason to take
+    # away access they had, unless it's that they can't push
+    if (
+        resp is None
+        or resp.status_code == 429
+        or resp.status_code >= 500
+        or (
+            resp.status_code == 403
+            and resp.headers.get("x-ratelimit-remaining") == "0"
+        )
+        or (
+            is_cached
+            and resp.status_code in (401, 403)
+            and "push access" not in resp.text
+        )
+    ):
+        logger.warning("No answer from GitHub")
+        if is_cached:
+            save_cached(
+                cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
+            )
+        return
+    if is_unrelated:
+        permissions = None
+        logger.info("GitHub's answer isn't about this project")
+    elif resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
-        permissions = resp.json()["permission"]
-        if permissions == "none":
+        permission_info = resp.json()
+        permissions = permission_info["permission"]
+        answer_id = (permission_info.get("user") or {}).get("id")
+        # Or it's about whoever has their old username
+        if permissions == "none" or (
+            github_id and answer_id and answer_id != github_id
+        ):
             permissions = None
     else:
         permissions = None
@@ -216,13 +363,15 @@ def _resolve_github_collaborator_access(
             f"Failed to fetch permissions from GitHub ({resp.status_code})"
         )
     project.current_user_access = permissions
-    # Read off the instances before the commit that may fail. A failed flush
-    # expires every attribute and refuses to load one back until the session
-    # is rolled back, so reading `current_user.id` in the handler below is a
-    # second, uncatchable error on top of the first -- which is what turned
-    # this race into a 500 rather than the no-op it is meant to be.
-    user_id = current_user.id
-    project_id = project.id
+    if is_cached:
+        save_cached(permissions, utcnow())
+        return
+    # The IDs were read off the instances before the commit that may fail. A
+    # failed flush expires every attribute and refuses to load one back until
+    # the session is rolled back, so reading `current_user.id` in the handler
+    # below is a second, uncatchable error on top of the first -- which is
+    # what turned this race into a 500 rather than the no-op it is meant to
+    # be.
     # Concurrent requests for the same user and project can both get here and
     # try to insert. Losing that race is harmless (the winner cached the same
     # permission), but the unique violation would otherwise 500 the request.
@@ -365,25 +514,26 @@ def get_project(
         # Compute access, not keeping one worked out for whoever this
         # instance was last fetched for in the same session
         project.current_user_access = None
+        is_org_member = False
         if project.owner == current_user:
             project.current_user_access = "owner"
         elif isinstance(project.owner, Org):
-            # Org admins/owners get full access; plain members get read. This
-            # matches the org condition in the project search/listing queries,
-            # so a member never sees a project they then can't open.
+            # Org admins/owners get full access; plain members get at least
+            # read. This matches the org condition in the project
+            # search/listing queries, so a member never sees a project they
+            # then can't open.
             for org_membership in current_user.org_memberships:
                 if org_membership.org_id == project.owner.account.org_id:
-                    project.current_user_access = (
-                        "owner"
-                        if org_membership.role_name in ["admin", "owner"]
-                        else "read"
-                    )
+                    is_org_member = True
+                    if org_membership.role_name in ["admin", "owner"]:
+                        project.current_user_access = "owner"
                     break
         if project.current_user_access is None:
             # Non-owner: a native Calkit grant (role_id, e.g., from an invite)
             # takes precedence over GitHub-derived access, and is the only
             # access path for GitHub-less collaborators. This includes
-            # collaborators on an org's repo who aren't in the org.
+            # collaborators on an org's repo, whether or not they're in the
+            # org.
             access_row = session.exec(
                 select(UserProjectAccess)
                 .where(UserProjectAccess.project_id == project.id)
@@ -395,7 +545,9 @@ def get_project(
                 _resolve_github_collaborator_access(
                     session, project, current_user
                 )
-        if (is_public or link_read) and project.current_user_access is None:
+        if (
+            is_public or link_read or is_org_member
+        ) and project.current_user_access is None:
             project.current_user_access = "read"
         if project.current_user_access is None:
             raise HTTPException(403)
@@ -749,6 +901,67 @@ def normalize_project_path(path: str | None) -> str | None:
     if {"..", ".git"} & set(path.split("/")):
         raise ValueError(f"Project path '{path}' isn't a folder in the repo")
     return path
+
+
+def get_repo_owner_github_id(project: Project) -> int | None:
+    """The GitHub ID of who a project's repo should belong to, or None if
+    it's not known, e.g., for a submodule, which is listed under the owner of
+    the project it's in, but can be anyone's.
+    """
+    if project.superproject_id is not None and project.path is None:
+        return None
+    return project.owner_account.github_id
+
+
+def is_owners_repo(
+    repo_info: dict[str, Any],
+    owner_github_id: int | None,
+    project_created: datetime | None,
+) -> bool:
+    """Whether the GitHub repo with a project's repo's name is its owner's,
+    rather than one of someone who has the name now, or if it's not known who
+    its owner is on GitHub, whether it's at least as old as the project.
+    """
+    if owner_github_id is not None:
+        return bool(repo_info["owner"]["id"] == owner_github_id)
+    return app.github.made_before(repo_info, project_created)
+
+
+def save_github_repo_id(
+    *,
+    session: Session,
+    project: Project,
+    token: str | None = None,
+    allow_moved: bool = False,
+) -> bool:
+    """Save the ID of a project's GitHub repo, unless it's not its owner's.
+
+    ``allow_moved`` also takes one GitHub redirects to, e.g., since it was
+    transferred, if it's at least as old as the project.
+    """
+    resp = requests.get(
+        f"https://api.github.com/repos/{project.github_repo}",
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        return False
+    info = resp.json()
+    was_moved = (
+        info["full_name"].lower() != (project.github_repo or "").lower()
+    )
+    if not is_owners_repo(
+        info, get_repo_owner_github_id(project), project.created
+    ) and not (
+        allow_moved
+        and was_moved
+        and app.github.made_before(info, project.created)
+    ):
+        return False
+    project.github_repo_id = info["id"]
+    session.add(project)
+    session.commit()
+    return True
 
 
 def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
@@ -1502,7 +1715,11 @@ def writable_project_clause(current_user: User):
             UserProjectAccess.user_id == current_user.id,
             or_(
                 UserProjectAccess.role_id >= ROLE_IDS["write"],  # type: ignore
-                UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                # A role outranks access from GitHub
+                and_(
+                    UserProjectAccess.role_id.is_(None),  # type: ignore
+                    UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                ),
             ),
         ),
         Project.owner_account.has(  # type: ignore
@@ -2722,6 +2939,37 @@ def get_project_user_levels(
         ):
             levels[user.id] = (user, str(level))
     return list(levels.values())
+
+
+def user_is_member(
+    session: Session, project: Project, user: User | None
+) -> bool:
+    """Whether a user who's been checked by ``get_project`` has access to a
+    project for more than it being public or having been sent a link to it.
+    """
+    if user is None:
+        return False
+    if project.current_user_can_write:
+        return True
+    # As in get_project_user_levels, but without fetching everyone, since this
+    # is checked each time a project is opened
+    org_ids = {m.org_id for m in user.org_memberships}
+    for p in {p.id: p for p in (project, project.root)}.values():
+        if p.owner_account.user_id == user.id or (
+            p.owner_account.org_id is not None
+            and p.owner_account.org_id in org_ids
+        ):
+            return True
+        access = session.get(UserProjectAccess, (user.id, p.id))
+        if access is not None and (
+            access.role_id is not None
+            or (
+                access.github_access in ROLE_IDS
+                and not (p.is_public and access.github_access == "read")
+            )
+        ):
+            return True
+    return False
 
 
 def get_google_email(session: Session, user: User) -> str | None:

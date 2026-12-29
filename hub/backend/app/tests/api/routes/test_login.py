@@ -1,4 +1,5 @@
 import uuid
+import zlib
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -16,7 +17,14 @@ from app.api.routes import login
 from app.config import settings
 from app.core import utcnow
 from app.models import DeviceAuth, RefreshToken, User, UserCreate, UserToken
-from app.models.core import Account, Org, Project, UserProjectAccess
+from app.models.core import (
+    ROLE_IDS,
+    Account,
+    Org,
+    Project,
+    UserOrgMembership,
+    UserProjectAccess,
+)
 from app.security import (
     generate_email_verification_token,
     generate_password_reset_token,
@@ -737,7 +745,9 @@ def _github_login(
     username: str,
     emails: list[dict],
     analytics_consent: bool | None = None,
-) -> "object":
+    github_id: int | None = None,
+    logins_by_id: dict[int, str] | None = None,
+) -> Response:
     """Drive POST /login/github with GitHub's responses stubbed out."""
 
     # One dispatcher for every GitHub call the flow makes. The route module
@@ -749,9 +759,24 @@ def _github_login(
         if url.endswith("/user/emails"):
             return _FakeGitHubResp(200, emails)
         if url.endswith("/user"):
+            # A token someone linked their account with before
+            token = kwargs["headers"]["Authorization"].split()[1]
+            if token.startswith("gho_id"):
+                return _FakeGitHubResp(
+                    200, {"id": int(token.removeprefix("gho_id"))}
+                )
             return _FakeGitHubResp(
-                200, {"login": username, "email": None, "name": "GH User"}
+                200,
+                {
+                    "id": github_id or zlib.crc32(username.encode()),
+                    "login": username,
+                    "email": None,
+                    "name": "GH User",
+                },
             )
+        if "/user/" in url and logins_by_id is not None:
+            login = logins_by_id.get(int(url.rsplit("/", 1)[1]))
+            return _FakeGitHubResp(200 if login else 404, {"login": login})
         raise AssertionError(f"unexpected URL: {url}")
 
     with (
@@ -766,6 +791,109 @@ def _github_login(
                 "analytics_consent": analytics_consent,
             },
         )
+
+
+def test_login_with_github_matches_account_by_id(
+    client: TestClient, db: Session
+) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    base_id = uuid.uuid4().int % 10**12
+
+    def sign_in(
+        username: str, email: str, n: int, **kwargs: Any
+    ) -> tuple[int, User | None]:
+        r = _github_login(
+            client,
+            username + suffix,
+            [
+                {
+                    "email": f"{email}-{suffix}@example.com",
+                    "primary": True,
+                    "verified": True,
+                }
+            ],
+            github_id=base_id + n,
+            **kwargs,
+        )
+        if r.status_code != 200:
+            return r.status_code, None
+        db.expire_all()
+        payload = jwt.decode(
+            r.json()["access_token"], options={"verify_signature": False}
+        )
+        return 200, db.get(User, uuid.UUID(payload["sub"]))
+
+    # Someone who renames their GitHub account, even with a new email there,
+    # is still themselves
+    _, first = sign_in("one", "one", 1)
+    assert first is not None and first.account.github_id == base_id + 1
+    _, renamed = sign_in("two", "new", 1)
+    assert renamed is not None and renamed.id == first.id
+    assert renamed.account.github_name == f"two{suffix}"
+    # Whoever has their username next is someone else, whether or not they've
+    # signed in since renaming
+    for n, name in [(2, "one"), (3, "two")]:
+        _, user = sign_in(
+            name, f"user{n}", n, logins_by_id={base_id + 1: f"three{suffix}"}
+        )
+        assert user is not None and user.id != first.id
+        assert user.account.github_name == f"{name}{suffix}"
+    db.refresh(first)
+    assert first.account.github_name == f"three{suffix}"
+    # Unless what it's now called can't be found
+    status, _ = sign_in("three", "user4", 4, logins_by_id={})
+    assert status == 409
+    # An account linked before IDs were saved is confirmed by its email or
+    # the token it was linked with
+    for n, email, is_verified, token_id, expected in [
+        (5, "old5", True, None, 200),
+        (6, "other", True, None, 400),
+        (7, "other7", False, 7, 200),
+        (8, "other8", False, 9, None),
+        # Anyone can sign up with an email that isn't theirs
+        (10, "old10", False, None, 400),
+    ]:
+        old = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"old{n}-{suffix}@example.com",
+                password="testpassword123",
+                account_name=f"old{n}{suffix}",
+                github_username=f"old{n}{suffix}",
+            ),
+        )
+        if is_verified:
+            users.mark_email_verified(session=db, user=old)
+        if token_id is not None:
+            users.save_github_token(
+                session=db,
+                user=old,
+                github_resp={
+                    "access_token": f"gho_id{base_id + token_id}",
+                    "refresh_token": "ghr_x",
+                    "expires_in": 36000,
+                    "refresh_token_expires_in": 36000,
+                },
+            )
+        status, user = sign_in(
+            f"old{n}", email, n, logins_by_id={base_id + 9: f"moved{suffix}"}
+        )
+        db.refresh(old)
+        if expected is None:
+            assert user is not None and user.id != old.id
+            assert old.account.github_id == base_id + 9
+            assert old.account.github_name == f"moved{suffix}"
+            continue
+        assert status == expected, n
+        if expected == 200:
+            assert user is not None and user.id == old.id
+            assert old.account.github_id == base_id + n
+    # One that can't be confirmed doesn't stop someone who's known from
+    # taking its username
+    status, user = sign_in("old6", "user2", 2)
+    assert status == 200
+    assert user is not None and user.account.github_id == base_id + 2
+    assert user.account.github_name == f"old6{suffix}"
 
 
 def test_login_with_github_reports_signup_when_consent_came_along(
@@ -1076,12 +1204,17 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         def json(self) -> dict[str, list[dict[str, Any]]]:
             return {"keys": [jwk]}
 
-    def get_jwks(url: str, *args: Any, **kwargs: Any) -> Jwks:
+    def get_jwks(url: str, *args: Any, **kwargs: Any) -> Any:
+        if "api.github.com/user/" in url:
+            return _FakeGitHubResp(200, {"login": f"moved{suffix}"})
         assert url.endswith("/.well-known/jwks"), url
         return Jwks()
 
     def login_from(
-        actor: str, repository: str, event_name: str = "pull_request"
+        actor: str,
+        repository: str,
+        event_name: str = "pull_request",
+        actor_id: int | None = None,
     ) -> Response:
         claims = {
             "iss": "https://token.actions.githubusercontent.com",
@@ -1090,6 +1223,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             "repository": repository,
             "repository_owner": repository.split("/")[0],
             "actor": actor,
+            "actor_id": str(actor_id or zlib.crc32(actor.encode())),
             "event_name": event_name,
             "workflow": "Run pipeline",
         }
@@ -1103,7 +1237,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
             )
 
     def make_user(prefix: str) -> User:
-        return users.create_user(
+        user = users.create_user(
             session=db,
             user_create=UserCreate(
                 email=f"{prefix}-{suffix}@example.com",
@@ -1112,6 +1246,10 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
                 github_username=f"{prefix}{suffix}",
             ),
         )
+        user.account.github_id = zlib.crc32(f"{prefix}{suffix}".encode())
+        db.add(user.account)
+        db.commit()
+        return user
 
     def add_project(owner: Account, **kwargs: Any) -> Project:
         project = Project(
@@ -1261,3 +1399,40 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
     )
     r = client.get("/user", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200
+    # As does an org member's in the org's, if it's of their own code, while
+    # others, e.g., scheduled ones, get one bound to its project there
+    member = make_user("member")
+    db.add(UserOrgMembership(user=member, org=org, role_id=ROLE_IDS["read"]))
+    db.add(
+        UserProjectAccess(
+            user_id=member.id, project_id=project.id, github_access="write"
+        )
+    )
+    db.commit()
+    for event_name, is_bound in [
+        ("push", False),
+        ("workflow_dispatch", False),
+        ("pull_request", True),
+        ("schedule", True),
+        ("issue_comment", True),
+    ]:
+        r = login_from(f"member{suffix}", repository, event_name)
+        assert r.status_code == 200, r.text
+        payload = jwt.decode(
+            r.json()["access_token"], options={"verify_signature": False}
+        )
+        assert payload.get("project_ids") == (
+            [str(project.id)] if is_bound else None
+        ), event_name
+    # Which there's nothing to bind to in a repo with no project
+    other_repository = f"{repository}-other"
+    r = login_from(f"member{suffix}", other_repository, "pull_request")
+    assert r.status_code == 403
+    assert "No project" in r.json()["detail"]
+    r = login_from(f"member{suffix}", other_repository, "push")
+    assert r.status_code == 200, r.text
+    # Someone else's account with the same username isn't theirs
+    r = login_from(f"member{suffix}", repository, "push", actor_id=1)
+    assert r.status_code == 404
+    db.refresh(member)
+    assert member.account.github_name == f"moved{suffix}"

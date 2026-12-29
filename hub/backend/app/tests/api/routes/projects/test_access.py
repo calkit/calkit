@@ -202,6 +202,21 @@ def test_access_links(
         assert access.invited_by_user_id == owner.id
         assert str(access.link_id) == created["id"]
         assert share.call_count == 1
+        # Nor does it undo an admin lowering or removing what it gave
+        for role_id in [ROLE_IDS["read"], None]:
+            access.role_id = role_id
+            db.add(access)
+            db.commit()
+            resp = client.post(
+                "/access-links/current/uses",
+                headers=with_token(token, headers[third.id]),
+            )
+            assert resp.status_code == 200, resp.text
+            db.refresh(access)
+            assert access.role_id == role_id
+        access.role_id = ROLE_IDS["write"]
+        db.add(access)
+        db.commit()
         # Used up, it grants no one else
         resp = client.post(
             "/access-links/current/uses",

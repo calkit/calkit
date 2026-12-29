@@ -1,7 +1,9 @@
 import base64
 import uuid
+import zlib
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import fsspec
@@ -1109,7 +1111,12 @@ def test_put_user_overleaf_session(
     assert not r.json()["overleaf_session"]
 
 
-def _github_auth(client: TestClient, headers: dict[str, str], username: str):
+def _github_auth(
+    client: TestClient,
+    headers: dict[str, str],
+    username: str,
+    github_id: int | None = None,
+) -> Any:
     """Drive POST /user/github-auth with GitHub's responses stubbed out."""
 
     def api_get(url, *args, **kwargs):
@@ -1119,7 +1126,11 @@ def _github_auth(client: TestClient, headers: dict[str, str], username: str):
             )
         if url.endswith("/user"):
             return SimpleNamespace(
-                status_code=200, json=lambda: {"login": username}
+                status_code=200,
+                json=lambda: {
+                    "login": username,
+                    "id": github_id or zlib.crc32(username.encode()),
+                },
             )
         raise AssertionError(f"unexpected URL: {url}")
 
@@ -1194,6 +1205,15 @@ def test_post_user_github_auth_links_without_renaming(
         client=client, email=other.email, db=db
     )
     r = _github_auth(client, other_headers, username)
+    assert r.status_code == 409
+    # The same one can, once it's been renamed, but still isn't another's
+    github_id = zlib.crc32(username.encode())
+    r = _github_auth(client, headers, f"{username}-new", github_id)
+    assert r.status_code == 200, r.text
+    db.refresh(fresh)
+    assert fresh.account.github_name == f"{username}-new"
+    assert fresh.account.github_id == github_id
+    r = _github_auth(client, other_headers, f"{username}-newer", github_id)
     assert r.status_code == 409
 
 

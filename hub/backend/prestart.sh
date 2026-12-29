@@ -14,3 +14,6 @@ alembic upgrade head
 
 # Create initial data in DB
 python scripts/create-initial-data.py
+
+# Save GitHub IDs that are missing, which the backend can start without
+python scripts/save-github-ids.py || echo "Failed to save GitHub IDs"

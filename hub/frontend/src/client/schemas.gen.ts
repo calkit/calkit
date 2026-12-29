@@ -1789,10 +1789,51 @@ export const CollaboratorSchema = {
       type: "string",
       title: "Access Level",
     },
+    calkit_access: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["none", "read", "write", "admin", "owner"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Access",
+    },
+    github_access: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Access",
+    },
+    github_listed: {
+      type: "boolean",
+      title: "Github Listed",
+      default: false,
+    },
   },
   type: "object",
   required: ["access_level"],
   title: "Collaborator",
+} as const
+
+export const CollaboratorPatchSchema = {
+  properties: {
+    access: {
+      type: "string",
+      enum: ["read", "write", "admin"],
+      title: "Access",
+    },
+  },
+  type: "object",
+  required: ["access"],
+  title: "CollaboratorPatch",
 } as const
 
 export const CommentHighlightSchema = {
@@ -9946,6 +9987,11 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Repo Project",
+    },
+    current_user_is_member: {
+      type: "boolean",
+      title: "Current User Is Member",
+      default: false,
     },
   },
   type: "object",

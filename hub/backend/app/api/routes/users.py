@@ -1708,9 +1708,24 @@ def post_user_github_auth(
     github_username = gh_user.get("login")
     if not github_username:
         raise HTTPException(400, "Could not fetch your GitHub profile")
-    existing = users.get_user_by_github_username(
-        session=session, github_username=github_username
-    )
+    github_id = gh_user["id"]
+    current_github_id = users.get_github_id(session=session, user=current_user)
+    existing = session.exec(
+        select(User).join(Account).where(Account.github_id == github_id)
+    ).first()
+    if existing is None:
+        existing = users.get_user_by_github_username(
+            session=session, github_username=github_username
+        )
+        # Their old username, which is now someone else's
+        if (
+            existing is not None
+            and existing.id != current_user.id
+            and users.get_github_id(session=session, user=existing)
+            not in (None, github_id)
+        ):
+            users.refresh_github_username(session=session, user=existing)
+            existing = None
     if existing is not None and existing.id != current_user.id:
         logger.info(
             f"GitHub account {github_username} already belongs to another user"
@@ -1724,9 +1739,10 @@ def post_user_github_auth(
             ),
         )
     current_github_username = current_user.github_username
-    if (
-        current_github_username is not None
-        and current_github_username != github_username
+    if current_github_username is not None and (
+        current_github_username != github_username
+        if current_github_id is None
+        else current_github_id != github_id
     ):
         raise HTTPException(
             400,
@@ -1736,7 +1752,10 @@ def post_user_github_auth(
             ),
         )
     users.link_github_account(
-        session=session, user=current_user, github_username=github_username
+        session=session,
+        user=current_user,
+        github_username=github_username,
+        github_id=github_id,
     )
     logger.info(f"Linked GitHub account {github_username}")
     users.save_github_token(

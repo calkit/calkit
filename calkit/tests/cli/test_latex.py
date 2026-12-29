@@ -6,6 +6,7 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -661,6 +662,77 @@ def test_build_ck_components(tmp_dir):
     ]
     assert urls["own"] == urls["asked"]
     assert urls["captions"] == urls["asked"]
+    # Numbers are as wide as typed ones in the text around them, so in its
+    # font, with math's minus, unless in math or asked to be math, and two
+    # PDF figures with page groups on a page aren't warned about
+    with open("paper/group.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\pdfpageattr{/Group <</S /Transparency /CS /DeviceRGB>>}\n"
+            "\\begin{document}\\rule{1cm}{1cm}\\end{document}\n"
+        )
+    cases = {
+        "grouped": (
+            "\\textsf{\\ckvalue[,d]{results/metrics.json}{big}}",
+            "\\textsf{1,234,567}",
+        ),
+        "bold": (
+            "\\textbf{\\ckvalue[.2f]{results/metrics.json}{rmse}}",
+            "\\textbf{0.12}",
+        ),
+        "unformatted": (
+            "\\textsf{\\ckvalue{results/metrics.json}{half}}",
+            "\\textsf{0.5}",
+        ),
+        "negative": (
+            "\\textsf{\\ckvalue[.2f]{results/metrics.json}{neg}}",
+            "\\textsf{$-$0.14}",
+        ),
+        "math": (
+            "\\textsf{$\\ckvalue[.2f]{results/metrics.json}{neg}$}",
+            "$-0.14$",
+        ),
+        "option": (
+            "\\textsf{\\ckvalue[mode=math]{results/metrics.json}{half}}",
+            "$0.5$",
+        ),
+    }
+    with open("paper/fonts.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{calkit}\n"
+            "\\begin{document}\n"
+            + "".join(
+                f"\\setbox0\\hbox{{{shown}}}\\setbox2\\hbox{{{typed}}}\n"
+                f"\\typeout{{Width {name}: \\the\\wd0/\\the\\wd2}}\n"
+                for name, (shown, typed) in cases.items()
+            )
+            + "\\ckfigure[width=1cm]{figures/a.pdf}\n"
+            "\\ckfigure[width=1cm]{figures/b.pdf}\n"
+            "\\end{document}\n"
+        )
+    for name in ["group", "fonts"]:
+        out = subprocess.run(
+            ["calkit", "latex", "build", f"paper/{name}.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        if name == "group":
+            shutil.copy("paper/group.pdf", "figures/a.pdf")
+            shutil.copy("paper/group.pdf", "figures/b.pdf")
+    with open("paper/fonts.log", errors="replace") as f:
+        log = f.read()
+    widths = {
+        name: (shown, typed)
+        for name, shown, typed in re.findall(
+            r"Width (\w+): ([\d.]+pt)/([\d.]+pt)", log
+        )
+    }
+    assert widths.keys() == cases.keys()
+    for name, (shown, typed) in widths.items():
+        assert shown == typed, name
+    assert "_calkit/figures/b.pdf" in log
+    assert "multiple pdfs with page group" not in log
 
 
 @skipif_windows_default_tex

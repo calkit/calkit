@@ -346,6 +346,14 @@ To set a default for the whole document, use `\sisetup`, e.g.,
 `\sisetup{round-mode=figures, round-precision=3}`.
 A value that isn't a number, e.g., a name, prints as it is.
 
+<!-- TODO: needs human review -->
+
+A number prints in the font of the text around it, e.g., bold in a heading,
+with a minus sign rather than a hyphen.
+For the math font, put it in math, e.g.,
+`$x = \ckvalue[.2f]{results/metrics.json}{x}$`,
+or use siunitx's `mode=math` as the format.
+
 `\ckvalue` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.
 For a value with units, write the unit after it, e.g.,

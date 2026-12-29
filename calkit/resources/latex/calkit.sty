@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/12/06 v0.4 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/28 v0.5 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -24,6 +24,11 @@
 \else
   \RequirePackage{graphicx}
   \ifck@links\RequirePackage[hidelinks]{hyperref}\fi
+\fi
+% Two PDF figures on a page can each have a page group, e.g., from MATLAB,
+% which pdfTeX warns about though each is still drawn with its own
+\ifdefined\pdfsuppresswarningpagegroup
+  \pdfsuppresswarningpagegroup=1
 \fi
 \def\ck@dir{_calkit}
 \let\ck@linkbase\@empty
@@ -63,12 +68,34 @@
   { ck@v@ \__calkit_name:n {#1} @ \__calkit_name:n {#2} }
 \cs_new:Npn \__calkit_kind_cs:nn #1#2
   { ck@k@ \__calkit_name:n {#1} @ \__calkit_name:n {#2} }
-\cs_new_protected:Npn \__calkit_num_with:nn #1#2 { \num [#1] {#2} }
+% In the font of the text around it, or the math font in math, unless the
+% options say otherwise. Minus and times signs are always math, since a text
+% font can lack them, which would silently drop a minus, except in TeX4ht's
+% Word export, where each would become an equation.
+\cs_new_protected:Npn \__calkit_num_with:nn #1#2
+  {
+    \group_begin:
+    \cs_if_exist:NF \HCode
+      {
+        \cs_set_protected:Npn \textminus { \ensuremath { - } }
+        \cs_set_protected:Npn \texttimes { \ensuremath { \times } }
+      }
+    \num
+      [
+        mode = match ,
+        reset-text-family = false ,
+        reset-text-series = false ,
+        reset-text-shape = false ,
+        #1
+      ]
+      {#2}
+    \group_end:
+  }
 \cs_new_protected:Npn \__calkit_num:nn #1#2
   {
     \tl_set:Nx \l__calkit_spec_tl { \tl_trim_spaces:n {#1} }
     % Without a format, siunitx's defaults apply, including \sisetup's
-    \tl_if_empty:NTF \l__calkit_spec_tl { \num {#2} }
+    \tl_if_empty:NTF \l__calkit_spec_tl { \__calkit_num_with:nn { } {#2} }
       {
         \tl_if_in:NnTF \l__calkit_spec_tl { = }
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
@@ -201,7 +228,7 @@
               {
                 \PackageWarning { calkit }
                   { Can't~apply~format~'#1'~in~TeX;~printing~the~value~as~is }
-                \num {#2}
+                \__calkit_num_with:nn { } {#2}
               }
           }
       }

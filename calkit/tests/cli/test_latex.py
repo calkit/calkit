@@ -9,11 +9,13 @@ import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 import typer
 
 import calkit
+import calkit.docx
 import calkit.file_parts
 import calkit.git
 import calkit.pipeline
@@ -404,6 +406,7 @@ def test_build_ck_components(tmp_dir):
             "Neg signed percent: \\ckvalue[+.0\\%]{results/metrics.json}{neg}.\n"
             "Dip: \\ckvalue[+.2f]{results/metrics.json}{dip}.\n"
             "Dip percent: \\ckvalue[+.0\\%]{results/metrics.json}{dip}.\n"
+            "Neg math: \\ckvalue[.1m]{results/metrics.json}{neg}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -509,6 +512,8 @@ def test_build_ck_components(tmp_dir):
     assert "Neg signed percent: \u221214%." in text
     assert "Dip: \u22120.00." in text
     assert "Dip percent: \u22120%." in text
+    # A real times sign (U+00D7) and minus signs, on the exponent too
+    assert "Neg math: \u22121.4 \u00d7 10\u22121" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form
@@ -733,6 +738,36 @@ def test_build_ck_components(tmp_dir):
         assert shown == typed, name
     assert "_calkit/figures/b.pdf" in log
     assert "multiple pdfs with page group" not in log
+    # A Word copy has the same signs, as text, and its figure, though the
+    # document leaves loading graphicx to calkit
+    soffice = calkit.docx.find_soffice()
+    if soffice and calkit.docx.libreoffice_has_math(soffice):
+        with open("paper/word.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{calkit}\n"
+                "\\begin{document}\n"
+                "Signs: \\ckvalue[.1m]{results/metrics.json}{neg}.\n\n"
+                "\\ckfigure[width=1cm]{figures/plot.png}\n"
+                "\\end{document}\n"
+            )
+        for args in [
+            ["map-components", "paper/word.tex"],
+            [
+                "to-docx",
+                "--engine=libreoffice",
+                "--output=word.docx",
+                "paper/word.tex",
+            ],
+        ]:
+            out = subprocess.run(
+                ["calkit", "latex", *args], capture_output=True, text=True
+            )
+            assert out.returncode == 0, out.stdout + out.stderr
+        with zipfile.ZipFile("word.docx") as z:
+            assert any(n.startswith("word/media/") for n in z.namelist())
+            xml = z.read("word/document.xml").decode()
+        shown = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))
+        assert "Signs:\u22121.4\u00d710\u22121." in "".join(shown.split())
 
 
 @skipif_windows_default_tex

@@ -16,11 +16,15 @@
 % or hyperref itself, before or after loading calkit, don't clash, and
 % hyperref comes after the packages that need it to
 \ifdefined\AddToHook
-  \AddToHook{begindocument/before}{\RequirePackage{graphicx}}
-  \ifck@links
-    \AddToHook{begindocument/before}{%
-      \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}}
-  \fi
+  \newcommand\ck@loadpackages{%
+    \RequirePackage{graphicx}%
+    \ifck@links
+      \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}%
+    \fi}
+  \AddToHook{begindocument/before}{\ck@loadpackages}
+  % Sooner for TeX4ht, which exports to Word, since by then it has made ^ a
+  % plain character, which packages can't be read with
+  \AddToHook{env/document/before}{\ifdefined\HCode\ck@loadpackages\fi}
 \else
   \RequirePackage{graphicx}
   \ifck@links\RequirePackage[hidelinks]{hyperref}\fi

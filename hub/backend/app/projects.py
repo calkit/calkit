@@ -603,11 +603,11 @@ def get_file_import_sources(
     path = normalize_artifact_path(path)
     outs = [dvc_lock_outs.get(path)]
     if tree.is_file(path + ".dvc"):
-        # One that can't be parsed, e.g., with merge conflicts, names none
+        # One that can't be read, e.g., with merge conflicts, names none
         try:
             pointer = _yaml_load(tree.read_text(path + ".dvc"))
-        except (yaml.YAMLError, UnicodeDecodeError) as e:
-            logger.warning(f"Failed to parse {path}.dvc: {e}")
+        except (yaml.YAMLError, UnicodeDecodeError, HTTPException) as e:
+            logger.warning(f"Failed to read {path}.dvc: {e}")
             pointer = None
         pointer_outs = pointer.get("outs") if isinstance(pointer, dict) else []
         if isinstance(pointer_outs, list):
@@ -638,13 +638,21 @@ def get_import_storage_locations(
     )
     if key not in found:
         try:
-            source = get_project(
-                session=session,
-                owner_name=owner_name,
-                project_name=project_name,
-                current_user=current_user,
-                min_access_level="read",
-            )
+            source = find_project(session, owner_name, project_name)
+            # Anyone can read a public one, so there's no need to ask GitHub
+            # about them, but one nested in it may not be as public
+            if (
+                source is None
+                or not source.is_public
+                or source.superproject_id is not None
+            ):
+                source = get_project(
+                    session=session,
+                    owner_name=owner_name,
+                    project_name=project_name,
+                    current_user=current_user,
+                    min_access_level="read",
+                )
         except HTTPException as e:
             logger.info(
                 f"Can't read import from {owner_name}/{project_name}: "

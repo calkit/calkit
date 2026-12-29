@@ -24,6 +24,7 @@ from app.models import (
     Account,
     Project,
     StorageResource,
+    User,
     UserCreate,
     UserProjectAccess,
 )
@@ -2211,13 +2212,30 @@ def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
         )
     )
     db.commit()
-    source_name = source.name
+    source_name = source.address
     out = {"md5": "def", "remote": f"calkit:{them_name}/{source_name}"}
     found = (storage, f"/{them_name}/{source_name}/def")
     n_lookups = len(calls)
+    github_lookups: list[tuple[uuid.UUID, str]] = []
+
+    def fake_github_access(
+        session: Session, project: Project, current_user: User
+    ) -> None:
+        github_lookups.append((current_user.id, project.address))
+        project.current_user_access = (
+            "owner" if current_user.id == them.id else None
+        )
+
     monkeypatch.setattr(
-        app.projects, "_resolve_github_collaborator_access", lambda *a: None
+        app.projects, "_resolve_github_collaborator_access", fake_github_access
     )
+    # What's worked out for one person isn't used for another
+    for user, can_read in [(them, True), (other, False), (None, False)]:
+        locations = app.projects.get_import_storage_locations(
+            db, them_name, source_name, user
+        )
+        assert (locations is not None) == can_read
+    github_lookups.clear()
     for is_public in (False, True):
         source.is_public = is_public
         db.add(source)
@@ -2232,9 +2250,32 @@ def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
                 project, out, [storage], current_user=user
             ) == (found if can_read else None)
     assert [c[:2] for c in calls[n_lookups:]] == [(them_name, source_name)] * 6
+    # GitHub is only asked about a private one
+    assert github_lookups == [(other.id, source_name)]
     # It's looked up in the source's storage, not the importing project's
     assert [s.resource for s in calls[-1][3]] == [None]
     assert calls[-1][3] != [storage]
+    # A private repo nested in a public project isn't as public
+    nested = Project(
+        subproject_name="solver",
+        superproject_id=source.id,
+        title="Solver",
+        git_repo_url="https://github.com/someone/solver",
+        owner_account_id=them.account.id,
+        is_public=True,
+    )
+    db.add(nested)
+    db.commit()
+    monkeypatch.setattr(app.github, "repo_is_public", lambda *a: False)
+    out = {"md5": "def", "remote": f"calkit:{them_name}/{nested.address}"}
+    for user, can_read in [(them, True), (other, False), (None, False)]:
+        assert app.projects.find_out_object(
+            project, out, [storage], current_user=user
+        ) == (
+            (storage, f"/{them_name}/{nested.address}/def")
+            if can_read
+            else None
+        )
     # One that's not on the hub has none
     out = {"md5": "def", "remote": "calkit:them/missing", "push": False}
     assert (

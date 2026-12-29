@@ -8714,12 +8714,24 @@ def test_imported_files_follow_source_access(
             ),
             content,
         )
+        out = {
+            "md5": md5,
+            "size": len(content),
+            "hash": "md5",
+            "push": False,
+            "remote": f"calkit:{owner_name}/{source.name}",
+        }
         pointer = tmp_path / f"{path}.dvc"
         pointer.parent.mkdir(exist_ok=True)
+        # A pipeline's outputs can be imported too
+        if path == "figures/power.png":
+            stage = {"cmd": "calkit import", "outs": [{"path": path} | out]}
+            (tmp_path / "dvc.lock").write_text(
+                json.dumps({"schema": "2.0", "stages": {"import": stage}})
+            )
+            continue
         pointer.write_text(
-            f"outs:\n- md5: {md5}\n  size: {len(content)}\n  hash: md5\n"
-            f"  path: {pointer.stem}\n  push: false\n"
-            f"  remote: calkit:{owner_name}/{source.name}\n"
+            json.dumps({"outs": [{"path": pointer.stem} | out]})
         )
     (tmp_path / "calkit.yaml").write_text(
         """
@@ -8733,6 +8745,8 @@ tables:
     title: Runs
   - path: tables/conflicted.csv
     title: Conflicted
+  - path: tables/linked.csv
+    title: Linked
 results:
   - path: results/summary.json
     title: Summary
@@ -8747,7 +8761,8 @@ questions:
         path: ./tables/cited.csv
 """
     )
-    # A pointer that can't be parsed doesn't hide the other tables
+    # A pointer that can't be read doesn't hide the other tables
+    (tmp_path / "tables" / "linked.csv.dvc").symlink_to("/etc/hosts")
     (tmp_path / "tables" / "conflicted.csv.dvc").write_text(
         "outs:\n<<<<<<< HEAD\n- md5: a\n=======\n- md5: b\n>>>>>>> other\n"
     )
@@ -8774,7 +8789,15 @@ questions:
         kind="project",
         git_rev=repo.head.commit.hexsha,
     )
-    db.add_all([link, release])
+    figure_release = Release(
+        project_id=project.id,
+        created_by_user_id=reader.id,
+        name="wake",
+        kind="figure",
+        path="figures/wake.png",
+        git_rev=repo.head.commit.hexsha,
+    )
+    db.add_all([link, release, figure_release])
     db.commit()
     db.add_all(
         [
@@ -8786,6 +8809,11 @@ questions:
                 created_by_user_id=source_owner.id,
                 token_hash=hashlib.sha256(b"release-link").hexdigest(),
             ),
+            ReleaseShareToken(
+                release_id=figure_release.id,
+                created_by_user_id=source_owner.id,
+                token_hash=hashlib.sha256(b"figure-link").hexdigest(),
+            ),
         ]
     )
     db.commit()
@@ -8793,6 +8821,7 @@ questions:
     with (
         patch("app.api.routes.projects.core.get_repo", return_value=repo),
         patch("app.api.routes.projects.releases.get_repo", return_value=repo),
+        patch("app.api.routes.projects.datasets.get_repo", return_value=repo),
         patch("app.storage.get_internal_storage", return_value=storage),
         patch(
             "app.projects.get_project_object_url",
@@ -8844,13 +8873,19 @@ questions:
                 assert (figure["content"] is not None) == can_read
             # A release shows what its viewer can read, unless it's shared
             # with a link, which shows what whoever made that can
-            for token, shown in [(None, can_read), ("release-link", True)]:
-                item = get(
-                    "releases/v1/contents",
-                    path="figures/wake.png",
-                    **({"token": token} if token else {}),
-                )
-                assert (item["url"] is not None) == shown
+            for route, params in [
+                ("releases/v1/contents", {"path": "figures/wake.png"}),
+                ("releases/wake/content", {}),
+            ]:
+                item = get(route, **params)
+                assert (item["url"] is not None) == can_read
+                token = "figure-link" if "wake" in route else "release-link"
+                item = get(route, token=token, **params)
+                assert item["url"] is not None
+            response = client.get(
+                f"{url}/dataset-csv/tables/runs.csv", headers=headers
+            )
+            assert (response.status_code == 200) == can_read, response.text
             for params in [{}, {"ref": repo.head.commit.hexsha}]:
                 shown_tables = {
                     posixpath.normpath(t["path"]): t["content"] is not None
@@ -8860,6 +8895,7 @@ questions:
                     "tables/runs.csv": can_read,
                     "tables/cited.csv": can_read,
                     "tables/conflicted.csv": False,
+                    "tables/linked.csv": False,
                 }
             (question,) = get("questions")
             assert question["answer"] == (

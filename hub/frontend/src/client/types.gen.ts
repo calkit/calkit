@@ -962,6 +962,10 @@ export type Collaborator = {
    * Github Access
    */
   github_access?: string | null
+  /**
+   * Github Listed
+   */
+  github_listed?: boolean
 }
 
 /**

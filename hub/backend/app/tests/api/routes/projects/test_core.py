@@ -6237,6 +6237,12 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         return {"pull": True, "push": rank >= 1, "admin": rank == 3}
 
     def fake_get(url: str, **kwargs: Any) -> SimpleNamespace:
+        # The repo, with what whoever asks can do, who's only the admin here
+        if "/collaborators" not in url:
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {"permissions": get_permissions("admin")},
+            )
         rest = url.split("/collaborators", 1)[1].strip("/")
         if not rest:
             return SimpleNamespace(
@@ -6383,13 +6389,16 @@ def test_project_collaborator_access(client: TestClient, db: Session) -> None:
         assert "still gives write" in resp.json()["detail"]
         assert get_access("outsider") == ("write", "write")
         # Those the hub knows have access are still listed if GitHub can't be
-        # asked, e.g., since the app isn't installed on the repo
+        # asked, e.g., since the app isn't installed on the repo, though it
+        # says what access whoever is asking has
+        assert all(c["github_listed"] for c in get_listed().values())
         list_status = 403
+        assert not any(c["github_listed"] for c in get_listed().values())
         assert {
             name: (c["calkit_access"], c["github_access"])
             for name, c in get_listed().items()
         } == {
-            "admin": ("owner", None),
+            "admin": ("owner", "admin"),
             "member": ("admin", None),
             "newmember": ("write", None),
             "outsider": ("write", None),

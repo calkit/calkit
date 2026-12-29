@@ -1812,6 +1812,11 @@ export const CollaboratorSchema = {
       ],
       title: "Github Access",
     },
+    github_listed: {
+      type: "boolean",
+      title: "Github Listed",
+      default: false,
+    },
   },
   type: "object",
   required: ["access_level"],

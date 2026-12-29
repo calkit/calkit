@@ -11486,6 +11486,9 @@ class Collaborator(BaseModel):
     # Their role in the repo, e.g., "maintain", or None if GitHub couldn't be
     # asked
     github_access: str | None = None
+    # Whether GitHub listed the repo's collaborators, without which some may
+    # be missing
+    github_listed: bool = False
 
 
 @router.get("/projects/{owner_name}/{project_name}/collaborators")
@@ -11533,6 +11536,7 @@ def get_project_collaborators(
     # Maybe for read-only people we should return contributors?
     collabs = []
     github_listed = False
+    own_github_access: str | None = None
     listed_user_ids: set[uuid.UUID] = set()
     github_repo = project.github_repo
     # GitHub repo collaborators (best-effort: a GitHub-less viewer uses the App
@@ -11560,6 +11564,7 @@ def get_project_collaborators(
                     github_username=gh_user["login"],
                     access_level=gh_user["role_name"],
                     github_access=gh_user["role_name"],
+                    github_listed=True,
                 )
                 if user is not None:
                     permissions = gh_user.get("permissions") or {}
@@ -11588,6 +11593,32 @@ def get_project_collaborators(
                 f"Could not list GitHub collaborators for {github_repo} "
                 f"({resp.status_code}): {resp.text}"
             )
+            # GitHub still says what access people have themselves
+            if current_user.github_username:
+                try:
+                    resp = requests.get(
+                        f"https://api.github.com/repos/{github_repo}",
+                        headers={
+                            "Authorization": "Bearer "
+                            + users.get_github_token(session, current_user)
+                        },
+                        timeout=15,
+                    )
+                except HTTPException:
+                    pass
+                else:
+                    if resp.status_code == 200:
+                        permissions = resp.json().get("permissions") or {}
+                        for permission, role in (
+                            ("admin", "admin"),
+                            ("maintain", "maintain"),
+                            ("push", "write"),
+                            ("triage", "triage"),
+                            ("pull", "read"),
+                        ):
+                            if permissions.get(permission):
+                                own_github_access = role
+                                break
     # The rest of those with access on the hub, e.g., from an invite, a direct
     # add, or being in the org that owns the project
     for user, level in user_levels:
@@ -11603,7 +11634,14 @@ def get_project_collaborators(
                     email=user.email if can_write else None,
                     access_level=level,
                     calkit_access=get_calkit_access(user, None),
-                    github_access="none" if github_listed else None,
+                    github_access=(
+                        "none"
+                        if github_listed
+                        else own_github_access
+                        if user.id == current_user.id
+                        else None
+                    ),
+                    github_listed=github_listed,
                 )
             )
         )

@@ -535,7 +535,7 @@ function Collaborators() {
       c.calkit_access !== "owner" &&
       c.user_id !== currentUser?.id,
   )
-  const githubUnavailable = collaborators?.some((c) => !c.github_access)
+  const githubUnavailable = collaborators?.some((c) => !c.github_listed)
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>
@@ -616,10 +616,11 @@ function Collaborators() {
                     {collaborator.email}
                   </Td>
                   <Td color={collaborator.calkit_access ? "inherit" : "ui.dim"}>
-                    {collaborator.calkit_access ?? "N/A"}
+                    {collaborator.calkit_access ??
+                      (collaborator.user_id ? "Unknown" : "No account")}
                   </Td>
                   <Td color={collaborator.github_access ? "inherit" : "ui.dim"}>
-                    {collaborator.github_access ?? "N/A"}
+                    {collaborator.github_access ?? "Unknown"}
                   </Td>
                   <Td>
                     {userHasAdminAccess && (

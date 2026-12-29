@@ -12,7 +12,9 @@ export interface TexThread {
   nlines: number;
   resolved: boolean;
   issue: string | null;
-  highlight: { text: string; occ: number } | null;
+  // Detached means the text, empty if it isn't known, is gone, so there's no
+  // anchor either
+  highlight: { text: string; occ: number; detached?: boolean } | null;
   anchor: { line: number; end_line: number; text: string } | null;
   messages: {
     author: string;

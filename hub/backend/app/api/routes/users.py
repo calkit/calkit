@@ -17,6 +17,7 @@ from fastapi import (
     File,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
@@ -62,6 +63,7 @@ from app.models import (
     GoogleComponentsPut,
     GoogleComponentsPutResponse,
     GoogleDocument,
+    GoogleDocumentComment,
     GoogleDocumentEditsPost,
     GoogleFigurePut,
     GoogleFile,
@@ -331,9 +333,23 @@ def update_current_user_password(
 
 
 @router.get("/user")
-def get_current_user(current_user: CurrentUser) -> UserPublic:
+def get_current_user(
+    current_user: CurrentUser, request: Request
+) -> UserPublic:
     """Get current user."""
-    return UserPublic.model_validate(current_user)
+    user = UserPublic.model_validate(current_user)
+    if not getattr(request.state, "repo_bound_token", False):
+        return user
+    # Only what a run needs to check that it's signed in
+    return UserPublic(
+        id=user.id,
+        created=user.created,
+        email=f"{user.github_username}@users.noreply.github.com",
+        github_username=user.github_username,
+        email_verified=False,
+        can_link_machines=False,
+        subscription=None,
+    )
 
 
 @router.post("/user/email-verification")
@@ -1585,6 +1601,21 @@ def get_user_google_document(
     return GoogleDocument.model_validate(document)
 
 
+@router.get("/user/google/docs/{file_id}/comments")
+def get_user_google_document_comments(
+    file_id: str, session: SessionDep, current_user: CurrentUser
+) -> list[GoogleDocumentComment]:
+    """Get a Google Docs document's comment threads, including those on text
+    that's since been removed, which its exports leave out.
+    """
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        comments = client.get_comments(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    return [GoogleDocumentComment.model_validate(c) for c in comments]
+
+
 @router.post("/user/google/docs/{file_id}/edits")
 def post_user_google_document_edits(
     file_id: str,
@@ -1692,9 +1723,24 @@ def post_user_github_auth(
     github_username = gh_user.get("login")
     if not github_username:
         raise HTTPException(400, "Could not fetch your GitHub profile")
-    existing = users.get_user_by_github_username(
-        session=session, github_username=github_username
-    )
+    github_id = gh_user["id"]
+    current_github_id = users.get_github_id(session=session, user=current_user)
+    existing = session.exec(
+        select(User).join(Account).where(Account.github_id == github_id)
+    ).first()
+    if existing is None:
+        existing = users.get_user_by_github_username(
+            session=session, github_username=github_username
+        )
+        # Their old username, which is now someone else's
+        if (
+            existing is not None
+            and existing.id != current_user.id
+            and users.get_github_id(session=session, user=existing)
+            not in (None, github_id)
+        ):
+            users.refresh_github_username(session=session, user=existing)
+            existing = None
     if existing is not None and existing.id != current_user.id:
         logger.info(
             f"GitHub account {github_username} already belongs to another user"
@@ -1708,9 +1754,10 @@ def post_user_github_auth(
             ),
         )
     current_github_username = current_user.github_username
-    if (
-        current_github_username is not None
-        and current_github_username != github_username
+    if current_github_username is not None and (
+        current_github_username != github_username
+        if current_github_id is None
+        else current_github_id != github_id
     ):
         raise HTTPException(
             400,
@@ -1720,7 +1767,10 @@ def post_user_github_auth(
             ),
         )
     users.link_github_account(
-        session=session, user=current_user, github_username=github_username
+        session=session,
+        user=current_user,
+        github_username=github_username,
+        github_id=github_id,
     )
     logger.info(f"Linked GitHub account {github_username}")
     users.save_github_token(

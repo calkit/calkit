@@ -1,7 +1,8 @@
 """Tests for ``app.users``."""
 
 import json
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -215,10 +216,75 @@ def test_get_github_token_refreshes_only_when_due(db: Session) -> None:
     ) as post:
         assert users.get_github_token(db, user) == "gho_new"
         assert post.call_count == 1
+    # GitHub being down, or answering with something else, is an HTTP error
+    users.save_external_credential(
+        session=db,
+        user=user,
+        provider="github",
+        secret_payload=payload,
+        expires=utcnow() + timedelta(minutes=5),
+        refresh_token_expires=utcnow() + timedelta(days=30),
+    )
+    for answer in [
+        users.requests.ConnectionError("down"),
+        SimpleNamespace(status_code=502, text="<html>Bad gateway</html>"),
+        SimpleNamespace(status_code=200, text="message=hm"),
+    ]:
+        with mock.patch.object(users.requests, "post", side_effect=[answer]):
+            with pytest.raises(HTTPException) as e:
+                users.get_github_token(db, user)
+            assert e.value.status_code == 502
+    with mock.patch.object(
+        users.requests,
+        "post",
+        return_value=SimpleNamespace(status_code=200, text=refreshed),
+    ):
+        assert users.get_github_token(db, user) == "gho_new"
     # Once refreshed, the next call is back on the lock-free fast path.
     with mock.patch.object(users.requests, "post") as post:
         assert users.get_github_token(db, user) == "gho_new"
         post.assert_not_called()
+
+
+def test_save_github_id_from_username(db: Session) -> None:
+    github_id = uuid.uuid4().int % 10**12
+
+    def save(created_at: datetime, status_code: int = 200) -> int | None:
+        name = random_lower_string()[:20]
+        user = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=random_email(),
+                password=random_lower_string(),
+                account_name=name,
+                github_username=name,
+            ),
+        )
+        body = {
+            "id": github_id,
+            "created_at": f"{created_at:%Y-%m-%dT%H:%M:%S}Z",
+        }
+        with mock.patch.object(
+            users.requests,
+            "get",
+            return_value=SimpleNamespace(
+                status_code=status_code, json=lambda: body
+            ),
+        ):
+            saved = users.save_github_id_from_username(
+                session=db, account=user.account
+            )
+        db.refresh(user.account)
+        assert saved == (user.account.github_id is not None)
+        return user.account.github_id
+
+    old = utcnow() - timedelta(days=100)
+    assert save(old, status_code=404) is None
+    # A GitHub account newer than the one here can't be what was linked
+    assert save(utcnow() + timedelta(days=1)) is None
+    assert save(old) == github_id
+    # And one that's someone else's here isn't saved twice
+    assert save(old) is None
 
 
 def test_get_huggingface_token(db: Session) -> None:

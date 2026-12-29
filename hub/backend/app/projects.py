@@ -365,25 +365,26 @@ def get_project(
         # Compute access, not keeping one worked out for whoever this
         # instance was last fetched for in the same session
         project.current_user_access = None
+        is_org_member = False
         if project.owner == current_user:
             project.current_user_access = "owner"
         elif isinstance(project.owner, Org):
-            # Org admins/owners get full access; plain members get read. This
-            # matches the org condition in the project search/listing queries,
-            # so a member never sees a project they then can't open.
+            # Org admins/owners get full access; plain members get at least
+            # read. This matches the org condition in the project
+            # search/listing queries, so a member never sees a project they
+            # then can't open.
             for org_membership in current_user.org_memberships:
                 if org_membership.org_id == project.owner.account.org_id:
-                    project.current_user_access = (
-                        "owner"
-                        if org_membership.role_name in ["admin", "owner"]
-                        else "read"
-                    )
+                    is_org_member = True
+                    if org_membership.role_name in ["admin", "owner"]:
+                        project.current_user_access = "owner"
                     break
         if project.current_user_access is None:
             # Non-owner: a native Calkit grant (role_id, e.g., from an invite)
             # takes precedence over GitHub-derived access, and is the only
             # access path for GitHub-less collaborators. This includes
-            # collaborators on an org's repo who aren't in the org.
+            # collaborators on an org's repo, whether or not they're in the
+            # org.
             access_row = session.exec(
                 select(UserProjectAccess)
                 .where(UserProjectAccess.project_id == project.id)
@@ -395,7 +396,9 @@ def get_project(
                 _resolve_github_collaborator_access(
                     session, project, current_user
                 )
-        if (is_public or link_read) and project.current_user_access is None:
+        if (
+            is_public or link_read or is_org_member
+        ) and project.current_user_access is None:
             project.current_user_access = "read"
         if project.current_user_access is None:
             raise HTTPException(403)

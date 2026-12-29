@@ -836,7 +836,14 @@ def test_get_project_org_owned(db: Session) -> None:
     from fastapi import HTTPException
 
     from app import users
-    from app.models import ROLE_IDS, Org, UserCreate, UserOrgMembership
+    from app.models import (
+        ROLE_IDS,
+        Org,
+        User,
+        UserCreate,
+        UserOrgMembership,
+        UserProjectAccess,
+    )
 
     suffix = uuid.uuid4().hex[:8]
     org = Org(
@@ -888,16 +895,39 @@ def test_get_project_org_owned(db: Session) -> None:
                 current_user=user,
             ).current_user_access
 
-    # A member of the org gets access from their role in it
+    def join_org(user: User, role: str) -> None:
+        db.add(UserOrgMembership(user=user, org=org, role_id=ROLE_IDS[role]))
+        db.commit()
+        db.refresh(user)
+
+    # A collaborator on the repo outside the org gets access from GitHub, and
+    # keeps it after joining the org as a plain member
+    collaborator = make_user("collab")
+    assert access(collaborator) == "write"
+    join_org(collaborator, "write")
+    assert access(collaborator) == "write"
+    # As does a member whose access on GitHub hasn't been looked up yet
     member = make_user("member")
-    db.add(UserOrgMembership(user=member, org=org, role_id=ROLE_IDS["read"]))
-    db.commit()
-    db.refresh(member)
-    assert access(member) == "read"
-    # A collaborator on the repo outside the org gets it from GitHub
-    assert access(make_user("collab")) == "write"
-    # And someone with no access on GitHub gets none
+    join_org(member, "read")
+    assert access(member) == "write"
+    # A member with no access on GitHub can still read, both when it's looked
+    # up and once it's cached, unless granted more on the hub
     github_permission = "none"
+    reader = make_user("reader")
+    join_org(reader, "write")
+    assert access(reader) == "read"
+    assert access(reader) == "read"
+    grant = db.get(UserProjectAccess, (reader.id, project.id))
+    assert grant is not None
+    grant.role_id = ROLE_IDS["write"]
+    db.add(grant)
+    db.commit()
+    assert access(reader) == "write"
+    # An org admin has full access whatever GitHub says
+    admin = make_user("admin")
+    join_org(admin, "admin")
+    assert access(admin) == "owner"
+    # And someone outside the org with no access on GitHub gets none
     with pytest.raises(HTTPException) as e:
         access(make_user("stranger"))
     assert e.value.status_code == 403

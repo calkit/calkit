@@ -200,6 +200,8 @@ INVALID_ACCOUNT_NAMES = [
     "pipelines",
     "posters",
     "presentations",
+    # The hub's privacy policy
+    "privacy",
     "projects",
     "publications",
     "pubs",

@@ -34,6 +34,7 @@ from calkit.models.io import (
     EnvVarInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
+    ListFile,
     PathInput,
     PathOutput,
     ScheduleInput,
@@ -57,8 +58,15 @@ INLINE_ENVIRONMENT_NAME = "_inline"
 
 # What a stage's 'inputs' can list
 StageInput = (
-    str | EnvVarInput | ScheduleInput | PathInput | InputsFromStageOutputs
+    str
+    | EnvVarInput
+    | ScheduleInput
+    | ListFile
+    | PathInput
+    | InputsFromStageOutputs
 )
+# What a stage's 'outputs' can list
+StageOutput = str | PathOutput | ListFile
 
 
 def is_flag_and_value(arg: str) -> bool:
@@ -608,6 +616,7 @@ class Stage(Model):
         "map-paths",
         "marimo-html-wasm",
         "markdown",
+        "markdown-includes",
         "markdown-pdf",
         "procedure",
         "questions-to-latex",
@@ -633,14 +642,16 @@ class Stage(Model):
         description="Paths this stage depends on, which trigger a rerun when "
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
-        "depend on an environment variable's value, and a 'schedule' entry "
-        "makes it run once per period, e.g., once a day.",
+        "depend on an environment variable's value, a 'schedule' entry "
+        "makes it run once per period, e.g., once a day, and a 'list-file' "
+        "entry names a file listing more of them.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[StageOutput] = Field(
         default=[],
-        description="Paths this stage produces.",
+        description="Paths this stage produces. A 'list-file' entry names a "
+        "file listing more of them.",
         json_schema_extra=_allow_null,
     )
     always_run: bool = Field(
@@ -729,8 +740,7 @@ class Stage(Model):
     slurm: StageSchedulerOptions | None = Field(
         default=None,
         deprecated=True,
-        description="Deprecated name for 'scheduler'; set 'scheduler' "
-        "instead.",
+        description="Deprecated name for 'scheduler'; set 'scheduler' instead.",
     )
 
     @field_validator("iterate_over")
@@ -1032,8 +1042,11 @@ class Stage(Model):
         """
         paths = []
         for i in self.inputs:
+            # What a list file lists, and the file or the part of it the
+            # stage depends on, are filled in as paths before compiling
             if isinstance(
-                i, (InputsFromStageOutputs, EnvVarInput, ScheduleInput)
+                i,
+                (InputsFromStageOutputs, EnvVarInput, ScheduleInput, ListFile),
             ):
                 continue
             path = i if isinstance(i, str) else i.path
@@ -1222,14 +1235,14 @@ class Stage(Model):
                 cmd += f" --out {out.path}"
         # Check for any missing outs in dvc_outs (e.g., implicit notebook
         # stage outputs).
-        for out in self.dvc_outs:
-            if isinstance(out, str):
-                txt = f" --out {out}"
+        for dvc_out in self.dvc_outs:
+            if isinstance(dvc_out, str):
+                txt = f" --out {dvc_out}"
                 if txt not in cmd:
                     cmd += txt
-            elif isinstance(out, dict):
-                out_path = list(out.keys())[0]
-                if not out[out_path].get("persist", False):
+            elif isinstance(dvc_out, dict):
+                out_path = list(dvc_out.keys())[0]
+                if not dvc_out[out_path].get("persist", False):
                     txt = f" --out {out_path}"
                     if txt not in cmd:
                         cmd += txt
@@ -1363,6 +1376,13 @@ class PythonScriptStage(Stage):
     kind: Literal["python-script"] = "python-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Python script to run."
+    )
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., local modules it imports, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -2639,8 +2659,7 @@ class MystStage(Stage):
     )
     args: list[str] = Field(
         default=[],
-        description="Extra arguments passed to 'myst build', e.g., "
-        "['--site'].",
+        description="Extra arguments passed to 'myst build', e.g., ['--site'].",
     )
     output_storage: Literal["git", "dvc"] | None = Field(
         default="dvc",
@@ -2918,6 +2937,11 @@ class MystStage(Stage):
 
 class JsonToLatexStage(Stage):
     kind: Literal["json-to-latex"] = "json-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str | None = Field(
         default=None,
@@ -3007,6 +3031,11 @@ class QuestionsToLatexStage(Stage):
     """
 
     kind: Literal["questions-to-latex"] = "questions-to-latex"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     environment: str = "_system"
     command_name: str = Field(
         default="questions",
@@ -3078,6 +3107,11 @@ class ReferencesCheckStage(Stage):
     """
 
     kind: Literal["references-check"] = "references-check"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     target_path: str = Field(
         description="What to check: a .tex or Markdown document, the PDF "
         "a stage builds from one, or a .bib file, whose every entry is "
@@ -3224,6 +3258,13 @@ class MatlabStage(Stage):
     # 'calkit matlab' can skip, since 'calkit run' checked it
     _in_matlab_docker_env: bool = PrivateAttr(default=False)
 
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the code reads, e.g., functions it calls, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the code or what it last detected changes.",
+    )
     matlab_path: (
         RelativeChildPathString | list[RelativeChildPathString] | None
     ) = Field(
@@ -3320,6 +3361,13 @@ NORC_ARGS = {"bash": " --noprofile --norc", "zsh": " -f", "sh": ""}
 class ShellCommandStage(Stage):
     kind: Literal["shell-command"]
     command: str = Field(description="Shell command to run.")
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the command reads, e.g., scripts it runs, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the command or what it last detected changes.",
+    )
     shell: Literal["sh", "bash", "zsh"] = Field(
         default="bash", description="Shell in which to run the command."
     )
@@ -3387,6 +3435,13 @@ class ShellScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the shell script to run."
     )
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., scripts it sources, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3449,6 +3504,13 @@ class RScriptStage(Stage):
     script_path: RelativeChildPathString = Field(
         description="Path to the R script to run."
     )
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it sources, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the script or what it last detected changes.",
+    )
     args: list[str] = Field(
         default=[],
         description="Arguments passed to the script, each item one argument.",
@@ -3470,6 +3532,13 @@ class JuliaScriptStage(Stage):
     kind: Literal["julia-script"] = "julia-script"
     script_path: RelativeChildPathString = Field(
         description="Path to the Julia script to run."
+    )
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the script reads, e.g., files it includes, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the script or what it last detected changes.",
     )
     args: list[str] = Field(
         default=[],
@@ -3801,6 +3870,13 @@ class JupyterNotebookStage(Stage):
 
     kind: Literal["jupyter-notebook"] = "jupyter-notebook"
     notebook_path: str = Field(description="Path to the notebook to execute.")
+    detect_inputs: bool | list[str] = Field(
+        default=False,
+        description="Detect the files the notebook reads, e.g., local modules it imports, "
+        "before it runs, so they needn't be listed "
+        "in 'inputs'. A list of files detects from them instead. Detection "
+        "reruns when the notebook or what it last detected changes.",
+    )
     cleaned_ipynb_storage: Literal["git", "dvc"] | None = Field(
         default=None,
         description="Where to store the output-stripped notebook.",
@@ -3819,8 +3895,7 @@ class JupyterNotebookStage(Stage):
     )
     language: Literal["python", "matlab", "julia"] | None = Field(
         default=None,
-        description="The notebook's language. Detected automatically if "
-        "unset.",
+        description="The notebook's language. Detected automatically if unset.",
     )
     cell_outputs: list[NotebookCellOutput] = Field(
         default=[],
@@ -4047,10 +4122,14 @@ class ManualStepStage(Stage):
     """
 
     kind: Literal["manual-step"] = "manual-step"
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
+        default=[],
+        description="Paths this stage produces.",
+        json_schema_extra=_allow_null,
+    )
     message: str = Field(
         description=(
-            "What to do, e.g., 'In Photoshop, export "
-            "figures/wake-diagram.png'."
+            "What to do, e.g., 'In Photoshop, export figures/wake-diagram.png'."
         )
     )
     open: ManualStepOpen | None = Field(
@@ -4069,7 +4148,7 @@ class ManualStepStage(Stage):
         for out in self.outputs:
             if isinstance(out, str):
                 outs.append({out: dict(persist=True)})
-            else:
+            elif isinstance(out, PathOutput):
                 outs.append(
                     {out.path: dict(cache=out.storage == "dvc", persist=True)}
                 )
@@ -4099,7 +4178,7 @@ class AppExportStage(Stage):
     source_path: RelativeChildPathString = Field(
         description="The file to export from."
     )
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
         min_length=1,
         max_length=1,
         description="The file to export, whose extension says what format, "
@@ -4228,6 +4307,10 @@ class PptxExportStage(AppExportStage):
     or the app a system environment requires, PowerPoint or LibreOffice.
     ``_system`` takes whichever is installed, so it can export differently
     from machine to machine.
+
+    The figures, values, and tables the file's shapes are linked to, e.g.,
+    with 'calkit:figures/rates.png?kind=figure' as a picture's alt text
+    title, are put in first, so they're inputs too.
     """
 
     kind: Literal["pptx-export"] = "pptx-export"
@@ -4246,7 +4329,7 @@ class PptxExportStage(AppExportStage):
     trim: bool | None = Field(
         default=None,
         description="Crop each slide to what's drawn on it, which it does "
-        "unless a PDF shows several.",
+        "unless a PDF shows several or the whole deck.",
     )
 
     @property
@@ -4262,6 +4345,62 @@ class PptxExportStage(AppExportStage):
                 )
                 outs.append((list(dict.fromkeys(slides)), out.path))
         return outs
+
+    # Project paths the file's shapes are linked to, set by preprocess
+    _linked_paths: list[str] = PrivateAttr(default_factory=list)
+
+    def preprocess(
+        self,
+        project_dir: str | None,
+        is_output: Callable[[str], bool],
+        write_files: bool = False,
+        is_exact_output: Callable[[str], bool] | None = None,
+    ) -> None:
+        """Read which files the deck's shapes are linked to, since they're
+        as much inputs as the deck.
+
+        Each is depended on where it's kept, as in a LaTeX document: the
+        file, or the folder holding it, if that's stored with DVC or a stage
+        output. One that's none of those is left for the export to report.
+        """
+        import calkit.pptx
+
+        def exists(p: str) -> bool:
+            return os.path.isfile(os.path.join(project_dir or "", p))
+
+        paths = []
+        for path in calkit.pptx.get_linked_paths(
+            posixpath.join(self.wdir or "", self.source_path),
+            project_dir=project_dir,
+        ):
+            parts = path.split("/")
+            folder = next(
+                (
+                    "/".join(parts[:i])
+                    for i in range(1, len(parts))
+                    if is_output("/".join(parts[:i]))
+                    or exists("/".join(parts[:i]) + ".dvc")
+                ),
+                None,
+            )
+            if folder is not None:
+                paths.append(folder)
+            elif exists(path) or exists(path + ".dvc") or is_output(path):
+                paths.append(path)
+        self._linked_paths = list(dict.fromkeys(paths))
+
+    @property
+    def dvc_deps(self) -> list[str]:
+        declared = super().dvc_deps
+        folders = tuple(d.rstrip("/") + "/" for d in declared)
+        return _unique_paths(
+            declared
+            + [
+                self.path_from_wdir(p)
+                for p in self._linked_paths
+                if not self.path_from_wdir(p).startswith(folders)
+            ]
+        )
 
     @model_validator(mode="after")
     def _check_paths(self) -> "PptxExportStage":
@@ -4307,6 +4446,10 @@ class PptxExportStage(AppExportStage):
             cmd += " --trim" if self.trim else " --no-trim"
         if self.environment != "_system":
             cmd += f" --env {quote_path_arg(self.environment)}"
+        # Linked files are named from the project, wherever the stage runs
+        if self.wdir:
+            root = posixpath.relpath(".", posixpath.normpath(self.wdir))
+            cmd += f" --project-dir {quote_path_arg(root)}"
         return cmd
 
     def get_app_versions(self) -> dict[str, str | None]:
@@ -4401,7 +4544,7 @@ class GoogleExportStage(Stage):
     # The kind of Google file it exports, as in ``calkit.google.FILE_KINDS``
     file_kind: ClassVar[str]
     url: str = Field(description="URL of the file.")
-    outputs: list[str | PathOutput] = Field(
+    outputs: list[str | PathOutput] = Field(  # type: ignore[assignment]
         min_length=1,
         description="Files to export it to, by extension, e.g., a PDF.",
     )
@@ -4508,17 +4651,17 @@ class GoogleSlidesExportStage(GoogleExportStage):
     to what's drawn on it.
 
     Its images among its inputs, i.e., PNG, JPEG, or GIF figures, are put
-    in first: each replaces the images whose alt text title is 'calkit:'
-    and its path, e.g., 'calkit:figures/rates.png', keeping their place and
+    in first: each replaces the images whose alt text title links to it,
+    e.g., 'calkit:figures/rates.png?kind=figure', keeping their place and
     size, or, if there are none, is added to the first slide with that
     title.
 
     Its text boxes and tables can show values and tables from its inputs
-    too, tagged with what they show: a text box whose alt text title is,
-    e.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,
-    with the same path, key, and format as '\\ckvalue' in LaTeX, and a
-    table whose alt text title is, e.g., 'calkit:results/cases.csv' shows
-    that CSV's cells.
+    too, linked the same way: a text box whose alt text title is, e.g.,
+    'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'
+    shows that value, with the settings of the 'ckvalue' shortcode, and a
+    table whose alt text title is, e.g.,
+    'calkit:results/cases.csv?kind=table' shows that CSV's cells.
     """
 
     kind: Literal["google-slides-export"] = "google-slides-export"
@@ -4940,12 +5083,52 @@ class MarkdownPdf(Model):
     )
 
 
+class _MarkdownIncludesStage(Stage):
+    """Fills in what a Markdown file includes from others: what a Markdown
+    stage compiles to when its file has includes, rather than a kind to
+    write.
+
+    It depends on the parts of the files it includes, and has no outputs,
+    since the file it writes to is also written by hand, and by a run, with
+    the values and output of its other stages, which may not have run yet.
+    """
+
+    # Left out of the schema and docs, since no one writes it
+    internal: ClassVar[bool] = True
+    kind: Literal["markdown-includes"] = "markdown-includes"
+    target_path: RelativeChildPathString = Field(
+        description="Path to the Markdown file."
+    )
+
+    @property
+    def dvc_cmd(self) -> str:
+        path = shlex.quote(self.target_path)
+        return f"calkit update markdown {path} --allow-missing"
+
+    def get_file_parts(
+        self, ck_info: dict, project_dir: str | None = None
+    ) -> list[str]:
+        import calkit.file_parts
+        import calkit.markdown
+
+        # A file another stage writes is an input as a whole
+        return [
+            calkit.file_parts.get_path(path, part)
+            for path, part in calkit.markdown.get_included_parts(
+                os.path.join(project_dir or ".", self.target_path),
+                self.target_path,
+            )
+            if path not in self.inputs
+        ]
+
+
 class _MarkdownPdfStage(Stage):
     """A Markdown file built into a PDF with pandoc and LaTeX: what a
     Markdown stage's ``pdf`` compiles to, rather than a kind to write.
 
-    Value markers are filled from their results files, and each is linked
-    to the question on the project's hub whose evidence cites it. The
+    Includes are filled from the files they name, which it depends on, and
+    value markers from their results files, each linked to the question on
+    the project's hub whose evidence cites it. The
     template gets the Calkit version and the project's URL as the
     ``calkit-version``, ``project-url``, and ``project`` variables.
     """
@@ -5146,6 +5329,7 @@ class Pipeline(Model):
                 | MapPathsStage
                 | MarimoHtmlWasmStage
                 | MarkdownStage
+                | SkipJsonSchema[_MarkdownIncludesStage]
                 | SkipJsonSchema[_MarkdownPdfStage]
                 | ProcedureStage
             ),

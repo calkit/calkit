@@ -18,8 +18,10 @@ from calkit.releases import (
     create_bibtex,
     create_citation_cff,
     create_release_readme,
+    get_default_title,
     ls_files,
     parse_bibtex,
+    prune_for_stage,
     read_authors_from_cff,
     remove_draft,
     set_cff_authors,
@@ -191,6 +193,30 @@ def test_create_release_readme():
         release_kind="project", name="v1", git_rev="a1b2c3d"
     )
     assert readme.startswith("# v1\n\n")
+
+
+def test_get_default_title():
+    ck_info = {
+        "title": "My project",
+        "publications": [
+            {"path": "paper/paper.pdf", "title": "A paper"},
+            {"path": "paper/notes.pdf"},
+        ],
+    }
+    # What's released is titled with its own title and the release's name
+    assert get_default_title("v0.1.1", ["."], ck_info) == "My project v0.1.1"
+    assert (
+        get_default_title("draft-1", ["./paper/paper.pdf"], ck_info)
+        == "A paper draft-1"
+    )
+    # Nothing titles an untitled or undeclared path, or several paths
+    assert get_default_title("v1", ["paper/notes.pdf"], ck_info) is None
+    assert get_default_title("v1", ["data.csv"], ck_info) is None
+    assert get_default_title("v1", ["."], {}) is None
+    assert (
+        get_default_title("v1", ["paper/paper.pdf", "data.csv"], ck_info)
+        is None
+    )
 
 
 def test_parse_bibtex(monkeypatch):
@@ -802,3 +828,73 @@ def test_remove_draft(tmp_dir, monkeypatch, httpserver):
     assert cff["authors"][0]["family-names"] == "Doe"
     with open("references.bib") as f:
         assert f.read() == "@article{smith2020,\n\tdoi = {10.1/abc},\n}\n"
+
+
+def test_prune_for_stage(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    for word in ["a", "b"]:
+        with open(f"mod_{word}.py", "w") as f:
+            f.write("VALUE = 1\n")
+        with open(f"fit_{word}.py", "w") as f:
+            f.write(
+                f"import mod_{word}\n\n"
+                f"with open('{word}.txt', 'w') as f:\n    f.write('1')\n"
+            )
+    iterate_over = [{"arg_name": "word", "values": ["a", "b"]}]
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                # Its items compile to stages of their own, unlike the next's
+                "fit": {
+                    "kind": "python-script",
+                    "script_path": "fit_{word}.py",
+                    "environment": "_system",
+                    "detect_inputs": True,
+                    "iterate_over": iterate_over,
+                    "outputs": [{"path": "{word}.txt", "storage": "git"}],
+                },
+                "copy": {
+                    "kind": "shell-command",
+                    "command": "cp {word}.txt {word}-copy.txt",
+                    "environment": "_system",
+                    "iterate_over": iterate_over,
+                    "inputs": ["{word}.txt"],
+                    "outputs": [{"path": "{word}-copy.txt", "storage": "git"}],
+                },
+                "other": {
+                    "kind": "shell-command",
+                    "command": "echo 1 > other.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "other.txt", "storage": "git"}],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["calkit", "save", "-am", "Run", "--no-push"])
+    fit_names = {"fit/detect-inputs", "fit[a]", "fit[b]"}
+    copy_names = {"copy@a", "copy@b"}
+    for target, stage_names, lock_names in [
+        ("fit", {"fit"}, fit_names),
+        # Every item is kept with one, since calkit.yaml describes them all
+        ("fit@a", {"fit"}, fit_names),
+        ("copy", {"fit", "copy"}, fit_names | copy_names),
+        ("other", {"other"}, {"other"}),
+    ]:
+        overrides, paths = prune_for_stage(calkit.load_calkit_info(), target)
+        kept = {
+            name: set(calkit.ryaml.load(text)["stages"])
+            for name, text in overrides.items()
+            if name.startswith("dvc.")
+        }
+        pruned = calkit.ryaml.load(overrides["calkit.yaml"])
+        assert set(pruned["pipeline"]["stages"]) == stage_names, target
+        assert kept["dvc.lock"] == lock_names, target
+        assert kept["dvc.yaml"] == {
+            "copy" if n in copy_names else n for n in lock_names
+        }
+        reads_fit = "fit" in stage_names
+        for path in ["mod_a.py", "mod_b.py", "a.txt"]:
+            assert (path in paths) == reads_fit, (target, path)

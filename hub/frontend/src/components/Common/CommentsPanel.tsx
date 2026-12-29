@@ -20,7 +20,7 @@ import {
   VStack,
   useColorModeValue,
 } from "@chakra-ui/react"
-import { type ReactNode, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { FaCheck, FaGithub, FaReply, FaUndo } from "react-icons/fa"
 
 import type { ProjectComment } from "../../client"
@@ -65,6 +65,8 @@ export function projectCommentToPanelComment(c: ProjectComment): PanelComment {
 
 interface CommentsPanelProps {
   comments: PanelComment[]
+  // One to scroll to and mark, e.g., opened from its to-do
+  focusedId?: string | null
   isLoading?: boolean
   // Capabilities.
   canComment: boolean
@@ -139,8 +141,15 @@ export default function CommentsPanel({
   postLabel = "Post comment",
   viewOnlyText = "This is view-only.",
   fillHeight,
+  focusedId,
 }: CommentsPanelProps) {
   const borderColor = useColorModeValue("gray.200", "gray.600")
+  const focusedRef = useRef<HTMLDivElement | null>(null)
+  const hasFocused = comments.some((c) => c.id === focusedId)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once it's listed
+  useEffect(() => {
+    focusedRef.current?.scrollIntoView({ block: "center" })
+  }, [focusedId, hasFocused])
   const [replyingToId, setReplyingToId] = useState<string | null>(null)
   const [replyDraft, setReplyDraft] = useState("")
   const [addingComment, setAddingComment] = useState(false)
@@ -212,9 +221,16 @@ export default function CommentsPanel({
           flexShrink={0}
         />
         <Box
+          ref={c.id === focusedId ? focusedRef : undefined}
           flex={1}
-          borderWidth={1}
-          borderColor={isResolved ? "green.200" : borderColor}
+          borderWidth={c.id === focusedId ? 2 : 1}
+          borderColor={
+            c.id === focusedId
+              ? "blue.400"
+              : isResolved
+                ? "green.200"
+                : borderColor
+          }
           borderRadius="md"
           p={isReply ? 2 : 3}
           opacity={isResolved ? 0.7 : 1}
@@ -384,7 +400,7 @@ export default function CommentsPanel({
         mb={3}
       >
         {isLoading ? (
-          <LoadingSpinner height="80px" />
+          <LoadingSpinner height="80px" size="sm" />
         ) : visible.length === 0 ? (
           <Text fontSize="sm" color="gray.500">
             {comments.length === 0 ? emptyText : "No open comments."}

@@ -22,6 +22,12 @@ export interface CommentEntry {
   text: string
 }
 
+export interface CommentPlace {
+  line: number
+  highlight: string | null
+  occ: number
+}
+
 export interface DocumentComments {
   // A file's threads as the comments panel shows them, the number still
   // open, and where each thread's text is, by its panel ID
@@ -33,6 +39,9 @@ export interface DocumentComments {
   // A new thread on what's selected, or the paragraph the cursor is in,
   // throwing if there's nowhere to put it
   add(text: string, from: number, to: number, entry: CommentEntry): string
+  // Where that thread goes, for the hub to write it for someone asked only
+  // to comment: the line it goes at or after, and the text it's about
+  place(text: string, from: number, to: number): CommentPlace
   reply(text: string, id: string, entry: CommentEntry): string
   resolve(text: string, id: string, resolved: boolean): string
 }
@@ -45,6 +54,9 @@ export interface DocumentComponents {
   written: ProjectFile[]
   problems: string[]
   flagged: FlaggedComponent[]
+  // Where each component is, relative to the document, by how the document
+  // names it, e.g., a figure by the name calkit.yaml gives it
+  urls: Record<string, string>
 }
 
 // A figure, table, file, or value a document shows, as written in it
@@ -70,6 +82,9 @@ export interface SetupChange {
 export interface ComponentSyntax {
   // Those a file shows, in order
   find(text: string): ComponentRef[]
+  // Whether figures and tables take a label to refer to them by, which
+  // plain Markdown has no way to
+  labeled?: boolean
   // Source showing one, as a block or, for a value, inline
   figure(path: string, label: string, caption: string): string
   table(path: string, label: string, caption: string): string
@@ -188,6 +203,14 @@ export interface DocumentEngine {
   ): Promise<DocumentComponents>
   comments: DocumentComments
   syntax: ComponentSyntax
+  // A file's text with suggested changes written so it renders with them
+  // tracked, i.e., what was put in and taken out shown as such, if it can
+  // show that. Each change gives its lines in the text, from a line
+  // numbered from 1, and the lines it replaced.
+  markChanges?(
+    text: string,
+    changes: { newStart: number; oldLines: string[]; newLines: string[] }[],
+  ): string
 }
 
 type ProvenanceNode = { value?: string; children?: ProvenanceNode[] }
@@ -215,6 +238,17 @@ export function getFlagged(provenance: unknown): FlaggedComponent[] {
         out.push({ key, state, summary: getText(record.provenance?.summary) })
       }
     }
+  }
+  return out
+}
+
+// Where the hub found each component, by how the document names it
+export function getComponentUrls(provenance: unknown): Record<string, string> {
+  const records = ((provenance ?? {}) as Record<string, unknown>).components
+  const out: Record<string, string> = {}
+  for (const [key, record] of Object.entries(records ?? {})) {
+    const url = (record as { url?: unknown } | null)?.url
+    if (typeof url === "string") out[key] = url
   }
   return out
 }
@@ -278,6 +312,7 @@ export async function collectComponents(
     written,
     problems: body.problems ?? [],
     flagged: getFlagged(body.provenance),
+    urls: getComponentUrls(body.provenance),
   }
 }
 

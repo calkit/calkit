@@ -69,15 +69,45 @@ end
     assert get_deps_from_matlab(
         "scripts/both.m", "ml", ["tests"], "ignore"
     ) == ["tests/sub/helper.m"]
+    # Several files with MATLAB started once, each with its own
+    with mock.patch(
+        "calkit.matlab.subprocess.run", wraps=calkit.matlab.subprocess.run
+    ) as run:
+        found = calkit.matlab.get_deps_from_matlab_files(
+            ["scripts/both.m", "scripts/matlab_parent.m"], "ml", ["tests"]
+        )
+    assert run.call_count == 1
+    assert sorted(found["scripts/both.m"]) == [
+        "src/matlab_child.m",
+        "tests/sub/helper.m",
+    ]
+    assert found["scripts/matlab_parent.m"] == ["src/matlab_child.m"]
+    # A class folder's method needs only what it calls, not what the
+    # class's other methods do
+    os.makedirs(os.path.join("src", "@Thing"))
+    with open(os.path.join("src", "@Thing", "Thing.m"), "w") as f:
+        f.write(
+            "classdef Thing\n  methods\n    run(obj)\n    post(obj)\n  end\nend\n"
+        )
+    with open(os.path.join("src", "@Thing", "run.m"), "w") as f:
+        f.write("function run(obj)\nmatlab_child()\nend\n")
+    with open(os.path.join("src", "@Thing", "post.m"), "w") as f:
+        f.write("function post(obj)\nhelper()\nend\n")
+    found = calkit.matlab.get_deps_from_matlab_files(
+        ["src/@Thing/run.m", "src/@Thing/post.m"], "ml", ["tests"]
+    )
+    assert "tests/sub/helper.m" not in found["src/@Thing/run.m"]
+    assert "src/matlab_child.m" in found["src/@Thing/run.m"]
+    assert "tests/sub/helper.m" in found["src/@Thing/post.m"]
     # Another kind of environment starts MATLAB in the project where that
     # is, and only files are kept of what it prints, e.g., not a warning
     with open("calkit.yaml", "a") as f:
         f.write("  box:\n    kind: docker\n    image: matlab\n")
     calls = []
     stdout = (
-        "[Warning: startup]\n"
+        "[Warning: startup]\n::calkit-deps-of::0\n"
         + os.path.abspath("src/matlab_child.m")
-        + "\nscripts/both.m\n"
+        + "\n[Warning: other]\nscripts/both.m\n"
     )
 
     def run(cmd, **kwargs):
@@ -91,6 +121,23 @@ end
             ]
         stdout = "[Warning: startup]\n"
         assert get_deps_from_matlab("scripts/both.m", "box") == []
+        # Static analysis finds too little to stand in for a stage's
+        # inputs, so finding those can fail instead
+        with pytest.raises(RuntimeError, match="Failed to run MATLAB"):
+            calkit.matlab.get_deps_from_matlab_files(
+                ["scripts/both.m"], "box", fallback=False
+            )
+        with pytest.raises(RuntimeError, match="Failed to run MATLAB"):
+            calkit.matlab.detect_matlab_command_io(
+                "matlab_child()", environment="box", fallback=False
+            )
+        # It names the file itself, so with no files, it didn't answer
+        stdout = "::calkit-deps-of::0\n"
+        assert get_deps_from_matlab("scripts/both.m", "box") == []
+        with pytest.raises(RuntimeError, match="MATLAB listed no files"):
+            calkit.matlab.get_deps_from_matlab_files(
+                ["scripts/both.m"], "box", fallback=False
+            )
     assert calls[0][:8] == [
         "calkit",
         "xenv",

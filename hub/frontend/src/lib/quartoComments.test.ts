@@ -5,6 +5,7 @@ import {
   commentDate,
   editComment,
   findComment,
+  markChanges,
   newCommentId,
   orderAttributes,
   parseComments,
@@ -170,7 +171,7 @@ describe("quarto comments", () => {
         1,
         null,
         "Not ` here",
-        'Run `ls` now.\n[>> Not \\` here]{author="Me"}',
+        'Run `ls` now.\n[>> Not \u02cb here]{author="Me"}',
       ],
       // Markup in the text is escaped, so it can't break the document
       [
@@ -204,7 +205,10 @@ describe("quarto comments", () => {
         entries: [{ ...entry, text: msg }],
       }).text
       expect(out).toBe(expected)
-      expect(parseComments(out)[0].entries[0].text).toBe(msg)
+      // As written, but for backticks
+      expect(parseComments(out)[0].entries[0].text).toBe(
+        msg.replace(/`/g, "\u02cb"),
+      )
     }
     // A reply gives a thread without an ID one, and resolving keeps it
     const [t] = parseComments(three.text)
@@ -233,6 +237,53 @@ describe("quarto comments", () => {
       "2026-09-06 08:44",
     )
   })
+  it("keeps names from running code and replies from breaking blocks", () => {
+    // By a backtick or a shortcode, however many braces it's given
+    const named = renderComment({
+      id: "c-1",
+      highlight: null,
+      resolved: false,
+      attrs: [],
+      entries: [
+        {
+          author: "`r 1` {{{< env HOME >}} {{{{x",
+          email: null,
+          date: null,
+          text: "x",
+          attrs: [],
+        },
+      ],
+      line: 1,
+      start: 0,
+      end: 0,
+    })
+    expect(named).not.toContain("`")
+    expect(named).not.toContain("{{")
+    // A table's row, or a heading that's underlined, keeps a reply on
+    // its thread's line
+    for (const doc of [
+      'a | b [>> Why?]{#c-1 author="A"}\n--|--\n1 | 2\n',
+      'Head [>> Why?]{#c-1 author="A"}\n====\n\nText.\n',
+    ]) {
+      const thread = findComment(doc, { id: "c-1" })
+      expect(thread).not.toBeNull()
+      const out = editComment(
+        doc,
+        thread as NonNullable<typeof thread>,
+        (t) => ({
+          ...t,
+          entries: [
+            ...t.entries,
+            { author: "B", email: null, date: null, text: "Yes.", attrs: [] },
+          ],
+        }),
+      )
+      expect(out.split("\n")[0]).toMatch(
+        /\[>> Why\?\]\{#c-1 author="A"\}\[>> Yes\.\]\{reply-to="c-1" author="B"\}$/,
+      )
+    }
+  })
+
   it("orders attributes as Quarto 2 requires", () => {
     const cases: [string, string][] = [
       [
@@ -263,5 +314,71 @@ describe("quarto comments", () => {
     for (const [src, expected] of cases) {
       expect(orderAttributes(src)).toBe(expected)
     }
+  })
+})
+
+describe("markChanges", () => {
+  it("writes changed words as insert and delete marks where they can go", () => {
+    const text = [
+      "---",
+      "title: New title",
+      "---",
+      "",
+      "# The new heading",
+      "",
+      "The wake recovers quickly, as `code now` shows.",
+      "A whole new line.",
+      "",
+      "- An item, changed",
+      "",
+      "```python",
+      "x = 2",
+      "```",
+      "",
+      "See [the docs](https://new.example.com) here.",
+    ].join("\n")
+    const marked = markChanges(text, [
+      // In front matter, so left as changed
+      {
+        newStart: 2,
+        oldLines: ["title: Old title"],
+        newLines: ["title: New title"],
+      },
+      {
+        newStart: 5,
+        oldLines: ["# The old heading"],
+        newLines: ["# The new heading"],
+      },
+      {
+        newStart: 7,
+        oldLines: ["The wake recovers slowly, as `code now` shows."],
+        newLines: ["The wake recovers quickly, as `code now` shows."],
+      },
+      { newStart: 8, oldLines: [], newLines: ["A whole new line."] },
+      {
+        newStart: 10,
+        oldLines: ["- An item"],
+        newLines: ["- An item, changed"],
+      },
+      // In code, and in a link's target
+      { newStart: 13, oldLines: ["x = 1"], newLines: ["x = 2"] },
+      {
+        newStart: 16,
+        oldLines: ["See [the docs](https://old.example.com) here."],
+        newLines: ["See [the docs](https://new.example.com) here."],
+      },
+      // Not the line that's there, e.g., changed since
+      { newStart: 9, oldLines: ["a"], newLines: ["b"] },
+    ]).split("\n")
+    expect(marked[1]).toBe("title: New title")
+    expect(marked[4]).toBe("# The [-- old][++ new] heading")
+    expect(marked[6]).toBe(
+      "The wake recovers [-- slowly,][++ quickly,] as `code now` shows.",
+    )
+    expect(marked[7]).toBe("[++ A whole new line.]")
+    expect(marked[9]).toBe("- An [-- item][++ item, changed]")
+    expect(marked[12]).toBe("x = 2")
+    expect(marked[15]).toBe("See [the docs](https://new.example.com) here.")
+    expect(marked[8]).toBe("")
   })
 })

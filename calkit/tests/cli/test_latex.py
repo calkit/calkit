@@ -6,13 +6,16 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 import typer
 
 import calkit
+import calkit.docx
 import calkit.file_parts
 import calkit.git
 import calkit.pipeline
@@ -44,7 +47,7 @@ def get_value(tex: str, key: str) -> str:
 
 def test_from_json(tmp_dir):
     # Test setup
-    data = {"sup": 5.555, "lol": 3}
+    data = {"sup": 5.555, "lol": 3, "cutoffFrequency": 1}
     with open("test.json", "w") as f:
         json.dump(data, f)
     with open("test2.json", "w") as f:
@@ -72,6 +75,8 @@ def test_from_json(tmp_dir):
             "theresults",
             "--format-json",
             json.dumps(fmt_dict),
+            "--format",
+            "mult={3*2*3.14159/cutoffFrequency:.1f} s",
         ],
         check=True,
     )
@@ -85,6 +90,7 @@ def test_from_json(tmp_dir):
     assert get_value(tex, "result2") == "sup is 5.555 and lol is 3"
     assert get_value(tex, "result3") == "1.7e+14"
     assert get_value(tex, "lol") == "3"
+    assert get_value(tex, "mult") == "18.8 s"
     # Both output files should have been written with the same content
     with open("paper/results2.tex") as f:
         assert f.read() == tex
@@ -359,6 +365,8 @@ def test_build_ck_components(tmp_dir):
                 "label": "run_a",
                 "tiny": 1.234e-05,
                 "half": 0.5,
+                "neg": -0.141,
+                "dip": -0.0004,
                 "rate": 868.37,
                 "share": 0.0123,
             },
@@ -426,6 +434,18 @@ def test_build_ck_components(tmp_dir):
             "Padded: \\ckvalue[.3r]{results/metrics.json}{half}.\n"
             "Rounded: \\ckvalue[,.2r]{results/metrics.json}{big}.\n"
             "Math: \\ckvalue[.2m]{results/metrics.json}{rate}.\n"
+            # % starts a comment in TeX, so a percentage is written \%
+            "Percent: \\ckvalue[.1\\%]{results/metrics.json}{share}.\n"
+            "Big percent: \\ckvalue[,.0\\%]{results/metrics.json}{rate}.\n"
+            "Signed: \\ckvalue[+.2f]{results/metrics.json}{rmse}.\n"
+            "Both: \\ckvalue[+.0\\%]{results/metrics.json}{half}.\n"
+            "Signed math: \\ckvalue[+.2m]{results/metrics.json}{rate}.\n"
+            "Negative: \\ckvalue[.2f]{results/metrics.json}{neg}.\n"
+            "Neg percent: \\ckvalue[.1\\%]{results/metrics.json}{neg}.\n"
+            "Neg signed percent: \\ckvalue[+.0\\%]{results/metrics.json}{neg}.\n"
+            "Dip: \\ckvalue[+.2f]{results/metrics.json}{dip}.\n"
+            "Dip percent: \\ckvalue[+.0\\%]{results/metrics.json}{dip}.\n"
+            "Neg math: \\ckvalue[.1m]{results/metrics.json}{neg}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -450,6 +470,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert "figures/not-yet.png is not in the project yet" in out.stdout
     assert "calkit.yaml records no value 'nope' quoted from 'liu2025'" in (
         out.stdout
@@ -465,6 +486,7 @@ def test_build_ck_components(tmp_dir):
         text=True,
     )
     assert out.returncode == 0, out.stderr
+    assert "Unknown format" not in out.stdout
     assert os.path.isfile("paper/main.pdf")
     # Not brought in yet, so it prints as ?? rather than failing the build
     assert "figures/not-yet.png is not in the project yet" in out.stdout
@@ -515,6 +537,22 @@ def test_build_ck_components(tmp_dir):
     assert "Rounded: 1,200,000." in text
     # m is scientific notation, which is always math in LaTeX
     assert "Math: 8.68 × 102" in text
+    # As Python formats them, i.e., times 100 to fixed places, and with a
+    # sign for positive numbers
+    assert "Percent: 1.2%." in text
+    assert "Big percent: 86,837%." in text
+    assert "Signed: +0.12." in text
+    assert "Both: +50%." in text
+    # The plus is only on the mantissa, and negative numbers use the LaTeX
+    # minus sign (U+2212), not a hyphen, including when rounding to zero
+    assert "Signed math: +8.68 × 102" in text
+    assert "Negative: \u22120.14." in text
+    assert "Neg percent: \u221214.1%." in text
+    assert "Neg signed percent: \u221214%." in text
+    assert "Dip: \u22120.00." in text
+    assert "Dip percent: \u22120%." in text
+    # A real times sign (U+00D7) and minus signs, on the exponent too
+    assert "Neg math: \u22121.4 \u00d7 10\u22121" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form
@@ -668,6 +706,154 @@ def test_build_ck_components(tmp_dir):
     ]
     assert urls["own"] == urls["asked"]
     assert urls["captions"] == urls["asked"]
+    # Numbers are as wide as typed ones in the text around them, so in its
+    # font, with math's minus, unless in math or asked to be math, and two
+    # PDF figures with page groups on a page aren't warned about
+    with open("paper/group.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\pdfpageattr{/Group <</S /Transparency /CS /DeviceRGB>>}\n"
+            "\\begin{document}\\rule{1cm}{1cm}\\end{document}\n"
+        )
+    cases = {
+        "grouped": (
+            "\\texttt{\\ckvalue[,d]{results/metrics.json}{big}}",
+            "\\texttt{1,234,567}",
+        ),
+        "bold": (
+            "\\textbf{\\ckvalue[.2f]{results/metrics.json}{rmse}}",
+            "\\textbf{0.12}",
+        ),
+        "italic": (
+            "\\itshape\\ckvalue[.2f]{results/metrics.json}{rmse}",
+            "\\itshape 0.12",
+        ),
+        "unformatted": (
+            "\\texttt{\\ckvalue{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
+        ),
+        "unknown": (
+            "\\texttt{\\ckvalue[.2q]{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
+        ),
+        "negative": (
+            "\\texttt{\\ckvalue[.2f]{results/metrics.json}{neg}}",
+            "\\texttt{$-$0.14}",
+        ),
+        "surround": (
+            "\\mathsurround=4pt\\ckvalue[.1m]{results/metrics.json}{neg}",
+            "\\ckvalue[.1m]{results/metrics.json}{neg}",
+        ),
+        "math": (
+            "\\texttt{$\\ckvalue[.2f]{results/metrics.json}{neg}$}",
+            "$-0.14$",
+        ),
+        "option": (
+            "\\texttt{\\ckvalue[mode=math]{results/metrics.json}{half}}",
+            "$0.5$",
+        ),
+    }
+    with open("paper/fonts.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{calkit}\n"
+            "\\begin{document}\n"
+            + "".join(
+                f"\\setbox0\\hbox{{{shown}}}\\setbox2\\hbox{{{typed}}}\n"
+                f"\\typeout{{Width {name}: \\the\\wd0/\\the\\wd2}}\n"
+                for name, (shown, typed) in cases.items()
+            )
+            + "\\ckfigure[width=1cm]{figures/a.pdf}\n"
+            "\\ckfigure[width=1cm]{figures/b.pdf}\n"
+            "\\end{document}\n"
+        )
+    # Some siunitx settings only work in math, and siunitx's version 2 lacks
+    # the options to match text
+    for name, preamble, shown in [
+        (
+            "mathfont",
+            "\\usepackage{calkit}\n"
+            "\\sisetup{exponent-product=\\mathbin{\\cdot}}\n",
+            "$\\ckvalue[.1m]{results/metrics.json}{neg}$",
+        ),
+        (
+            "siunitx2",
+            "\\usepackage{siunitx}[=v2]\n\\usepackage{calkit}\n",
+            "\\ckvalue{results/metrics.json}{neg}",
+        ),
+    ]:
+        with open(f"paper/{name}.tex", "w") as f:
+            f.write(
+                f"\\documentclass{{article}}\n{preamble}"
+                f"\\begin{{document}}\n\\setbox0\\hbox{{\\texttt{{{shown}}}}}\n"
+                "\\setbox2\\hbox{$-1.4\\cdot10^{-1}$}\n"
+                "\\typeout{Width all: \\the\\wd0/\\the\\wd2}\nText.\n"
+                "\\end{document}\n"
+            )
+    for name in ["group", "fonts", "mathfont", "siunitx2"]:
+        out = subprocess.run(
+            ["calkit", "latex", "build", f"paper/{name}.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        if name == "group":
+            shutil.copy("paper/group.pdf", "figures/a.pdf")
+            shutil.copy("paper/group.pdf", "figures/b.pdf")
+    with open("paper/fonts.log", errors="replace") as f:
+        log = f.read()
+    widths = {
+        name: (shown, typed)
+        for name, shown, typed in re.findall(
+            r"Width (\w+): ([\d.]+pt)/([\d.]+pt)", log
+        )
+    }
+    assert widths.keys() == cases.keys()
+    for name, (shown, typed) in widths.items():
+        assert shown == typed, name
+    assert "_calkit/figures/b.pdf" in log
+    # TeX wraps its log's lines
+    assert "multiple pdfs with page group" not in log.replace("\n", "")
+    with open("paper/mathfont.log", errors="replace") as f:
+        m = re.search(r"Width all: (\S+)/(\S+)", f.read())
+    assert m is not None and m.group(1) == m.group(2)
+    # A Word copy has the same signs, as text, and its figure, though the
+    # document leaves loading graphicx to calkit, and inputs a document of
+    # its own
+    soffice = calkit.docx.find_soffice()
+    if soffice and calkit.docx.libreoffice_has_math(soffice):
+        with open("paper/word.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{standalone}\n"
+                "\\usepackage{calkit}\n\\begin{document}\n\\input{child}\n"
+                "Signs: \\ckvalue[.1m]{results/metrics.json}{neg}.\n\n"
+                "\\ckfigure[width=1cm]{figures/plot.png}\n"
+                "\\end{document}\n"
+            )
+        with open("paper/child.tex", "w") as f:
+            f.write(
+                "\\documentclass{standalone}\n\\begin{document}\nChild.\n"
+                "\\end{document}\n"
+            )
+        for args in [
+            ["build", "paper/word.tex"],
+            [
+                "to-docx",
+                "--engine=libreoffice",
+                "--output=word.docx",
+                "paper/word.tex",
+            ],
+        ]:
+            out = subprocess.run(
+                ["calkit", "latex", *args], capture_output=True, text=True
+            )
+            assert out.returncode == 0, out.stdout + out.stderr
+        with zipfile.ZipFile("word.docx") as z:
+            assert any(n.startswith("word/media/") for n in z.namelist())
+            xml = z.read("word/document.xml").decode()
+        shown = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))
+        assert "".join(shown.split()) == (
+            "Child.Signs:\u22121.4\u00d710\u22121."
+        )
 
 
 @skipif_windows_default_tex
@@ -2443,14 +2629,14 @@ def test_comments(tmp_dir):
     with open("main.md") as f:
         assert "Code." not in f.read()
     # Hand-written threads can close on a message's last line
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("<!-- COMMENT\n  D:\n    Short. -->\nEnd.\n")
     listed = json.loads(ck("list", "main.md", "--json"))
     assert listed[-1]["messages"][0]["text"] == "Short."
     assert listed[-1]["anchor"]["text"] == "End."
     # A thread shown in a fence, e.g., as an example, is code, not a thread
     example = "````md\n<!-- COMMENT\n  E:\n    Example.\n-->\n```\n````\n"
-    with open("main.md", "a") as f:
+    with open("main.md", "a", encoding="utf-8") as f:
         f.write("\n" + example)
     assert len(json.loads(ck("list", "main.md", "--json"))) == len(listed)
     with open("main.md") as f:
@@ -2514,12 +2700,32 @@ def test_from_markdown(tmp_dir):
             "<!-- /calkit values -->\n"
         )
     with open("template.tex", "w") as f:
-        f.write("$body$\nBuilt by $calkit-version$ from $project$.\n")
+        f.write(
+            "\\documentclass{article}\n\\begin{document}\n"
+            "$body$\nBuilt by $calkit-version$ from $project$.\n"
+        )
     os.makedirs("img")
     with open("img/p.png", "wb") as f:
         f.write(b"")
+    with open("main.md", "a", encoding="utf-8") as f:
+        f.write("\n![A plot \U0001f389](img/p.png)\n")
+    # A section of another file is included, with its images pointed at
+    # from this one, and read as blocks of its own even right after a
+    # paragraph
+    os.makedirs("docs")
+    with open("docs/part.md", "w") as f:
+        f.write(
+            "# Part\n\n"
+            "## The details\n\n"
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\n![B](b.png)\n"
+        )
     with open("main.md", "a") as f:
-        f.write("\n![A plot](img/p.png)\n")
+        f.write(
+            "Before.\n"
+            "<!-- calkit include path=docs/part.md section=the-details "
+            "with-heading=true -->\n"
+            "<!-- /calkit include -->\n"
+        )
     # Both LaTeX, with images pointed at from where it's written, and a
     # second copy of it
     subprocess.check_call(
@@ -2536,8 +2742,11 @@ def test_from_markdown(tmp_dir):
             "template.tex",
         ]
     )
-    assert "{../img/p.png}" in open("other/main.tex").read()
-    tex = open("build/main.tex").read()
+    assert "{../img/p.png}" in open("other/main.tex", encoding="utf-8").read()
+    with open("build/main.tex", encoding="utf-8") as f:
+        tex = f.read()
+    # An emoji pdfLaTeX would stop at has something to draw it
+    assert r"\texttwemoji{1f389}" in tex.split(r"\begin{document}")[0]
     # The value is current and links to the question citing it, not just
     # the first to cite its file
     assert r"\href{https://calkit.io/someone/proj/questions/2}{2.0}" in tex
@@ -2546,7 +2755,12 @@ def test_from_markdown(tmp_dir):
     version = re.sub(r"\.dev\d+$", ".dev", calkit.__version__.split("+")[0])
     assert f"Built by {version} from" in tex
     # The Markdown itself is kept current too
-    assert "-->2.0<!--" in open("main.md").read()
+    md = open("main.md", encoding="utf-8").read()
+    assert "-->2.0<!--" in md
+    assert "![B](docs/b.png)" in md
+    assert r"\subsection{The details}" in tex
+    assert r"\begin{longtable}" in tex
+    assert "{../docs/b.png}" in open("other/main.tex").read()
     # Only PDFs and LaTeX can be written
     result = subprocess.run(
         ["calkit", "latex", "from-markdown", "main.md", "-o", "main.html"],

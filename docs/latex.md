@@ -292,6 +292,8 @@ or siunitx options:
 | `.2m`                                  | Scientific notation, as math | 0.000123456 → 1.23 × 10⁻⁴ |
 | `d`                                    | Whole number                 | 42.7 → 43                 |
 | `,d`, `,.2f`, etc.                     | Thousands grouped by commas  | 1234567 → 1,234,567       |
+| `.1\%`                                 | Percentage                   | 0.3087 → 30.9%            |
+| `+.3f`, `+.0\%`, etc.                  | Sign shown for positive too  | 0.13 → +0.130             |
 | `round-mode=places, round-precision=1` | siunitx options              | 0.123456 → 0.1            |
 
 <!-- TODO: needs human review -->
@@ -314,7 +316,7 @@ Markdown, Quarto, Google Docs and Slides, and question answers take it too.
 <!-- TODO: needs human review -->
 
 `m`, for math, is the same as `e` in LaTeX, where siunitx always writes
-scientific notation as math.
+scientific notation with × and a raised exponent.
 It's for documents where `e` would write, e.g., 1.23e-04:
 Markdown, Quarto, MyST, and question answers write it as inline math,
 e.g., `$1.23 \times 10^{-4}$`,
@@ -327,18 +329,119 @@ Like `r`, it isn't one of Python's types.
 Unlike `e`, it can't be padded to a width, since math isn't laid out in
 characters.
 
+<!-- TODO: needs human review -->
+
+A percentage is written `\%` in the format, e.g.,
+`\ckvalue[.0\%]{results/shares.json}{pacific}`, since `%` starts a comment
+in LaTeX.
+As in Python, the value is multiplied by 100 and written to fixed places
+with a percent sign, e.g., 0.3087 → 31% with `.0\%`,
+so a share the pipeline writes as a fraction needn't be converted.
+Elsewhere, e.g., in Markdown, Quarto, and question answers, it's written
+`.0%`, as in Python.
+
 Without a format, siunitx's defaults apply, which print every digit,
 grouped in threes with thin spaces, e.g., 0.123 456.
 To set a default for the whole document, use `\sisetup`, e.g.,
 `\sisetup{round-mode=figures, round-precision=3}`.
 A value that isn't a number, e.g., a name, prints as it is.
-Since `%` starts a comment in LaTeX, a percentage is easiest written to the
-results file by the pipeline.
+
+<!-- TODO: needs human review -->
+
+A number prints in the font of the text around it, e.g., bold in a heading,
+with a minus sign rather than a hyphen.
+For the math font, put it in math, e.g.,
+`$x = \ckvalue[.2f]{results/metrics.json}{x}$`,
+since `\sisetup` can't change the font of Calkit's numbers.
 
 `\ckvalue` can't go inside siunitx's own commands or an `S` column, since
 those read their argument as a number.
 For a value with units, write the unit after it, e.g.,
 `\ckvalue[.2f]{results/metrics.json}{speed}~\unit{\metre\per\second}`.
+
+### Checking document values
+
+<!-- TODO: needs human review -->
+
+A number typed into a document can be a typo,
+or go stale when the pipeline runs again.
+To check that every value has a defined origin, run:
+
+```sh
+calkit check document values paper/main.tex
+```
+
+A value has one if the document reads it:
+
+- with `\ckvalue` from a file in the project,
+  e.g., a result the pipeline writes, or a setting in a config file
+- with `\ckrefval` from a reference
+
+Any other number is typed, and the check fails if there are any,
+except on lines ending in a `% calkit: ignore` comment,
+which says a number doesn't need an origin, e.g., "we ran 3 cases".
+On the line where a table starts, i.e., `\begin{tabular}`,
+the comment ignores the whole table.
+
+This is stricter than the [browser extension](browser-ext/index.md),
+which on Overleaf only marks typed numbers that look like results,
+e.g., decimals and percentages, but not plain whole numbers.
+The same comments ignore numbers in both.
+
+The path can also be a PDF a LaTeX stage builds.
+Without one, every LaTeX document that's a publication
+or built by a stage in `calkit.yaml` is checked.
+The files a document inputs, includes, or imports are read too.
+
+Each typed number is matched to what it could be read from,
+i.e., the JSON, YAML, and TOML files the pipeline writes,
+and the values notebook stages save from their cells:
+
+- **Matches**: a pipeline value rounds to it as shown,
+  e.g., 0.56 for 0.5609, with the `\ckvalue` that would show each candidate,
+  e.g., `\ckvalue[.2f]{fit.ipynb}{slope}`.
+  A short number can match by chance, e.g., 20 for 19.6,
+  so check it's the value meant.
+- **Mismatch**: a pipeline value nearly rounds to it,
+  e.g., 235 where the pipeline says 235.85, which rounds to 236.
+  It's likely a typo, a value truncated rather than rounded,
+  or one copied before the pipeline last ran.
+- **No match**: nothing the pipeline saves comes close.
+  If it's a result, have a script or notebook in the pipeline save it,
+  so `\ckvalue` can read it.
+  If a notebook printed it, its cell is shown.
+  Thresholds, e.g., "under 1\%", aren't matched,
+  since a value near one says nothing about it.
+
+To go through them, run:
+
+```sh
+calkit fix document values paper/main.tex
+```
+
+This is the same as `calkit check document values --fix`.
+For each number, it shows the line it's on, and asks whether to replace it
+with one of the candidates, ignore it, or leave it unchanged.
+Choosing one a notebook printed also adds its variable to the
+[values the notebook's stage saves](notebooks.md#saving-values-figures-and-tables-from-cells),
+so run the pipeline afterwards.
+Ignoring a number on a line with others breaks the line,
+so the comment applies only to that number.
+This doesn't change the built document.
+Without a terminal, only clear matches are replaced,
+i.e., those shown to within 1%, e.g., 0.56 or 868 but not 41.
+The document loads the `calkit` package if it didn't.
+
+Comments, the preamble other than an abstract, citations, cross-references,
+options, years, days of a month, names, e.g., GPT-4,
+journal metadata, e.g., `\orcid`,
+and numbers naming, e.g., a figure or section, are skipped.
+Use `--ignore-small-integers` to skip integers from 1 to 9,
+or `--ignore-math-integers` to skip integers in math mode.
+Add `--json` for the full report.
+
+`calkit check repro` counts these too, but doesn't fail for them.
+To list them, use `calkit check repro -c document-values`.
 
 ## Build dates
 

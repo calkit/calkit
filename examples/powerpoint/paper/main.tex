@@ -1,0 +1,25 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{calkit}
+
+\title{Performance of a model turbine}
+\author{Calkit example}
+\date{}
+
+\begin{document}
+\maketitle
+
+Figure~\ref{fig:composite} combines the power curve and the wake profiles
+in one figure, laid out and labeled in PowerPoint, with its numbers linked
+to the analysis that made them.
+The power coefficient peaks at \ckvalue[.2f]{results/summary.json}{cp_max}
+at a tip speed ratio of \ckvalue[.1f]{results/summary.json}{tsr_opt}.
+
+\begin{figure}[h]
+  \centering
+  \ckfigure[width=\linewidth]{figures/composite.pdf}
+  \caption{The model turbine's power curve (a) and wake profiles (b).}
+  \label{fig:composite}
+\end{figure}
+
+\end{document}

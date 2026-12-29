@@ -67,9 +67,10 @@ function ConnectedAccounts() {
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
-  const { disconnect, add_s3_keys, s3_connection } = useSearch({
-    from: "/_layout/settings",
-  })
+  // The CLI links here to connect Google when a command needs it, and to
+  // select a file Calkit can't open yet, which needs it connected first
+  const { disconnect, add_s3_keys, s3_connection, connect, select_google } =
+    useSearch({ from: "/_layout/settings" })
   const navigate = useNavigate({ from: "/settings" })
   const setDisconnect = (provider: string | undefined) =>
     navigate({ search: (prev) => ({ ...prev, disconnect: provider }) })
@@ -187,7 +188,7 @@ function ConnectedAccounts() {
     // Google Drive API scope, asking which account, since someone may be
     // signed in to a work account whose admin doesn't allow Calkit
     const scope = "https://www.googleapis.com/auth/drive.file"
-    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState()}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
+    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState(select_google)}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
   }
   // Zotero uses OAuth 1.0a, whose requests must be signed with our client
   // secret, so the backend has to hand us the authorization URL.
@@ -227,13 +228,10 @@ function ConnectedAccounts() {
       UsersService.getUserConnectedAccounts().then((response) => response.data),
     queryKey: ["user", "connected-accounts"],
   })
-  // The CLI links here to connect Google when a command needs it, and to
-  // select a file Calkit can't open yet
-  const { connect, select_google } = useSearch({ from: "/_layout/settings" })
   const startedConnecting = useRef(false)
   useEffect(() => {
     if (
-      connect === "google" &&
+      (connect === "google" || select_google) &&
       connectedAccountsQuery.isSuccess &&
       !connectedAccountsQuery.data?.google &&
       !startedConnecting.current

@@ -403,7 +403,9 @@ class _ThreadLocalYAMLProxy:
 
         A ``Path`` is only written once the dump has succeeded, so a
         failure can't leave the file empty, as opening it with ``"w"``
-        first would.
+        first would, and with the line endings it has, or else those Git
+        checks it out with, rather than the platform's, which on Windows
+        would turn every line of an LF checkout into CRLF.
         """
         import io
         from pathlib import Path
@@ -431,7 +433,7 @@ class _ThreadLocalYAMLProxy:
             except Exception:
                 pass
         if isinstance(stream, Path):
-            stream.write_text(text, encoding="utf-8")
+            write_text(stream, text)
         else:
             stream.write(text)
         return None
@@ -1295,6 +1297,8 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
+# Where stages detecting another's inputs record what they found
+DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:

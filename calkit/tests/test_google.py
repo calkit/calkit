@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 import calkit
 import calkit.google
 import calkit.google as gs
+import calkit.google_docs
 import calkit.latex
 import calkit.models.pipeline
 from calkit.cli.export import export_app
@@ -28,6 +29,7 @@ from calkit.google import (
     link_file,
     record_edit_times,
 )
+from calkit.presentations import ProjectRef
 
 runner = CliRunner()
 
@@ -102,7 +104,6 @@ def test_paths_and_ids(tmp_path):
     with pytest.raises(ValueError, match="Not a Google Slides"):
         gs.get_file_kind(pid)
     assert gs.get_edit_time_path(pid) == f".calkit/google/{pid}.json"
-    assert gs.get_figure_tag("figures/./a.png") == "calkit:figures/a.png"
     assert gs.get_figure_mime_type("a.JPG") == "image/jpeg"
     with pytest.raises(ValueError, match="PNG, JPEG, or GIF"):
         gs.get_figure_mime_type("a.pdf")
@@ -183,7 +184,8 @@ def test_add_file():
             gs.add_file(ck_info, *args, **kwargs)
 
 
-def test_client():
+def test_client(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     pid = "deck"
     file_url = f"{gs.DRIVE_API_URL}/{pid}"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"
@@ -195,7 +197,7 @@ def test_client():
             "modifiedTime": "t1",
         }
     )
-    tag = "calkit:figures/a.png"
+    tag = "calkit:figures/a.png?kind=figure"
     # A tagged image inside a group, and another tagged with a different
     # figure, which is left alone
     deck = FakeResponse(
@@ -219,7 +221,30 @@ def test_client():
                         {
                             "objectId": "img2",
                             "image": {},
-                            "title": "calkit:figures/b.png",
+                            "title": "calkit:figures/b.png?kind=figure",
+                        },
+                        {
+                            "objectId": "img3",
+                            "image": {},
+                            "title": "calkit://calkit.io/alice/wake/"
+                            "figures/a.png?kind=figure",
+                        },
+                        {
+                            "objectId": "img4",
+                            "image": {},
+                            "title": "calkit://calkit.io/bob/x/"
+                            "figures/a.png?kind=figure",
+                        },
+                        {
+                            "objectId": "img5",
+                            "image": {},
+                            "title": "calkit://calkit.io/alice/wake/"
+                            "figures/a.png?kind=figure&rev=v1",
+                        },
+                        {
+                            "objectId": "img6",
+                            "image": {},
+                            "title": "calkit:figures/d.png?kind=figure&rev=v1",
                         },
                     ],
                 }
@@ -249,27 +274,49 @@ def test_client():
     }
     assert client.get_file_info(pid) == expected
     assert client.create_presentation("Poster") == expected
-    # A tagged image is replaced where it is
-    resp = client.put_figure(pid, "figures/a.png", "https://signed/a.png")
-    assert resp == {"replaced": 1, "added": False, "modified_time": "t1"}
-    assert batches[-1] == [
-        {
-            "replaceImage": {
-                "imageObjectId": "img1",
-                "url": "https://signed/a.png",
-                "imageReplaceMethod": "CENTER_INSIDE",
-            }
-        }
+    # A linked image is replaced where it is, whether its link names the
+    # project or, written before links did, none, but not one linked to
+    # another project's figure, nor one locked to a version
+    here = ProjectRef("calkit.io", "alice", "wake")
+    resp = client.put_figure(
+        pid, "figures/a.png", "https://signed/a.png", here
+    )
+    assert resp == {"replaced": 2, "added": False, "modified_time": "t1"}
+    assert [r["replaceImage"]["imageObjectId"] for r in batches[-1]] == [
+        "img1",
+        "img3",
     ]
-    # A figure shown nowhere yet is added to the first slide, tagged
-    resp = client.put_figure(pid, "figures/c.gif", "https://signed/c.gif")
+    assert batches[-1][0] == {
+        "replaceImage": {
+            "imageObjectId": "img1",
+            "url": "https://signed/a.png",
+            "imageReplaceMethod": "CENTER_INSIDE",
+        }
+    }
+    # Shown only by a locked image, it's not added again
+    n_batches = len(batches)
+    resp = client.put_figure(
+        pid, "figures/d.png", "https://signed/d.png", here
+    )
+    assert (resp["replaced"], resp["added"]) == (0, False)
+    assert len(batches) == n_batches
+    # A figure shown nowhere yet is added to the first slide, linked to the
+    # project, so the presentation keeps its trail back
+    resp = client.put_figure(
+        pid, "figures/c.gif", "https://signed/c.gif", here
+    )
     assert resp["added"] and resp["replaced"] == 0
     create, alt_text = batches[-1]
     assert create["createImage"]["elementProperties"] == {"pageObjectId": "s1"}
     assert alt_text["updatePageElementAltText"] == {
         "objectId": create["createImage"]["objectId"],
-        "title": "calkit:figures/c.gif",
+        "title": "calkit://calkit.io/alice/wake/figures/c.gif?kind=figure",
     }
+    # Without a project, e.g., from a released CLI, the link is relative
+    client.put_figure(pid, "figures/c.gif", "https://signed/c.gif")
+    assert batches[-1][1]["updatePageElementAltText"]["title"] == (
+        "calkit:figures/c.gif?kind=figure"
+    )
     # What Slides says is wrong with an image is passed on
     routes[("post", f"{slides_url}:batchUpdate")] = FakeResponse(
         400, {"error": {"message": "Bad image"}}
@@ -710,45 +757,7 @@ def test_client_slides():
 
 def test_components(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    # Tags name a path, and for a value, its key and format
-    tag = gs.get_value_tag("results/wake.json", "mean_deficit", ".2f")
-    assert tag == "calkit:results/wake.json#mean_deficit:.2f"
-    assert gs.get_tag_parts(tag) == (
-        "results/wake.json",
-        "mean_deficit",
-        ".2f",
-    )
-    assert gs.get_tag_parts("calkit:results/wake.json#a.b") == (
-        "results/wake.json",
-        "a.b",
-        None,
-    )
-    assert gs.get_tag_parts("calkit:t.csv") == ("t.csv", None, None)
-    with pytest.raises(ValueError):
-        gs.get_tag_parts("Photo of the tank")
-    # Values are read and formatted as \ckvalue does
-    (tmp_path / "results").mkdir()
-    (tmp_path / "results/wake.json").write_text(
-        json.dumps({"mean_deficit": 0.12345, "case": {"name": "A", "n": 3}})
-    )
-    assert gs.get_value_text("results/wake.json", "mean_deficit", ".2f") == (
-        "0.12"
-    )
-    assert gs.get_value_text("results/wake.json", "mean_deficit", ".2r") == (
-        "0.12"
-    )
-    # Scientific notation as text, since Google doesn't read Markdown math
-    assert gs.get_value_text("results/wake.json", "mean_deficit", ".1m") == (
-        "1.2 × 10⁻¹"
-    )
-    assert gs.get_value_text("results/wake.json", "case.name", ".2f") == "A"
-    assert gs.get_value_text("results/wake.json", "case.n") == "3"
-    with pytest.raises(KeyError):
-        gs.get_value_text("results/wake.json", "missing")
-    (tmp_path / "t.csv").write_text("a,b\n1,2\n3,4\n")
-    assert gs.get_table_rows("t.csv") == [["a", "b"], ["1", "2"], ["3", "4"]]
-    with pytest.raises(ValueError, match="CSV or TSV"):
-        gs.get_table_rows("t.xlsx")
+    tag = "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f"
     # A presentation's components are found by their alt text titles
     pid = "deck"
     slides_url = f"{gs.SLIDES_API_URL}/{pid}"
@@ -766,7 +775,7 @@ def test_components(tmp_path, monkeypatch):
                 "pageElements": [
                     {
                         "objectId": "img",
-                        "title": "calkit:figures/rates.png",
+                        "title": "calkit:figures/rates.png?kind=figure",
                         "image": {},
                     },
                     {
@@ -776,12 +785,24 @@ def test_components(tmp_path, monkeypatch):
                     },
                     {"objectId": "plain", "shape": {"text": text(["Hi\n"])}},
                     {
+                        "objectId": "own",
+                        "title": "calkit://calkit.io/me/wake/figures/a.png"
+                        "?kind=figure",
+                        "image": {},
+                    },
+                    {
+                        "objectId": "other",
+                        "title": "calkit://calkit.io/bob/x/figures/a.png"
+                        "?kind=figure",
+                        "image": {},
+                    },
+                    {
                         "objectId": "group",
                         "elementGroup": {
                             "children": [
                                 {
                                     "objectId": "empty",
-                                    "title": "calkit:results/wake.json#case.n",
+                                    "title": "calkit:results/wake.json?kind=value&key=case.n",
                                     "shape": {},
                                 }
                             ]
@@ -789,12 +810,31 @@ def test_components(tmp_path, monkeypatch):
                     },
                     {
                         "objectId": "tbl",
-                        "title": "calkit:t.csv",
+                        "title": "calkit:t.csv?kind=table",
                         "table": {
                             "tableRows": [
                                 {"tableCells": [cell(["a\n"]), cell(["\n"])]}
                             ]
                         },
+                    },
+                    {
+                        "objectId": "named",
+                        "title": "calkit:?kind=value&name=n",
+                        "shape": {"text": text(["2\n"])},
+                    },
+                    {
+                        "objectId": "res",
+                        "title": "calkit:?kind=result&name=wake",
+                        "table": {
+                            "tableRows": [
+                                {"tableCells": [cell(["n\n"]), cell(["2\n"])]}
+                            ]
+                        },
+                    },
+                    {
+                        "objectId": "one",
+                        "title": "calkit:?kind=result&name=wake&key=n",
+                        "shape": {"text": text(["1\n"])},
                     },
                 ],
             }
@@ -816,19 +856,43 @@ def test_components(tmp_path, monkeypatch):
     )
     client = gs.Client("token")
     client.http = http
+    # Names aren't looked up, nor projects checked, since the hub finding
+    # them doesn't hold the project, and only the kinds released CLIs know
+    # are found unless more are asked for
     found = {c["element_id"]: c for c in client.get_components(pid)}
-    assert set(found) == {"img", "box", "empty", "tbl"}
+    assert set(found) == {
+        "img",
+        "box",
+        "own",
+        "other",
+        "empty",
+        "tbl",
+        "named",
+    }
+    assert (found["named"]["name"], found["named"]["path"]) == ("n", "")
+    assert found["own"]["path"] == "figures/a.png"
+    assert found["own"]["project"] == "calkit://calkit.io/me/wake"
     assert found["img"]["kind"] == "figure"
     assert found["box"] == {
         "kind": "value",
         "path": "results/wake.json",
+        "name": None,
         "key": "mean_deficit",
         "format": ".2f",
+        "project": None,
         "slide_id": "s1",
         "element_id": "box",
         "tag": tag,
         "text": "0.11",
     }
+    found = {
+        c["element_id"]: c for c in client.get_components(pid, ["result"])
+    }
+    assert set(found) == {"res", "one"}
+    # One that's a single value is text
+    assert found["one"]["text"] == "1" and "rows" not in found["one"]
+    assert (found["res"]["name"], found["res"]["path"]) == ("wake", "")
+    found = {c["element_id"]: c for c in client.get_components(pid)}
     assert found["empty"]["text"] == ""
     assert found["tbl"]["rows"] == [["a", ""]]
     # What's already right is left alone, so an unchanged presentation
@@ -841,10 +905,19 @@ def test_components(tmp_path, monkeypatch):
     # to fit their rows and columns
     resp = client.put_components(
         pid,
-        values={tag: "0.12", "calkit:results/wake.json#case.n": "3"},
-        tables={"calkit:t.csv": [["a", "b"], ["1", "2"]]},
+        values={
+            tag: "0.12",
+            "calkit:results/wake.json?kind=value&key=case.n": "3",
+            "calkit:?kind=value&name=n": "2",
+            "calkit:?kind=result&name=wake&key=n": "2",
+        },
+        tables={
+            "calkit:t.csv?kind=table": [["a", "b"], ["1", "2"]],
+            "calkit:?kind=result&name=wake": [["n", "2"]],
+        },
     )
-    assert resp == {"values": 2, "tables": 1, "modified_time": "t2"}
+    # Results are put in too, here unchanged
+    assert resp == {"values": 3, "tables": 1, "modified_time": "t2"}
     batch = http.calls[-2][2]["json"]["requests"]
     assert batch[:2] == [
         {
@@ -870,11 +943,14 @@ def test_components(tmp_path, monkeypatch):
             "number": 1,
         }
     }
+    assert {
+        "insertText": {"objectId": "one", "text": "2", "insertionIndex": 0}
+    } in batch
     cells_set = [
         (r[k]["cellLocation"]["rowIndex"], r[k]["cellLocation"]["columnIndex"])
         for r in batch[4:]
         for k in r
-        if k == "insertText"
+        if k == "insertText" and "cellLocation" in r[k]
     ]
     assert cells_set == [(0, 1), (1, 0), (1, 1)]
 
@@ -1249,6 +1325,8 @@ def test_cli_files(tmp_dir, monkeypatch):
 
     def hub_get(path, **kwargs):
         if path.endswith("/components"):
+            # Released CLIs ask for only the first kinds there were
+            assert "values" in kwargs["params"]["kinds"]
             return [dict(c) for c in components]
         if path.endswith("/export"):
             fmt = kwargs["params"]["format"]
@@ -1554,7 +1632,9 @@ def test_cli_files(tmp_dir, monkeypatch):
         json.dump({"mean_deficit": 0.12345}, f)
     with open("results/cases.csv", "w") as f:
         f.write("case,u\nA,1.5\n")
-    value_tag = "calkit:results/wake.json#mean_deficit:.2f"
+    value_tag = (
+        "calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f"
+    )
     components += [
         {
             "kind": "figure",
@@ -1563,7 +1643,7 @@ def test_cli_files(tmp_dir, monkeypatch):
             "format": None,
             "slide_id": "s1",
             "element_id": "img",
-            "tag": "calkit:figures/rates.png",
+            "tag": "calkit:figures/rates.png?kind=figure",
         },
         {
             "kind": "value",
@@ -1582,7 +1662,7 @@ def test_cli_files(tmp_dir, monkeypatch):
             "format": None,
             "slide_id": "s2",
             "element_id": "tbl",
-            "tag": "calkit:results/cases.csv",
+            "tag": "calkit:results/cases.csv?kind=table",
             "rows": [["old"]],
         },
     ]
@@ -1599,7 +1679,7 @@ def test_cli_files(tmp_dir, monkeypatch):
                 "format": None,
                 "slide_id": "s2",
                 "element_id": "leak",
-                "tag": f"calkit:{path}#token",
+                "tag": f"calkit:{path}?kind=value&key=token",
                 "text": "",
             }
         )
@@ -1618,7 +1698,9 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert put[-1][1] == {"values": {value_tag: "0.12"}, "tables": {}}
     assert "Updated 1 value(s) and 0 table(s)" in res.output
     assert "results/cases.csv isn't an input of the stage" in res.output
-    assert "../secret.json isn't an input of the stage" in res.output
+    assert "../secret.json?kind=value&key=token' doesn't name a file in" in (
+        res.output
+    )
     assert "s3cret" not in json.dumps(put)
     os.remove("../secret.json")
     del components[-2:]
@@ -1639,7 +1721,12 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert res.exit_code == 0, res.output
     assert put[-1][1] == {
         "values": {value_tag: "0.12"},
-        "tables": {"calkit:results/cases.csv": [["case", "u"], ["A", "1.5"]]},
+        "tables": {
+            "calkit:results/cases.csv?kind=table": [
+                ["case", "u"],
+                ["A", "1.5"],
+            ]
+        },
     }
     assert "Updated 1 value(s) and 1 table(s)" in res.output
     with open(f".calkit/google/{pid}-components.json") as f:
@@ -1652,7 +1739,9 @@ def test_cli_files(tmp_dir, monkeypatch):
             for c in components
         ]
     # A key that isn't there says where it's shown
-    components[1] = dict(components[1], tag="calkit:results/wake.json#nope")
+    components[1] = dict(
+        components[1], tag="calkit:results/wake.json?kind=value&key=nope"
+    )
     components[1]["key"] = "nope"
     res = runner.invoke(
         export_app,
@@ -1667,7 +1756,61 @@ def test_cli_files(tmp_dir, monkeypatch):
     )
     assert res.exit_code != 0
     assert "results/wake.json has no nope" in res.output
-    assert "text box tagged 'calkit:results/wake.json#nope'" in res.output
+    assert (
+        "text box linked to 'calkit:results/wake.json?kind=value&key=nope'"
+        in res.output
+    )
+    # Names are looked up here, since the hub doesn't hold the project, and
+    # results and values are filled in too
+    components[1] = dict(components[1], tag=value_tag, key="mean_deficit")
+    with open("results/fit.json", "w") as f:
+        json.dump({"slope": 2.5, "case": {"n": 3}}, f)
+    ck_info = calkit.load_calkit_info()
+    ck_info["results"] = [{"path": "results/fit.json", "name": "fit"}]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    linked = {
+        "res": "calkit:?kind=result&name=fit",
+        "nested": "calkit:results/fit.json?kind=values&key=case",
+        "unnamed": "calkit:?kind=value&name=missing",
+        "one": "calkit:?kind=result&name=fit&key=slope&format=.2f",
+    }
+    for element_id, tag in linked.items():
+        kind = tag.partition("kind=")[2].partition("&")[0]
+        components.append(
+            {
+                "kind": kind,
+                "path": "results/fit.json" if element_id == "nested" else "",
+                "slide_id": "s3",
+                "element_id": element_id,
+                "tag": tag,
+                # As the hub gives them, with nothing for the other shape
+                "text": "" if element_id in ("unnamed", "one") else None,
+                "rows": None if element_id in ("unnamed", "one") else [[""]],
+            }
+        )
+    res = runner.invoke(
+        export_app,
+        [
+            "google-slides",
+            url,
+            "-o",
+            "poster/poster.pdf",
+            "--input",
+            "results/wake.json",
+            "--input",
+            "results/fit.json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert put[-1][1] == {
+        "values": {value_tag: "0.12", linked["one"]: "2.50"},
+        "tables": {
+            linked["res"]: [["slope", "2.5"], ["case.n", "3"]],
+            linked["nested"]: [["n", "3"]],
+        },
+    }
+    assert "no value is named 'missing'" in res.output
     components.clear()
     # Without Google connected, someone at a terminal is sent to connect it,
     # and the request is made again once they have
@@ -1738,6 +1881,12 @@ def test_cli_files(tmp_dir, monkeypatch):
     assert asked == [
         f"/projects/me/unknown/google/files/{pid}",
         f"/user/google/files/{pid}",
+    ]
+    asked.clear()
+    get_file_response("get", pid, "/edits", connect=False, service="docs")
+    assert asked == [
+        f"/projects/me/unknown/google/docs/{pid}/edits",
+        f"/user/google/docs/{pid}/edits",
     ]
     # A file Calkit can't open yet, e.g., one made in Google Drive, is
     # selected for it in the hub's Google file picker
@@ -2043,7 +2192,13 @@ def make_docx(paragraphs: list[str], comments: list[dict]) -> bytes:
             + "".join(
                 f'<w:p w14:paraId="{pid}"><w:r><w:t>{t}</w:t></w:r></w:p>'
                 for pid, t in zip(
-                    [f"x{i}", str(i)][-len(c["text"].split("|")) :],
+                    [
+                        *(
+                            f"x{i}_{n}"
+                            for n in range(len(c["text"].split("|")) - 1)
+                        ),
+                        str(i),
+                    ],
                     c["text"].split("|"),
                 )
             )
@@ -2176,6 +2331,33 @@ def test_add_docx_comments():
     assert gs.add_docx_comments("", docx) == ""
 
 
+def test_add_docx_comments_image():
+    """One on an image goes above it, not above its data at the end."""
+    images = "[image1]: <data:x>\n\n[image2]: <data:y>"
+    markdown = f"One\n\n![][image1]\n\nTwo\n\n![][image2]\n\n{images}"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run(t) for t in ["One", "", "Two", ""]]
+        paragraphs[n] = get_run("", 0)
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
+        # Nothing moves in a sync with nothing to do
+        assert calkit.google_docs.merge(out, out, out).text == out
+    # Several in a row are told apart by which comes first
+    markdown = f"One\n\n![][image1]\n\n![][image2]\n\nTwo\n\n{images}"
+    drawing = "<w:r><w:drawing/></w:r>"
+    for n, image in [(1, "![][image1]"), (3, "![][image2]")]:
+        paragraphs = [get_run("One"), drawing, "", drawing, get_run("Two")]
+        paragraphs[n] = get_run("", 0) + drawing
+        docx = make_docx(
+            paragraphs, [{"author": "Ann", "minute": 1, "text": "Source?"}]
+        )
+        out = gs.add_docx_comments(markdown, docx)
+        assert f"    Source?\n-->\n{image}\n" in out
+
+
 def test_add_docx_comments_assigned():
     docx = make_docx(
         [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)],
@@ -2221,6 +2403,65 @@ def test_add_docx_comments_assigned():
     before = list(lines)
     calkit.latex.write_comment(lines, threads[0])
     assert lines == before
+
+
+def test_add_docx_comments_reactions():
+    # Google puts reactions in a comment's text, which isn't the comment
+    at = "at 12/25/2026, 12:16 AM UTC"
+    prose = "Note: 2 total reactions where A reacted with B"
+    paragraphs = [get_run("One", 0), get_run("Two", 2), get_run("Three", 3)]
+    plain_docx = make_docx(
+        paragraphs,
+        [
+            {"author": "Ann", "minute": 1, "text": "Check this"},
+            {"author": "Bo", "minute": 2, "text": "Yes", "parent": 0},
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": "Who?|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+            {"author": "Ann", "minute": 4, "text": prose},
+        ],
+    )
+    reacted_docx = make_docx(
+        paragraphs,
+        [
+            {
+                "author": "Ann",
+                "minute": 1,
+                "text": f"Check this|1 total reaction Bo reacted with 👍 {at}",
+            },
+            {
+                "author": "Bo",
+                "minute": 2,
+                "text": f"Yes|1 total reaction Ann reacted with 👍 {at}",
+                "parent": 0,
+            },
+            {
+                "author": "Ann",
+                "minute": 3,
+                "text": f"Who?|2 total reactions Bo reacted with 👍 {at},"
+                f" Cy reacted with ❤ {at}|Assigned to a@b.edu",
+                "assigned": ["a@b.edu"],
+            },
+            {"author": "Ann", "minute": 4, "text": prose},
+        ],
+    )
+    md = "One\n\nTwo\n\nThree\n"
+    plain_out = gs.add_docx_comments(md, plain_docx)
+    out = gs.add_docx_comments(md, reacted_docx)
+    plain_threads = calkit.latex.parse_comments(plain_out.split("\n"), "x.md")
+    threads = calkit.latex.parse_comments(out.split("\n"), "x.md")
+    assert [t.messages() for t in threads] == [
+        [("Ann", "Check this"), ("Bo", "Yes")],
+        [("Ann", "Who?")],
+        [("Ann", prose)],
+    ]
+    # Adding reactions keeps each thread's ID the same
+    assert [t.id for t in threads] == [t.id for t in plain_threads]
+    assert "total reaction Bo" not in out
+    assert "Cy reacted" not in out
 
 
 def test_import_docs(tmp_dir, monkeypatch):
@@ -2310,3 +2551,98 @@ def test_import_docs(tmp_dir, monkeypatch):
     stages = calkit.load_calkit_info()["pipeline"]["stages"]
     assert "comments" not in stages["export-plain"]
     assert "comments" not in stages["export-n"]
+
+
+def test_edit_document(monkeypatch):
+    """What's asked of the Docs API, and what's refused."""
+    from types import SimpleNamespace
+
+    from calkit.google import Client, GoogleError
+
+    client = Client("token")
+    revision = "r1"
+    posted = []
+
+    def respond(status_code, body):
+        return SimpleNamespace(
+            ok=status_code < 400, status_code=status_code, json=lambda: body
+        )
+
+    def get(url, params, timeout):
+        if "docs.googleapis" not in url:
+            return respond(
+                200,
+                {
+                    "id": "d",
+                    "name": "Doc",
+                    "mimeType": "application/vnd.google-apps.document",
+                    "modifiedTime": "t1",
+                },
+            )
+        assert params["suggestionsViewMode"] == "SUGGESTIONS_INLINE"
+        size = {"width": {"magnitude": 90}, "height": {"magnitude": 45}}
+        image = {"size": size, "imageProperties": {"contentUri": "secret"}}
+        tab = {
+            "documentTab": {
+                "body": {"content": [1]},
+                "documentStyle": {
+                    "pageSize": {"width": {"magnitude": 612}},
+                    "marginLeft": {"magnitude": 72},
+                    "marginRight": {"magnitude": 72},
+                },
+                "inlineObjects": {
+                    "a": {"inlineObjectProperties": {"embeddedObject": image}},
+                    "b": {},
+                },
+            }
+        }
+        return respond(
+            200, {"revisionId": revision, "tabs": [{**tab, "childTabs": [1]}]}
+        )
+
+    def post(url, json, timeout):
+        posted.append(json)
+        ok = json["writeControl"]["requiredRevisionId"] == revision
+        return respond(200 if ok and json["requests"] else 400, {})
+
+    monkeypatch.setattr(client.http, "get", get)
+    monkeypatch.setattr(client.http, "post", post)
+    assert client.get_document("d") == {
+        "revision_id": "r1",
+        "n_tabs": 2,
+        "body": {"content": [1]},
+        "text_width": 468,
+        "image_sizes": {"a": [90, 45], "b": [0, 0]},
+    }
+    edits = [{"insertText": {}}]
+    assert client.edit_document("d", edits, "r1")["modified_time"] == "t1"
+    # Someone else's edit is told apart from a mistake
+    for edits_i, revision_id, status_code in [
+        (edits, "r0", 409),
+        ([], "r1", 400),
+    ]:
+        with pytest.raises(GoogleError) as e:
+            client.edit_document("d", edits_i, revision_id)
+        assert e.value.status_code == status_code
+    # Only what a sync needs is let through
+    n = len(posted)
+    for request in [{"insertPageBreak": {}}, {}, {"insertText": 1, "x": 2}]:
+        with pytest.raises(GoogleError, match="Only a document"):
+            client.edit_document("d", [request], "r1")
+    # Including images from anywhere else
+    urls = {"a.png": "https://objects.test/a"}
+    for request in [
+        {"insertInlineImage": {"uri": "https://x.test/a.png"}},
+        {"replaceImage": {"uri": "b.png"}},
+        {"replaceImage": {}},
+        {"replaceImage": {"uri": ["a.png"]}},
+        {"replaceImage": 1},
+    ]:
+        with pytest.raises(GoogleError, match="No image was sent"):
+            client.edit_document("d", [request], "r1", urls)
+    assert len(posted) == n
+    request = {"insertInlineImage": {"uri": "a.png", "location": 1}}
+    client.edit_document("d", [request], "r1", urls)
+    assert posted[-1]["requests"] == [
+        {"insertInlineImage": {"uri": urls["a.png"], "location": 1}}
+    ]

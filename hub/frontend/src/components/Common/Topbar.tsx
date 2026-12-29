@@ -1,5 +1,10 @@
-import { CloseIcon, HamburgerIcon } from "@chakra-ui/icons"
+/**
+ * The hub's header: where to go, search, creating, help, notifications,
+ * and the user menu.
+ */
+import { ChevronDownIcon, CloseIcon, HamburgerIcon } from "@chakra-ui/icons"
 import {
+  Badge,
   Box,
   Button,
   Flex,
@@ -8,8 +13,13 @@ import {
   IconButton,
   Image,
   Link,
+  Menu,
+  MenuButton,
+  MenuItem,
+  MenuList,
   Stack,
   Text,
+  useBreakpointValue,
   useColorModeValue,
   useDisclosure,
 } from "@chakra-ui/react"
@@ -17,11 +27,11 @@ import { Link as RouterLink, useNavigate } from "@tanstack/react-router"
 import mixpanel from "mixpanel-browser"
 import { useEffect } from "react"
 import { FaGithub, FaPlus } from "react-icons/fa"
-import { FiHelpCircle } from "react-icons/fi"
+import { FiBookOpen, FiHelpCircle } from "react-icons/fi"
 
 import { useQuery } from "@tanstack/react-query"
 
-import { MiscService } from "../../client"
+import { MiscService, ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
 import NewOrg from "../Orgs/NewOrg"
 import NewProjectModal from "../Projects/NewProjectModal"
@@ -30,22 +40,29 @@ import HelpFeedback from "./HelpFeedback"
 import NotificationBell from "./NotificationBell"
 import UserMenu from "./UserMenu"
 
-// "Docs" leaves the app entirely rather than going to a page that only
-// links onward to the documentation site, which is where that content is
-// actually maintained.
-const NAV_LINKS: {
+interface NavItem {
   label: string
   to?: string
   href?: string
   // Only for someone signed in, e.g., their own machines
   signedIn?: boolean
-}[] = [
-  { label: "Orgs", to: "/orgs" },
+}
+
+// What connects documents to calculations and collaborators comes first,
+// and the rest is under More, as are main links that don't fit
+const NAV_LINKS: NavItem[] = [
   { label: "Projects", to: "/projects" },
-  { label: "Datasets", to: "/datasets" },
+  { label: "To-do", to: "/todo", signedIn: true },
   { label: "Workspaces", to: "/workspaces", signedIn: true },
-  { label: "Docs", href: "https://docs.calkit.org" },
 ]
+const MORE_LINKS: NavItem[] = [
+  { label: "Orgs", to: "/orgs" },
+  { label: "Datasets", to: "/datasets" },
+]
+// "Docs" leaves the app entirely rather than going to a page that only
+// links onward to the documentation site, which is where that content is
+// actually maintained.
+const DOCS_URL = "https://docs.calkit.org"
 
 /**
  * Which hub this is, next to the repo it's built from.
@@ -78,7 +95,8 @@ const NavLink = ({
   label,
   to,
   href,
-}: { label: string; to?: string; href?: string }) => {
+  count,
+}: { label: string; to?: string; href?: string; count?: number }) => {
   const hoverBg = useColorModeValue("gray.200", "gray.700")
   const linkProps = href
     ? { as: "a" as const, href, target: "_blank", rel: "noopener noreferrer" }
@@ -89,9 +107,16 @@ const NavLink = ({
       px={2}
       py={1}
       rounded={"md"}
+      display="inline-flex"
+      alignItems="center"
       _hover={{ textDecoration: "none", bg: hoverBg }}
     >
       {label}
+      {Boolean(count) && (
+        <Badge ml={1} colorScheme="purple" borderRadius="full">
+          {count}
+        </Badge>
+      )}
     </Box>
   )
 }
@@ -126,6 +151,35 @@ export default function Topbar() {
       toReopen.onOpen()
     }
   }, [])
+  // To-dos waiting on the user, counted beside their page
+  const todosQuery = useQuery({
+    queryKey: ["user", "todos", { view: "for-you", status: "open" }],
+    queryFn: () =>
+      ProjectsService.getUserTodos({ view: "for-you", status: "open" }).then(
+        (response) => response.data,
+      ),
+    enabled: Boolean(user),
+    staleTime: 60 * 1000,
+  })
+  const nPending = (todosQuery.data ?? []).length
+  const getCount = (link: NavItem) =>
+    link.to === "/todo" ? nPending : undefined
+  const renderLinks = (items: NavItem[]) =>
+    items.map(({ signedIn, ...link }) => (
+      <NavLink key={link.label} {...link} count={getCount(link)} />
+    ))
+  // As the header narrows, main links move under More, last first
+  const mainLinks = NAV_LINKS.filter((link) => user || !link.signedIn)
+  const nInline =
+    useBreakpointValue({ base: 0, md: 0, lg: 1, xl: mainLinks.length }) ??
+    mainLinks.length
+  // New org goes under More too, below the width it fits at
+  const newOrgInMore = useBreakpointValue({ base: true, "2xl": false }) ?? false
+  const moreLinks = [...mainLinks.slice(nInline), ...MORE_LINKS]
+  const nMorePending = moreLinks.reduce(
+    (n, link) => n + (getCount(link) ?? 0),
+    0,
+  )
   const navigate = useNavigate()
   const goToLoginWithRedirect = () => {
     const href =
@@ -155,7 +209,7 @@ export default function Topbar() {
             onClick={isOpen ? onClose : onOpen}
           />
           <HStack spacing={8} alignItems={"center"}>
-            <Box px={8}>
+            <Box px={{ base: 2, lg: 8 }} flexShrink={0}>
               <Link as={RouterLink} to="/">
                 <Image
                   width={"80px"}
@@ -167,13 +221,45 @@ export default function Topbar() {
             <HStack
               as={"nav"}
               spacing={4}
+              flexShrink={0}
               display={{ base: "none", md: "flex" }}
             >
-              {NAV_LINKS.filter((link) => user || !link.signedIn).map(
-                ({ signedIn, ...link }) => (
-                  <NavLink key={link.label} {...link} />
-                ),
-              )}
+              {renderLinks(mainLinks.slice(0, nInline))}
+              <Menu>
+                <MenuButton
+                  as={Button}
+                  variant="ghost"
+                  fontWeight="normal"
+                  size="sm"
+                  px={2}
+                  rightIcon={<ChevronDownIcon />}
+                >
+                  More
+                  {Boolean(nMorePending) && (
+                    <Badge ml={1} colorScheme="purple" borderRadius="full">
+                      {nMorePending}
+                    </Badge>
+                  )}
+                </MenuButton>
+                <MenuList>
+                  {moreLinks.map((link) => (
+                    <MenuItem
+                      key={link.label}
+                      onClick={() => navigate({ to: link.to })}
+                    >
+                      {link.label}
+                      {Boolean(getCount(link)) && (
+                        <Badge ml={1} colorScheme="purple" borderRadius="full">
+                          {getCount(link)}
+                        </Badge>
+                      )}
+                    </MenuItem>
+                  ))}
+                  {user && newOrgInMore && (
+                    <MenuItem onClick={newOrgModal.onOpen}>New org</MenuItem>
+                  )}
+                </MenuList>
+              </Menu>
             </HStack>
           </HStack>
           <Flex alignItems={"center"} gap={2}>
@@ -188,7 +274,7 @@ export default function Topbar() {
                 <Button
                   aria-label="new-org"
                   size="sm"
-                  display={{ base: "none", md: "inline-flex" }}
+                  display={{ base: "none", "2xl": "inline-flex" }}
                   onClick={newOrgModal.onOpen}
                 >
                   <Icon as={FaPlus} mr={1} />
@@ -216,9 +302,16 @@ export default function Topbar() {
                     })
                     helpModal.onOpen()
                   }}
-                  leftIcon={<Icon as={FiHelpCircle} />}
+                  title="Help"
                 >
-                  Help
+                  <Icon as={FiHelpCircle} />
+                  <Box
+                    as="span"
+                    ml={2}
+                    display={{ base: "none", "2xl": "inline" }}
+                  >
+                    Help
+                  </Box>
                 </Button>
                 <HelpFeedback
                   isOpen={helpModal.isOpen}
@@ -226,24 +319,51 @@ export default function Topbar() {
                 />
               </>
             ) : null}
+            <Button
+              as="a"
+              href={DOCS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              size="sm"
+              display={{ base: "none", md: "inline-flex" }}
+              aria-label="Docs"
+              title="Docs"
+            >
+              <Icon as={FiBookOpen} />
+              <Box as="span" ml={2} display={{ base: "none", "2xl": "inline" }}>
+                Docs
+              </Box>
+            </Button>
             <NewProjectModal
               onClose={newProjectModal.onClose}
               isOpen={newProjectModal.isOpen}
             />
-            <HStack spacing={2} display={{ base: "none", md: "flex" }}>
+            {/* The repo, with which hub this is beneath it */}
+            <HStack spacing={1.5} display={{ base: "none", md: "flex" }}>
               <Link
                 isExternal
                 href="https://github.com/calkit/calkit"
                 aria-label="View GitHub repo."
+                display="flex"
               >
-                <Flex alignItems={"center"} pt={0.5} pb={0.5} mr={-0.5}>
-                  <Icon fontSize="2xl" mr={1}>
-                    <FaGithub />
-                  </Icon>
-                  <Text fontSize="xs">calkit/calkit</Text>
-                </Flex>
+                <Icon as={FaGithub} fontSize="lg" />
               </Link>
-              <HubVersion />
+              <Stack
+                spacing={0}
+                align="flex-start"
+                lineHeight="short"
+                whiteSpace="nowrap"
+                display={{ base: "none", "2xl": "flex" }}
+              >
+                <Link
+                  isExternal
+                  href="https://github.com/calkit/calkit"
+                  fontSize="xs"
+                >
+                  calkit/calkit
+                </Link>
+                <HubVersion />
+              </Stack>
             </HStack>
             {user && <NotificationBell />}
             {user ? (
@@ -280,11 +400,11 @@ export default function Topbar() {
         {isOpen ? (
           <Box pb={4} display={{ md: "none" }}>
             <Stack as={"nav"} spacing={4}>
-              {NAV_LINKS.filter((link) => user || !link.signedIn).map(
-                ({ signedIn, ...link }) => (
-                  <NavLink key={link.label} {...link} />
-                ),
-              )}
+              {renderLinks([
+                ...mainLinks,
+                ...MORE_LINKS,
+                { label: "Docs", href: DOCS_URL },
+              ])}
             </Stack>
           </Box>
         ) : null}

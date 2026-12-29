@@ -1,9 +1,12 @@
 import { Button, Container, Text } from "@chakra-ui/react"
-import { Link } from "@tanstack/react-router"
+import { Link, useCanGoBack, useRouter } from "@tanstack/react-router"
 import mixpanel from "mixpanel-browser"
 
 const NotFound = () => {
   mixpanel.track("404 (front end)")
+  const router = useRouter()
+  // Arrived at from another page here, e.g., by a dead link in one
+  const canGoBack = useCanGoBack()
   return (
     <>
       <Container
@@ -26,14 +29,15 @@ const NotFound = () => {
         <Text fontSize="md">Oops!</Text>
         <Text fontSize="md">Page not found.</Text>
         <Button
-          as={Link}
-          to="/"
+          {...(canGoBack
+            ? { onClick: () => router.history.back() }
+            : { as: Link, to: "/" })}
           color="ui.main"
           borderColor="ui.main"
           variant="outline"
           mt={4}
         >
-          Go back
+          {canGoBack ? "Go back" : "Go home"}
         </Button>
       </Container>
     </>

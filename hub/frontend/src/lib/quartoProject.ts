@@ -7,6 +7,7 @@ import { dump as yamlDump, load as yamlLoad } from "js-yaml"
 
 import { ProjectsService, type Publication } from "../client"
 import {
+  type CommentPlace,
   type ComponentRef,
   type DocumentEngine,
   type SetupChange,
@@ -22,6 +23,7 @@ import {
   addComment,
   editComment,
   findHighlightable,
+  markChanges,
   newCommentId,
   parseComments,
 } from "./quartoComments"
@@ -68,6 +70,31 @@ export function getQuartoSourcePath(publication: Publication): string | null {
   return wdir && wdir !== "."
     ? `${wdir}/${stage.target_path}`
     : stage.target_path
+}
+
+// On what's selected if it's plain text on one line, else at the end of
+// the paragraph the cursor is in
+function placeComment(text: string, from: number, to: number): CommentPlace {
+  const lineStart = text.lastIndexOf("\n", from - 1) + 1
+  const lineEnd = text.indexOf("\n", from)
+  const line = text.slice(0, from).split("\n").length
+  const selected = text.slice(from, to).trim()
+  const src = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
+  const at = from + text.slice(from, to).indexOf(selected) - lineStart
+  // Highlighted only where one can go, e.g., not in code or a link's
+  // target, or across emphasis, which it would split, counting the
+  // times before it that the schema would
+  const places =
+    selected &&
+    !/[\n[\]]/.test(selected) &&
+    !selected.endsWith("\\") &&
+    isBalanced(selected) &&
+    (lineEnd === -1 || to <= lineEnd)
+      ? findHighlightable(src, selected)
+      : []
+  const highlight = places.includes(at) ? selected : null
+  const occ = highlight ? places.filter((p) => p < at).length : 0
+  return { line, highlight, occ }
 }
 
 const getKeys = (threads: QmdThread[]) =>
@@ -261,6 +288,7 @@ export const quartoEngine: DocumentEngine = {
       ref,
     )
   },
+  markChanges,
   comments: {
     list(text) {
       const threads = parseComments(text)
@@ -289,31 +317,13 @@ export const quartoEngine: DocumentEngine = {
         ),
       }
     },
-    // On what's selected if it's plain text on one line, else at the end of
-    // the paragraph the cursor is in
+    place: placeComment,
     add(text, from, to, entry) {
-      const lineStart = text.lastIndexOf("\n", from - 1) + 1
-      const lineEnd = text.indexOf("\n", from)
-      const line = text.slice(0, from).split("\n").length
-      const selected = text.slice(from, to).trim()
-      const src = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd)
-      const at = from + text.slice(from, to).indexOf(selected) - lineStart
-      // Highlighted only where one can go, e.g., not in code or a link's
-      // target, or across emphasis, which it would split, counting the
-      // times before it that the schema would
-      const places =
-        selected &&
-        !/[\n[\]]/.test(selected) &&
-        !selected.endsWith("\\") &&
-        isBalanced(selected) &&
-        (lineEnd === -1 || to <= lineEnd)
-          ? findHighlightable(src, selected)
-          : []
-      const highlight = places.includes(at) ? selected : null
-      const occ = highlight ? places.filter((p) => p < at).length : 0
+      const { line, highlight, occ } = placeComment(text, from, to)
       return addComment(
         text,
-        line,
+        // One on nothing, as the editor asks for it, goes at the top
+        from === 0 && to === 0 ? 0 : line,
         {
           entries: [{ ...entry, attrs: [] }],
           highlight,

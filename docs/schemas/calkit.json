@@ -381,6 +381,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -395,7 +398,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -443,6 +446,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -453,7 +459,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -1036,6 +1042,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -1050,7 +1059,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -1097,6 +1106,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -1107,7 +1119,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -2303,6 +2315,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2317,7 +2332,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2552,6 +2567,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2566,7 +2584,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -2734,6 +2752,39 @@
       "title": "GoogleDocsExportStage",
       "type": "object"
     },
+    "GoogleDocsSync": {
+      "description": "A Markdown file kept the same as a Google Docs document, so it can be\nedited in either place.",
+      "properties": {
+        "comments": {
+          "default": true,
+          "description": "Whether to keep the document's comments in the file.",
+          "title": "Comments",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "google-docs",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the Markdown file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "url": {
+          "description": "URL of the Google Docs document.",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "url"
+      ],
+      "title": "GoogleDocsSync",
+      "type": "object"
+    },
     "GoogleDrawingsExportStage": {
       "additionalProperties": false,
       "description": "A Google Drawings file exported to the project as a figure, e.g., a\nPNG, SVG, or PDF.",
@@ -2794,6 +2845,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -2808,7 +2862,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3036,6 +3090,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3050,7 +3107,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3289,7 +3346,7 @@
     },
     "GoogleSlidesExportStage": {
       "additionalProperties": false,
-      "description": "A Google Slides presentation exported to the project, e.g., as a PDF\nor PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped\nto what's drawn on it.\n\nIts images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title is 'calkit:'\nand its path, e.g., 'calkit:figures/rates.png', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nIts text boxes and tables can show values and tables from its inputs\ntoo, tagged with what they show: a text box whose alt text title is,\ne.g., 'calkit:results/wake.json#mean_deficit:.2f' shows that value,\nwith the same path, key, and format as '\\ckvalue' in LaTeX, and a\ntable whose alt text title is, e.g., 'calkit:results/cases.csv' shows\nthat CSV's cells.",
+      "description": "A Google Slides presentation exported to the project, e.g., as a PDF\nor PowerPoint file, or one slide of it as a figure, a PDF or PNG cropped\nto what's drawn on it.\n\nIts images among its inputs, i.e., PNG, JPEG, or GIF figures, are put\nin first: each replaces the images whose alt text title links to it,\ne.g., 'calkit:figures/rates.png?kind=figure', keeping their place and\nsize, or, if there are none, is added to the first slide with that\ntitle.\n\nIts text boxes and tables can show values and tables from its inputs\ntoo, linked the same way: a text box whose alt text title is, e.g.,\n'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f'\nshows that value, with the settings of the 'ckvalue' shortcode, and a\ntable whose alt text title is, e.g.,\n'calkit:results/cases.csv?kind=table' shows that CSV's cells.",
       "properties": {
         "always_run": {
           "default": false,
@@ -3347,6 +3404,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3361,7 +3421,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3712,6 +3772,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -3726,7 +3789,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -3963,7 +4026,7 @@
     "InputsFromStageOutputs": {
       "properties": {
         "from_stage_outputs": {
-          "description": "Name of a stage whose outputs are inputs to this one.",
+          "description": "Name of a stage whose outputs are inputs to this one, including those listed in files. One item of an iterated stage can be named like 'stage@item', as for 'calkit run', and an iterated stage can name one by its values, like 'stage@{case}', so each of its items takes its own.",
           "title": "From Stage Outputs",
           "type": "string"
         }
@@ -4062,6 +4125,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4076,7 +4142,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4315,6 +4381,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4329,7 +4398,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4377,6 +4446,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4387,7 +4459,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -4601,6 +4673,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., files it includes, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4638,6 +4726,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4652,7 +4743,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -4700,6 +4791,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -4710,7 +4804,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -4876,6 +4970,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the notebook reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the notebook or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -4947,6 +5057,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -4961,7 +5074,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5032,6 +5145,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5042,7 +5158,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "parameters": {
@@ -5287,6 +5403,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5301,7 +5420,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -5399,6 +5518,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -5409,7 +5531,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "pdf_storage": {
@@ -5649,6 +5771,29 @@
       "title": "LinearParams",
       "type": "object"
     },
+    "ListFile": {
+      "additionalProperties": false,
+      "description": "A file listing more of a stage's inputs or outputs, e.g., ones only\nthe code knows.\n\nA JSON or YAML file holds a list, each entry written as it would be in\nthe stage, and a ``.txt`` file holds a path per line. An iterated\nstage can name a file for each item, so its items can read and make\ndifferent files.",
+      "properties": {
+        "kind": {
+          "const": "list-file",
+          "description": "Always 'list-file'.",
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path to the file, a JSON or YAML list, or a '.txt' file with a path per line. An iterated stage can name one for each item, e.g., 'analysis/{case}/inputs.json'.",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "title": "ListFile",
+      "type": "object"
+    },
     "LookupTable": {
       "description": "A 1-D lookup table.",
       "properties": {
@@ -5870,6 +6015,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -5884,7 +6032,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6129,6 +6277,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6143,7 +6294,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6191,6 +6342,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6201,7 +6355,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "paths": {
@@ -6411,6 +6565,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6425,7 +6582,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -6523,6 +6680,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -6533,7 +6693,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -6789,6 +6949,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -6982,6 +7145,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_add_path": {
           "default": "merge",
           "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
@@ -7030,6 +7209,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7044,7 +7226,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7111,6 +7293,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7121,7 +7306,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -7736,6 +7921,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the code reads, e.g., functions it calls, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the code or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_add_path": {
           "default": "merge",
           "description": "How to combine 'matlab_path' with the environment's 'add_path'. 'merge' (default) puts the stage's first, then the environment's; 'replace' uses the environment's only when the stage names none of its own; 'ignore' never uses the environment's.",
@@ -7784,6 +7985,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -7798,7 +8002,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -7864,6 +8068,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -7874,7 +8081,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -8065,6 +8272,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8079,7 +8289,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8433,6 +8643,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -8447,7 +8660,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -8512,6 +8725,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -8522,7 +8738,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -9654,7 +9870,7 @@
     },
     "PptxExportStage": {
       "additionalProperties": false,
-      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.",
+      "description": "Figures exported from slides in a PowerPoint file, e.g., PDFs or\nPNGs, each cropped to what's drawn on it.\n\nIts environment says which app exports them: LibreOffice in a Docker\nenvironment, e.g., one with the ``ghcr.io/calkit/libreoffice`` image,\nor the app a system environment requires, PowerPoint or LibreOffice.\n``_system`` takes whichever is installed, so it can export differently\nfrom machine to machine.\n\nThe figures, values, and tables the file's shapes are linked to, e.g.,\nwith 'calkit:figures/rates.png?kind=figure' as a picture's alt text\ntitle, are put in first, so they're inputs too.",
       "properties": {
         "always_run": {
           "default": false,
@@ -9725,6 +9941,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -9739,7 +9958,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -9896,7 +10115,7 @@
             }
           ],
           "default": null,
-          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several.",
+          "description": "Crop each slide to what's drawn on it, which it does unless a PDF shows several or the whole deck.",
           "title": "Trim"
         },
         "wdir": {
@@ -10171,6 +10390,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10185,7 +10407,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10239,6 +10461,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10249,7 +10474,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "procedure_name": {
@@ -10724,6 +10949,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., local modules it imports, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -10768,6 +11009,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -10782,7 +11026,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -10830,6 +11074,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -10840,7 +11087,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -11025,6 +11272,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11039,7 +11289,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11087,6 +11337,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11097,7 +11350,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -11446,6 +11699,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11460,7 +11716,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11741,6 +11997,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., files it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -11778,6 +12050,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -11792,7 +12067,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -11839,6 +12114,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -11849,7 +12127,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -12203,6 +12481,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -12217,7 +12498,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -12465,21 +12746,17 @@
           "type": "boolean"
         },
         "kind": {
-          "enum": [
-            "project",
-            "publication",
-            "dataset",
-            "figure",
-            "presentation",
-            "software",
-            "model"
-          ],
-          "title": "Kind",
-          "type": "string"
-        },
-        "path": {
           "anyOf": [
             {
+              "enum": [
+                "project",
+                "publication",
+                "dataset",
+                "figure",
+                "presentation",
+                "software",
+                "model"
+              ],
               "type": "string"
             },
             {
@@ -12487,6 +12764,26 @@
             }
           ],
           "default": null,
+          "description": "What kind of artifact is being released, e.g., project, dataset, figure, publication.",
+          "title": "Kind"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A list if more than one path was released.",
           "title": "Path"
         },
         "publisher": {
@@ -12528,6 +12825,19 @@
           "default": null,
           "title": "Stored Path"
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Title given to the release where it's published, if one was given. Otherwise it's titled from what's released and its name.",
+          "title": "Title"
+        },
         "url": {
           "anyOf": [
             {
@@ -12541,9 +12851,6 @@
           "title": "Url"
         }
       },
-      "required": [
-        "kind"
-      ],
       "title": "Release",
       "type": "object"
     },
@@ -13222,6 +13529,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13236,7 +13546,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13314,6 +13624,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13324,7 +13637,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -13733,6 +14046,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the command reads, e.g., scripts it runs, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the command or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -13770,6 +14099,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -13784,7 +14116,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -13831,6 +14163,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -13841,7 +14176,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -13996,6 +14331,22 @@
           "description": "A description of what this stage does.",
           "title": "Description"
         },
+        "detect_inputs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "default": false,
+          "description": "Detect the files the script reads, e.g., scripts it sources, before it runs, so they needn't be listed in 'inputs'. A list of files detects from them instead. Detection reruns when the script or what it last detected changes.",
+          "title": "Detect Inputs"
+        },
         "env_default_setup": {
           "default": "replace",
           "description": "How to combine 'setup' with the environment's 'default_setup'. 'replace' (default) runs the environment's only when the stage names none of its own; 'merge' runs the environment's first, then the stage's; 'ignore' never runs the environment's.",
@@ -14033,6 +14384,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -14047,7 +14401,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -14094,6 +14448,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -14104,7 +14461,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -15867,6 +16224,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -15881,7 +16241,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -15960,6 +16320,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -15970,7 +16333,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -16530,6 +16893,9 @@
                     "$ref": "#/$defs/ScheduleInput"
                   },
                   {
+                    "$ref": "#/$defs/ListFile"
+                  },
+                  {
                     "$ref": "#/$defs/PathInput"
                   },
                   {
@@ -16544,7 +16910,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, and a 'schedule' entry makes it run once per period, e.g., once a day.",
+          "description": "Paths this stage depends on, which trigger a rerun when they change. Normally plain path strings; an object carrying a 'path' is also accepted, an 'env-var' entry makes the stage depend on an environment variable's value, a 'schedule' entry makes it run once per period, e.g., once a day, and a 'list-file' entry names a file listing more of them.",
           "title": "Inputs"
         },
         "iterate_over": {
@@ -16592,6 +16958,9 @@
                   },
                   {
                     "$ref": "#/$defs/PathOutput"
+                  },
+                  {
+                    "$ref": "#/$defs/ListFile"
                   }
                 ]
               },
@@ -16602,7 +16971,7 @@
             }
           ],
           "default": [],
-          "description": "Paths this stage produces.",
+          "description": "Paths this stage produces. A 'list-file' entry names a file listing more of them.",
           "title": "Outputs"
         },
         "requirements": {
@@ -17668,6 +18037,15 @@
         "$ref": "#/$defs/Subproject"
       },
       "title": "Subprojects",
+      "type": "array"
+    },
+    "syncs": {
+      "default": [],
+      "description": "Files that can also be edited somewhere else, which 'calkit sync' keeps the same in both places.",
+      "items": {
+        "$ref": "#/$defs/GoogleDocsSync"
+      },
+      "title": "Syncs",
       "type": "array"
     },
     "tables": {

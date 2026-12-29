@@ -8,7 +8,8 @@ The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
 [Quarto](../quarto.md), [Typst](../typst.md),
-and [Office](../tutorials/office.md).
+[Office](../tutorials/office.md),
+and [PowerPoint](../powerpoint.md).
 This page covers what they share, and where they differ.
 
 ## Finding documents
@@ -34,6 +35,29 @@ the one it'd be exported as, e.g., `paper/paper.pdf`,
 with the stage that builds it;
 one built into a site, e.g., with Quarto or MyST, is listed by its source.
 
+## Editing and suggesting
+
+<!-- TODO: needs human review -->
+
+Quarto, Typst, MyST, and Markdown documents can be edited in the hub.
+Unsaved edits are kept in the browser between visits.
+
+Collaborators who can write to the project are editing:
+they save to its default branch.
+They can switch to suggesting from the editor's toolbar.
+Anyone else asked to suggest changes is suggesting:
+they save to a suggestion, a branch of their own,
+which they can pull the default branch into when it has changes
+they don't have.
+Comments made in the editor go in the suggestion too,
+since they're kept in the document's source.
+When they're done, **Submit** opens a pull request for you to review and
+merge.
+
+To ask someone for comments, suggestions, or edits,
+select **Share** in the viewer or editor.
+See [collaboration](../collaboration/index.md) for examples.
+
 ## Citing project components
 
 <!-- TODO: needs human review -->
@@ -58,6 +82,9 @@ so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.
 A Word document's stage depends on the document and the inputs declared
 for it.
+A PowerPoint deck's export stage depends on the files its shapes are
+[linked to](../powerpoint.md#including-project-components),
+also found by reading it.
 
 ## Environments
 
@@ -79,6 +106,14 @@ from this machine by default, or LibreOffice in a Docker environment.
 [references](../references.md) a document cites are real,
 and `calkit check repro -c numbers` lists numbers typed into a document
 that look like results but have nothing recorded behind them.
+
+<!-- TODO: needs human review -->
+
+`calkit check document values` checks that every value in a LaTeX document
+has a defined origin, i.e., is read from a file or a reference rather than
+typed, or is marked to ignore.
+`calkit fix document values` goes through those that don't;
+see [checking document values](../latex.md#checking-document-values).
 
 ## Building documents
 

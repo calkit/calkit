@@ -1,12 +1,14 @@
 """Functionality for working with users."""
 
+import base64
 import hmac
 import json
 import logging
 import secrets
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable, NoReturn
+from typing import Any, Callable, Iterator, NoReturn
 
 import requests
 from fastapi import HTTPException, Response
@@ -15,6 +17,7 @@ from sqlmodel import Session, col, func, select
 
 import app.stripe
 import calkit.google
+import calkit.presentations
 from app import utcnow
 from app.config import settings
 from app.core import (
@@ -36,6 +39,7 @@ from app.messaging import (
 from app.models import (
     Account,
     DeviceAuth,
+    GoogleDocumentEditsPost,
     RefreshToken,
     User,
     UserCreate,
@@ -1214,38 +1218,44 @@ def get_google_file_export(
     return Response(content=content, media_type=mime_type)
 
 
-def put_google_slides_figure(
-    get_client: Callable[[], calkit.google.Client],
-    presentation_id: str,
-    path: str,
-    content: bytes,
-) -> dict[str, Any]:
-    """Put the latest version of a project figure in a Google Slides
-    presentation, returning what ``calkit.google.Client.put_figure`` does.
+@contextmanager
+def host_google_images(images: dict[str, bytes], kind: str) -> Iterator[dict]:
+    """Give Google Slides or Docs URLs to copy images from, by path, which
+    only work until this is done.
 
-    The client is made only once the figure is known to be one Slides can
-    show, since making it can refresh the Google token.
+    They can't be guessed, and Google can't copy an image any other way.
     """
     import posixpath
 
     from app import storage
 
     try:
-        mime_type = calkit.google.get_figure_mime_type(path)
+        mime_types = {
+            path: calkit.google.get_figure_mime_type(path, kind)
+            for path in images
+        }
     except ValueError as e:
         raise HTTPException(422, str(e))
-    client = get_client()
-    # Slides copies an image from a URL it can fetch, so the figure is put
-    # in object storage just long enough for that
+    if not images:
+        yield {}
+        return
     fs = storage.get_object_fs()
-    fpath = (
-        f"{storage.get_storage_root()}/{storage.GOOGLE_SLIDES_FIGURES_DIR}/"
-        f"{uuid.uuid4().hex}/{posixpath.basename(path)}"
+    folder = (
+        f"{storage.get_storage_root()}/{storage.GOOGLE_SLIDES_FIGURES_DIR}"
     )
-    storage.write_object(fpath, content, mime_type, fs=fs)
+    fpaths = {
+        path: f"{folder}/{uuid.uuid4().hex}/{posixpath.basename(path)}"
+        for path in images
+    }
+    written = []
     try:
-        url = storage.get_object_url(fpath, expires=600, fs=fs)
-        return dict(client.put_figure(presentation_id, path, url))
+        urls = {}
+        for path, content in images.items():
+            fpath = fpaths[path]
+            storage.write_object(fpath, content, mime_types[path], fs=fs)
+            written.append(fpath)
+            urls[path] = storage.get_object_url(fpath, expires=600, fs=fs)
+        yield urls
     except calkit.google.GoogleError as e:
         # Google can't fetch from object storage on a developer's machine
         if settings.ENVIRONMENT == "local":
@@ -1255,7 +1265,66 @@ def put_google_slides_figure(
             )
         raise_google_error(e)
     finally:
-        fs.rm(fpath)
+        for fpath in written:
+            fs.rm(fpath)
+
+
+def edit_google_document(
+    get_client: Callable[[], calkit.google.Client],
+    document_id: str,
+    req: GoogleDocumentEditsPost,
+) -> dict[str, Any]:
+    """Edit a Google Docs document, returning what
+    ``calkit.google.Client.edit_document`` does.
+    """
+    try:
+        images = {
+            path: base64.b64decode(content, validate=True)
+            for path, content in req.images.items()
+        }
+    except ValueError:
+        raise HTTPException(422, "Images must be in base64")
+    client = get_client()
+    try:
+        with host_google_images(images, "document") as urls:
+            return dict(
+                client.edit_document(
+                    document_id, req.requests, req.revision_id, urls
+                )
+            )
+    except calkit.google.GoogleError as e:
+        raise_google_error(e)
+
+
+def put_google_slides_figure(
+    get_client: Callable[[], calkit.google.Client],
+    presentation_id: str,
+    path: str,
+    content: bytes,
+    project: str | None = None,
+) -> dict[str, Any]:
+    """Put the latest version of a project figure in a Google Slides
+    presentation, linked to the ``project`` the caller names, e.g.,
+    'calkit://calkit.io/alice/wake', returning what
+    ``calkit.google.Client.put_figure`` does.
+
+    The client is made only once the figure is known to be one Slides can
+    show, since making it can refresh the Google token.
+    """
+    try:
+        calkit.google.get_figure_mime_type(path)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    client = get_client()
+    with host_google_images({path: content}, "presentation") as urls:
+        return dict(
+            client.put_figure(
+                presentation_id,
+                path,
+                urls[path],
+                calkit.presentations.parse_project_uri(project),
+            )
+        )
 
 
 def raise_google_error(e: calkit.google.GoogleError) -> NoReturn:

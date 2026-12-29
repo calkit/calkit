@@ -292,7 +292,9 @@ pipeline:
             For reading the hub's usage stats, so CI, which isn't a
             superuser, skips this stage.
       description: >-
-        Fetch usage numbers for the one-pager, once a day.
+        Fetch usage numbers for the one-pager, once a day, and keep a row
+        for each day's in a history table, filling in days it lacks from the
+        versions of results/traction.json in Git history.
       args:
         - --exclude-hub-account=pwbachant
         - --exclude-hub-account=calkit
@@ -303,6 +305,9 @@ pipeline:
       outputs:
         - path: results/traction.json
           storage: git
+        - path: results/traction-history.csv
+          storage: git
+          delete_before_run: false
     one-pager:
       kind: markdown
       target_path: docs/one-pager/main.md
@@ -368,6 +373,11 @@ datasets:
     description: >-
       Papers from the projects in the wild, from their calkit.yaml and
       DataCite, with whether they're published, preprinted, or archived.
+  - path: results/traction-history.csv
+    title: Usage numbers by day
+    stage: traction
+    description: >-
+      The one-pager's usage numbers for each day they were recorded.
 
 tables:
   - path: docs/one-pager/2027-budget.csv

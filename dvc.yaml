@@ -152,6 +152,9 @@ stages:
       - results/traction.json:
           cache: false
           persist: false
+      - results/traction-history.csv:
+          cache: false
+          persist: true
     desc: Automatically generated from the 'traction' stage in calkit.yaml.
       Changes made here will be overwritten.
   one-pager/pdf:

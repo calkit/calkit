@@ -308,6 +308,38 @@ pipeline:
         - path: results/traction-history.csv
           storage: git
           delete_before_run: false
+    github-engagement:
+      kind: python-script
+      script_path: scripts/github-engagement.py
+      description: >-
+        Count stars, forks, issues and pull requests opened, pull requests
+        merged, and comments on Calkit's GitHub repo by accounts that are
+        neither internal nor bots, and how many of those accounts were
+        active, by month, once a day.
+      args:
+        - --repo=calkit/calkit
+        - --internal-account=petebachant
+      inputs:
+        - kind: schedule
+          period: 1 day
+      outputs:
+        - path: data/growth/github-engagement.csv
+          storage: git
+    pypi-downloads:
+      kind: python-script
+      script_path: scripts/pypi-downloads.py
+      description: >-
+        Add the days of PyPI downloads that pypistats.org has, about the
+        last 180, to a table of them, once a day.
+      args:
+        - --package=calkit-python
+      inputs:
+        - kind: schedule
+          period: 1 day
+      outputs:
+        - path: data/growth/pypi-downloads.csv
+          storage: git
+          delete_before_run: false
     one-pager:
       kind: markdown
       target_path: docs/one-pager/main.md
@@ -378,6 +410,19 @@ datasets:
     stage: traction
     description: >-
       The one-pager's usage numbers for each day they were recorded.
+  - path: data/growth/github-engagement.csv
+    title: Other people's engagement on GitHub by month
+    stage: github-engagement
+    description: >-
+      Counts of stars, forks, issues and pull requests opened, pull requests
+      merged, and comments on Calkit's GitHub repo by accounts that are
+      neither internal nor bots, and of those accounts active, with the last
+      day each month covers.
+  - path: data/growth/pypi-downloads.csv
+    title: PyPI downloads by day
+    stage: pypi-downloads
+    description: >-
+      Downloads of calkit-python from PyPI each day, not counting mirrors.
 
 tables:
   - path: docs/one-pager/2027-budget.csv

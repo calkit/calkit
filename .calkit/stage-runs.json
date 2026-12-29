@@ -71,6 +71,24 @@
       "memory_gb": 15.6
     }
   },
+  "github-engagement": {
+    "start_time": "2026-12-29T22:38:58.185000",
+    "end_time": "2026-12-29T22:39:45.975000",
+    "git_rev": "086ece7b68d2aef81a8d6df53cf4b3dde89cac37",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:88cae8d6c34361522804704123228b79108f103707527ef28175618c8b882b57",
+    "calkit_version": "0.57.3.dev3+g086ece7b6",
+    "calkit_git_rev": "086ece7b68d2aef81a8d6df53cf4b3dde89cac37",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "latex-image-readme/sizes": {
     "start_time": "2026-12-29T15:55:49.776000",
     "end_time": "2026-12-29T15:57:09.192000",
@@ -188,6 +206,24 @@
       "processor": "",
       "cpu_count": 4,
       "memory_gb": 15.6
+    }
+  },
+  "pypi-downloads": {
+    "start_time": "2026-12-29T22:39:45.975000",
+    "end_time": "2026-12-29T22:39:46.619000",
+    "git_rev": "086ece7b68d2aef81a8d6df53cf4b3dde89cac37",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:1408395bf6b93526a2c3dccd1a8493fb99d70bcb62cf106caebd24be00735f39",
+    "calkit_version": "0.57.3.dev3+g086ece7b6",
+    "calkit_git_rev": "086ece7b68d2aef81a8d6df53cf4b3dde89cac37",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "research-flow": {

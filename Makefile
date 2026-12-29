@@ -30,7 +30,8 @@ format: ## Automatically format files and regenerate what's generated.
 
 # Collect data once a day; update-data.yml runs them, so a pull request
 # doesn't carry their results
-DATA_STAGES := find-calkit-projects find-calkit-papers traction
+DATA_STAGES := find-calkit-projects find-calkit-papers traction \
+	github-engagement pypi-downloads
 
 # The examples run-pipeline.yml runs, as its EXAMPLES lists them
 EXAMPLES := latex-word markdown markdown-python myst powerpoint quarto subprojects

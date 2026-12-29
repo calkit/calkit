@@ -157,6 +157,34 @@ stages:
           persist: true
     desc: Automatically generated from the 'traction' stage in calkit.yaml.
       Changes made here will be overwritten.
+  github-engagement:
+    cmd: uv run --locked --script scripts/github-engagement.py
+      --repo=calkit/calkit --internal-account=petebachant
+    deps:
+      - scripts/github-engagement.py
+      - scripts/github-engagement.py.lock
+      - scripts/.python-version
+      - .calkit/local/current-periods/1-day-utc.txt
+    outs:
+      - data/growth/github-engagement.csv:
+          cache: false
+          persist: false
+    desc: Automatically generated from the 'github-engagement' stage in
+      calkit.yaml. Changes made here will be overwritten.
+  pypi-downloads:
+    cmd: uv run --locked --script scripts/pypi-downloads.py
+      --package=calkit-python
+    deps:
+      - scripts/pypi-downloads.py
+      - scripts/pypi-downloads.py.lock
+      - scripts/.python-version
+      - .calkit/local/current-periods/1-day-utc.txt
+    outs:
+      - data/growth/pypi-downloads.csv:
+          cache: false
+          persist: true
+    desc: Automatically generated from the 'pypi-downloads' stage in
+      calkit.yaml. Changes made here will be overwritten.
   one-pager/pdf:
     cmd: calkit latex from-markdown docs/one-pager/main.md -o
       docs/one-pager/main.pdf -e tex --no-check --template

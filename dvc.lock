@@ -475,3 +475,53 @@ stages:
       hash: md5
       md5: dfc386e8ece93b2d8bb7a865690ff2f8
       size: 359069
+  github-engagement:
+    cmd: uv run --locked --script scripts/github-engagement.py 
+      --repo=calkit/calkit --internal-account=petebachant
+    deps:
+    - path: .calkit/local/current-periods/1-day-utc.txt
+      hash: md5
+      md5: 8f55db97699ecd017f3e096ce48b651e
+      size: 11
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/github-engagement.py
+      hash: md5
+      md5: 5a406b525450354cf87e12317603894b
+      size: 5292
+    - path: scripts/github-engagement.py.lock
+      hash: md5
+      md5: 00d7e6f27c6c357c4d2867838af5b4bb
+      size: 52
+    outs:
+    - path: data/growth/github-engagement.csv
+      hash: md5
+      md5: c4218343b4b4d6465a77dd505135aba9
+      size: 1067
+  pypi-downloads:
+    cmd: uv run --locked --script scripts/pypi-downloads.py 
+      --package=calkit-python
+    deps:
+    - path: .calkit/local/current-periods/1-day-utc.txt
+      hash: md5
+      md5: 8f55db97699ecd017f3e096ce48b651e
+      size: 11
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/pypi-downloads.py
+      hash: md5
+      md5: 4f99276fa5597ad2b3d84792a3217490
+      size: 1889
+    - path: scripts/pypi-downloads.py.lock
+      hash: md5
+      md5: 00d7e6f27c6c357c4d2867838af5b4bb
+      size: 52
+    outs:
+    - path: data/growth/pypi-downloads.csv
+      hash: md5
+      md5: bb1749aacdd6d2e93a1ed755b4e51eda
+      size: 2643

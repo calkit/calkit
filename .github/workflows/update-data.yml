@@ -64,7 +64,9 @@ jobs:
         with:
           # Its Docker environments only pull public images
           login_ghcr: "false"
-          run_args: --downstream find-calkit-projects --skip traction
+          run_args: >-
+            --downstream find-calkit-projects --downstream github-engagement
+            --downstream pypi-downloads --skip traction
           # Saved below instead, since the branch is rebuilt each day
           save: "false"
       - name: Fetch the usage numbers
@@ -74,8 +76,10 @@ jobs:
         run: calkit run traction
       - name: Run what depends on them
         run: calkit run --downstream traction --skip traction
-      # Each run writes whole snapshots, so rebuilding the branch from main
-      # loses nothing an earlier day's commit had, and never conflicts with it
+      # Each run writes whole snapshots, or adds to tables whose days it can
+      # fetch again, so rebuilding the branch from main never conflicts with
+      # an earlier day's commit, and only loses that day's row of the usage
+      # history, if its pull request wasn't merged
       - name: Propose the results to main
         env:
           GH_TOKEN: ${{ github.token }}

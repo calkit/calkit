@@ -904,14 +904,14 @@ def login_with_github_oidc(
                         headers=headers,
                         timeout=5,
                     )
+                    if resp.status_code == 200:
+                        default_branch = resp.json()["default_branch"]
+                        return bool(
+                            claims.get("ref") == f"refs/heads/{default_branch}"
+                        )
                 except requests.RequestException as e:
                     logger.warning(f"Couldn't look up {repository}: {e}")
                     return False
-                if resp.status_code == 200:
-                    default_branch = resp.json()["default_branch"]
-                    return bool(
-                        claims.get("ref") == f"refs/heads/{default_branch}"
-                    )
             return False
 
         if is_codespace:

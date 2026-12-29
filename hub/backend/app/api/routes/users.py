@@ -340,7 +340,7 @@ def get_current_user(
     user = UserPublic.model_validate(current_user)
     if not getattr(request.state, "repo_bound_token", False):
         return user
-    # Whoever can change what a run does sees what its token can read
+    # Only what a run needs to check that it's signed in
     return UserPublic(
         id=user.id,
         created=user.created,

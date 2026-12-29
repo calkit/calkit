@@ -1377,7 +1377,7 @@ def test_login_with_github_oidc(client: TestClient, db: Session) -> None:
         json={"targets": ["dvc"]},
     )
     assert r.status_code == 200, r.text
-    # And says whose it is, but nothing GitHub doesn't
+    # And says whose it is, without their email, name, or plan
     r = client.get("/user", headers=headers)
     assert r.status_code == 200, r.text
     assert r.json()["github_username"] == f"writer{suffix}"

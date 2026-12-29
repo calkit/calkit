@@ -114,7 +114,7 @@ requirements:
       the workflow's token.
   - kind: setup
     name: Calkit CLI logged in
-    # Not /user, which some runs' tokens can't read
+    # Not /user, which some runs' tokens can't read on older hubs
     check_command: calkit hub get /projects/calkit/calkit
     setup_command: calkit hub login
     description: >-

@@ -204,6 +204,11 @@ def check_repo_bound_token(
         if project.path is None:
             raise refused
         project = project.superproject
+    # Anyone can pull from a public one, but this route needs a sign-in
+    if (request.method, route_path) == ("GET", _DVC_FILE_ROUTE) and (
+        project.is_public
+    ):
+        return
     if str(project.id) not in payload.get("project_ids", []):
         raise refused
 

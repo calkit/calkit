@@ -90,7 +90,8 @@ Pushes and manual runs on the default branch can use all of your projects.
 Other runs, e.g., scheduled ones and those for pull requests,
 can only pull and push the projects in the same repo.
 If they use other private projects, e.g., as submodules,
-create a Calkit token, save it as a secret in the repo, e.g., `CALKIT_TOKEN`,
+create a Calkit token with "API" as its purpose,
+save it as a secret in the repo, e.g., `CALKIT_TOKEN`,
 and give it to the action:
 
 ```yaml

@@ -502,8 +502,7 @@ def get_project(
     if (
         min_access_level is not None
         and current_user is None
-        and not is_public
-        and not (link_read and min_access_level == "read")
+        and not (min_access_level == "read" and (is_public or link_read))
     ):
         raise HTTPException(403, "User is not authenticated")
     if current_user is None:

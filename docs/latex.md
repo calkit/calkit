@@ -752,6 +752,8 @@ The metadata a thread can have:
 - `highlight`: the text in the following paragraph, as it reads in the PDF,
   that the thread is about, and `occ`, which occurrence of that text it is.
   Without a highlight, a thread is about the whole paragraph.
+  With `detached: true`, the text is gone, so it's only shown as a quote,
+  and the thread isn't about the paragraph below it.
 - `issue`: the URL of an issue that mirrors the thread, e.g., on GitHub.
 <!-- TODO: needs human review -->
 - `assignee`: the one person who should address it,

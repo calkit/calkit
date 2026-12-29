@@ -6546,6 +6546,11 @@ export const LatexCommentThreadSchema = {
       ],
       title: "Highlight",
     },
+    detached: {
+      type: "boolean",
+      title: "Detached",
+      default: false,
+    },
     position: {
       anyOf: [
         {

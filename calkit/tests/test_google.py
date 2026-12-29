@@ -2511,7 +2511,7 @@ def test_add_detached_comments():
     out = add_detached_comments(exported, [detached])
     assert out.endswith("-->\n" + exported)
     header, *lines = out.removesuffix(exported).splitlines()
-    assert "detached=true" in header and "highlight" not in header
+    assert header.endswith(" highlight={detached: true}")
     assert lines == [
         "  Ben (2026-12-21 10:00):",
         "    Hm",
@@ -2534,7 +2534,8 @@ def test_add_detached_comments():
         (quoted, "", "x" * 97 + "..."),
     ]:
         out = add_detached_comments(exported, [comment], in_file)
-        assert f'detached={{text: "{expected}"}}' in out.split("-->")[0]
+        highlight = f'highlight={{text: "{expected}", detached: true}}'
+        assert highlight in out.split("-->")[0]
         assert add_detached_comments(exported, [detached], out) == out
     # Those in the file are kept if they can't be read, without the others
     assert add_detached_comments(exported, None, known) == exported

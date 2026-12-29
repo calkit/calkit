@@ -1289,18 +1289,15 @@ def _get_removed_warnings(
     path: str, text: str, before: str, after: str
 ) -> list[str]:
     """Say which comments a document stopped showing once it was edited."""
-    from calkit.google import is_detached
     from calkit.google_docs import describe_thread, get_removed_threads, parse
 
-    was_detached = {
-        tc.id for _, tc in parse(before).threads if is_detached(tc)
-    }
+    was_detached = {tc.id for _, tc in parse(before).threads if tc.detached}
     return [
         "This sync replaced the text a comment was on, so it's now at the top "
         f"of {path}, until it's resolved in Google Docs "
         f"({describe_thread(tc)})"
         for _, tc in parse(after).threads
-        if is_detached(tc) and tc.id not in was_detached
+        if tc.detached and tc.id not in was_detached
     ] + [
         "Google Docs no longer shows a comment, since this sync replaced what "
         f"it was on; it's still in {path}, to delete once it's dealt with "

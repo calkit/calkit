@@ -3854,6 +3854,10 @@ export type LatexCommentThread = {
    */
   highlight?: string | null
   /**
+   * Detached
+   */
+  detached?: boolean
+  /**
    * Position
    */
   position?: {

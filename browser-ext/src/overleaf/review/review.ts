@@ -568,7 +568,7 @@ async function draw(): Promise<void> {
     );
     pin.textContent = String(t.messages.length);
     pin.title = `${t.messages[0]?.author}: ${t.messages[0]?.text}`;
-    if (t.highlight) {
+    if (t.highlight && !t.highlight.detached) {
       const last = t.end ?? t.start;
       const found = await getOccurrences(
         t.highlight.text,
@@ -658,8 +658,10 @@ function renderPanel(): void {
           ? '<span title="Its paragraph was not found in the PDF">Not placed</span>'
           : "") +
         "</div>" +
-        (t.highlight
-          ? `<div class="quote">${esc(t.highlight.text)}</div>`
+        (t.highlight?.text
+          ? `<div class="quote">${esc(t.highlight.text)}${
+              t.highlight.detached ? " (removed)" : ""
+            }</div>`
           : "") +
         msgs +
         `<div class="actions">${actions}</div></div>`,

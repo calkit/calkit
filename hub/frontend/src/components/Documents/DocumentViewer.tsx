@@ -1455,7 +1455,8 @@ export default function DocumentViewer({
           : "No comments",
     onHighlightClick: (c: PanelComment) => {
       if (doc.built?.format === "html") {
-        if (c.highlightText) setHtmlFind({ text: c.highlightText })
+        if (c.highlightText && !c.detached)
+          setHtmlFind({ text: c.highlightText })
         return
       }
       const h = pdfHighlights.find((x) => x.dbId === c.id)
@@ -1517,6 +1518,7 @@ export default function DocumentViewer({
     emptyText: "No comments",
     onHighlightClick: (c: PanelComment) =>
       c.highlightText &&
+      !c.detached &&
       (htmlInSource ? setHtmlFind : setFind)({ text: c.highlightText }),
     // On the selected text, if any, else on the document
     onPostComment: async (body: string) => {
@@ -1652,7 +1654,10 @@ export default function DocumentViewer({
           htmlComments={{
             onSelection: builtCanComment ? setHtmlSelection : undefined,
             highlights: panel.comments
-              .filter((c) => !c.parentId && (showResolved || !c.resolved))
+              .filter(
+                (c) =>
+                  !c.parentId && !c.detached && (showResolved || !c.resolved),
+              )
               .map((c) => c.highlightText)
               .filter((t): t is string => !!t),
             find: htmlFind,

@@ -369,7 +369,7 @@ def test_sync_google_docs_detached_comment(hub, edited_here):
         hub.doc.blocks[2].chars = [(c, {}) for c in "Something else."]
         hub.doc.revision += 1
         run("sync")
-    detached = THREAD.replace("id=c1", "id=c1 detached=true")
+    detached = THREAD.replace("id=c1", "id=c1 highlight={detached: true}")
     assert read().startswith(detached + "# Methods\n")
     assert read().count("COMMENT") == 1
     assert "\nSomething else.\n" in read()

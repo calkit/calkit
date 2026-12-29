@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from calkit.latex import Entry, TexComment
+    from calkit.latex import Entry
 
 import typer
 
@@ -1070,7 +1070,7 @@ def add_detached_comments(
 ) -> str:
     """Add a document's open comment threads that aren't in ``markdown``,
     since the text they were on is gone, which Google leaves out of what it
-    exports. They go at the top, with no highlight, marked as detached from the text
+    exports. They go at the top, with a detached highlight, which has the text
     they were on, if that's known.
 
     ``comments`` are what ``Client.get_comments`` returns, or None if they
@@ -1110,9 +1110,7 @@ def add_detached_comments(
     exported = parse_comments(markdown.split("\n"), "x.md")
     if comments is None:
         ids = {tc.id for tc in exported}
-        threads = [
-            tc for tc in in_file if is_detached(tc) and tc.id not in ids
-        ]
+        threads = [tc for tc in in_file if tc.detached and tc.id not in ids]
     else:
         threads = []
         for comment in comments:
@@ -1127,12 +1125,7 @@ def add_detached_comments(
             text = comment.get("quoted")
             if old is not None:
                 id_ = old.id or id_
-                was = old.attrs.get("detached")
-                text = (
-                    (was.get("text") if isinstance(was, dict) else None)
-                    or old.highlight
-                    or text
-                )
+                text = old.highlight or text
             if text and len(text) > MAX_QUOTE_CHARS:
                 text = text[: MAX_QUOTE_CHARS - 3].rstrip() + "..."
             threads.append(
@@ -1145,20 +1138,15 @@ def add_detached_comments(
                         )
                         for c in [comment, *comment["replies"]]
                     ],
+                    highlight=text or None,
+                    detached=True,
                     assignee=comment.get("assignee"),
                     id=id_,
-                    attrs={"detached": {"text": text} if text else "true"},
                     markdown=True,
                 )
             )
     lines = [line for tc in threads for line in tc.render()]
     return "\n".join([*lines, markdown]) if lines else markdown
-
-
-def is_detached(tc: TexComment) -> bool:
-    """Whether what a comment was on is gone from its document."""
-    detached = tc.attrs.get("detached")
-    return isinstance(detached, dict) or str(detached).lower() == "true"
 
 
 def add_docx_comments(markdown: str, docx: bytes) -> str:

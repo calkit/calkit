@@ -3057,7 +3057,9 @@ export const DocumentViewer = ({
                   : "No comments"
               }
               onHighlightClick={(c) =>
-                c.highlightText && setFind({ text: c.highlightText })
+                c.highlightText &&
+                !c.detached &&
+                setFind({ text: c.highlightText })
               }
               onPostComment={(body) => postComment(body)}
               onPostReply={(parentId, body) =>

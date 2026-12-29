@@ -77,6 +77,8 @@ class LatexCommentThread(BaseModel):
     resolved: bool
     issue: str | None = None
     highlight: str | None = None
+    # Whether the highlighted text is gone, so there's nothing to highlight
+    detached: bool = False
     # Where it goes on the PDF, as react-pdf-highlighter's ScaledPosition,
     # if its paragraph was found there
     position: dict | None = None
@@ -298,7 +300,8 @@ def _read_comments(
                 line=t["line"],
                 resolved=t["resolved"],
                 issue=t["issue"],
-                highlight=(t["highlight"] or {}).get("text"),
+                highlight=(t["highlight"] or {}).get("text") or None,
+                detached=(t["highlight"] or {}).get("detached", False),
                 position=position,
                 messages=[LatexCommentMessage(**m) for m in t["messages"]],
             )

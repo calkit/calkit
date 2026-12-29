@@ -133,6 +133,7 @@ export function latexThreadToPanelComments(
     externalUrl: i ? null : t.issue ?? null,
     hasHighlight: !i && !!t.position,
     highlightText: i ? null : t.highlight ?? null,
+    detached: t.detached,
   }))
 }
 

@@ -3,6 +3,7 @@
 import logging
 import secrets
 import uuid
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Annotated, Any
 
@@ -30,9 +31,11 @@ from app.core import utcnow
 from app.github import token_resp_text_to_dict
 from app.messaging import generate_reset_password_email, send_email
 from app.models import (
+    Account,
     DeviceAuth,
     Message,
     NewPassword,
+    Project,
     RefreshToken,
     RefreshTokenRequest,
     Token,
@@ -722,8 +725,9 @@ def login_with_google(req: OAuthCodeExchange, session: SessionDep) -> Token:
 # GitHub's token doesn't tell apart, but whoever could open it can already
 # write to the repo.
 OWN_CODE_EVENTS = {"push", "pull_request", "workflow_dispatch"}
-# Those an org member gets a token for all of their projects from
-ORG_MEMBER_FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
+# Those that can get a token for all of the actor's projects, if on the
+# default branch of their own repo or their org's
+FULL_TOKEN_EVENTS = {"push", "workflow_dispatch"}
 
 
 @router.post("/login/github-oidc")
@@ -860,33 +864,113 @@ def login_with_github_oidc(
         # repository owner to be the actor's own namespace or a Calkit org they
         # belong to, so the run had to occur in a repo the user controls.
         owner = (repository_owner or "").lower()
-        in_org = owner in {
-            (membership.org.account.github_name or "").lower()
-            for membership in user.org_memberships
-        }
-        is_own_code = claims.get("event_name") in OWN_CODE_EVENTS
-        unbound = owner == github_username.lower() or (
-            in_org
-            and (
-                is_codespace
-                or claims.get("event_name") in ORG_MEMBER_FULL_TOKEN_EVENTS
+        owner_id = claims.get("repository_owner_id")
+
+        def is_repo_owner(account: Account) -> bool:
+            """Whether an account here is the repo owner's, by its GitHub ID,
+            which stays the same if either is renamed.
+            """
+            has_name = bool(owner) and owner == (
+                (account.github_name or "").lower()
             )
+            if owner_id is None:
+                return has_name
+            if account.github_id is None and has_name:
+                try:
+                    users.save_github_id_from_username(
+                        session=session, account=account
+                    )
+                except requests.RequestException as e:
+                    logger.warning(f"Couldn't look up {owner}: {e}")
+            return account.github_id == int(owner_id)
+
+        in_org = any(
+            is_repo_owner(membership.org.account)
+            for membership in user.org_memberships
         )
-        # Other runs in the org's repos, e.g., of pull requests, get a token
-        # that only works for the org's projects in the repo. So does anyone
-        # else with write access to the repo owner's projects in it, e.g., a
-        # collaborator on GitHub who isn't in the owner's org on the hub, but
-        # only from runs of code the actor pushed or started, rather than,
-        # e.g., a comment or review that runs someone else's
+        is_own_repo = (
+            owner == github_username.lower()
+            if owner_id is None
+            else int(owner_id) == int(github_id)
+        )
+        event_name = claims.get("event_name")
+        is_own_code = event_name in OWN_CODE_EVENTS
+
+        def is_on_default_branch() -> bool:
+            """Whether the run is of the repo's default branch, or False if
+            GitHub can't say which that is.
+            """
+
+            def get_tokens() -> Iterator[str | None]:
+                try:
+                    yield users.get_github_token(session=session, user=user)
+                except Exception as e:
+                    logger.info(f"No GitHub token for user {user.id}: {e}")
+                repo_owner, repo_name = repository.split("/", 1)
+                try:
+                    yield github.get_app_installation_token(
+                        repo_owner, repo_name, read_only=True
+                    )
+                except Exception as e:
+                    logger.info(f"No app token for {repository}: {e}")
+                # Enough for a public repo
+                yield None
+
+            for github_token in get_tokens():
+                headers = (
+                    {"Authorization": f"Bearer {github_token}"}
+                    if github_token
+                    else {}
+                )
+                try:
+                    resp = requests.get(
+                        f"https://api.github.com/repos/{repository}",
+                        headers=headers,
+                        timeout=5,
+                    )
+                    if resp.status_code == 200:
+                        default_branch = resp.json()["default_branch"]
+                        return bool(
+                            claims.get("ref") == f"refs/heads/{default_branch}"
+                        )
+                except requests.RequestException as e:
+                    logger.warning(f"Couldn't look up {repository}: {e}")
+                    return False
+            return False
+
+        unbound = (is_own_repo or in_org) and (
+            is_codespace
+            or (event_name in FULL_TOKEN_EVENTS and is_on_default_branch())
+        )
+        # Other runs in their own or the org's repos, e.g., of pull requests
+        # or on a schedule, get a token that only works for its owner's
+        # projects in the repo. So does anyone else with write access to
+        # those, e.g., a collaborator on GitHub who isn't in the owner's org
+        # on the hub, but only from runs of code the actor pushed or started,
+        # rather than, e.g., a comment or review that runs someone else's
         bound_project_ids: list[str] = []
-        if not unbound and not is_codespace and (in_org or is_own_code):
-            for project in projects.get_repo_projects(
-                session, f"https://github.com/{repository}"
-            ):
-                if (
-                    project.superproject_id is not None
-                    or (project.owner_account.github_name or "").lower()
-                    != owner
+        if (
+            not unbound
+            and not is_codespace
+            and (is_own_repo or in_org or is_own_code)
+        ):
+            repo_projects = {
+                p.id: p
+                for p in projects.get_repo_projects(
+                    session, f"https://github.com/{repository}"
+                )
+            }
+            # Including any from before the repo was renamed
+            if claims.get("repository_id"):
+                for p in session.exec(
+                    select(Project).where(
+                        Project.github_repo_id == int(claims["repository_id"])
+                    )
+                ).all():
+                    repo_projects[p.id] = p
+            for project in repo_projects.values():
+                if project.superproject_id is not None or not is_repo_owner(
+                    project.owner_account
                 ):
                     continue
                 try:
@@ -895,7 +979,9 @@ def login_with_github_oidc(
                         owner_name=project.owner_account.name,
                         project_name=project.address,
                         current_user=user,
-                        min_access_level="read" if in_org else "write",
+                        min_access_level=(
+                            "read" if is_own_repo or in_org else "write"
+                        ),
                     )
                 except HTTPException:
                     continue
@@ -906,18 +992,13 @@ def login_with_github_oidc(
                     )
                     continue
                 bound_project_ids.append(str(project.id))
-        if not unbound and not bound_project_ids:
+        # A run in their own or the org's repo can go without, e.g., if it
+        # doesn't use the hub, with a token that's only good for signing in
+        if not (unbound or is_own_repo or in_org or bound_project_ids):
             logger.warning(
                 f"OIDC actor {github_username} is not authorized for "
                 f"repository {repository}"
             )
-            if in_org:
-                raise HTTPException(
-                    403,
-                    f"No project for {repository} on the hub, which "
-                    f"{claims.get('event_name')} runs need without a saved "
-                    "Calkit token",
-                )
             raise HTTPException(
                 403,
                 f"{github_username} needs write access to a project in "
@@ -951,7 +1032,7 @@ def login_with_github_oidc(
                         "github_repo": repository.lower(),
                         "project_ids": bound_project_ids,
                     }
-                    if bound_project_ids
+                    if not unbound
                     else None
                 ),
             )

@@ -4,9 +4,11 @@ import base64
 import uuid
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import git
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -14,9 +16,10 @@ import app.dvc
 import app.github
 import app.projects
 import app.storage
+import app.users
 from app.config import settings
 from app.core import utcnow
-from app.models import Account, Project, StorageResource
+from app.models import Account, Project, StorageResource, UserCreate
 from app.storage import ProjectStorage
 
 
@@ -829,6 +832,52 @@ def test_get_project_logged_in_without_min_access_level(db: Session) -> None:
         db.delete(project)
         db.delete(owner)
         db.commit()
+
+
+def test_get_project_not_signed_in(db: Session) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    user = app.users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"public-{suffix}@example.com",
+            password="testpassword123",
+            account_name=f"public{suffix}",
+        ),
+    )
+    project = Project(
+        name="proj",
+        title="Project",
+        git_repo_url=f"https://github.com/public{suffix}/proj",
+        owner_account_id=user.account.id,
+        is_public=True,
+    )
+    db.add(project)
+    db.commit()
+
+    def get(level: Any) -> Project:
+        return app.projects.get_project(
+            session=db,
+            owner_name=f"public{suffix}",
+            project_name="proj",
+            current_user=None,
+            min_access_level=level,
+        )
+
+    # A public project can be read, but nothing more
+    for level in (None, "read"):
+        assert get(level).current_user_access == "read"
+    for level in ("write", "admin", "owner"):
+        with pytest.raises(HTTPException) as e:
+            get(level)
+        assert e.value.status_code == 403
+    # And a private one can't
+    project.is_public = False
+    db.add(project)
+    db.commit()
+    assert get(None).current_user_access is None
+    with pytest.raises(HTTPException) as e:
+        get("read")
+    assert e.value.status_code == 403
 
 
 def test_get_project_org_owned(db: Session) -> None:

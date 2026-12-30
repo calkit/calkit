@@ -121,11 +121,11 @@ schema: ## Generate the published JSON schemas for calkit.yaml and kits.
 	@uv run calkit describe schema --kit -o docs/schemas/calkit-kit.json
 
 .PHONY: sync-docs
-sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
+sync-docs: schema ## Sync documentation content from docs/*.md into README.md and the hub.
 	@echo "🚀 Generating docs references"
 	@uv run python scripts/generate-docs-references.py
 	@echo "🚀 Syncing documentation"
-	@uv run calkit update markdown README.md
+	@uv run calkit update markdown README.md hub/frontend/src/content/privacy.md
 
 .PHONY: unreleased
 unreleased: ## List each product's commits since its last release.

@@ -6677,6 +6677,13 @@ def test_post_project_org_repo_collaborator(
     assert "not installed" in resp.json()["detail"]
     assert get_org_by_github_name(db, org_github_name) is None
     install_status = 200
+    # An org named for one of the hub's pages can't be added
+    real_org_github_name = org_github_name
+    org_github_name = "Privacy"
+    resp = post(f"reserved-{suffix}")
+    assert resp.status_code == 422
+    assert get_org_by_github_name(db, org_github_name) is None
+    org_github_name = real_org_github_name
     name = f"widget-{suffix}"
     resp = post(name)
     assert resp.status_code == 200, resp.text

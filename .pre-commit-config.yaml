@@ -67,11 +67,11 @@ repos:
         pass_filenames: false
         files: ^(calkit/.*\.py|scripts/generate-docs-references\.py)$
       - id: update-readme
-        name: update docs included in README
+        name: update docs included in README and hub
         language: system
-        entry: uv run calkit update markdown README.md
+        entry: uv run calkit update markdown README.md hub/frontend/src/content/privacy.md
         pass_filenames: false
-        files: ^(docs/.*\.md|README\.md)$
+        files: ^(docs/.*\.md|README\.md|hub/frontend/src/content/privacy\.md)$
       - id: sync-resources
         name: sync project resources
         language: system

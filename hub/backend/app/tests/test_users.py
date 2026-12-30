@@ -70,6 +70,7 @@ def test_create_user_reserved_account_names(db: Session) -> None:
         "machines",
         "workspaces",
         "terms",
+        "privacy",
         "collab",
         "collaborate",
         "Collaboration",

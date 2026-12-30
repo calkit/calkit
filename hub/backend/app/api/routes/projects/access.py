@@ -1071,8 +1071,9 @@ def post_current_access_link_use(
                 )
             )
             granted = True
-        # A role outranks access from GitHub, so one below it would lower it
-        elif (
+        # A role outranks access from GitHub, so one below it would lower it,
+        # and if an admin lowered or removed what this link gave, it stays so
+        elif access.link_id != link.id and (
             max(
                 -1 if access.role_id is None else access.role_id,
                 ROLE_IDS.get(access.github_access or "", -1),

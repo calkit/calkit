@@ -349,7 +349,16 @@ def check_env_kernel(
         kernel_env = {"JULIA_LOAD_PATH": calkit.julia.load_path()} | (
             kernel_env_vars or {}
         )
+        # IJulia can be in the depot without having been built, e.g., while
+        # another process that installed it is still building it, and Pkg
+        # only builds what it installs itself, so loading it would fail
         julia_cmd = (
+            "import Pkg;"
+            'p=Base.find_package("IJulia");'
+            "if p !== nothing && "
+            '!isfile(joinpath(dirname(dirname(p)),"deps","deps.jl"));'
+            'redirect_stdout(()->Pkg.build("IJulia"),stderr);'
+            "end;"
             "import IJulia;"
             "kp=IJulia.installkernel("
             f'"{esc(kernel_name)}",'

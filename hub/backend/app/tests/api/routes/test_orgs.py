@@ -16,9 +16,11 @@ from app.models import (
     Account,
     Org,
     OrgSubscription,
+    Project,
     User,
     UserCreate,
     UserOrgMembership,
+    UserProjectAccess,
 )
 from app.subscriptions import PLAN_IDS
 from app.tests import authentication_token_from_email
@@ -282,11 +284,40 @@ def test_update_and_delete_org_member(
         admin.account.name: "admin",
         member.account.name: "owner",
     }
+    # What GitHub said about someone isn't relied on once they leave, though
+    # a role they were given on a project is kept
+    account_id = org.account.id
+    projects = {}
+    for github_access, role_id in [("write", None), ("write", 1)]:
+        name = f"proj-{uuid.uuid4().hex[:8]}"
+        project = Project(
+            name=name,
+            title="Project",
+            git_repo_url=f"https://github.com/{org.account.name}/{name}",
+            owner_account_id=account_id,
+        )
+        db.add(project)
+        db.commit()
+        projects[project.id] = role_id
+        db.add(
+            UserProjectAccess(
+                user_id=admin.id,
+                project_id=project.id,
+                github_access=github_access,
+                role_id=role_id,
+            )
+        )
+    db.commit()
+    admin_id = admin.id
     # Owners can remove members
     resp = client.delete(
         f"{base}/{admin.account.name}", headers=member_headers
     )
     assert resp.status_code == 200, resp.text
+    db.expire_all()
+    for project_id, role_id in projects.items():
+        access = db.get(UserProjectAccess, (admin_id, project_id))
+        assert (access is not None) == (role_id is not None)
     # Users who aren't members can't be changed or removed
     resp = client.patch(
         f"{base}/{admin.account.name}",

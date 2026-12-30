@@ -64,6 +64,11 @@ class Account(SQLModel, table=True):
     # owners must still have a github_name until git hosting is decoupled from
     # GitHub; collaborators need not.
     github_name: str | None = Field(default=None)
+    # Of a user's GitHub account, which keeps it when it's renamed; null until
+    # it's known
+    github_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger, index=True
+    )
     # Relationships
     owned_projects: list["Project"] = Relationship(
         back_populates="owner_account",
@@ -891,6 +896,10 @@ class Project(ProjectBase, table=True):
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # Which the repo keeps when it's renamed; null until it's known
+    github_repo_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
     # None for a subproject, which has a subproject_name instead
     name: str | None = Field(  # type: ignore[assignment]
         default=None, min_length=3, max_length=255
@@ -2778,6 +2787,24 @@ class GoogleDocument(BaseModel):
     # points
     text_width: float = 0
     image_sizes: dict[str, list[float]] = {}
+
+
+class GoogleDocumentReply(BaseModel):
+    author: str
+    created: str
+    text: str
+
+
+class GoogleDocumentComment(GoogleDocumentReply):
+    """A comment thread on a Google Docs document."""
+
+    id: str
+    resolved: bool
+    # By email
+    assignee: str | None = None
+    # What it's on, or was
+    quoted: str | None = None
+    replies: list[GoogleDocumentReply] = []
 
 
 class GoogleDocumentEditsPost(BaseModel):

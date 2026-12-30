@@ -612,8 +612,9 @@ const LatexEditor = ({
       created: e.date,
       resolved: t.resolved ? "resolved" : null,
       externalUrl: i ? null : t.issue,
-      hasHighlight: !i,
+      hasHighlight: !i && !t.detached,
       highlightText: i ? null : t.highlight,
+      detached: t.detached,
     })),
   )
   // A comment is an edit to the source like any other: it can be undone,

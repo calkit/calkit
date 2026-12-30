@@ -5,10 +5,12 @@ import io
 import json
 import uuid
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import requests
+from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app import storage
@@ -76,6 +78,7 @@ def test_dedicated_storage() -> None:
         name="My-Project",
         owner_account_name="someone",
         is_public=True,
+        superproject_id=None,
     )
     dedicated = storage.ProjectStorage(
         backend="hf",
@@ -150,7 +153,10 @@ def test_dedicated_storage() -> None:
         patch.object(storage, "get_internal_storage", return_value=internal),
         patch("huggingface_hub.HfApi") as api,
     ):
-        storage.delete_project_objects(project)  # type: ignore[arg-type]
+        nested = SimpleNamespace(
+            exec=lambda _: SimpleNamespace(all=lambda: [])
+        )
+        storage.delete_project_objects(nested, project)  # type: ignore[arg-type]
     api.assert_not_called()
     assert shared.fs.exists(
         shared.make_project_path("someone", "My-Project", path)
@@ -166,10 +172,16 @@ def test_copy_resource_to_internal() -> None:
 
     projects = [
         SimpleNamespace(
-            owner_account_name="someone", address="one", name="one"
+            owner_account_name="someone",
+            address="one",
+            name="one",
+            superproject_id=None,
         ),
         SimpleNamespace(
-            owner_account_name="someone", address="two", name="two"
+            owner_account_name="someone",
+            address="two",
+            name="two",
+            superproject_id=None,
         ),
     ]
     shared = storage.ProjectStorage(
@@ -212,7 +224,11 @@ def test_copy_resource_to_internal() -> None:
             storage, "get_resource_storage", return_value=shared
         ) as get_storage,
         patch.object(storage, "get_internal_storage", return_value=internal),
-        patch.object(storage, "get_resource_projects", return_value=projects),
+        patch.object(
+            storage,
+            "get_folders_to_copy",
+            return_value=[(project, None) for project in projects],
+        ),
         patch("app.config.settings.ENVIRONMENT", "local"),
     ):
         # Only what's left to copy counts toward the plan
@@ -368,7 +384,11 @@ def test_unreachable_storage() -> None:
         id="resource-id", name=None, bucket="someone/proj", project_id="p"
     )
     project = SimpleNamespace(
-        path=None, id="p", dvc_storage=resource, dvc_storage_id="resource-id"
+        superproject_id=None,
+        path=None,
+        id="p",
+        dvc_storage=resource,
+        dvc_storage_id="resource-id",
     )
     project.storage_history = []
     session = SimpleNamespace(
@@ -749,3 +769,309 @@ def test_s3_storage(db: Session) -> None:
     aws = storage.get_s3_fs("key", "secret", region="eu-west-1")
     assert "s3" not in aws.config_kwargs
     assert aws.client_kwargs == {"region_name": "eu-west-1"}
+
+
+def test_nested_submodule_storage(client: TestClient, db: Session) -> None:
+    from fsspec.implementations.memory import (
+        MemoryFileSystem,
+    )
+
+    from app import dvc
+    from app.models import Project, ProjectStorageHistory, StorageResource
+    from app.projects import has_stored_objects
+    from app.tests import create_random_user
+
+    owner = create_random_user(db)
+    owner_name = owner.account.name
+    key = uuid.uuid4().hex[:8]
+
+    def make_project(**kwargs: Any) -> Project:
+        project = Project(
+            title="Project",
+            owner_account_id=owner.account.id,
+            **kwargs,
+        )
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        return project
+
+    url = f"https://github.com/someone/{key}"
+    parent = make_project(name=f"p-{key}", git_repo_url=url, is_public=True)
+    folder = make_project(
+        subproject_name="figs",
+        git_repo_url=url,
+        path="figs",
+        superproject_id=parent.id,
+        is_public=True,
+    )
+    # One right under the project, and one under its subproject
+    solver, mesh = (
+        make_project(
+            subproject_name=name,
+            git_repo_url=f"{url}-{name}",
+            superproject_id=superproject.id,
+            is_public=True,
+        )
+        for name, superproject in [("solver", parent), ("mesh", folder)]
+    )
+    assert storage.get_own_folder_name(parent) is None
+    assert storage.get_own_folder_name(folder) is None
+    assert [storage.get_own_folder_name(p) for p in (solver, mesh)] == [
+        f"p-{key}~someone~{key}-{name}" for name in ("solver", "mesh")
+    ]
+    assert {p.id for p in storage.get_nested_submodules(db, parent)} == {
+        solver.id,
+        mesh.id,
+    }
+    prefix = f"/{key}/internal"
+    internal = storage.ProjectStorage(
+        backend="s3", fs=MemoryFileSystem(), data_prefix=prefix
+    )
+    shared = storage.ProjectStorage(
+        backend="s3", fs=MemoryFileSystem(), data_prefix=f"/{key}/shared"
+    )
+    dedicated = storage.ProjectStorage(
+        backend="hf", fs=MemoryFileSystem(), data_prefix=f"/{key}/dedicated"
+    )
+    storages = {}
+    for st, kind, project_id in [
+        (shared, "s3-bucket", None),
+        (dedicated, "hf-bucket", parent.id),
+    ]:
+        resource = StorageResource(
+            owner_account_id=owner.account.id,
+            project_id=project_id,
+            name=kind,
+            kind=kind,
+            bucket=f"{key}-{kind}",
+            credential_user_id=owner.id,
+        )
+        db.add(resource)
+        db.commit()
+        db.refresh(resource)
+        storages[resource.id] = dataclasses.replace(st, resource=resource)
+    shared, dedicated = storages.values()
+
+    def put(project: Project, path: str) -> storage.ProjectStorage:
+        target = storage.get_project_storage(db, project)
+        target.fs.pipe(
+            target.make_project_path(owner_name, project.address, path), b"x"
+        )
+        return target
+
+    def find(project: Project, path: str) -> bool:
+        found = storage.find_project_object(db, project, path)
+        by_md5 = dvc.find_md5_object(
+            owner_name,
+            project.address,
+            path.removeprefix("files/md5/").replace("/", ""),
+            storage.get_project_storage_locations(db, project),
+        )
+        assert (found is None) == (by_md5 is None)
+        return found is not None
+
+    def make_path(n: int) -> str:
+        return f"files/md5/{n:02}/{n:030}"
+
+    with (
+        patch.object(storage, "get_internal_storage", return_value=internal),
+        patch.object(
+            storage,
+            "get_resource_storage",
+            side_effect=lambda _, resource: storages[resource.id],
+        ),
+        patch("app.config.settings.ENVIRONMENT", "local"),
+    ):
+        n = 0
+        for used, expected in [
+            (None, prefix),
+            (shared, shared.data_prefix),
+            # New objects don't go in storage dedicated to another project
+            (dedicated, prefix),
+        ]:
+            if used is not None:
+                assert used.resource is not None
+                parent.dvc_storage = used.resource
+                db.add(parent)
+                db.add(
+                    ProjectStorageHistory(
+                        project_id=parent.id,
+                        storage_resource_id=used.resource.id,
+                    )
+                )
+                db.commit()
+                db.refresh(parent)
+            # Its objects are its own, wherever its superproject's go
+            for project in (solver, mesh):
+                n += 1
+                target = put(project, make_path(n))
+                assert target.data_prefix == expected
+                assert (
+                    storage.get_project_storage_locations(db, project)[0]
+                    == target
+                )
+                for other in (parent, folder, solver, mesh):
+                    assert find(other, make_path(n)) == (other is project)
+            # A folder's are its superproject's, which a submodule nested in
+            # it still reads, e.g., those pushed before it had a folder
+            n += 1
+            put(folder, make_path(n))
+            assert all(
+                find(p, make_path(n)) for p in (parent, folder, solver, mesh)
+            )
+        # They're copied along with their superproject's
+        assert shared.resource is not None
+        own = storage.use_own_folder(internal, solver)
+        base = own.make_project_path(owner_name, solver.address)
+        copied = f"{base}/{make_path(4)}"
+        assert not internal.fs.exists(copied)
+        assert storage.get_resource_gb_to_copy(db, shared.resource) == {
+            owner_name: pytest.approx(3 / 1e9)
+        }
+        with patch("app.storage.get_resource_storage", return_value=shared):
+            assert storage.copy_resource_to_internal(db, shared.resource) == 3
+        assert internal.fs.exists(copied)
+        # Dedicated storage has none of theirs to copy
+        assert dedicated.resource is not None
+        assert storage.get_folders_to_copy(db, dedicated.resource) == [
+            (parent, None)
+        ]
+        # The API lists them under the project's own address
+        with patch(
+            "app.api.routes.projects.fs.app.projects.get_project",
+            return_value=solver,
+        ):
+            for detail in (True, False):
+                response = client.post(
+                    f"/projects/{owner_name}/{solver.address}/fs/ops",
+                    json={
+                        "operation": "find",
+                        "path": "files/md5/01",
+                        "detail": detail,
+                    },
+                )
+                assert response.status_code == 200, response.text
+                (item,) = response.json()["result"]["paths"]
+                name = item["name"] if detail else item
+                assert name.lstrip("/") == (
+                    f"{owner_name}/{solver.address}/{make_path(1)}"
+                )
+        # One nested itself has what's in its own folder counted as its usage
+        with patch("app.storage.get_storage_usage", return_value=1) as usage:
+            response = client.get(
+                f"/projects/{owner_name}/{parent.name}/storage/usage"
+            )
+            assert response.status_code == 200, response.text
+            assert usage.call_args.kwargs == {"project_name": parent.name}
+            with patch(
+                "app.api.routes.storage.app.projects.get_project",
+                return_value=solver,
+            ):
+                client.get(
+                    f"/projects/{owner_name}/{solver.address}/storage/usage"
+                )
+            assert usage.call_args.kwargs == {
+                "project_name": storage.get_own_folder_name(solver)
+            }
+        # Connected storage it chose itself has its own folder, and the
+        # superproject's, from before it had one, and both are copied
+        own_choice = StorageResource(
+            owner_account_id=owner.account.id,
+            name="own",
+            kind="s3-bucket",
+            bucket=f"{key}-own",
+            credential_user_id=owner.id,
+        )
+        db.add(own_choice)
+        db.commit()
+        db.refresh(own_choice)
+        chosen = storage.ProjectStorage(
+            backend="s3",
+            fs=MemoryFileSystem(),
+            data_prefix=f"/{key}/own",
+            resource=own_choice,
+        )
+        storages[own_choice.id] = chosen
+        db.add(
+            ProjectStorageHistory(
+                project_id=mesh.id, storage_resource_id=own_choice.id
+            )
+        )
+        db.commit()
+        for st, n in [
+            (chosen, 20),
+            (storage.use_own_folder(chosen, mesh), 21),
+        ]:
+            st.fs.pipe(
+                st.make_project_path(owner_name, mesh.address, make_path(n)),
+                b"x",
+            )
+        with patch("app.storage.get_resource_storage", return_value=chosen):
+            assert storage.copy_resource_to_internal(db, own_choice) == 2
+        assert find(parent, make_path(20)) and not find(parent, make_path(21))
+        assert find(mesh, make_path(21))
+        # Its files are found again if it's deleted and nested again
+        repo_url = solver.git_repo_url
+        db.delete(solver)
+        db.commit()
+        solver, twin = (
+            make_project(
+                subproject_name="solver",
+                git_repo_url=repo_url,
+                superproject_id=superproject.id,
+                is_public=True,
+            )
+            for superproject in (parent, folder)
+        )
+        assert find(solver, make_path(1))
+        # They stay while the repo is nested somewhere else in the project
+        storage.delete_project_objects(db, solver)
+        assert find(solver, make_path(1))
+        db.delete(twin)
+        db.commit()
+        # Deleting one's leaves the rest
+        storage.delete_project_objects(db, solver)
+        assert not internal.fs.exists(base)
+        assert find(mesh, make_path(2)) and find(parent, make_path(3))
+        # What any of them has stored keeps the top-level project from being
+        # nested, even once the submodule isn't on the hub
+        lead = make_project(name=f"l-{key}", git_repo_url=f"{url}-lead")
+        assert not has_stored_objects(db, lead)
+        lone = make_project(
+            subproject_name="lone",
+            git_repo_url=f"{url}-lone",
+            superproject_id=lead.id,
+        )
+        lone_target = put(lone, make_path(30))
+        assert has_stored_objects(db, lead)
+        # Connected storage's folder is claimed for the repo, so it's still
+        # the submodule's if it's nested again
+        storage.claim_project_folder(lone_target, lone, adopt=True)
+        db.delete(lone)
+        db.commit()
+        assert has_stored_objects(db, lead)
+        lone = make_project(
+            subproject_name="lone",
+            git_repo_url=f"{url}-lone",
+            superproject_id=lead.id,
+        )
+        storage.claim_project_folder(lone_target, lone)
+        with pytest.raises(storage.FolderTakenError):
+            storage.claim_project_folder(
+                dataclasses.replace(
+                    lone_target, folder=None, data_prefix=prefix
+                ),
+                parent,
+            )
+        storage.delete_project_objects(db, lead)
+        assert not has_stored_objects(db, lead)
+        # Deleting the top-level project's takes them all, even those of a
+        # submodule that's not on the hub anymore, but not another project's
+        put(solver, make_path(1))
+        db.delete(solver)
+        db.commit()
+        neighbor = f"{prefix}/{owner_name}/{parent.name}-2/{make_path(1)}"
+        internal.fs.pipe(neighbor, b"x")
+        storage.delete_project_objects(db, parent)
+        assert internal.fs.find(prefix) == [neighbor]

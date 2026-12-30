@@ -2405,6 +2405,143 @@ def test_add_docx_comments_assigned():
     assert lines == before
 
 
+def test_get_comments(monkeypatch):
+    from calkit.google import Client
+
+    client = Client("token")
+    author = {"displayName": "Ian"}
+    made = {"author": author, "createdTime": "2026-12-22T10:00:09.123Z"}
+    pages = {
+        None: {
+            "comments": [
+                {
+                    "id": "b",
+                    **made,
+                    "createdTime": "2026-12-23T10:00:00.000Z",
+                    "content": "Later",
+                    "resolved": True,
+                },
+                {"id": "gone", **made, "deleted": True},
+            ],
+            "nextPageToken": "2",
+        },
+        "2": {
+            "comments": [
+                {
+                    "id": "a",
+                    **made,
+                    "content": "Why\nso?",
+                    "assigneeEmailAddress": "pete@x.test",
+                    "quotedFileContent": {
+                        "mimeType": "text/html",
+                        "value": "<b>a</b> &amp;\nb",
+                    },
+                    "replies": [
+                        {**made, "content": "Because."},
+                        {**made, "deleted": True},
+                        {**made, "action": "reopen"},
+                    ],
+                }
+            ]
+        },
+    }
+
+    def get(url, params, timeout):
+        assert url.endswith("/files/d/comments")
+        # Without which Google refuses it
+        assert params["fields"]
+        page = pages[params.get("pageToken")]
+        return SimpleNamespace(ok=True, status_code=200, json=lambda: page)
+
+    monkeypatch.setattr(client.http, "get", get)
+    message = {"author": "Ian", "created": "2026-12-22T10:00:09.123Z"}
+    assert client.get_comments("d") == [
+        {
+            "id": "a",
+            **message,
+            "text": "Why so?",
+            "resolved": False,
+            "assignee": "pete@x.test",
+            "quoted": "a & b",
+            "replies": [{**message, "text": "Because."}],
+        },
+        {
+            "id": "b",
+            "author": "Ian",
+            "created": "2026-12-23T10:00:00.000Z",
+            "text": "Later",
+            "resolved": True,
+            "assignee": None,
+            "quoted": None,
+            "replies": [],
+        },
+    ]
+
+
+def test_add_detached_comments():
+    from calkit.google import add_detached_comments
+
+    def make(id_, author, created, text, **kwargs):
+        return {
+            "id": id_,
+            "author": author,
+            "created": created,
+            "text": text,
+            "resolved": False,
+            "replies": [],
+            **kwargs,
+        }
+
+    exported = (
+        "# Title\n\n<!-- COMMENT id=c1 assignee=pete@x.test\n"
+        "  Ian (2026-12-22 10:00):\n    @pete@x.test Why?\n-->\nText.\n"
+    )
+    on_text = "2026-12-22T09:59:59.900Z"
+    # One that's on text isn't added again, however Google writes it here
+    for comment in [
+        make("a", "Ian", on_text, "@pete@x.test Why? Assigned to pete@x.test"),
+        make("a", "Ian", on_text, "@Pete Why?"),
+        make("a", "Ian B.", on_text, "@pete@x.test Why?"),
+        make("r", "Ian", "2026-12-20T10:00:00Z", "Old", resolved=True),
+    ]:
+        assert add_detached_comments(exported, [comment]) == exported
+    # One that isn't goes at the top, with what was said since
+    reply = {"author": "Pete", "created": "2026-12-23T08:00:00Z", "text": "OK"}
+    detached = make("x", "Ben", "2026-12-21T10:00:00Z", "Hm", replies=[reply])
+    out = add_detached_comments(exported, [detached])
+    assert out.endswith("-->\n" + exported)
+    header, *lines = out.removesuffix(exported).splitlines()
+    assert header.endswith(" highlight={detached: true}")
+    assert lines == [
+        "  Ben (2026-12-21 10:00):",
+        "    Hm",
+        "  Pete (2026-12-23 08:00):",
+        "    OK",
+        "-->",
+    ]
+    # As the same thread as it was in the file
+    known = (
+        "Text.\n\n<!-- COMMENT id=c9\n  Ben (2026-12-21 10:00):\n    Hm\n"
+        "-->\nMore.\n"
+    )
+    assert "id=c9 " in add_detached_comments(exported, [detached], known)
+    # With what it was on, from the file or else from Google
+    known = known.replace("id=c9", 'id=c9 highlight={text: "ore."}')
+    quoted = {**detached, "quoted": "x" * 200}
+    for comment, in_file, expected in [
+        (detached, known, "ore."),
+        (quoted, known, "ore."),
+        (quoted, "", "x" * 97 + "..."),
+    ]:
+        out = add_detached_comments(exported, [comment], in_file)
+        highlight = f'highlight={{text: "{expected}", detached: true}}'
+        assert highlight in out.split("-->")[0]
+        assert add_detached_comments(exported, [detached], out) == out
+    # Those in the file are kept if they can't be read, without the others
+    assert add_detached_comments(exported, None, known) == exported
+    assert add_detached_comments(exported, None, out) == out
+
+
 def test_add_docx_comments_reactions():
     # Google puts reactions in a comment's text, which isn't the comment
     at = "at 12/25/2026, 12:16 AM UTC"

@@ -1,23 +1,4 @@
 {
-  "build-paper": {
-    "start_time": "2026-12-28T19:42:16.326000",
-    "end_time": "2026-12-28T19:42:19.145000",
-    "environment": "tex",
-    "git_rev": "c45a7a4ae05817ca008c0ce56fa0cee8d9e76f3f",
-    "git_dirty": true,
-    "dvc_lock_hash": "sha256:62d6ca97ad734fb25490d62cce94c5c70221291b1c243b7c6da73696e360972a",
-    "calkit_version": "0.57.2.dev7+gc45a7a4ae",
-    "calkit_git_rev": "c45a7a4ae05817ca008c0ce56fa0cee8d9e76f3f",
-    "system": {
-      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
-      "os": "Darwin",
-      "os_version": "27.3.0",
-      "machine": "arm64",
-      "processor": "arm",
-      "cpu_count": 10,
-      "memory_gb": 64.0
-    }
-  },
   "figs-to-paper": {
     "start_time": "2026-11-30T18:33:03.490000",
     "end_time": "2026-11-30T18:33:04.100000",

@@ -4,6 +4,7 @@ import {
   Button,
   Container,
   Flex,
+  HStack,
   Heading,
   Icon,
   Link,
@@ -396,6 +397,14 @@ function LandingPage() {
         ))}
       </SimpleGrid>
       <FeaturedProjects />
+      <HStack justify="center" spacing={6} mt={12} fontSize="sm" color="ui.dim">
+        <Link as={RouterLink} to="/terms">
+          Terms
+        </Link>
+        <Link as={RouterLink} to="/privacy">
+          Privacy
+        </Link>
+      </HStack>
     </>
   )
 }

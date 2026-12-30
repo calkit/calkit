@@ -100,35 +100,3 @@ stages:
       hash: md5
       md5: ce0a4326794f569000610d2f9250b25c
       size: 105711
-  build-paper:
-    cmd: calkit latex build -e tex --no-check paper/main.tex
-    deps:
-    - path: .calkit/env-locks/tex.json
-      hash: md5
-      md5: b2881616f97caebf759f0ffa8f355d1e
-      size: 28942
-    - path: figures/composite.pdf
-      hash: md5
-      md5: f6849b1ff47739f86d757eb9e4f6e70c
-      size: 61450
-    - path: paper/_calkit/values.tex
-      hash: md5
-      md5: 4833331d556136e6a2fee10d3552d5a3
-      size: 221
-    - path: paper/calkit.sty
-      hash: md5
-      md5: 70e88ee638743cd80029d913ee2b027f
-      size: 24121
-    - path: paper/main.tex
-      hash: md5
-      md5: 3bb4925374ba9f56f03dab874155ed02
-      size: 703
-    - path: results/summary.json
-      hash: md5
-      md5: 5ea6026a3b7ca39263776d8689e13074
-      size: 57
-    outs:
-    - path: paper/main.pdf
-      hash: md5
-      md5: 3ee8c0985f1593d0f898661a8a0f0c4a
-      size: 107414

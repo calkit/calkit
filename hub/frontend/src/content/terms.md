@@ -32,7 +32,7 @@ _The words we use throughout, and what they mean._
    Service.
 1. The "Agreement" is these terms.
    How we handle your information is described separately, in the
-   [privacy policy](https://docs.calkit.org/privacy/).
+   [privacy policy](/privacy).
 
 ## B. Accounts
 
@@ -155,7 +155,7 @@ You can connect accounts with other services, e.g., GitHub, Google,
 Overleaf, Zenodo, Zotero, Box, Hugging Face, or your own S3 storage.
 Connecting one lets the Service act on your behalf there, when you or your
 project's pipeline ask it to, as described in the
-[privacy policy](https://docs.calkit.org/privacy/).
+[privacy policy](/privacy).
 Those services' own terms govern your use of them, and we're not
 responsible for them.
 Some actions can't be undone by us once a service has done them, e.g.,

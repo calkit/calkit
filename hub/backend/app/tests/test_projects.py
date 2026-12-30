@@ -2,10 +2,13 @@
 
 import base64
 import uuid
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import git
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -13,9 +16,20 @@ import app.dvc
 import app.github
 import app.projects
 import app.storage
+import app.users
 from app.config import settings
-from app.models import Account, Project, StorageResource
+from app.core import utcnow
+from app.models import (
+    ROLE_IDS,
+    Account,
+    Project,
+    StorageResource,
+    User,
+    UserCreate,
+    UserProjectAccess,
+)
 from app.storage import ProjectStorage
+from app.tests import create_random_user
 
 
 def _make_project() -> Project:
@@ -829,14 +843,68 @@ def test_get_project_logged_in_without_min_access_level(db: Session) -> None:
         db.commit()
 
 
+def test_get_project_not_signed_in(db: Session) -> None:
+    suffix = uuid.uuid4().hex[:8]
+    user = app.users.create_user(
+        session=db,
+        user_create=UserCreate(
+            email=f"public-{suffix}@example.com",
+            password="testpassword123",
+            account_name=f"public{suffix}",
+        ),
+    )
+    project = Project(
+        name="proj",
+        title="Project",
+        git_repo_url=f"https://github.com/public{suffix}/proj",
+        owner_account_id=user.account.id,
+        is_public=True,
+    )
+    db.add(project)
+    db.commit()
+
+    def get(level: Any) -> Project:
+        return app.projects.get_project(
+            session=db,
+            owner_name=f"public{suffix}",
+            project_name="proj",
+            current_user=None,
+            min_access_level=level,
+        )
+
+    # A public project can be read, but nothing more
+    for level in (None, "read"):
+        assert get(level).current_user_access == "read"
+    for level in ("write", "admin", "owner"):
+        with pytest.raises(HTTPException) as e:
+            get(level)
+        assert e.value.status_code == 403
+    # And a private one can't
+    project.is_public = False
+    db.add(project)
+    db.commit()
+    assert get(None).current_user_access is None
+    with pytest.raises(HTTPException) as e:
+        get("read")
+    assert e.value.status_code == 403
+
+
 def test_get_project_org_owned(db: Session) -> None:
     from types import SimpleNamespace
     from unittest.mock import patch
 
+    import requests
     from fastapi import HTTPException
 
     from app import users
-    from app.models import ROLE_IDS, Org, UserCreate, UserOrgMembership
+    from app.models import (
+        ROLE_IDS,
+        Org,
+        User,
+        UserCreate,
+        UserOrgMembership,
+        UserProjectAccess,
+    )
 
     suffix = uuid.uuid4().hex[:8]
     org = Org(
@@ -858,6 +926,8 @@ def test_get_project_org_owned(db: Session) -> None:
     db.add(project)
     db.commit()
     github_permission = "write"
+    github_status = 200
+    github_text = ""
 
     def make_user(name: str):
         return users.create_user(
@@ -876,8 +946,15 @@ def test_get_project_org_owned(db: Session) -> None:
             patch(
                 "app.projects.requests.get",
                 return_value=SimpleNamespace(
-                    status_code=200,
-                    json=lambda: {"permission": github_permission},
+                    status_code=github_status,
+                    json=lambda: {
+                        "permission": github_permission,
+                        "id": 1,
+                        "owner": {"id": 2},
+                        "created_at": "2020-01-01T00:00:00Z",
+                    },
+                    headers={},
+                    text=github_text,
                 ),
             ),
         ):
@@ -888,19 +965,373 @@ def test_get_project_org_owned(db: Session) -> None:
                 current_user=user,
             ).current_user_access
 
-    # A member of the org gets access from their role in it
+    def join_org(user: User, role: str) -> None:
+        db.add(UserOrgMembership(user=user, org=org, role_id=ROLE_IDS[role]))
+        db.commit()
+        db.refresh(user)
+
+    # A collaborator on the repo outside the org gets access from GitHub, and
+    # keeps it after joining the org as a plain member
+    collaborator = make_user("collab")
+    assert access(collaborator) == "write"
+    join_org(collaborator, "write")
+    assert access(collaborator) == "write"
+    # As does a member whose access on GitHub hasn't been looked up yet
     member = make_user("member")
-    db.add(UserOrgMembership(user=member, org=org, role_id=ROLE_IDS["read"]))
-    db.commit()
-    db.refresh(member)
-    assert access(member) == "read"
-    # A collaborator on the repo outside the org gets it from GitHub
-    assert access(make_user("collab")) == "write"
-    # And someone with no access on GitHub gets none
+    join_org(member, "read")
+    assert access(member) == "write"
+    # If GitHub can't answer, they can only read, but it's asked again
+    early = make_user("early")
+    join_org(early, "read")
+    github_status = 503
+    assert access(early) == "read"
+    with (
+        patch("app.users.get_github_token", return_value="t"),
+        patch(
+            "app.projects.requests.get",
+            side_effect=requests.ConnectionError("down"),
+        ),
+    ):
+        project_found = app.projects.get_project(
+            session=db,
+            owner_name=f"org{suffix}",
+            project_name=f"org-proj-{suffix}",
+            current_user=early,
+        )
+        assert project_found.current_user_access == "read"
+    github_status = 200
+    assert access(early) == "write"
+    # A member with no access on GitHub can still read, both when it's looked
+    # up and once it's cached, unless granted more on the hub
     github_permission = "none"
+    reader = make_user("reader")
+    join_org(reader, "write")
+    assert access(reader) == "read"
+    assert access(reader) == "read"
+    grant = db.get(UserProjectAccess, (reader.id, project.id))
+    assert grant is not None
+    grant.role_id = ROLE_IDS["write"]
+    db.add(grant)
+    db.commit()
+    assert access(reader) == "write"
+    # What GitHub said is checked again after a day, but kept if it can't
+    # answer, e.g., since the app isn't installed on the repo anymore
+    outsider = make_user("outsider")
+    github_permission = "write"
+    assert access(outsider) == "write"
+    github_permission = "none"
+    assert access(outsider) == "write"
+
+    def make_old(user: User) -> None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        assert row is not None
+        row.updated = utcnow() - timedelta(days=2)
+        db.add(row)
+        db.commit()
+
+    for github_status, github_text in [
+        (503, ""),
+        (401, "Bad credentials"),
+        (403, "Resource not accessible by integration"),
+        (403, "You have exceeded a secondary rate limit"),
+    ]:
+        make_old(outsider)
+        assert access(outsider) == "write"
+    # Not asking again right away
+    github_status, github_text = 200, ""
+    assert access(outsider) == "write"
+    make_old(outsider)
+    make_old(member)
+    with pytest.raises(HTTPException) as e:
+        access(outsider)
+    assert e.value.status_code == 403
+    assert access(member) == "read"
+    # Nor does it matter for a role granted on the hub
+    make_old(reader)
+    assert access(reader) == "write"
+    # GitHub refusing since they can't push is an answer
+    github_permission = "write"
+    pusher = make_user("pusher")
+    assert access(pusher) == "write"
+    github_status = 403
+    github_text = "Must have push access to view collaborator permission."
+    make_old(pusher)
+    with pytest.raises(HTTPException) as e:
+        access(pusher)
+    assert e.value.status_code == 403
+    github_status, github_text, github_permission = 200, "", "none"
+    # An org admin has full access whatever GitHub says
+    admin = make_user("admin")
+    join_org(admin, "admin")
+    assert access(admin) == "owner"
+    # And someone outside the org with no access on GitHub gets none
     with pytest.raises(HTTPException) as e:
         access(make_user("stranger"))
     assert e.value.status_code == 403
+
+
+def test_get_project_checks_github_repo_by_id(db: Session) -> None:
+    from types import SimpleNamespace
+    from typing import Any
+    from unittest.mock import patch
+
+    import requests
+    from fastapi import HTTPException
+
+    from app import users
+    from app.models import User, UserCreate, UserProjectAccess
+
+    suffix = uuid.uuid4().hex[:8]
+    base_id = uuid.uuid4().int % 10**12
+
+    def make_user(name: str, github_id: int) -> User:
+        user = users.create_user(
+            session=db,
+            user_create=UserCreate(
+                email=f"{name}{suffix}@example.com",
+                password="UserPassword123",
+                account_name=f"{name}{suffix}",
+                github_username=f"{name}{suffix}",
+            ),
+        )
+        user.account.github_id = github_id
+        db.add(user.account)
+        db.commit()
+        return user
+
+    owner = make_user("owner", base_id)
+    user = make_user("user", base_id + 1)
+    name = f"by-id-{suffix}"
+    repo = f"owner{suffix}/{name}"
+    project = Project(
+        name=name,
+        title="By ID",
+        git_repo_url=f"https://github.com/{repo}",
+        owner_account_id=owner.account.id,
+    )
+    db.add(project)
+    db.commit()
+    created = project.created
+    assert created is not None
+    # What GitHub has, as repos by ID, with who can do what in each
+    repos: dict[int, dict[str, Any]] = {}
+    names: dict[str, int] = {}
+    asked_with: list[str] = []
+    is_public_repo = False
+
+    def fake_get(
+        url: str, headers: dict[str, str], timeout: int
+    ) -> SimpleNamespace:
+        token = headers["Authorization"].removeprefix("Bearer ")
+        if token not in asked_with:
+            asked_with.append(token)
+        path = url.removeprefix("https://api.github.com/")
+        parts = path.split("/")
+        if parts[0] == "repositories":
+            repo_id: int | None = int(parts[1])
+        else:
+            repo_id = names.get("/".join(parts[1:3]))
+        info = repos.get(repo_id or 0)
+        if info is None or token in info.get("hidden_from", []):
+            return SimpleNamespace(
+                status_code=404, json=dict, text="", headers={}
+            )
+        if parts[-1] == "permission":
+            body = {
+                "permission": info["access"].get(parts[-2], "none"),
+                "user": {"id": info.get("answer_id", base_id + 1)},
+            }
+        else:
+            body = {
+                "id": repo_id,
+                "full_name": info.get("full_name", repo),
+                "owner": {"id": info["owner_id"]},
+                "created_at": info["created_at"],
+            }
+        return SimpleNamespace(
+            status_code=200, json=lambda: body, text="", headers={}
+        )
+
+    def access(token: str | Exception = "user") -> str | None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        if row is not None:
+            row.updated = utcnow() - timedelta(days=2)
+            db.add(row)
+            db.commit()
+        with (
+            patch("app.users.get_github_token", side_effect=[token]),
+            patch("app.projects.requests.get", side_effect=fake_get),
+            patch("app.github.get_app_installation_token", return_value="app"),
+            patch("app.github.repo_is_public", return_value=is_public_repo),
+        ):
+            try:
+                return app.projects.get_project(
+                    session=db,
+                    owner_name=f"owner{suffix}",
+                    project_name=name,
+                    current_user=user,
+                ).current_user_access
+            except HTTPException as e:
+                assert e.status_code == 403
+                return None
+
+    def save_repo_id(allow_moved: bool = False) -> bool:
+        with patch("app.projects.requests.get", side_effect=fake_get):
+            return app.projects.save_github_repo_id(
+                session=db,
+                project=project,
+                token="app",
+                allow_moved=allow_moved,
+            )
+
+    def set_ids(owner_github_id: int | None, repo_id: int | None) -> None:
+        owner.account.github_id = owner_github_id
+        project.github_repo_id = repo_id
+        db.add(owner.account)
+        db.add(project)
+        db.commit()
+
+    username = f"user{suffix}"
+    # Before the repo's ID is known, one that isn't its owner's says nothing,
+    # however old it is
+    names[repo] = 1
+    repos[1] = {
+        "owner_id": base_id + 1,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+    }
+    assert access() is None
+    assert not save_repo_id()
+    assert not save_repo_id(allow_moved=True)
+    # Nor one newer than the project, if it's not known who its owner is
+    set_ids(None, None)
+    repos[1]["created_at"] = (
+        f"{created + timedelta(days=1):%Y-%m-%dT%H:%M:%S}Z"
+    )
+    assert access() is None
+    assert not save_repo_id()
+    repos[1]["created_at"] = "2020-01-01T00:00:00Z"
+    assert access() == "admin"
+    db.refresh(project)
+    assert project.github_repo_id == 1
+    # One that's been transferred is only taken when that's allowed
+    set_ids(base_id, None)
+    repos[1]["full_name"] = f"other/{name}"
+    assert not save_repo_id()
+    assert save_repo_id(allow_moved=True)
+    set_ids(base_id, None)
+    repos[1] = {
+        "owner_id": base_id,
+        "access": {username: "write"},
+        "created_at": "2020-01-01T00:00:00Z",
+    }
+    assert access() == "write"
+    # Another repo with its name says nothing about it
+    names[repo] = 2
+    repos[2] = {
+        "owner_id": base_id + 1,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+    }
+    assert access() == "write"
+    del repos[1]
+    assert access() is None
+    # Unless it's the same owner's, who made it again
+    repos[2]["owner_id"] = base_id
+    assert access() == "admin"
+    db.refresh(project)
+    assert project.github_repo_id == 2
+    # An answer about someone else, who has their old username, isn't theirs
+    repos[2]["answer_id"] = base_id + 5
+    assert access() is None
+    del repos[2]["answer_id"]
+    assert access() == "admin"
+    # The app is asked if their own token can't be used, unless that's from
+    # GitHub being down
+    no_token = HTTPException(401, "GitHub token refresh failed")
+    cases: list[tuple[Exception, list[str]]] = [
+        (no_token, ["app"]),
+        (HTTPException(502, "Couldn't reach GitHub"), []),
+        (requests.ConnectionError("down"), []),
+    ]
+    for error, expected in cases:
+        asked_with.clear()
+        assert access(error) == "admin"
+        assert asked_with == expected
+    repos[2]["access"] = {}
+    assert access(no_token) is None
+
+    def set_cached(github_access: str | None) -> None:
+        row = db.get(UserProjectAccess, (user.id, project.id))
+        assert row is not None
+        row.github_access = github_access
+        db.add(row)
+        db.commit()
+
+    # It isn't asked about someone who had no access, and that anyone can
+    # read a public repo doesn't let them read a project that isn't
+    repos[2] |= {"access": {username: "read"}, "hidden_from": ["user"]}
+    asked_with.clear()
+    assert access() is None
+    assert asked_with == ["user"]
+    for is_public_repo, level in [(False, "read"), (True, None)]:
+        set_cached("write")
+        assert access() == level
+    # Nor about someone it isn't certain of
+    set_cached("write")
+    user.account.github_id = None
+    db.add(user.account)
+    db.commit()
+    asked_with.clear()
+    assert access(no_token) == "write"
+    assert asked_with == []
+    set_cached(None)
+    # A submodule's repo can be someone else's than the project's it's in, so
+    # it only has to be as old as it is
+    submodule = Project(
+        subproject_name="lib",
+        superproject_id=project.id,
+        title="Lib",
+        git_repo_url=f"https://github.com/other{suffix}/lib",
+        owner_account_id=owner.account.id,
+    )
+    db.add(submodule)
+    db.commit()
+    names[f"other{suffix}/lib"] = 3
+    repos[3] = {
+        "owner_id": base_id + 7,
+        "access": {username: "admin"},
+        "created_at": "2020-01-01T00:00:00Z",
+        "full_name": f"other{suffix}/lib",
+    }
+    for repo_id in [None, 3]:
+        submodule.github_repo_id = repo_id
+        db.add(submodule)
+        db.commit()
+        submodule.current_user_access = None
+        with (
+            patch("app.users.get_github_token", return_value="user"),
+            patch("app.projects.requests.get", side_effect=fake_get),
+        ):
+            app.projects._resolve_github_collaborator_access(
+                session=db, project=submodule, current_user=user
+            )
+        assert submodule.current_user_access == "admin"
+        db.delete(db.get(UserProjectAccess, (user.id, submodule.id)))
+        db.commit()
+    submodule.github_repo_id = None
+    with patch("app.projects.requests.get", side_effect=fake_get):
+        assert app.projects.save_github_repo_id(
+            session=db, project=submodule, token="app"
+        )
+    # Nobody's asked about for someone who has no GitHub account
+    user.account.github_name = None
+    db.add(user.account)
+    db.commit()
+    repos[2]["access"] = {"None": "admin"}
+    asked_with.clear()
+    assert access(no_token) is None
+    assert asked_with == []
 
 
 def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:
@@ -942,6 +1373,7 @@ def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:
         name=f"race-{suffix}",
         title="Race",
         git_repo_url=f"https://github.com/owner{suffix}/race-{suffix}",
+        github_repo_id=1,
         owner_account_id=owner.account.id,
         is_public=True,
     )
@@ -963,7 +1395,13 @@ def test_get_project_survives_a_concurrent_access_insert(db: Session) -> None:
             )
             other.commit()
         return SimpleNamespace(
-            status_code=200, json=lambda: {"permission": "write"}
+            status_code=200,
+            json=lambda: {
+                "permission": "write",
+                "id": 1,
+                "owner": {"id": 2},
+                "created_at": "2020-01-01T00:00:00Z",
+            },
         )
 
     try:
@@ -1007,9 +1445,7 @@ def test_get_contents_from_repo_at_given_ref(
     project = _make_project()
     repo, ref_v1 = _init_repo(tmp_path / "repo")
     item_latest = app.projects.get_contents_from_repo(
-        project=project,
-        repo=repo,
-        path="notes.txt",
+        project=project, repo=repo, path="notes.txt", current_user=None
     )
     assert item_latest.content is not None
     assert (
@@ -1020,16 +1456,17 @@ def test_get_contents_from_repo_at_given_ref(
         repo=repo,
         path="notes.txt",
         ref=ref_v1,
+        current_user=None,
     )
     assert item_v1.content is not None
     assert base64.b64decode(item_v1.content).decode().strip() == "version-one"
     root_latest = app.projects.get_contents_from_repo(
-        project=project, repo=repo
+        project=project, repo=repo, current_user=None
     )
     latest_names = {item.name for item in (root_latest.dir_items or [])}
     assert "new-file.txt" in latest_names
     root_v1 = app.projects.get_contents_from_repo(
-        project=project, repo=repo, ref=ref_v1
+        project=project, repo=repo, ref=ref_v1, current_user=None
     )
     v1_names = {item.name for item in (root_v1.dir_items or [])}
     assert "new-file.txt" not in v1_names
@@ -1065,13 +1502,15 @@ def test_get_contents_dvc_pointer_files_shown(
     repo.git.add(["."])
     repo.git.commit(["-m", "Add files"])
     # Root listing: figures/ dir should appear
-    root_item = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root_item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     root_names = {item.name for item in (root_item.dir_items or [])}
     assert "figures" in root_names
     assert "README.md" in root_names
     # figures/ listing: both plot.png (DVC) and plot.png.dvc (git) appear
     figures_item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="figures"
+        project=project, repo=repo, path="figures", current_user=None
     )
     figures_by_name = {
         item.name: item for item in (figures_item.dir_items or [])
@@ -1115,7 +1554,7 @@ def test_get_contents_dvc_pointer_renamed(
     repo.git.add(["."])
     repo.git.commit(["-m", "Add renamed pointer"])
     figures_item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="figures"
+        project=project, repo=repo, path="figures", current_user=None
     )
     figures_by_name = {
         item.name: item for item in (figures_item.dir_items or [])
@@ -1150,7 +1589,9 @@ def test_get_contents_dvc_pointer_dir_shown(
     )
     repo.git.add(["data.dvc"])
     repo.git.commit(["-m", "Add data.dvc pointer"])
-    root_item = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root_item = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     items_by_name = {item.name: item for item in (root_item.dir_items or [])}
     assert "data" in items_by_name, (
         "DVC-tracked directory should appear without .dvc suffix"
@@ -1219,7 +1660,7 @@ def test_declared_paths_with_leading_dot_slash(
     # path as declared or by the normalized one
     for path in ["./paper/main.pdf", "paper/main.pdf"]:
         item = app.projects.get_contents_from_repo(
-            project=project, repo=repo, path=path
+            project=project, repo=repo, path=path, current_user=None
         )
         assert item.path == "paper/main.pdf"
         assert item.storage == "dvc"
@@ -1230,7 +1671,7 @@ def test_declared_paths_with_leading_dot_slash(
         assert item.calkit_object["kind"] == "publication"
     # A declared result is one too
     item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="results/fit.json"
+        project=project, repo=repo, path="results/fit.json", current_user=None
     )
     assert item.calkit_object is not None
     assert item.calkit_object["kind"] == "result"
@@ -1242,7 +1683,7 @@ def test_declared_paths_with_leading_dot_slash(
     assert ck_info["showcase"][0]["figure"] == "figures/plot.png"
     # Lookups by the normalized path find the declared publication
     pub = app.projects.get_publication_from_repo(
-        project=project, repo=repo, path="paper/main.pdf"
+        project=project, repo=repo, path="paper/main.pdf", current_user=None
     )
     assert pub.path == "paper/main.pdf"
     assert pub.storage == "dvc"
@@ -1275,7 +1716,9 @@ def test_get_contents_with_reference_files(
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add references"])
     # The root still lists the root, not a collection's last file
-    root = app.projects.get_contents_from_repo(project=project, repo=repo)
+    root = app.projects.get_contents_from_repo(
+        project=project, repo=repo, current_user=None
+    )
     assert root.type == "dir"
     assert root.path == ""
     assert {item.name for item in root.dir_items or []} == {
@@ -1286,7 +1729,7 @@ def test_get_contents_with_reference_files(
     }
     # As does a folder
     refs = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="refs"
+        project=project, repo=repo, path="refs", current_user=None
     )
     assert refs.type == "dir"
     by_name = {item.name: item for item in refs.dir_items or []}
@@ -1298,7 +1741,7 @@ def test_get_contents_with_reference_files(
     assert ck_obj["references_path"] == "references.bib"
     # And a file is the one asked for
     item = app.projects.get_contents_from_repo(
-        project=project, repo=repo, path="README.md"
+        project=project, repo=repo, path="README.md", current_user=None
     )
     assert item.path == "README.md"
 
@@ -1341,7 +1784,10 @@ def test_get_notebook_from_repo(
     # The stage-only notebook resolves, prefers its HTML export, and gets its
     # stage attached
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/report.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/report.ipynb",
+        current_user=None,
     )
     assert nb.path == "notebooks/report.ipynb"
     assert nb.stage == "report"
@@ -1351,20 +1797,29 @@ def test_get_notebook_from_repo(
     # A declared notebook keeps its metadata, and with no HTML export falls
     # back to the raw notebook
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/declared.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/declared.ipynb",
+        current_user=None,
     )
     assert nb.title == "Declared notebook"
     assert nb.stage is None
     assert nb.output_format == "notebook"
     # An undeclared notebook with no stage still resolves
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebooks/raw.ipynb"
+        project=project,
+        repo=repo,
+        path="notebooks/raw.ipynb",
+        current_user=None,
     )
     assert nb.output_format == "notebook"
     # A path that doesn't exist is a 404
     with pytest.raises(HTTPException) as exc_info:
         app.projects.get_notebook_from_repo(
-            project=project, repo=repo, path="notebooks/nope.ipynb"
+            project=project,
+            repo=repo,
+            path="notebooks/nope.ipynb",
+            current_user=None,
         )
     assert exc_info.value.status_code == 404
 
@@ -1479,7 +1934,7 @@ def test_get_notebook_from_repo_marimo(
     repo.git.add(["-A"])
     repo.git.commit(["-m", "Add marimo notebook"])
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="notebook.py"
+        project=project, repo=repo, path="notebook.py", current_user=None
     )
     # The stage runs the notebook, so it links even though its kind isn't
     # jupyter-notebook
@@ -1492,7 +1947,7 @@ def test_get_notebook_from_repo_marimo(
     assert nb.content is not None
     assert "marimo.App()" in base64.b64decode(nb.content).decode()
     nb = app.projects.get_notebook_from_repo(
-        project=project, repo=repo, path="helper.py"
+        project=project, repo=repo, path="helper.py", current_user=None
     )
     assert nb.output_format != "source"
     assert nb.stage is None
@@ -1713,7 +2168,7 @@ def test_drop_stale_lock_stages() -> None:
     assert drop_stale_lock_stages({}, dvc_yaml) == {}
 
 
-def test_find_out_object(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_find_out_object(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str, str, list[ProjectStorage]]] = []
     storage = ProjectStorage(backend="s3", fs=None, data_prefix="s3://b/data")
 
@@ -1731,34 +2186,128 @@ def test_find_out_object(monkeypatch: pytest.MonkeyPatch) -> None:
     owner = project.owner_account_name
     # A plain output is looked up in the project's own storage locations
     out = {"md5": "abc", "size": 3}
-    assert app.projects.find_out_object(project, out, [storage]) == (
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
         storage,
         f"/{owner}/project-name/abc",
     )
     assert calls[-1][3] == [storage]
     # An import from another Calkit project is a pointer whose bytes only
-    # live in the source project's storage, which is the hub's own when the
-    # source isn't found
-    out = {"md5": "def", "remote": "calkit:them/source", "push": False}
-    assert app.projects.find_out_object(project, out, [storage]) == (
-        storage,
-        "/them/source/def",
+    # live in the source project's storage, for those who can read it
+    them, reader, other = (create_random_user(db) for _ in range(3))
+    them_name = them.account.name
+    source = Project(
+        name=f"source-{uuid.uuid4().hex[:8]}",
+        title="Source",
+        git_repo_url="https://github.com/someone/source",
+        owner_account_id=them.account.id,
+        is_public=False,
     )
+    db.add(source)
+    db.commit()
+    db.add(
+        UserProjectAccess(
+            user_id=reader.id, project_id=source.id, role_id=ROLE_IDS["read"]
+        )
+    )
+    db.commit()
+    source_name = source.address
+    out = {"md5": "def", "remote": f"calkit:{them_name}/{source_name}"}
+    found = (storage, f"/{them_name}/{source_name}/def")
+    n_lookups = len(calls)
+    github_lookups: list[tuple[uuid.UUID, str]] = []
+
+    def fake_github_access(
+        session: Session, project: Project, current_user: User
+    ) -> None:
+        github_lookups.append((current_user.id, project.address))
+        project.current_user_access = (
+            "owner" if current_user.id == them.id else None
+        )
+
+    monkeypatch.setattr(
+        app.projects, "_resolve_github_collaborator_access", fake_github_access
+    )
+    # What's worked out for one person isn't used for another
+    for user, can_read in [(them, True), (other, False), (None, False)]:
+        locations = app.projects.get_import_storage_locations(
+            db, them_name, source_name, user
+        )
+        assert (locations is not None) == can_read
+    github_lookups.clear()
+    for is_public in (False, True):
+        source.is_public = is_public
+        db.add(source)
+        db.commit()
+        for user, can_read in [
+            (them, True),
+            (reader, True),
+            (other, is_public),
+            (None, is_public),
+        ]:
+            assert app.projects.find_out_object(
+                project, out, [storage], current_user=user
+            ) == (found if can_read else None)
+    assert [c[:2] for c in calls[n_lookups:]] == [(them_name, source_name)] * 6
+    # GitHub is only asked about a private one
+    assert github_lookups == [(other.id, source_name)]
+    # It's looked up in the source's storage, not the importing project's
     assert [s.resource for s in calls[-1][3]] == [None]
     assert calls[-1][3] != [storage]
+    # A private repo nested in a public project isn't as public
+    nested = Project(
+        subproject_name="solver",
+        superproject_id=source.id,
+        title="Solver",
+        git_repo_url="https://github.com/someone/solver",
+        owner_account_id=them.account.id,
+        is_public=True,
+    )
+    db.add(nested)
+    db.commit()
+    monkeypatch.setattr(app.github, "repo_is_public", lambda *a: False)
+    out = {"md5": "def", "remote": f"calkit:{them_name}/{nested.address}"}
+    for user, can_read in [(them, True), (other, False), (None, False)]:
+        assert app.projects.find_out_object(
+            project, out, [storage], current_user=user
+        ) == (
+            (storage, f"/{them_name}/{nested.address}/def")
+            if can_read
+            else None
+        )
+    # One that's not on the hub has none
+    out = {"md5": "def", "remote": "calkit:them/missing", "push": False}
+    assert (
+        app.projects.find_out_object(
+            project, out, [storage], current_user=them
+        )
+        is None
+    )
+    # One naming the project itself is its own
+    out = {"md5": "def", "remote": f"calkit:{owner}/project-name"}
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
+        storage,
+        f"/{owner}/project-name/def",
+    )
+    assert calls[-1][3] == [storage]
+    n_lookups = len(calls)
     # Other remotes (a plain DVC remote name) stay local, and no md5 means
     # nothing to look up
     out = {"md5": "ghi", "remote": "s3"}
-    assert app.projects.find_out_object(project, out, [storage]) == (
+    assert app.projects.find_out_object(
+        project, out, [storage], current_user=None
+    ) == (
         storage,
         f"/{owner}/project-name/ghi",
     )
-    assert app.projects.find_out_object(project, {}, [storage]) is None
-    assert [c[:2] for c in calls] == [
-        (owner, "project-name"),
-        ("them", "source"),
-        (owner, "project-name"),
-    ]
+    assert (
+        app.projects.find_out_object(project, {}, [storage], current_user=None)
+        is None
+    )
+    assert [c[:2] for c in calls[n_lookups:]] == [(owner, "project-name")]
 
 
 def test_dvc_objects_fall_back_through_storage_locations(
@@ -1897,6 +2446,7 @@ def test_dvc_objects_fall_back_through_storage_locations(
         ck_info={},
         dvc_lock_outs={},
         zip_path_map={},
+        current_user=None,
     )
     assert old_item.content is not None
     assert base64.b64decode(old_item.content) == b"a,b\n"
@@ -1909,6 +2459,7 @@ def test_dvc_objects_fall_back_through_storage_locations(
         dvc_lock_outs={},
         zip_path_map={},
         storage_locations=storage_locations,
+        current_user=None,
     )
     assert new_item.content is not None
     assert base64.b64decode(new_item.content) == b"png!"

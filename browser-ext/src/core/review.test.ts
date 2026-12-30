@@ -67,6 +67,20 @@ describe("getReviewThreads", () => {
       anchor: { line: 12, end_line: 12 },
     });
   });
+
+  test("doesn't place one on text that's gone", () => {
+    const text = MAIN.join("\n").replace(
+      /highlight=\S*\{.*?\}/,
+      'highlight={text: "four speeds", detached: true}',
+    );
+    const [thread] = getReviewThreads(new Map([["main.tex", text]]));
+    expect(thread.anchor).toBeNull();
+    expect(thread.highlight).toEqual({
+      text: "four speeds",
+      occ: 0,
+      detached: true,
+    });
+  });
 });
 
 describe("getPlainText", () => {

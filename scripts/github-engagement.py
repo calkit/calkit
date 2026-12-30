@@ -7,9 +7,10 @@
 Stars, forks, issues and pull requests opened, pull requests merged, and
 comments on either, including review comments, by accounts that are neither
 internal nor bots, and how many of those accounts did any of that each month.
-Stars are those still there, since GitHub forgets one that's removed. Who
-did what is only counted, never written, and days are UTC, up to the start
-of the day the stage runs for. The GitHub CLI makes the requests.
+Every month is counted again each day from what GitHub has now, so a star,
+comment, or account that's removed later leaves the months before it too.
+Who did what is only counted, never written, and days are UTC, up to the
+start of the day the stage runs for. The GitHub CLI makes the requests.
 
 Writes data/growth/github-engagement.csv.
 """
@@ -20,10 +21,11 @@ import datetime
 import json
 import os
 import subprocess
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--repo", required=True)
-# Accounts whose activity isn't other people's, i.e., the maintainers'
+# Accounts whose activity isn't other people's
 parser.add_argument("--internal-account", action="append", default=[])
 args = parser.parse_args()
 internal_logins = {login.lower() for login in args.internal_account}
@@ -41,19 +43,25 @@ def get_events(path: str, jq: str, accept: str = "github") -> list[dict]:
     """List what other people did at an endpoint before today, each as the
     account's login and type and when it happened.
     """
-    lines = subprocess.check_output(
-        [
-            "gh",
-            "api",
-            "--paginate",
-            "-H",
-            f"Accept: application/vnd.{accept}+json",
-            f"repos/{args.repo}/{path}",
-            "--jq",
-            f".[] | {jq}",
-        ],
-        text=True,
-    ).splitlines()
+    cmd = [
+        "gh",
+        "api",
+        "--paginate",
+        "-H",
+        f"Accept: application/vnd.{accept}+json",
+        f"repos/{args.repo}/{path}",
+        "--jq",
+        f".[] | {jq}",
+    ]
+    # One failed page fails the whole listing, so try it again
+    for attempt in range(3):
+        try:
+            lines = subprocess.check_output(cmd, text=True).splitlines()
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt * 10)
     return [
         event
         for event in map(json.loads, lines)

@@ -27,27 +27,37 @@ url = (
     f"https://pypistats.org/api/packages/{args.package}/overall?mirrors=false"
 )
 req = urllib.request.Request(url, headers={"User-Agent": "calkit"})
-# pypistats.org rate limits, so back off and retry
+# pypistats.org rate limits, and any service has bad moments, so back off and
+# retry, unless it says the request itself is wrong
 for attempt in range(5):
+    delay = 2**attempt * 10
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             fetched = json.load(resp)["data"]
         break
-    except urllib.error.HTTPError as e:
-        if e.code != 429 or attempt == 4:
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        if isinstance(e, urllib.error.HTTPError):
+            if e.code != 429 and e.code < 500:
+                raise
+            retry_after = e.headers.get("retry-after") or ""
+            if retry_after.isdigit():
+                delay = int(retry_after)
+        if attempt == 4:
             raise
-        time.sleep(int(e.headers.get("retry-after") or 2**attempt * 10))
+        time.sleep(delay)
 downloads: dict[str, int] = {}
 if os.path.exists(path):
     with open(path, newline="", encoding="utf-8") as f:
         downloads = {
-            row["date"]: int(row["downloads"]) for row in csv.DictReader(f)
+            row["date"]: int(row["downloads"])
+            for row in csv.DictReader(f)
+            if row["downloads"]
         }
 n_days_before = len(downloads)
 downloads |= {
     row["date"]: row["downloads"]
     for row in fetched
-    if row["category"] == "without_mirrors"
+    if row["category"] == "without_mirrors" and row["downloads"] is not None
 }
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "w", newline="", encoding="utf-8") as f:

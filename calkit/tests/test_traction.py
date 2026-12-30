@@ -43,20 +43,34 @@ def test_update_history(
         with open("history.csv", newline="", encoding="utf-8") as f:
             return list(csv.DictReader(f))
 
-    def update(snapshot: dict | None = None) -> str:
-        traction.update_history("history.csv", "results.json", snapshot)
+    def update(
+        snapshot: dict | None = None, carry_refs: list[str] | None = None
+    ) -> str:
+        traction.update_history(
+            "history.csv", "results.json", snapshot, carry_refs=carry_refs
+        )
         return str(capsys.readouterr().out)
 
     repo = git.Repo.init(tmp_dir)
     # Two commits on one day, of which the last wins, a day with a column
-    # the first lacks and a list to leave out, and versions without a day
+    # the first lacks and a list and a mapping to leave out, versions
+    # without a day, and a commit that deletes the file
     commit_snapshot({"date": "2026-01-01", "users": 1})
     commit_snapshot({"date": "2026-01-01", "users": 2})
     commit_snapshot("not JSON")
     commit_snapshot({"users": 9})
+    commit_snapshot({"date": None, "users": 9})
     commit_snapshot({"date": "2026-01-02", "users": 3, "stars": None})
+    repo.index.remove(["results.json"], working_tree=True)
+    repo.index.commit("Delete")
     commit_snapshot(
-        {"date": "2026-01-04", "users": 5, "stars": 7, "excluded": ["a"]}
+        {
+            "date": "2026-01-04",
+            "users": 5,
+            "stars": 7,
+            "excluded": ["a"],
+            "by_kind": {"a": 1},
+        }
     )
     # No table yet, so every day comes from Git, in the latest day's columns
     assert update() == ""
@@ -91,6 +105,27 @@ def test_update_history(
     assert get_rows()[2:] == [
         {"date": "2026-01-04", "users": "6", "stars": "8", "forks": ""},
         {"date": "2026-01-05", "users": "7", "stars": "", "forks": "1"},
+    ]
+    # Days in the table on another ref are carried over, e.g., from a branch
+    # that wasn't merged, without replacing rows the table has, and a ref
+    # that doesn't exist, or has no table, carries nothing
+    update()
+    kept = (tmp_dir / "history.csv").read_bytes()
+    repo.git.checkout("-b", "unmerged")
+    (tmp_dir / "history.csv").write_text(
+        "date,users\n2026-01-03,4\n2026-01-04,50\n"
+    )
+    repo.index.add(["history.csv"])
+    repo.index.commit("Add table")
+    repo.git.checkout("-")
+    (tmp_dir / "history.csv").write_bytes(kept)
+    assert update(carry_refs=["missing", "HEAD", "unmerged"]) == ""
+    assert [(row["date"], row["users"]) for row in get_rows()] == [
+        ("2026-01-01", "2"),
+        ("2026-01-02", "3"),
+        ("2026-01-03", "4"),
+        ("2026-01-04", "6"),
+        ("2026-01-05", "7"),
     ]
     # A shallow clone warns once, and the table only gains the snapshot
     subprocess.check_call(

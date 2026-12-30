@@ -27,22 +27,31 @@ HISTORY_PATH = "results/traction-history.csv"
 
 
 def update_history(
-    history_path: str, snapshot_path: str, snapshot: dict | None = None
+    history_path: str,
+    snapshot_path: str,
+    snapshot: dict | None = None,
+    carry_refs: list[str] | None = None,
 ) -> None:
     """Add the days the history table lacks, and the snapshot given.
 
     The snapshot file only holds the latest day, so a day missing from the
     table is read back from the file's versions in the Git history of
-    ``HEAD``, the last one committed for a day winning. Rows the table has
-    are kept as they are, apart from that of the snapshot's day, so it never
-    gets shorter, and without Git history it only gains the snapshot.
+    ``HEAD``, the last one committed for a day winning, and from the table
+    as it is at each of ``carry_refs``, e.g., a branch whose days aren't
+    merged yet. Rows the table has are kept as they are, apart from that of
+    the snapshot's day, so it never gets shorter, and without Git history it
+    only gains the snapshot.
     """
 
     def get_row(snapshot: dict) -> dict:
         # Numbers only, not, e.g., the list of excluded accounts
-        return {k: v for k, v in snapshot.items() if not isinstance(v, list)}
+        return {
+            k: v
+            for k, v in snapshot.items()
+            if not isinstance(v, (list, dict))
+        }
 
-    def git(*cmd: str) -> str:
+    def run_git(*cmd: str) -> str:
         return subprocess.check_output(
             ["git", *cmd], text=True, stderr=subprocess.DEVNULL
         )
@@ -56,19 +65,35 @@ def update_history(
             fieldnames = list(reader.fieldnames or [])
     committed: dict[str, dict] = {}
     try:
-        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+        if run_git("rev-parse", "--is-shallow-repository").strip() == "true":
             raise RuntimeError("shallow clone")
-        for commit_sha in git(
+        for commit_sha in run_git(
             "log", "--reverse", "--format=%H", "HEAD", "--", snapshot_path
         ).split():
             try:
                 version = json.loads(
-                    git("show", f"{commit_sha}:./{snapshot_path}")
+                    run_git("show", f"{commit_sha}:./{snapshot_path}")
                 )
+                datetime.date.fromisoformat(version["date"])
                 committed[version["date"]] = get_row(version)
-            # One that isn't a dated snapshot has no day to fill in
-            except (ValueError, KeyError, TypeError):
+            # One that isn't a dated snapshot, or that deleted the file, has
+            # no day to fill in
+            except (
+                ValueError,
+                KeyError,
+                TypeError,
+                subprocess.CalledProcessError,
+            ):
                 continue
+        for ref in carry_refs or []:
+            # A ref that isn't there, or has no table, carries nothing
+            try:
+                text = run_git("show", f"{ref}:./{history_path}")
+            except subprocess.CalledProcessError:
+                continue
+            for row in csv.DictReader(text.splitlines()):
+                if row.get("date"):
+                    committed[row["date"]] = row
     except (OSError, subprocess.CalledProcessError, RuntimeError) as e:
         print(f"Warning: Not filling in history from Git: {e}")
     history = committed | history
@@ -112,9 +137,14 @@ def main() -> None:
     parser.add_argument("--exclude-hub-account", action="append", default=[])
     # Fill in the history from Git and stop, which needs no hub access
     parser.add_argument("--backfill-only", action="store_true")
+    # Git refs whose history table has days to keep, e.g., the branch of a
+    # daily pull request that wasn't merged before the next day's run
+    parser.add_argument("--carry-history-from", action="append", default=[])
     args = parser.parse_args()
     if args.backfill_only:
-        update_history(HISTORY_PATH, RESULTS_PATH)
+        update_history(
+            HISTORY_PATH, RESULTS_PATH, carry_refs=args.carry_history_from
+        )
         return
     repo = get_json("https://api.github.com/repos/calkit/calkit")
     hub = calkit.hub.get(
@@ -196,7 +226,12 @@ def main() -> None:
     with open(RESULTS_PATH, "w") as f:
         json.dump(results, f, indent=2)
         f.write("\n")
-    update_history(HISTORY_PATH, RESULTS_PATH, snapshot=results)
+    update_history(
+        HISTORY_PATH,
+        RESULTS_PATH,
+        snapshot=results,
+        carry_refs=args.carry_history_from,
+    )
 
 
 if __name__ == "__main__":

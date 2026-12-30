@@ -26,7 +26,8 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 parser = argparse.ArgumentParser()
-# Owners whose repos aren't other people's use of Calkit
+# Owners whose repos aren't other people's, on top of the repos the table
+# marks as mostly the maintainer's work or as examples and tests
 parser.add_argument("--exclude-dependent-owner", action="append", default=[])
 # Month of Calkit's first release, where the dependents figure starts; a repo
 # created earlier got its calkit.yaml at some later time that isn't known
@@ -36,7 +37,9 @@ args = parser.parse_args()
 # backgrounds are clear and a figure can't tell which it's shown on
 INK = "#7f7f7f"
 GRID = "rgba(127, 127, 127, 0.25)"
-# Hues that tell apart for color blind readers and on both kinds of page
+# Hues of which any pair among the first three, or among the last three,
+# tells apart for color blind readers, on both kinds of page, so a panel
+# draws from one of those sets
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, VIOLET = (
     "#338ced",
     "#e76624",
@@ -64,12 +67,17 @@ def get_month_end(month: str) -> datetime.date:
     )
 
 
-def get_figure(title: str, subtitle: str, y_titles: list[str]) -> go.Figure:
-    """Make a figure of panels stacked on one time axis, each with a title
-    on its own y-axis, styled like the others.
+def get_figure(
+    title: str, subtitle: str, panel_titles: list[str]
+) -> go.Figure:
+    """Make a figure of panels stacked on one time axis, each titled above
+    its top left corner, styled like the others.
     """
     fig = make_subplots(
-        rows=len(y_titles), cols=1, shared_xaxes=True, vertical_spacing=0.14
+        rows=len(panel_titles),
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.24,
     )
     fig.update_layout(
         template=go.layout.Template(),
@@ -86,8 +94,8 @@ def get_figure(title: str, subtitle: str, y_titles: list[str]) -> go.Figure:
         },
         paper_bgcolor="rgba(0, 0, 0, 0)",
         plot_bgcolor="rgba(0, 0, 0, 0)",
-        height=260 + 200 * len(y_titles),
-        margin={"t": 110, "r": 60, "b": 50, "l": 70},
+        height=230 + 220 * len(panel_titles),
+        margin={"t": 110, "r": 60, "b": 50, "l": 50},
         barmode="stack",
         bargap=0.35,
         barcornerradius=3,
@@ -108,14 +116,35 @@ def get_figure(title: str, subtitle: str, y_titles: list[str]) -> go.Figure:
         tickformat=",d",
         ticks="",
     )
-    for n, y_title in enumerate(y_titles, start=1):
-        fig.update_yaxes(title_text=y_title, row=n, col=1)
+    # Level text, not a turned axis title, which two short panels run together
+    for n, panel_title in enumerate(panel_titles, start=1):
+        fig.add_annotation(
+            text=panel_title,
+            xref="paper",
+            yref="paper",
+            x=0,
+            y=fig.get_subplot(n, 1).yaxis.domain[1],
+            xanchor="left",
+            yanchor="bottom",
+            yshift=6,
+            showarrow=False,
+        )
     return fig
 
 
 def add_legend(fig: go.Figure, row: int) -> None:
-    """Put a legend just above a panel, for its traces only."""
+    """Put a legend just under a panel, for its traces only, where it wraps
+    downward on a narrow page, not up into the title.
+    """
     name = "legend" if row == 1 else f"legend{row}"
+    bottom = fig.get_subplot(row, 1).yaxis.domain[0]
+    # Under the last panel it goes below the date labels, with room to spare
+    # for a page that draws the figure shorter
+    n_pixels_below = 6
+    if bottom == 0:
+        n_pixels_below = 48
+        fig.update_layout(margin_b=110, height=fig.layout.height + 60)
+    plot_height = fig.layout.height - fig.layout.margin.t - fig.layout.margin.b
     fig.update_traces(legend=name, showlegend=True, row=row, col=1)
     fig.update_layout(
         {
@@ -123,8 +152,8 @@ def add_legend(fig: go.Figure, row: int) -> None:
             name: {
                 "orientation": "h",
                 "x": 0,
-                "y": fig.get_subplot(row, 1).yaxis.domain[1],
-                "yanchor": "bottom",
+                "y": bottom - n_pixels_below / plot_height,
+                "yanchor": "top",
                 "traceorder": "normal",
             },
         }
@@ -149,14 +178,20 @@ def get_month_traces(
     months: list[str],
     throughs: list[datetime.date],
     series: list[tuple[str, str, list[int]]],
+    details: dict[str, list[str]] | None = None,
 ) -> list[go.Bar]:
     """Make a bar trace of monthly counts for each series, given as name,
-    color, and values, with months in progress drawn lighter and saying
-    in their hover text how far they go.
+    color, and values, with months in progress drawn faded and saying in
+    their hover text how far they go, after any details given for a series
+    by its name.
     """
     in_progress = [
         through < get_month_end(month)
         for month, through in zip(months, throughs)
+    ]
+    notes = [
+        f" (through {get_date_text(through)})" if partial else ""
+        for through, partial in zip(throughs, in_progress)
     ]
     return [
         go.Bar(
@@ -174,8 +209,10 @@ def get_month_traces(
                 ],
             },
             customdata=[
-                f" (through {get_date_text(through)})" if partial else ""
-                for through, partial in zip(throughs, in_progress)
+                detail + note
+                for detail, note in zip(
+                    (details or {}).get(name, [""] * len(months)), notes
+                )
             ],
             hovertemplate="%{y:,}%{customdata}",
         )
@@ -208,39 +245,43 @@ def set_month_axis(fig: go.Figure, months: list[str]) -> None:
 
 def write_figure(fig: go.Figure, path: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    # The same bytes on Windows, so the stage isn't stale there
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(fig.to_json() + "\n")
 
 
 # Accounts, projects, and people active on the hub and CLI, a point a day
-history = get_rows("results/traction-history.csv")
-last_date = datetime.date.fromisoformat(history[-1]["date"])
+history = {
+    day["date"]: day for day in get_rows("results/traction-history.csv")
+}
+first_date, last_date = (
+    datetime.date.fromisoformat(date) for date in (min(history), max(history))
+)
+# Every day in the table's span, so one that wasn't recorded leaves a gap
+dates = [
+    (first_date + datetime.timedelta(days=n)).isoformat()
+    for n in range((last_date - first_date).days + 1)
+]
 fig = get_figure(
-    "Calkit Hub accounts and projects, and people active",
+    "Calkit Hub accounts, projects, and active people",
     f"A point for each day recorded, through {get_date_text(last_date)}",
-    ["Total on calkit.io", "People active in last 30 days"],
+    ["Total on calkit.io", "Active people, last 30 days"],
 )
 for row, column, name, color in [
     (1, "hub_users", "Accounts", BLUE),
     (1, "hub_projects", "Projects", ORANGE),
     (1, "hub_projects_worked_on", "Projects worked on", AQUA),
-    (2, "hub_monthly_active_users", "On the hub, signed in or not", YELLOW),
-    (
-        2,
-        "hub_monthly_active_signed_in_users",
-        "On the hub, signed in",
-        MAGENTA,
-    ),
-    (
-        2,
-        "cli_monthly_active_users",
-        "Running the CLI and sharing usage",
-        VIOLET,
-    ),
+    (2, "hub_monthly_active_users", "All visitors", YELLOW),
+    (2, "hub_monthly_active_signed_in_users", "Signed in", MAGENTA),
+    (2, "cli_monthly_active_users", "CLI users sharing usage", VIOLET),
 ]:
-    points = [
-        (day["date"], int(day[column])) for day in history if day.get(column)
+    values = [
+        int(history[date][column])
+        if history.get(date, {}).get(column)
+        else None
+        for date in dates
     ]
+    points = [(date, y) for date, y in zip(dates, values) if y is not None]
     # One with nothing recorded yet, e.g., CLI use, is left out
     if not points:
         continue
@@ -248,12 +289,8 @@ for row, column, name, color in [
         go.Scatter(
             name=name,
             showlegend=False,
-            x=[day["date"] for day in history],
-            # A day that wasn't recorded leaves a gap in the line
-            y=[
-                int(day[column]) if day.get(column) else None
-                for day in history
-            ],
+            x=dates,
+            y=values,
             mode="lines+markers",
             line={"color": color, "width": 2},
             marker={"size": 5},
@@ -263,7 +300,8 @@ for row, column, name, color in [
         col=1,
     )
     add_end_label(fig, *points[-1], row=row)
-fig.update_xaxes(hoverformat="%b %-d, %Y")
+# One line of labels, since the subtitle has the year
+fig.update_xaxes(tickformat="%b %-d", hoverformat="%b %-d, %Y")
 add_legend(fig, row=1)
 add_legend(fig, row=2)
 write_figure(fig, "figures/hub-usage.json")
@@ -275,37 +313,66 @@ throughs = [
 ]
 fig = get_figure(
     "Other people's engagement with Calkit on GitHub",
-    "Not counting maintainers or bots; lighter bar: month in progress,"
-    f" through {get_date_text(throughs[-1])}",
-    ["Events per month", "Accounts active per month"],
+    "Excludes lead maintainer and bots; through"
+    f" {get_date_text(throughs[-1])}",
+    ["Events per month", "Active accounts per month"],
 )
+
+
+def get_counts(column: str) -> list[int]:
+    return [int(month[column]) for month in engagement]
+
+
+# Three kinds, which is as many hues as tell apart in any pairing, with what
+# makes each up told on hover
 traces = get_month_traces(
     months,
     throughs,
     [
-        (name, color, [int(month[column]) for month in engagement])
-        for column, name, color in [
-            ("stars", "Stars", BLUE),
-            ("forks", "Forks", ORANGE),
-            ("issues_opened", "Issues opened", AQUA),
-            ("pull_requests_opened", "Pull requests opened", YELLOW),
-            ("comments", "Comments", MAGENTA),
-            ("active_accounts", "Accounts", VIOLET),
-        ]
+        ("Comments", BLUE, get_counts("comments")),
+        (
+            "Issues and pull requests opened",
+            ORANGE,
+            [
+                n_issues + n_pull_requests
+                for n_issues, n_pull_requests in zip(
+                    get_counts("issues_opened"),
+                    get_counts("pull_requests_opened"),
+                )
+            ],
+        ),
+        (
+            "Stars and forks",
+            AQUA,
+            [
+                n_stars + n_forks
+                for n_stars, n_forks in zip(
+                    get_counts("stars"), get_counts("forks")
+                )
+            ],
+        ),
+        ("Active accounts", VIOLET, get_counts("active_accounts")),
     ],
+    details={
+        "Issues and pull requests opened": [
+            f": {month['issues_opened']} issues,"
+            f" {month['pull_requests_opened']} pull requests"
+            for month in engagement
+        ],
+        "Stars and forks": [
+            f": {month['stars']} stars, {month['forks']} forks"
+            for month in engagement
+        ],
+    },
 )
-# Merged ones were opened earlier, so they're told on hover, not stacked
-traces[3].customdata = [
-    f", {month['pull_requests_merged']} merged{note}"
-    for month, note in zip(engagement, traces[3].customdata)
-]
 fig.add_traces(traces[:-1], rows=1, cols=1)
 fig.add_trace(traces[-1], row=2, col=1)
 set_month_axis(fig, months)
 add_legend(fig, row=1)
 write_figure(fig, "figures/github-engagement.json")
 # Other people's public repos with a calkit.yaml, by the month each was made;
-# the table already leaves out a fork of a repo it lists
+# the table already leaves out a fork of a repo it lists, and marks those
+# the maintainer contributed most to, and examples and tests
 projects = get_rows("data/calkit-projects/projects.csv")
 excluded_owners = {owner.lower() for owner in args.exclude_dependent_owner}
 created_dates = [
@@ -314,6 +381,8 @@ created_dates = [
     if "github.com" in project["url"]
     and project["calkit_yaml_ref"]
     and project["owner"].lower() not in excluded_owners
+    and project["is_pete"] != "True"
+    and project["is_example_or_test"] != "True"
 ]
 # The table doesn't say when it was made, but the latest push in it, to any
 # of its repos, isn't long before
@@ -332,14 +401,13 @@ n_new = [
 n_before = sum(created[:7] < months[0] for created in created_dates)
 n_total = [n_before + sum(n_new[: n + 1]) for n in range(len(months))]
 fig = get_figure(
-    "Other people's repos using Calkit",
-    "By when each repo was created; lighter bar: month in progress,"
-    f" through {get_date_text(last_date)}",
-    ["Repos in all", "New repos per month"],
+    "Other people's public repos with a calkit.yaml",
+    f"By repo creation date, through {get_date_text(last_date)}",
+    ["Total repos", "New repos per month"],
 )
 fig.add_trace(
     go.Scatter(
-        name="Repos in all",
+        name="Total repos",
         showlegend=False,
         x=[f"{month}-01" for month in months],
         y=n_total,
@@ -358,10 +426,10 @@ if n_before:
     fig.add_annotation(
         x=f"{months[0]}-15",
         y=n_before,
-        text=f"{n_before} created before Calkit's first release",
+        text=f"{n_before} created before first release",
         showarrow=False,
         xanchor="left",
-        yshift=16,
+        yshift=-14,
         row=1,
         col=1,
     )
@@ -386,16 +454,16 @@ for day in days:
         day["downloads"]
     )
 # A first month that the table starts partway through is left out, since
-# drawing it lighter would say it's still in progress
+# drawing it faded would say it's still in progress
 months = [
     month
     for month in sorted(downloads)
     if datetime.date.fromisoformat(f"{month}-01") >= first_date
 ]
 fig = get_figure(
-    "Calkit downloads from PyPI",
-    "Not counting mirrors; lighter bar: month in progress,"
-    f" through {get_date_text(last_date)}",
+    "calkit-python downloads from PyPI",
+    "Includes automated installs, not mirrors; through"
+    f" {get_date_text(last_date)}",
     ["Downloads per month"],
 )
 fig.add_traces(

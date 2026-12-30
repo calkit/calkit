@@ -64,9 +64,10 @@ jobs:
         with:
           # Its Docker environments only pull public images
           login_ghcr: "false"
+          # The figures wait for the tables below
           run_args: >-
-            --downstream find-calkit-projects --downstream github-engagement
-            --downstream pypi-downloads --skip traction
+            --downstream find-calkit-projects --skip traction --skip
+            growth-figures
           # Saved below instead, since the branch is rebuilt each day
           save: "false"
       - name: Fetch the usage numbers
@@ -74,12 +75,25 @@ jobs:
           # For the hub's usage stats
           CALKIT_TOKEN: ${{ secrets.CALKIT_TOKEN }}
         run: calkit run traction
+      # A day GitHub or pypistats.org can't be reached keeps the last table,
+      # which the next day's run catches up, so it doesn't cost the day's
+      # usage numbers, which can't be fetched again
+      - name: Count GitHub engagement and PyPI downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for stage in github-engagement pypi-downloads; do
+            if ! calkit run "$stage"; then
+              echo "::warning::$stage failed, so its table is as it was"
+              git checkout -- "data/growth/$stage.csv"
+            fi
+          done
       - name: Run what depends on them
         run: calkit run --downstream traction --skip traction
       # Each run writes whole snapshots, or adds to tables whose days it can
-      # fetch again, so rebuilding the branch from main never conflicts with
-      # an earlier day's commit, and only loses that day's row of the usage
-      # history, if its pull request wasn't merged
+      # fetch again or carries over from this branch as it was, so rebuilding
+      # the branch from main never conflicts with an earlier day's commit,
+      # and loses nothing if its pull request wasn't merged
       - name: Propose the results to main
         env:
           GH_TOKEN: ${{ github.token }}

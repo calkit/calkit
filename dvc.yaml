@@ -169,7 +169,7 @@ stages:
     outs:
       - data/growth/github-engagement.csv:
           cache: false
-          persist: false
+          persist: true
     desc: Automatically generated from the 'github-engagement' stage in
       calkit.yaml. Changes made here will be overwritten.
   pypi-downloads:

@@ -76,17 +76,16 @@ jobs:
           CALKIT_TOKEN: ${{ secrets.CALKIT_TOKEN }}
         run: calkit run traction
       # A day GitHub or pypistats.org can't be reached keeps the last table,
-      # which the next day's run catches up, so it doesn't cost the day's
-      # usage numbers, which can't be fetched again
+      # since neither stage deletes its output before running, and the next
+      # day's run catches up, so it doesn't cost the day's usage numbers,
+      # which can't be fetched again
       - name: Count GitHub engagement and PyPI downloads
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for stage in github-engagement pypi-downloads; do
-            if ! calkit run "$stage"; then
+            calkit run "$stage" ||
               echo "::warning::$stage failed, so its table is as it was"
-              git checkout -- "data/growth/$stage.csv"
-            fi
           done
       - name: Run what depends on them
         run: calkit run --downstream traction --skip traction

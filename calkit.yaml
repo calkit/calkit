@@ -329,6 +329,7 @@ pipeline:
       outputs:
         - path: data/growth/github-engagement.csv
           storage: git
+          delete_before_run: false
     pypi-downloads:
       kind: python-script
       script_path: scripts/pypi-downloads.py

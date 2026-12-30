@@ -104,7 +104,15 @@ def get_project_activity(
                 link=f"history?commit={commit['hash']}",
             )
         )
-    items += _db_activity(session, project, limit)
+    # Who can see the project's collaborators
+    is_member = app.projects.user_is_member(
+        session=session, project=project, user=current_user
+    )
+    items += [
+        item
+        for item in _db_activity(session, project, limit)
+        if is_member or item.kind != "collaborator"
+    ]
     items.sort(key=lambda item: item.timestamp, reverse=True)
     return items[:limit]
 

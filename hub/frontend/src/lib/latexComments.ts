@@ -15,6 +15,9 @@ export interface TexThread {
   entries: TexEntry[]
   highlight: string | null
   occ: number
+  // Whether the highlighted text, which may not be known, is gone, so the
+  // thread isn't about what's below it, and there's nothing to highlight
+  detached?: boolean
   resolved: boolean
   id: string | null
   issue: string | null
@@ -331,6 +334,7 @@ export function parseComments(lines: string[], path?: string): TexThread[] {
           const m = parseMapping(raw)
           thread.highlight = m.text ? String(m.text) : null
           thread.occ = Number(m.occ ?? 0)
+          if (m.detached === "true") thread.detached = true
         } else {
           thread.highlight = unquote(raw) || null
         }
@@ -374,9 +378,12 @@ export function renderComment(t: TexThread): string[] {
   if (t.id) attrs.push(`id=${fmt(t.id)}`)
   if (t.resolved) attrs.push("resolved=true")
   if (t.issue) attrs.push(`issue=${fmt(t.issue)}`)
-  if (t.highlight) {
-    const occ = t.occ ? `, occ: ${t.occ}` : ""
-    attrs.push(`highlight={text: ${JSON.stringify(t.highlight)}${occ}}`)
+  if (t.highlight || t.detached) {
+    const items: string[] = []
+    if (t.highlight) items.push(`text: ${JSON.stringify(t.highlight)}`)
+    if (t.occ) items.push(`occ: ${t.occ}`)
+    if (t.detached) items.push("detached: true")
+    attrs.push(`highlight={${items.join(", ")}}`)
   }
   attrs.push(...t.attrs.map(([k, v]) => `${k}=${v}`))
   const [first, indent] = t.markdown

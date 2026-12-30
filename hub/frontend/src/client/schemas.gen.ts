@@ -1817,10 +1817,51 @@ export const CollaboratorSchema = {
       type: "string",
       title: "Access Level",
     },
+    calkit_access: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["none", "read", "write", "admin", "owner"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Access",
+    },
+    github_access: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Access",
+    },
+    github_listed: {
+      type: "boolean",
+      title: "Github Listed",
+      default: false,
+    },
   },
   type: "object",
   required: ["access_level"],
   title: "Collaborator",
+} as const
+
+export const CollaboratorPatchSchema = {
+  properties: {
+    access: {
+      type: "string",
+      enum: ["read", "write", "admin"],
+      title: "Access",
+    },
+  },
+  type: "object",
+  required: ["access"],
+  title: "CollaboratorPatch",
 } as const
 
 export const CommentHighlightSchema = {
@@ -5436,6 +5477,65 @@ export const GoogleDocumentSchema = {
   description: "A Google Docs document's content, as the Docs API gives it.",
 } as const
 
+export const GoogleDocumentCommentSchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+    },
+    assignee: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee",
+    },
+    quoted: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Quoted",
+    },
+    replies: {
+      items: {
+        $ref: "#/components/schemas/GoogleDocumentReply",
+      },
+      type: "array",
+      title: "Replies",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text", "id", "resolved"],
+  title: "GoogleDocumentComment",
+  description: "A comment thread on a Google Docs document.",
+} as const
+
 export const GoogleDocumentEditsPostSchema = {
   properties: {
     requests: {
@@ -5462,6 +5562,26 @@ export const GoogleDocumentEditsPostSchema = {
   type: "object",
   required: ["requests", "revision_id"],
   title: "GoogleDocumentEditsPost",
+} as const
+
+export const GoogleDocumentReplySchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text"],
+  title: "GoogleDocumentReply",
 } as const
 
 export const GoogleFigurePutSchema = {
@@ -6515,6 +6635,11 @@ export const LatexCommentThreadSchema = {
         },
       ],
       title: "Highlight",
+    },
+    detached: {
+      type: "boolean",
+      title: "Detached",
+      default: false,
     },
     position: {
       anyOf: [
@@ -9911,6 +10036,11 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Repo Project",
+    },
+    current_user_is_member: {
+      type: "boolean",
+      title: "Current User Is Member",
+      default: false,
     },
   },
   type: "object",

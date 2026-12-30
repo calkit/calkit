@@ -41,6 +41,8 @@ const sanitizeSchema = {
 
 interface MarkdownProps {
   children: string
+  /** Give headings ids like the docs site's, so in-page links work. */
+  headingIds?: boolean
   /** Render user-controlled short text without block elements or links. */
   inline?: boolean
   /** Truncate with an ellipsis after this many lines. */
@@ -134,6 +136,30 @@ const expandFoldedParagraphs = (text: string) =>
 
 interface codeProps extends React.HTMLAttributes<HTMLElement> {
   insidePre?: boolean
+}
+
+/** Rehype plugin that gives each heading an id made from its text. */
+const rehypeHeadingIds = () => (tree: any) => {
+  const getText = (node: any): string =>
+    node.type === "text"
+      ? node.value
+      : (node.children ?? []).map(getText).join("")
+  const setIds = (node: any) => {
+    if (node.type === "element" && /^h[1-6]$/.test(node.tagName)) {
+      node.properties = {
+        ...node.properties,
+        id: getText(node)
+          .toLowerCase()
+          .trim()
+          .replace(/[^\w\s-]/g, "")
+          .replace(/[\s-]+/g, "-"),
+      }
+    }
+    for (const child of node.children ?? []) {
+      setIds(child)
+    }
+  }
+  setIds(tree)
 }
 
 const H1 = (props: any) => {
@@ -285,6 +311,7 @@ const Markdown = ({
   foldedProse = false,
   repo,
   untrusted = false,
+  headingIds = false,
   onLinkClick,
 }: MarkdownProps) => {
   const tableBorderColor = useColorModeValue("gray.200", "whiteAlpha.300")
@@ -467,6 +494,8 @@ const Markdown = ({
           rehypePlugins={[
             ...(untrusted ? [] : [rehypeRaw]),
             [rehypeSanitize, sanitizeSchema],
+            // After sanitizing, which would prefix the ids
+            ...(headingIds ? [rehypeHeadingIds] : []),
             rehypeKatex,
           ]}
         >

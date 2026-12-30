@@ -27,7 +27,7 @@ from app.api.deps import (
     get_current_active_superuser,
 )
 from app.config import settings
-from app.core import utcnow
+from app.core import INVALID_ACCOUNT_NAMES, utcnow
 from app.github import token_resp_text_to_dict
 from app.messaging import generate_reset_password_email, send_email
 from app.models import (
@@ -454,6 +454,11 @@ def login_with_github(req: OAuthCodeExchange, session: SessionDep) -> Token:
     )
     is_new = False
     if user is None:
+        # A GitHub account named for one of the hub's pages can't join
+        if github_username.lower() in INVALID_ACCOUNT_NAMES:
+            raise HTTPException(
+                403, f"GitHub account name '{github_username}' is reserved"
+            )
         # An account may already exist under this email from a Google or
         # email signup, which leaves github_name null. Without this, signing
         # in through GitHub would try to create a second user with an email

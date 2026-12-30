@@ -830,6 +830,30 @@ export type BoxAuthStartRequest = {
 }
 
 /**
+ * CaltechDataAuthStart
+ */
+export type CaltechDataAuthStart = {
+  /**
+   * Authorize Url
+   */
+  authorize_url: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+}
+
+/**
+ * CaltechDataAuthStartRequest
+ */
+export type CaltechDataAuthStartRequest = {
+  /**
+   * State
+   */
+  state: string
+}
+
+/**
  * CheckIn
  *
  * What a machine reports each time it checks in.
@@ -1124,6 +1148,10 @@ export type ConnectedAccounts = {
    * Box
    */
   box?: boolean
+  /**
+   * Caltechdata
+   */
+  caltechdata?: boolean
   /**
    * Account Names
    */
@@ -3636,6 +3664,20 @@ export type InfoResult = {
    * Time Modified
    */
   time_modified?: string | null
+}
+
+/**
+ * InvenioTokenResponse
+ */
+export type InvenioTokenResponse = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Base Url
+   */
+  base_url: string
 }
 
 /**
@@ -12649,6 +12691,60 @@ export type PostUserZenodoAuthResponses = {
 export type PostUserZenodoAuthResponse =
   PostUserZenodoAuthResponses[keyof PostUserZenodoAuthResponses]
 
+export type PostUserCaltechdataAuthStartData = {
+  body: CaltechDataAuthStartRequest
+  path?: never
+  query?: never
+  url: "/user/caltechdata-auth/start"
+}
+
+export type PostUserCaltechdataAuthStartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserCaltechdataAuthStartError =
+  PostUserCaltechdataAuthStartErrors[keyof PostUserCaltechdataAuthStartErrors]
+
+export type PostUserCaltechdataAuthStartResponses = {
+  /**
+   * Successful Response
+   */
+  200: CaltechDataAuthStart
+}
+
+export type PostUserCaltechdataAuthStartResponse =
+  PostUserCaltechdataAuthStartResponses[keyof PostUserCaltechdataAuthStartResponses]
+
+export type PostUserCaltechdataAuthData = {
+  body: AppApiRoutesUsersOAuthCodeExchange
+  path?: never
+  query?: never
+  url: "/user/caltechdata-auth"
+}
+
+export type PostUserCaltechdataAuthErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserCaltechdataAuthError =
+  PostUserCaltechdataAuthErrors[keyof PostUserCaltechdataAuthErrors]
+
+export type PostUserCaltechdataAuthResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserCaltechdataAuthResponse =
+  PostUserCaltechdataAuthResponses[keyof PostUserCaltechdataAuthResponses]
+
 export type GetUserZenodoTokenData = {
   body?: never
   path?: never
@@ -12670,11 +12766,38 @@ export type GetUserZenodoTokenResponses = {
   /**
    * Successful Response
    */
-  200: ExternalTokenResponse
+  200: InvenioTokenResponse
 }
 
 export type GetUserZenodoTokenResponse =
   GetUserZenodoTokenResponses[keyof GetUserZenodoTokenResponses]
+
+export type GetUserCaltechdataTokenData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/caltechdata-token"
+}
+
+export type GetUserCaltechdataTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserCaltechdataTokenError =
+  GetUserCaltechdataTokenErrors[keyof GetUserCaltechdataTokenErrors]
+
+export type GetUserCaltechdataTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: InvenioTokenResponse
+}
+
+export type GetUserCaltechdataTokenResponse =
+  GetUserCaltechdataTokenResponses[keyof GetUserCaltechdataTokenResponses]
 
 export type GetUserGithubTokenData = {
   body?: never

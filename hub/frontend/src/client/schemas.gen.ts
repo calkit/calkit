@@ -1562,6 +1562,34 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const CaltechDataAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "CaltechDataAuthStart",
+} as const
+
+export const CaltechDataAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "CaltechDataAuthStartRequest",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -2055,6 +2083,11 @@ export const ConnectedAccountsSchema = {
     box: {
       type: "boolean",
       title: "Box",
+      default: false,
+    },
+    caltechdata: {
+      type: "boolean",
+      title: "Caltechdata",
       default: false,
     },
     account_names: {
@@ -6203,6 +6236,22 @@ export const InfoResultSchema = {
   type: "object",
   required: ["name", "size", "type"],
   title: "InfoResult",
+} as const
+
+export const InvenioTokenResponseSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    base_url: {
+      type: "string",
+      title: "Base Url",
+    },
+  },
+  type: "object",
+  required: ["access_token", "base_url"],
+  title: "InvenioTokenResponse",
 } as const
 
 export const IssueSchema = {

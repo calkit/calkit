@@ -28,6 +28,7 @@ import type {
   BodyProjectsPutProjectContents,
   BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
+  CaltechDataAuthStartRequest,
   CheckIn,
   CollaboratorPatch,
   CommentReply,
@@ -320,6 +321,8 @@ import type {
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
+  GetUserCaltechdataTokenErrors,
+  GetUserCaltechdataTokenResponses,
   GetUserConnectedAccountsErrors,
   GetUserConnectedAccountsResponses,
   GetUserGithubAppInstallationsErrors,
@@ -635,6 +638,10 @@ import type {
   PostUserBoxAuthResponses,
   PostUserBoxAuthStartErrors,
   PostUserBoxAuthStartResponses,
+  PostUserCaltechdataAuthErrors,
+  PostUserCaltechdataAuthResponses,
+  PostUserCaltechdataAuthStartErrors,
+  PostUserCaltechdataAuthStartResponses,
   PostUserEmailChangeCodeErrors,
   PostUserEmailChangeCodeResponses,
   PostUserEmailVerificationConfirmErrors,
@@ -2307,6 +2314,84 @@ export class UsersService {
   }
 
   /**
+   * Post User Caltechdata Auth Start
+   *
+   * Get the URL to send the user to for connecting CaltechDATA.
+   *
+   * It's built here since the client ID is only configured on the backend.
+   */
+  public static postUserCaltechdataAuthStart<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      caltechDataAuthStartRequest: CaltechDataAuthStartRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserCaltechdataAuthStartResponses,
+    PostUserCaltechdataAuthStartErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "caltechDataAuthStartRequest", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserCaltechdataAuthStartResponses,
+      PostUserCaltechdataAuthStartErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-auth/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Caltechdata Auth
+   *
+   * Connect CaltechDATA using an authorization code.
+   */
+  public static postUserCaltechdataAuth<ThrowOnError extends boolean = true>(
+    parameters: {
+      appApiRoutesUsersOAuthCodeExchange: AppApiRoutesUsersOAuthCodeExchange
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserCaltechdataAuthResponses,
+    PostUserCaltechdataAuthErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "appApiRoutesUsersOAuthCodeExchange", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserCaltechdataAuthResponses,
+      PostUserCaltechdataAuthErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-auth",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Get User Zenodo Token
    */
   public static getUserZenodoToken<ThrowOnError extends boolean = true>(
@@ -2324,6 +2409,28 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/zenodo-token",
+      ...options,
+    })
+  }
+
+  /**
+   * Get User Caltechdata Token
+   */
+  public static getUserCaltechdataToken<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserCaltechdataTokenResponses,
+    GetUserCaltechdataTokenErrors,
+    ThrowOnError
+  > {
+    return (options?.client ?? client).get<
+      GetUserCaltechdataTokenResponses,
+      GetUserCaltechdataTokenErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-token",
       ...options,
     })
   }

@@ -36,8 +36,9 @@ The hub's `/terms` page, which everyone agrees to when signing in,
 shows the terms for calkit.io, which don't apply to your instance.
 Replace them in
 [`hub/frontend/src/content/terms.md`](https://github.com/calkit/calkit/blob/main/hub/frontend/src/content/terms.md),
-and the privacy policy it links to, `privacyPolicyUrl` in
-`hub/frontend/src/lib/analytics.ts`.
+and the privacy policy it links to, the hub's `/privacy` page, in
+`hub/frontend/src/content/privacy.md`, removing the `calkit include`
+comments there so it's no longer filled from Calkit's own policy.
 
 ## The GitHub App
 

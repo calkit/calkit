@@ -292,16 +292,85 @@ pipeline:
             For reading the hub's usage stats, so CI, which isn't a
             superuser, skips this stage.
       description: >-
-        Fetch usage numbers for the one-pager, once a day.
+        Fetch usage numbers for the one-pager, once a day, and keep a row
+        for each day's in a history table, filling in days it lacks from the
+        versions of results/traction.json in Git history, and from the
+        table on the daily pull request's branch.
       args:
         - --exclude-hub-account=pwbachant
         - --exclude-hub-account=calkit
+        # The daily pull request's branch, whose days aren't on main until
+        # it's merged
+        - --carry-history-from=origin/data-update
       inputs:
         - data/calkit-projects/papers.csv
         - kind: schedule
           period: 1 day
       outputs:
         - path: results/traction.json
+          storage: git
+        - path: results/traction-history.csv
+          storage: git
+          delete_before_run: false
+    github-engagement:
+      kind: python-script
+      script_path: scripts/github-engagement.py
+      description: >-
+        Count stars, forks, issues and pull requests opened, pull requests
+        merged, and comments on Calkit's GitHub repo by accounts other than
+        the lead maintainer's and bots, and how many of those accounts were
+        active, by month, once a day.
+      args:
+        - --repo=calkit/calkit
+        - --internal-account=petebachant
+      inputs:
+        - kind: schedule
+          period: 1 day
+      outputs:
+        - path: data/growth/github-engagement.csv
+          storage: git
+          delete_before_run: false
+    pypi-downloads:
+      kind: python-script
+      script_path: scripts/pypi-downloads.py
+      description: >-
+        Add the days of PyPI downloads that pypistats.org has, about the
+        last 180, to a table of them, once a day.
+      args:
+        - --package=calkit-python
+      inputs:
+        - kind: schedule
+          period: 1 day
+      outputs:
+        - path: data/growth/pypi-downloads.csv
+          storage: git
+          delete_before_run: false
+    growth-figures:
+      kind: python-script
+      script_path: scripts/plot-growth.py
+      description: >-
+        Plot usage of the hub, other people's engagement on GitHub, their
+        repos with a calkit.yaml, and PyPI downloads over time. A repo is
+        dated by when it was created, which only approximates when it
+        started using Calkit.
+      args:
+        - --exclude-dependent-owner=petebachant
+        - --exclude-dependent-owner=pwbachant
+        - --exclude-dependent-owner=calkit
+        - --first-release-month=2024-09
+      inputs:
+        - results/traction-history.csv
+        - data/growth/github-engagement.csv
+        - data/growth/pypi-downloads.csv
+        - data/calkit-projects/projects.csv
+      outputs:
+        - path: figures/hub-usage.json
+          storage: git
+        - path: figures/github-engagement.json
+          storage: git
+        - path: figures/dependents.json
+          storage: git
+        - path: figures/pypi-downloads.json
           storage: git
     one-pager:
       kind: markdown
@@ -372,6 +441,47 @@ figures:
     description: >-
       Where the money for the 2027 workshop tour goes, by category.
     stage: budget-2027-figure
+  - path: figures/hub-usage.json
+    title: Calkit Hub accounts, projects, and active people
+    description: >-
+      Accounts, projects, and projects worked on, i.e., committed to a day
+      or more after they were created, that the Calkit Hub has, apart from
+      those of superusers, pwbachant, and calkit. Accounts include any that
+      signed up, verified or not. Active people are those with any event in
+      the last 30 days, from Mixpanel, among those who allowed usage
+      tracking, so a lower bound; all visitors include signed in ones. A
+      point for each day the numbers were recorded.
+    stage: growth-figures
+  - path: figures/github-engagement.json
+    title: Other people's engagement with Calkit on GitHub
+    description: >-
+      Comments, including review comments, issues and pull requests opened,
+      and stars and forks on Calkit's GitHub repo each month, from the
+      GitHub API, by accounts other than the lead maintainer's and bots,
+      and how many of those accounts did any of that. Other members of
+      Calkit's GitHub org count as other people. The month in progress is
+      faded.
+    stage: growth-figures
+  - path: figures/dependents.json
+    title: Other people's public repos with a calkit.yaml
+    description: >-
+      Public GitHub repos with a calkit.yaml, found by search, so a lower
+      bound, in total and new each month. Calkit's own repos, those the lead
+      maintainer owns or contributed most to, and examples and tests are
+      left out. Each repo is dated by when it was created, which only
+      approximates when it started using Calkit, so those created before
+      Calkit's first release count from the start, and a repo that adopts
+      Calkit later changes past months. The month in progress is faded.
+    stage: growth-figures
+  - path: figures/pypi-downloads.json
+    title: calkit-python downloads from PyPI
+    description: >-
+      Downloads of calkit-python from PyPI each month, from pypistats.org,
+      not counting mirrors, but counting CI and other automated installs,
+      which can't be told from people's. The month in progress is faded,
+      and a first month the table of days starts partway through is left
+      out.
+    stage: growth-figures
 
 datasets:
   - path: data/calkit-projects/projects.csv
@@ -386,6 +496,24 @@ datasets:
     description: >-
       Papers from the projects in the wild, from their calkit.yaml and
       DataCite, with whether they're published, preprinted, or archived.
+  - path: results/traction-history.csv
+    title: Usage numbers by day
+    stage: traction
+    description: >-
+      The one-pager's usage numbers for each day they were recorded.
+  - path: data/growth/github-engagement.csv
+    title: Other people's engagement on GitHub by month
+    stage: github-engagement
+    description: >-
+      Counts of stars, forks, issues and pull requests opened, pull requests
+      merged, and comments on Calkit's GitHub repo by accounts other than
+      the lead maintainer's and bots, and of those accounts active, with the
+      last day each month covers.
+  - path: data/growth/pypi-downloads.csv
+    title: PyPI downloads by day
+    stage: pypi-downloads
+    description: >-
+      Downloads of calkit-python from PyPI each day, not counting mirrors.
 
 tables:
   - path: docs/one-pager/2027-budget.csv

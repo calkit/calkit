@@ -5863,7 +5863,7 @@ def new_release(
         # Check that we have access to the service
         typer.echo(f"Checking for {to} token")
         try:
-            calkit.invenio.get_token(service=to)  # type: ignore
+            calkit.invenio.get_token(service=to, connect=True)  # type: ignore
         except Exception as e:
             raise_error(str(e))
     # Check that the pipeline is up-to-date, limiting the check to the stage

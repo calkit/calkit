@@ -96,6 +96,9 @@ jobs:
       HF_CLIENT_SECRET: ${{ secrets.HF_CLIENT_SECRET }}
       BOX_CLIENT_ID: ${{ secrets.BOX_CLIENT_ID }}
       BOX_CLIENT_SECRET: ${{ secrets.BOX_CLIENT_SECRET }}
+      CALTECHDATA_CLIENT_ID: ${{ secrets.CALTECHDATA_CLIENT_ID }}
+      CALTECHDATA_CLIENT_SECRET: ${{ secrets.CALTECHDATA_CLIENT_SECRET }}
+      CALTECHDATA_URL: https://data.caltech.edu
       GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
     steps:
       - name: Checkout

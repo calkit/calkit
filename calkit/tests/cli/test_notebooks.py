@@ -286,6 +286,43 @@ def test_check_env_kernel_julia(tmp_dir):
         capture_output=True,
     )
     assert res.returncode == 0, res.stderr.decode()[-3000:]
+    # IJulia that's in the depot but was never built gets built: a copy of
+    # the package without its build output, in a depot ahead of the shared
+    # one, stands in for one another process installed and hasn't built yet
+    env_dir = os.path.dirname(
+        calkit.load_calkit_info()["environments"]["main"]["path"]
+    )
+    package_dir = subprocess.check_output(
+        [
+            calkit.julia.get_julia_exe(),
+            "+1.11",
+            "--startup-file=no",
+            f"--project={env_dir or '.'}",
+            "-e",
+            'print(dirname(dirname(Base.find_package("IJulia"))))',
+        ],
+        text=True,
+    ).strip()
+    assert os.path.isfile(os.path.join(package_dir, "deps", "deps.jl"))
+    depot = os.path.join(os.getcwd(), "julia-depot")
+    unbuilt_dir = os.path.join(
+        depot, "packages", "IJulia", os.path.basename(package_dir)
+    )
+    shutil.copytree(
+        package_dir, unbuilt_dir, ignore=shutil.ignore_patterns("deps.jl")
+    )
+    res = subprocess.run(
+        ["calkit", "nb", "check-kernel", "-e", "main"],
+        capture_output=True,
+        env=os.environ.copy()
+        | {
+            "JULIA_DEPOT_PATH": os.pathsep.join(
+                [depot, os.path.join(os.path.expanduser("~"), ".julia")]
+            )
+        },
+    )
+    assert res.returncode == 0, res.stderr.decode()[-3000:]
+    assert os.path.isfile(os.path.join(unbuilt_dir, "deps", "deps.jl"))
 
 
 @pytest.mark.xdist_group("texlive")

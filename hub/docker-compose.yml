@@ -123,6 +123,9 @@ services:
       - HF_CLIENT_SECRET=${HF_CLIENT_SECRET:-}
       - BOX_CLIENT_ID=${BOX_CLIENT_ID:-}
       - BOX_CLIENT_SECRET=${BOX_CLIENT_SECRET:-}
+      - CALTECHDATA_CLIENT_ID=${CALTECHDATA_CLIENT_ID:-}
+      - CALTECHDATA_CLIENT_SECRET=${CALTECHDATA_CLIENT_SECRET:-}
+      - CALTECHDATA_URL=${CALTECHDATA_URL:-}
 
   backend:
     image: '${DOCKER_IMAGE_BACKEND?Variable not set}:${TAG-latest}'
@@ -195,6 +198,9 @@ services:
       - HF_CLIENT_SECRET=${HF_CLIENT_SECRET:-}
       - BOX_CLIENT_ID=${BOX_CLIENT_ID:-}
       - BOX_CLIENT_SECRET=${BOX_CLIENT_SECRET:-}
+      - CALTECHDATA_CLIENT_ID=${CALTECHDATA_CLIENT_ID:-}
+      - CALTECHDATA_CLIENT_SECRET=${CALTECHDATA_CLIENT_SECRET:-}
+      - CALTECHDATA_URL=${CALTECHDATA_URL:-}
       - GOOGLE_CREDENTIALS=${GOOGLE_CREDENTIALS-}
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
     # Wipe stale per-worker metric files from a previous run so restarts
@@ -333,6 +339,9 @@ services:
       - HF_CLIENT_SECRET=${HF_CLIENT_SECRET:-}
       - BOX_CLIENT_ID=${BOX_CLIENT_ID:-}
       - BOX_CLIENT_SECRET=${BOX_CLIENT_SECRET:-}
+      - CALTECHDATA_CLIENT_ID=${CALTECHDATA_CLIENT_ID:-}
+      - CALTECHDATA_CLIENT_SECRET=${CALTECHDATA_CLIENT_SECRET:-}
+      - CALTECHDATA_URL=${CALTECHDATA_URL:-}
       - GOOGLE_CREDENTIALS=${GOOGLE_CREDENTIALS-}
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
     command: ["rq", "worker", "--url", "${REDIS_URL:-redis://cache:6379/0}", "warm"]
@@ -405,6 +414,9 @@ services:
       - HF_CLIENT_SECRET=${HF_CLIENT_SECRET:-}
       - BOX_CLIENT_ID=${BOX_CLIENT_ID:-}
       - BOX_CLIENT_SECRET=${BOX_CLIENT_SECRET:-}
+      - CALTECHDATA_CLIENT_ID=${CALTECHDATA_CLIENT_ID:-}
+      - CALTECHDATA_CLIENT_SECRET=${CALTECHDATA_CLIENT_SECRET:-}
+      - CALTECHDATA_URL=${CALTECHDATA_URL:-}
       - GOOGLE_CREDENTIALS=${GOOGLE_CREDENTIALS-}
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
     # Wipe stale per-worker metric files from a previous run so restarts

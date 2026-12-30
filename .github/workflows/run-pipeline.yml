@@ -106,7 +106,7 @@ jobs:
           # too; what depends on them still runs, from their last results
           run_args: >-
             --skip find-calkit-projects --skip find-calkit-papers
-            --skip traction
+            --skip traction --skip github-engagement --skip pypi-downloads
 
   # Which examples a pull request could make stale: all of them if it changes
   # Calkit itself, apart from its tests, or how they're run, and otherwise

@@ -882,6 +882,37 @@ def test_start_job(tmp_path, monkeypatch):
     (analysis / "calkit.yaml").write_text("owner: me\nname: other\n")
     with pytest.raises(ValueError, match="already a Git repo"):
         start_job(create)
+    # Unless it's connected as it is, keeping what isn't saved in it out
+    # of what's pushed
+    connect = calkit_cmd + ["update", "hub", "http://localhost:5173"]
+    connect += ["--create-repo", "--public"]
+    as_is = start_job(create | {"project": "me/other", "isRepo": True})
+    assert as_is["then"] == [creating["then"][1], calkit_cmd + ["push"]]
+    assert as_is["steps"] == ["Signing in", "Importing paper", "Saving"]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
+    # One that isn't a project on a hub yet is made one first, e.g., one
+    # initialized in an editor
+    (analysis / "calkit.yaml").write_text("name: other\n")
+    as_is = start_job(create | {"project": "me/other", "isRepo": True})
+    assert as_is["then"] == [
+        calkit_cmd + ["init"],
+        connect,
+        creating["then"][1],
+        calkit_cmd + ["push"],
+    ]
+    assert as_is["steps"] == [
+        "Signing in",
+        "Setting up project",
+        "Connecting project",
+        "Importing paper",
+        "Saving",
+    ]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
+    (analysis / ".dvc").mkdir()
+    (analysis / ".dvc" / "config").write_text("")
+    as_is = start_job(create | {"isRepo": True, "isPublic": False})
+    assert as_is["then"][0] == connect[:-1]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
     (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
     for bad, error in [
         ({"location": str(project)}, "already a Git repo"),
@@ -1864,11 +1895,24 @@ def test_choose_folder(tmp_path, monkeypatch):
         return choose_folder("Select a folder for proj")
 
     # The prompt goes in the environment, so nothing in it is run
-    assert run(f"{analysis}/\n") == {"path": str(analysis), "empty": False}
+    chosen = {"path": str(analysis), "empty": False, "project": None}
+    assert run(f"{analysis}/\n") == chosen
     assert calls[-1][1] == "Select a folder for proj"
-    assert run(f"{empty}\n") == {"path": str(empty), "empty": True}
+    assert run(f"{empty}\n") == chosen | {"path": str(empty), "empty": True}
     # Cancelled
-    assert run("", returncode=1) == {"path": None, "empty": True}
+    assert run("", returncode=1) == chosen | {"path": None, "empty": True}
+    # A repo says which project it is, or would be made, with its owner
+    # where its calkit.yaml or remote names one
+    git = ["git", "-C", str(analysis)]
+    subprocess.check_call([*git, "init", "-q"])
+    assert run(f"{analysis}\n") == chosen | {"project": "analysis"}
+    (analysis / "calkit.yaml").write_text("name: dye\n")
+    assert run(f"{analysis}\n") == chosen | {"project": "dye"}
+    url = "https://github.com/someone/dye-fading.git"
+    subprocess.check_call([*git, "remote", "add", "origin", url])
+    assert run(f"{analysis}\n") == chosen | {"project": "someone/dye"}
+    (analysis / "calkit.yaml").write_text("owner: lab\nname: dye\n")
+    assert run(f"{analysis}\n") == chosen | {"project": "lab/dye"}
 
     def missing(cmd, **kwargs):
         raise FileNotFoundError(cmd[0])

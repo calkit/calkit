@@ -43,6 +43,7 @@ import {
   getRunPlace,
   syncing,
   openPanel,
+  openPanelWithFolder,
   drawPanelActions,
   drawPanelOrigins,
 } from "./index";
@@ -582,6 +583,9 @@ export function showInRail(citation: Citation): void {
   element.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+// What stopped a folder being selected for a paper with no project
+let folderProblem: { text: string; connect: boolean } | null = null;
+
 export function drawRail(): void {
   // One of the pipeline's runs, opening its log, or GitHub's page for it
   const renderRunItem = (link: OverleafLinkPublic, run: PipelineRun) => {
@@ -627,6 +631,44 @@ export function drawRail(): void {
         )
       : el("div", { class: "item" }, parts);
   };
+  // The folder with the analysis behind a paper that has no project yet,
+  // selected in this machine's own dialog, then the panel to make it one
+  const selectFolder = async () => {
+    folderProblem = null;
+    const status = await send({ type: "local.status" }).catch(
+      (): { permitted: boolean; version?: string; error?: string } => ({
+        permitted: false,
+      }),
+    );
+    if (!status.version) {
+      folderProblem = {
+        text: status.permitted
+          ? `${status.error ?? "Calkit on this machine didn't answer"}.`
+          : "Connect the extension to Calkit on this machine.",
+        connect: true,
+      };
+      drawRail();
+      return;
+    }
+    try {
+      const chosen = await send({
+        type: "local.chooseFolder",
+        prompt: "Select analysis folder",
+      });
+      if (chosen.path && currentProjectId) {
+        openPanelWithFolder(currentProjectId, {
+          path: chosen.path,
+          project: chosen.project,
+        });
+      }
+    } catch (e) {
+      folderProblem = {
+        text: e instanceof Error ? e.message : String(e),
+        connect: false,
+      };
+    }
+    drawRail();
+  };
   drawRailDot();
   if (!railPane) {
     return;
@@ -646,11 +688,32 @@ export function drawRail(): void {
       el("div", { class: "actions" }, [
         el("button", {
           class: "action",
-          text: "Link",
+          text: "Select analysis folder",
+          title: "Link it to the code and data on this machine",
+          onClick: () => void selectFolder(),
+        }),
+        el("button", {
+          class: "action secondary",
+          text: "Select project",
+          title: "Add it to a project you already have",
           onClick: () => currentProjectId && openPanel(currentProjectId),
         }),
       ]),
     );
+    if (folderProblem) {
+      body.append(
+        el("div", { class: "row small" }, [
+          el("div", { class: "grow", text: folderProblem.text }),
+          folderProblem.connect
+            ? el("button", {
+                class: "action secondary",
+                text: "Connect",
+                onClick: () => void send({ type: "local.openConnect" }),
+              })
+            : null,
+        ]),
+      );
+    }
     return;
   }
   const base = projectUrl(

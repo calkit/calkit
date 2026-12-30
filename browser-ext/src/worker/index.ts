@@ -993,6 +993,7 @@ async function handle(
           path: message.path,
           docKind: message.kind,
           isPublic: message.isPublic,
+          isRepo: message.isRepo,
         }),
       );
       const made = job.result as { path: string; project: string };

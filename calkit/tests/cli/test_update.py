@@ -900,9 +900,13 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     # What looking up the user raises, and whether each lookup could log in
     user_error: dict[str, Exception | None] = {"error": None}
     login_allowed: list[bool] = []
+    # The API each lookup of the user would have gone to
+    apis_asked: list[str] = []
+    monkeypatch.delenv("CALKIT_HUB", raising=False)
 
     def get(path, params=None, allow_login=True, **kwargs):
         if path == "/user":
+            apis_asked.append(calkit.hub.get_base_url())
             login_allowed.append(allow_login)
             if user_error["error"] is not None:
                 raise user_error["error"]
@@ -980,6 +984,8 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     assert "already exists" in result.output
     assert len(posted) == n_posted
     assert calkit.load_calkit_info()["hub"] == "https://hub.test"
+    # The hub named is the one asked, though calkit.yaml didn't say so yet
+    assert apis_asked[-1] == "https://api.hub.test"
     assert "Meanwhile" not in git("log", "--format=%s")
     # An org's repo already on the hub is found by its URL, and the remote
     # is named for the account that owns it there, which is lowercase

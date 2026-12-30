@@ -583,46 +583,158 @@ def get_storage_locations_for_project(
     return get_project_storage_locations(cast(Session, session), project)
 
 
+def get_import_source(dvc_out: dict[str, Any]) -> tuple[str, str] | None:
+    """The owner and name of the Calkit project a DVC output was imported
+    from, which its ``remote`` names, or None if it wasn't.
+    """
+    remote = str(dvc_out.get("remote") or "")
+    if not remote.startswith("calkit:") or "/" not in remote:
+        return None
+    owner_name, project_name = remote[len("calkit:") :].split("/", 1)
+    return owner_name, project_name
+
+
+def get_file_import_sources(
+    tree: RepoTree, path: str, dvc_lock_outs: dict[str, Any]
+) -> list[tuple[str, str]]:
+    """The projects a file's bytes may be from, if they aren't this one's, so
+    who can read it depends on them too.
+    """
+    path = normalize_artifact_path(path)
+    outs = [dvc_lock_outs.get(path)]
+    if tree.is_file(path + ".dvc"):
+        # One that can't be read, e.g., with merge conflicts, names none
+        try:
+            pointer = _yaml_load(tree.read_text(path + ".dvc"))
+        except (yaml.YAMLError, UnicodeDecodeError, HTTPException) as e:
+            logger.warning(f"Failed to read {path}.dvc: {e}")
+            pointer = None
+        pointer_outs = pointer.get("outs") if isinstance(pointer, dict) else []
+        if isinstance(pointer_outs, list):
+            outs += pointer_outs
+    sources = [get_import_source(o) for o in outs if isinstance(o, dict)]
+    return [source for source in sources if source is not None]
+
+
+def get_import_storage_locations(
+    session: Session,
+    owner_name: str,
+    project_name: str,
+    current_user: User | None,
+) -> list[ProjectStorage] | None:
+    """Every storage an import's source project may have it in, or None if
+    ``current_user``, or anyone when it's None, can't read that project.
+
+    Worked out once per session, since a page can have many imports from one
+    project, and working out access can mean asking GitHub.
+    """
+    found: dict[Any, list[ProjectStorage] | None] = session.info.setdefault(
+        "import_storage_locations", {}
+    )
+    key = (
+        current_user.id if current_user is not None else None,
+        owner_name.lower(),
+        project_name.lower(),
+    )
+    if key not in found:
+        try:
+            source = find_project(session, owner_name, project_name)
+            # Anyone can read a public one, so there's no need to ask GitHub
+            # about them, but one nested in it may not be as public
+            if (
+                source is None
+                or not source.is_public
+                or source.superproject_id is not None
+            ):
+                source = get_project(
+                    session=session,
+                    owner_name=owner_name,
+                    project_name=project_name,
+                    current_user=current_user,
+                    min_access_level="read",
+                )
+        except HTTPException as e:
+            logger.info(
+                f"Can't read import from {owner_name}/{project_name}: "
+                f"{e.detail}"
+            )
+            found[key] = None
+        else:
+            found[key] = get_storage_locations_for_project(source)
+    return found[key]
+
+
+def load_import_sources(
+    session: Session,
+    tree: RepoTree,
+    paths: list[str],
+    dvc_lock_outs: dict[str, Any],
+    current_user: User | None,
+) -> None:
+    """Work out where files' imports are before reading them on worker
+    threads, which can't use the session.
+    """
+    for path in paths:
+        for owner_name, project_name in get_file_import_sources(
+            tree, path, dvc_lock_outs
+        ):
+            get_import_storage_locations(
+                session, owner_name, project_name, current_user
+            )
+
+
 def find_out_object(
     project: Project,
     dvc_out: dict[str, Any],
     storage_locations: list[ProjectStorage] | None = None,
+    *,
+    current_user: User | None,
 ) -> tuple[ProjectStorage, str] | None:
     """Where a DVC output's bytes sit in storage, or None if not pushed.
 
     An output imported from another Calkit project is a pointer whose
     ``remote`` names that project (``calkit:owner/project``) and is
     ``push: false``, so its bytes only ever live in the source project's
-    storage locations. That is where such a lookup goes; anything else is
+    storage locations. That is where such a lookup goes, if ``current_user``
+    can read that project, or anyone can when it's None; anything else is
     looked up in ``storage_locations``, which default to this project's.
+
+    On a worker thread, ``load_import_sources`` must come first.
     """
     md5 = dvc_out.get("md5")
     if not md5:
         return None
-    remote = str(dvc_out.get("remote") or "")
-    if remote.startswith("calkit:") and "/" in remote:
-        owner_name, project_name = remote[len("calkit:") :].split("/", 1)
-        # A session of its own, since this may run on a worker thread
-        with Session(engine) as session:
-            try:
-                source: Project | None = get_project(
-                    session=session,
-                    owner_name=owner_name,
-                    project_name=project_name,
+    source_names = get_import_source(dvc_out)
+    if source_names is not None and [n.lower() for n in source_names] != [
+        project.owner_account_name.lower(),
+        project.address.lower(),
+    ]:
+        owner_name, project_name = source_names
+        state = sqlalchemy.inspect(project, raiseerr=False)
+        session = state.session if state is not None else None
+        if session is not None:
+            source_storage_locations = get_import_storage_locations(
+                session, owner_name, project_name, current_user
+            )
+        else:
+            # Not from the database, so there's no session to use
+            with Session(engine) as session:
+                source_storage_locations = get_import_storage_locations(
+                    session,
+                    owner_name,
+                    project_name,
+                    session.get(User, current_user.id)
+                    if current_user is not None
+                    else None,
                 )
-            except HTTPException:
-                source = None
-            source_storage_locations = (
-                get_storage_locations_for_project(source)
-                if source is not None
-                else [get_internal_storage()]
-            )
-            return find_md5_object(
-                owner_name=owner_name,
-                project_name=project_name,
-                md5=md5,
-                storage_locations=source_storage_locations,
-            )
+        if source_storage_locations is None:
+            return None
+        return find_md5_object(
+            owner_name=owner_name,
+            project_name=project_name,
+            md5=md5,
+            storage_locations=source_storage_locations,
+        )
     if storage_locations is None:
         storage_locations = get_storage_locations_for_project(project)
     return find_md5_object(
@@ -693,7 +805,8 @@ def read_project_file(
     path: str,
     max_bytes: int,
     session: Session | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
     dvc_only: bool = False,
     dvc_outs: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
@@ -750,7 +863,9 @@ def read_project_file(
             current_user=current_user,
             min_access_level="read",
         )
-    found = find_out_object(project=project, dvc_out=out)
+    found = find_out_object(
+        project=project, dvc_out=out, current_user=current_user
+    )
     if found is None:
         where = (
             f"{remote[len('calkit:') :]}'s storage"
@@ -878,11 +993,14 @@ def get_contents_from_repo(
     repo: git.Repo,
     path: str | None = None,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
         tree=get_repo_tree_for_ref(repo, ref, path=project.path),
         path=path,
+        current_user=current_user,
     )
 
 
@@ -2107,12 +2225,17 @@ def get_contents_from_tree(
     zip_path_map: dict | None = None,
     dvc_lock: dict | None = None,
     storage_locations: list[ProjectStorage] | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     """Get a file or directory listing from a tree.
 
     DVC objects are looked up in ``storage_locations``, which default to the
     project's, looked up through the session it was loaded in. Callers on a
     worker thread must pass them.
+
+    A file imported from another project has no content or URL unless
+    ``current_user``, or anyone if it's None, can read that project.
     """
     owner_name = project.owner_account_name
     project_name = project.address
@@ -2447,6 +2570,7 @@ def get_contents_from_tree(
                 project=project,
                 dvc_out=dvc_out,
                 storage_locations=storage_locations,
+                current_user=current_user,
             )
             if found is not None:
                 url = get_project_object_url(
@@ -2492,6 +2616,7 @@ def get_contents_from_tree(
                 project=project,
                 dvc_out=dvc_out,
                 storage_locations=storage_locations,
+                current_user=current_user,
             )
             url = (
                 get_project_object_url(
@@ -2561,6 +2686,8 @@ def get_ck_info_for_ref(
             repo=repo,
             path="calkit.yaml",
             ref=ref,
+            # Always in Git, so never imported from a project to check
+            current_user=None,
         )
     except HTTPException as e:
         if e.status_code == 404:
@@ -2601,6 +2728,8 @@ def get_figure_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Figure:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     figures = ck_info.get("figures", [])
@@ -2612,6 +2741,7 @@ def get_figure_from_repo(
                 repo=repo,
                 path=fig["path"],
                 ref=ref,
+                current_user=current_user,
             )
             fig["content"] = item.content
             fig["url"] = item.url
@@ -2625,6 +2755,8 @@ def get_publication_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Publication:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     publications = ck_info.get("publications", [])
@@ -2636,6 +2768,7 @@ def get_publication_from_repo(
                 repo=repo,
                 path=pub["path"],
                 ref=ref,
+                current_user=current_user,
             )
             pub["content"] = item.content
             pub["storage"] = item.storage
@@ -2808,6 +2941,8 @@ def get_notebook_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Notebook:
     """Get a notebook from a project's repo, fetching its HTML export if it
     exists.
@@ -2830,6 +2965,7 @@ def get_notebook_from_repo(
         repo=repo,
         path=path,
         ref=ref,
+        current_user=current_user,
     )
     # A marimo notebook is a Python module, and running it produces an app
     # rather than an executed copy of itself, so there's no HTML export to
@@ -2845,6 +2981,7 @@ def get_notebook_from_repo(
                     repo=repo,
                     path=html_path,
                     ref=ref,
+                    current_user=current_user,
                 )
                 notebook["output_format"] = "html"
                 break

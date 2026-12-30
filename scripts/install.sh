@@ -114,12 +114,12 @@ if [ "$OFFICE" = 1 ]; then
     # Trusting the certificate can ask for a password, which needs the
     # terminal's input when this script is piped into sh
     if (exec </dev/tty) 2>/dev/null; then
-        calkit office install </dev/tty
+        calkit office link install </dev/tty
     else
-        calkit office install
+        calkit office link install
     fi
     if [ $? -ne 0 ]; then
-        echo "⚠️ Failed to set up Calkit for the PowerPoint add-in; run 'calkit office install' to try again"
+        echo "⚠️ Failed to set up Calkit for the PowerPoint add-in; run 'calkit office link install' to try again"
     fi
 fi
 

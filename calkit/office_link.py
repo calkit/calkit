@@ -16,7 +16,7 @@ other sites can't drive this machine through it. Of the browser link's
 requests, it answers only those the add-in sends.
 
 Run as ``python -m calkit.office_link``, as it's started at login, which
-skips the CLI, or with ``calkit office link``.
+skips the CLI, or with ``calkit office link start``.
 """
 
 from __future__ import annotations
@@ -542,7 +542,7 @@ def make_server(
     if cert_paths is None:
         raise ValueError(
             "No certificate for localhost; set one up with "
-            "'calkit office install'"
+            "'calkit office link install'"
         )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(*cert_paths)

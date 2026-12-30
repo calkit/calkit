@@ -53,7 +53,7 @@ export interface Pipeline {
 
 /**
  * A shape, or a value in its text, showing what one or more of the
- * project's files have, as `calkit office link-pptx` finds them.
+ * project's files have, as `calkit office connect-pptx` finds them.
  */
 export interface LinkSuggestion {
   slide: number;

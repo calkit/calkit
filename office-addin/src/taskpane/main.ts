@@ -408,7 +408,7 @@ function renderSignIn(): HTMLElement {
       text:
         state.localVersion && state.project
           ? `${getProjectName(state.project)} isn't on this machine.`
-          : "Or run 'calkit office install' to use projects on this machine.",
+          : "Or run 'calkit office link install' to use projects on this machine.",
     }),
     ...(state.localVersion
       ? [
@@ -1185,7 +1185,7 @@ function renderProject(panel: HTMLElement, project: ProjectRef): void {
     children.push(
       el("div", {
         class: "notice",
-        text: "Run 'calkit office install' to open, run, and save this project from here.",
+        text: "Run 'calkit office link install' to open, run, and save this project from here.",
       }),
     );
     panel.replaceChildren(...children);
@@ -1390,7 +1390,7 @@ function renderFindComponents(project: ProjectRef): HTMLElement {
         renderSuggestions(suggestions, found);
         return suggestions.length
           ? `Found ${suggestions.length}`
-          : "Nothing unlinked matches the project";
+          : "Nothing else matches the project";
       }),
     {
       class: "small",
@@ -1447,9 +1447,9 @@ function renderSuggestions(
     return { s, check, pick, row };
   });
   const link = button(
-    "Link",
+    "Connect",
     () =>
-      act("Linking", async () => {
+      act("Connecting", async () => {
         let n = 0;
         for (const { s, check, pick } of rows) {
           if (!check.checked || pick?.value === "") {
@@ -1467,9 +1467,9 @@ function renderSuggestions(
         }
         node.replaceChildren();
         await refreshSelection();
-        return `Linked ${n}`;
+        return `Connected ${n}`;
       }),
-    { class: "small primary", title: "Link the ones checked" },
+    { class: "small primary", title: "Connect the ones checked" },
   );
   node.replaceChildren(
     el(

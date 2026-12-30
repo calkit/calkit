@@ -17,8 +17,8 @@ fill in, so a deck can be updated from either side.
 A value in a sentence is recorded in its shape's `CALKIT_VALUES` tag,
 since Office.js can't make or read fields,
 and Calkit turns it into a field when it updates or exports the deck.
-With `calkit office link` running, it also works with projects on this
-machine, unpushed changes included.
+With Calkit's link running, from `calkit office link install`,
+it also works with projects on this machine, unpushed changes included.
 A deck can show several projects, each updated from its own checkout or the
 hub, and each shape's `CALKIT_SOURCES` tag records which version it shows.
 
@@ -116,7 +116,7 @@ all using the same `/office/manifest.xml`.
 
 ### With the Calkit CLI
 
-`calkit office install` installs the manifest for PowerPoint on a Mac,
+`calkit office link install` installs the manifest for PowerPoint on a Mac,
 or says how to upload it elsewhere,
 and sets up the local link.
 This is enough for individuals and needs no review by Microsoft.

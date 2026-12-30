@@ -35,7 +35,7 @@ To add figures, values, and tables to a deck:
   **In text**.
 - **After the fact**, for a deck with plots pasted in and numbers typed,
   select **Find components** in the add-in,
-  or close the deck and run `calkit office link-pptx` on it,
+  or close the deck and run `calkit office connect-pptx` on it,
   which finds what matches the project's files and links it.
 - **With an agent**, e.g., Claude Code with the Calkit plugin,
   ask for slides of the results, or run `/calkit:build-pptx`.

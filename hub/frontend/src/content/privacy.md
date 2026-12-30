@@ -402,9 +402,11 @@ for every add-in, and Microsoft's own policies cover PowerPoint.
 
 ### Calkit on your computer
 
-If you install Calkit's link for the add-in, with `calkit office install`,
-or start it with `calkit office link`, Calkit on your computer answers the
-add-in over an encrypted connection to `localhost`,
+If you install Calkit's link for the add-in,
+with `calkit office link install`,
+or start it with `calkit office link start`,
+Calkit on your computer answers the add-in
+over an encrypted connection to `localhost`,
 without going through a hub.
 It answers only pages from the hosts that can serve the add-in,
 i.e., calkit.io, the hub you use, and those you list,
@@ -419,7 +421,7 @@ and only what the add-in asks for:
   commands do from a terminal.
 
 It keeps its certificates and a log of errors in `~/.calkit/office-link`.
-`calkit office uninstall` removes it.
+`calkit office link uninstall` removes it.
 
 ## Your choices and rights
 

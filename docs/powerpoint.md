@@ -169,16 +169,16 @@ For each linked shape, it shows the project and version it's from and:
 
 `--json` prints the same as JSON.
 
-## Linking what a deck already shows
+## Connecting what a deck already shows
 
 <!-- TODO: needs human review -->
 
 A deck made the usual way,
 with plots pasted in, tables typed out, and numbers copied into sentences,
-can be linked without putting anything in again:
+can be connected to the project without putting anything in again:
 
 ```sh
-calkit office link-pptx slides/deck.pptx
+calkit office connect-pptx slides/deck.pptx
 ```
 
 It finds:
@@ -191,11 +191,11 @@ It finds:
   A text box showing only the number is linked whole,
   and one in a sentence becomes a field.
 
-It lists what it found and links it once you confirm,
+It lists what it found and connects it once you confirm,
 or right away with `--yes`.
 Anything matching more than one file,
-e.g., two figures with the same image, is listed but not linked.
-`--json` prints what matched without linking anything.
+e.g., two figures with the same image, is listed but not connected.
+`--json` prints what matched without connecting anything.
 The project's figures, tables, and results files are those it declares,
 those detected in it, and those its stages write.
 
@@ -234,9 +234,9 @@ In the Calkit add-in's task pane:
   makes it, whether there's a newer version,
   and whether it's out of date in its project.
 - **Find components**, with a project on this machine, finds what the deck
-  shows from the project as `calkit office link-pptx` does,
+  shows from the project as `calkit office connect-pptx` does,
   for the deck as it's open, unsaved changes included,
-  with each match to check before linking it.
+  with each match to check before connecting it.
 
 ## Exporting a deck in the pipeline
 
@@ -292,7 +292,7 @@ i.e., the ones directly in `~/calkit` or `~/dev`, or on the hub.
 Set it up once with:
 
 ```sh
-calkit office install
+calkit office link install
 ```
 
 or by passing `--office` to the
@@ -311,12 +311,12 @@ This:
   and whenever Calkit is upgraded.
 
 Restart PowerPoint afterwards.
-`calkit office status` says whether it's all set up
+`calkit office link status` says whether it's all set up
 and the link is running the Calkit installed.
-Running `calkit office install` again restarts the link,
+Running `calkit office link install` again restarts the link,
 without asking to trust the certificate again.
-`calkit office uninstall` undoes all of it.
-To run the link yourself instead, run `calkit office link`.
+`calkit office link uninstall` undoes all of it.
+To run the link yourself instead, run `calkit office link start`.
 
 The link listens on https://localhost:43117 and only answers the add-in,
 i.e., HTTPS pages from calkit.io, the hub you use, or the add-in's

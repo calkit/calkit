@@ -12,6 +12,12 @@ from calkit.cli import raise_error, warn
 from calkit.office_link import DEFAULT_PORT
 
 office_app = typer.Typer(no_args_is_help=True)
+link_app = typer.Typer(no_args_is_help=True)
+office_app.add_typer(
+    link_app,
+    name="link",
+    help="Link the PowerPoint add-in to Calkit on this machine.",
+)
 
 
 @office_app.command(
@@ -316,13 +322,13 @@ def _check_not_open(path: str) -> None:
         )
 
 
-@office_app.command(name="link-pptx")
-def link_pptx(
-    source: Annotated[str, typer.Argument(help="PowerPoint file to link.")],
+@office_app.command(name="connect-pptx")
+def connect_pptx(
+    source: Annotated[str, typer.Argument(help="PowerPoint file to connect.")],
     output: Annotated[
         str | None,
         typer.Option(
-            "--output", "-o", help="File to write (default: link in place)."
+            "--output", "-o", help="File to write (default: in place)."
         ),
     ] = None,
     project_dir: Annotated[
@@ -333,19 +339,19 @@ def link_pptx(
         ),
     ] = ".",
     yes: Annotated[
-        bool, typer.Option("--yes", "-y", help="Link without asking.")
+        bool, typer.Option("--yes", "-y", help="Connect without asking.")
     ] = False,
     as_json: Annotated[
         bool,
         typer.Option(
-            "--json", help="Print what matches as JSON, linking nothing."
+            "--json", help="Print what matches as JSON, connecting nothing."
         ),
     ] = False,
 ) -> None:
-    """Link the pictures, tables, and numbers a deck already shows to the
-    project's figures, tables, and results with the same content.
+    """Connect the pictures, tables, and numbers a deck already shows to the
+    project's files with the same content, so they can be updated.
 
-    What matches more than one file is listed, not linked.
+    What matches more than one file is listed, not connected.
     """
     import sys
 
@@ -365,7 +371,7 @@ def link_pptx(
     for s in found:
         what = f"'{s.text}' in {s.where}" if s.inline else s.where
         if s.ambiguous:
-            typer.echo(f"{what} matches several, so it's not linked:")
+            typer.echo(f"{what} matches several, so it's not connected:")
             for c in s.candidates:
                 typer.echo(f"  {c.tag}")
         else:
@@ -375,9 +381,9 @@ def link_pptx(
         return
     n = len(linkable)
     if not yes and not (
-        sys.stdin.isatty() and typer.confirm(f"Link {n}?", default=True)
+        sys.stdin.isatty() and typer.confirm(f"Connect {n}?", default=True)
     ):
-        typer.echo("Linked nothing; pass --yes to link without asking")
+        typer.echo("Connected nothing; pass --yes to connect without asking")
         return
     _check_not_open(source if output is None else output)
     try:
@@ -386,18 +392,16 @@ def link_pptx(
         )
     except (OSError, ValueError) as e:
         raise_error(str(e))
-    typer.echo(f"Linked {len(done)} in {output or source}")
+    typer.echo(f"Connected {len(done)} in {output or source}")
 
 
-@office_app.command(name="link")
-def link(
+@link_app.command(name="start")
+def start_link(
     port: Annotated[
         int, typer.Option("--port", help="Port to listen on.")
     ] = DEFAULT_PORT,
 ) -> None:
-    """Let the PowerPoint add-in work with projects on this machine until
-    stopped.
-    """
+    """Run the link in the foreground, e.g., inside tmux."""
     from calkit.office_link import serve
 
     try:
@@ -407,11 +411,11 @@ def link(
     except KeyboardInterrupt:
         return
     if upgraded:
-        typer.echo("Calkit upgraded; run 'calkit office link' again")
+        typer.echo("Calkit upgraded; run 'calkit office link start' again")
 
 
-@office_app.command(name="install")
-def install(
+@link_app.command(name="install")
+def install_link(
     manifest: Annotated[
         str | None,
         typer.Option(
@@ -420,9 +424,7 @@ def install(
         ),
     ] = None,
 ) -> None:
-    """Set up the PowerPoint add-in to work with projects on this machine,
-    starting its link now and at login.
-    """
+    """Add the add-in to PowerPoint and start the link, now and at login."""
     import subprocess
 
     import calkit.hub
@@ -479,17 +481,15 @@ def install(
     except (OSError, ValueError) as e:
         raise_error(str(e))
     if started is None:
-        typer.echo("Start link with 'calkit office link'")
+        typer.echo("Start link with 'calkit office link start'")
     else:
         typer.echo(f"Link started, and starts at login: {started}")
     typer.echo("Restart PowerPoint to use add-in")
 
 
-@office_app.command(name="status")
-def status() -> None:
-    """Check whether the PowerPoint add-in can work with projects on this
-    machine.
-    """
+@link_app.command(name="status")
+def show_link_status() -> None:
+    """Check whether the add-in can reach Calkit on this machine."""
     from calkit.office_link import get_status
 
     status = get_status()
@@ -498,19 +498,19 @@ def status() -> None:
     calkit.echo(f"Starts at login: {status['login_path'] or 'no'}")
     if status["error"] is not None:
         raise_error(
-            f"{status['error']}; run 'calkit office install' to set it up"
+            f"{status['error']}; run 'calkit office link install' to set it up"
         )
     if status["version"] != calkit.__version__:
         raise_error(
             f"Link runs Calkit {status['version']}, not "
-            f"{calkit.__version__}; run 'calkit office install' to restart it"
+            f"{calkit.__version__}; run 'calkit office link install' to restart it"
         )
     calkit.echo(f"Link running Calkit {status['version']}")
 
 
-@office_app.command(name="uninstall")
-def uninstall() -> None:
-    """Undo 'calkit office install'."""
+@link_app.command(name="uninstall")
+def uninstall_link() -> None:
+    """Remove the add-in from PowerPoint and stop the link."""
     import os
     import shutil
     import subprocess

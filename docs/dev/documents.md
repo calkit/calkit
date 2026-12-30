@@ -459,7 +459,9 @@ so the add-in's search for what a deck already shows is
 **Find components**, and the tag is `CALKIT_COMPONENT`, not
 `CALKIT_LINK`.
 The `calkit:` URI a component is recorded with is still called its link
-in the code, e.g., `calkit office link-pptx`.
+in the code, e.g., `calkit.pptx_links`,
+but the command that records them on what a deck already shows is
+`calkit office connect-pptx`, since it has nothing to do with that server.
 
 ### Inserting and updating while editing
 
@@ -507,7 +509,7 @@ It's a web page in PowerPoint's task pane, using Office.js.
   so Find components sends the deck as it's open, unsaved changes
   included, to the local link,
   which matches its pictures and numbers against the project's files,
-  as `calkit office link-pptx` does,
+  as `calkit office connect-pptx` does,
   and each match is linked only once confirmed.
 - **Working on the project from the deck.**
   Editing a figure means leaving the deck for its source,
@@ -527,13 +529,13 @@ The add-in's page runs in a browser sandbox,
 so it can't read files or run programs,
 and Office add-ins can't use the native messaging the browser extension
 uses.
-So `calkit office link` serves the browser extension's request handlers,
+So the link serves the browser extension's request handlers,
 plus the add-in's, over HTTPS on `localhost:43117`:
 
 - **HTTPS with a local certificate.**
   A page served over HTTPS can't reach plain HTTP,
   so the link makes its own certificate authority and a localhost
-  certificate, which `calkit office install` trusts.
+  certificate, which `calkit office link install` trusts.
   The certificate is reissued before it expires,
   and is valid for at most 397 days, the longest Apple accepts.
   Until it has its own, it uses the one the add-in's dev setup trusts,
@@ -548,13 +550,13 @@ plus the add-in's, over HTTPS on `localhost:43117`:
   A refused request's body is read first, if it's small,
   so the refusal isn't lost to a connection reset.
 - **Started at login.**
-  `calkit office install` trusts the certificate, sideloads the manifest,
+  `calkit office link install` trusts the certificate, sideloads the manifest,
   and starts the link at each login,
   with a launchd agent on macOS, which restarts it if it stops,
   or a Startup script on Windows.
   It runs as `python -m calkit.office_link`, skipping the CLI,
   and keeps its certificates and an error log in `~/.calkit/office-link`.
-  `calkit office uninstall` undoes it all.
+  `calkit office link uninstall` undoes it all.
 - **Optional.**
   Without it, the add-in works from the hub alone,
   which is what Microsoft's review needs,
@@ -571,7 +573,7 @@ with no review by Microsoft unless the manifest changes.
 Each hub's manifest has its own ID,
 a name-based UUID from the hub's URL,
 so a self-hosted hub's add-in can be installed beside calkit.io's.
-It's installed with `calkit office install`,
+It's installed with `calkit office link install`,
 deployed by an organization's Microsoft 365 admin from the manifest's URL,
 or listed in Microsoft Marketplace;
 `office-addin/README.md` has the steps.

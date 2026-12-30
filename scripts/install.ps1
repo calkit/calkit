@@ -67,7 +67,7 @@ if ($InstallCompletion) { if ($policy -notin @("RemoteSigned", "Unrestricted", "
 # one of its own
 if ($InstallBrowser -and ((& calkit --help | Out-String) -match "browser-link")) { & calkit browser-link install; if ($LASTEXITCODE -ne 0) { Write-Warning "Failed to set up Calkit for the browser extension; run 'calkit browser-link install' to try again" } }
 
-if ($InstallOffice) { Write-Host "Setting up Calkit for the PowerPoint add-in"; & calkit office install; if ($LASTEXITCODE -ne 0) { Write-Warning "Failed to set up Calkit for the PowerPoint add-in; run 'calkit office install' to try again" } }
+if ($InstallOffice) { Write-Host "Setting up Calkit for the PowerPoint add-in"; & calkit office link install; if ($LASTEXITCODE -ne 0) { Write-Warning "Failed to set up Calkit for the PowerPoint add-in; run 'calkit office link install' to try again" } }
 
 if ($InstallLink) { Write-Host "Linking this machine to the hub"; & calkit hub link install; if ($LASTEXITCODE -ne 0) { throw "Failed to link this machine; run 'calkit hub link install' to try again" } }
 

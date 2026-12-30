@@ -127,19 +127,19 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "results/stats.json doesn't exist" in result.output
 
 
-def test_link_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_connect_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from calkit.cli.main.core import app
     from calkit.pptx import Presentation
     from calkit.presentations import get_figure_tag
     from calkit.tests.test_pptx_links import make_linkable_project, strip_links
 
     def link(*args: str):
-        return CliRunner().invoke(app, ["office", "link-pptx", *args])
+        return CliRunner().invoke(app, ["office", "connect-pptx", *args])
 
     deck = make_linkable_project(tmp_path / "proj")
     strip_links(deck)
     monkeypatch.chdir(tmp_path / "proj")
-    # What matches is listed, and only linked when confirmed
+    # What matches is listed, and only connected when confirmed
     result = link("deck.pptx", "--json")
     assert result.exit_code == 0, result.output
     assert '"kind": "table"' in result.output
@@ -149,7 +149,7 @@ def test_link_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result.output
     )
     assert "'+1.33' in slide 1's 'TextBox 4'" in result.output
-    assert "Linked nothing" in result.output
+    assert "Connected nothing" in result.output
     assert not Presentation("deck.pptx").get_linked_shapes()
     # Not into a deck open in PowerPoint
     Path("~$deck.pptx").write_text("")
@@ -158,7 +158,7 @@ def test_link_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     os.remove("~$deck.pptx")
     result = link("deck.pptx", "-y")
     assert result.exit_code == 0, result.output
-    assert "Linked 4 in deck.pptx" in result.output
+    assert "Connected 4 in deck.pptx" in result.output
     assert len(Presentation("deck.pptx").get_linked_shapes()) == 4
     result = link("deck.pptx")
     assert "Nothing in deck.pptx matches" in result.output
@@ -195,7 +195,7 @@ def test_install_and_uninstall(
     # Makes a certificate and trusts it, sideloads the add-in, and starts
     # the link at login
     result = CliRunner().invoke(
-        app, ["office", "install", "--manifest", str(manifest)]
+        app, ["office", "link", "install", "--manifest", str(manifest)]
     )
     assert result.exit_code == 0, result.output
     link_dir = calkit.office_link.get_link_dir()
@@ -221,7 +221,7 @@ def test_install_and_uninstall(
         "calkit.office_link.read_manifest",
         lambda source: (_ for _ in ()).throw(OSError("404")),
     )
-    result = CliRunner().invoke(app, ["office", "install"])
+    result = CliRunner().invoke(app, ["office", "link", "install"])
     assert result.exit_code == 0, result.output
     assert "Add-in not installed: 404" in result.output
     with open(ca_path, "rb") as f:
@@ -231,7 +231,7 @@ def test_install_and_uninstall(
     # Refusing to trust it stops there
     trusted = False
     returncode = 1
-    result = CliRunner().invoke(app, ["office", "install"])
+    result = CliRunner().invoke(app, ["office", "link", "install"])
     assert result.exit_code == 1 and "not trusted" in result.output
     returncode = 0
     monkeypatch.setattr(
@@ -239,7 +239,7 @@ def test_install_and_uninstall(
     )
     # Uninstalling undoes it all
     n_calls = len(calls)
-    result = CliRunner().invoke(app, ["office", "uninstall"])
+    result = CliRunner().invoke(app, ["office", "link", "uninstall"])
     assert result.exit_code == 0, result.output
     assert [c[:2] for c in calls[n_calls:]] == [
         ["launchctl", "bootout"],
@@ -258,7 +258,7 @@ def test_install_and_uninstall(
     shutil.rmtree(link_dir)
     n_calls = len(calls)
     result = CliRunner().invoke(
-        app, ["office", "install", "--manifest", str(manifest)]
+        app, ["office", "link", "install", "--manifest", str(manifest)]
     )
     assert result.exit_code == 0, result.output
     assert "Using certificate" in result.output
@@ -277,16 +277,16 @@ def test_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "error": None,
     }
     monkeypatch.setattr("calkit.office_link.get_status", lambda: status)
-    result = CliRunner().invoke(app, ["office", "status"])
+    result = CliRunner().invoke(app, ["office", "link", "status"])
     assert result.exit_code == 0, result.output
     assert "Starts at login: no" in result.output
     assert f"Link running Calkit {calkit.__version__}" in result.output
     # One left running an older Calkit, or not running at all
     status["version"] = "0.1.0"
-    result = CliRunner().invoke(app, ["office", "status"])
+    result = CliRunner().invoke(app, ["office", "link", "status"])
     assert result.exit_code == 1 and "to restart it" in result.output
     status |= {"version": None, "error": "Link not running: refused"}
-    result = CliRunner().invoke(app, ["office", "status"])
+    result = CliRunner().invoke(app, ["office", "link", "status"])
     assert result.exit_code == 1 and "to set it up" in result.output
 
 
@@ -295,9 +295,11 @@ def test_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from calkit.tests.test_browser_link import make_home
 
     make_home(tmp_path, monkeypatch)
-    result = CliRunner().invoke(app, ["office", "link", "--port", "0"])
+    result = CliRunner().invoke(
+        app, ["office", "link", "start", "--port", "0"]
+    )
     assert result.exit_code == 1
-    assert "calkit office install" in result.output
+    assert "calkit office link install" in result.output
 
 
 def test_update_pptx_outside_project(

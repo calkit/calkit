@@ -561,6 +561,7 @@ def post_project_release(
                     ck_info=ck_info,
                     dvc_lock_outs=dvc_lock_outs,
                     zip_path_map=zip_path_map,
+                    current_user=current_user,
                 )
             except Exception:
                 raise HTTPException(
@@ -847,6 +848,7 @@ def post_github_release(
                 ck_info=tree_ck_info,
                 dvc_lock_outs=dvc_lock_outs,
                 zip_path_map=zip_path_map,
+                current_user=current_user,
             )
         except Exception:
             raise HTTPException(
@@ -2058,6 +2060,8 @@ def get_release_content(
     release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if not release.path or release.path == ".":
         raise HTTPException(
             400, "This release does not point at a single file"
@@ -2085,6 +2089,7 @@ def get_release_content(
         ck_info=ck_info,
         dvc_lock_outs=dvc_lock_outs,
         zip_path_map=zip_path_map,
+        current_user=share.created_by if share is not None else current_user,
     )
     return item
 
@@ -2111,6 +2116,8 @@ def get_release_contents(
     release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if release.path and release.path != ".":
         raise HTTPException(
             403, "This release shares a single artifact, not the whole project"
@@ -2128,6 +2135,7 @@ def get_release_contents(
         repo=repo,
         path=path,
         ref=release.git_rev,
+        current_user=share.created_by if share is not None else current_user,
     )
 
 

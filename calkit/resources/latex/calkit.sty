@@ -16,14 +16,24 @@
 % or hyperref itself, before or after loading calkit, don't clash, and
 % hyperref comes after the packages that need it to
 \ifdefined\AddToHook
-  \AddToHook{begindocument/before}{\RequirePackage{graphicx}}
-  \ifck@links
-    \AddToHook{begindocument/before}{%
-      \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}}
-  \fi
+  \newcommand\ck@loadpackages{%
+    \RequirePackage{graphicx}%
+    \ifck@links
+      \@ifpackageloaded{hyperref}{}{\RequirePackage[hidelinks]{hyperref}}%
+    \fi}
+  \AddToHook{begindocument/before}{\ck@loadpackages}
+  % Sooner for TeX4ht, which exports to Word, since by then it has made ^ a
+  % plain character, which packages can't be read with, and only once, since
+  % a file the standalone package inputs has a document environment too
+  \AddToHookNext{env/document/before}{\ifdefined\HCode\ck@loadpackages\fi}
 \else
   \RequirePackage{graphicx}
   \ifck@links\RequirePackage[hidelinks]{hyperref}\fi
+\fi
+% Two PDF figures on a page can each have a page group, e.g., from MATLAB,
+% which pdfTeX warns about though each is still drawn with its own
+\ifdefined\pdfsuppresswarningpagegroup
+  \pdfsuppresswarningpagegroup=1
 \fi
 \def\ck@dir{_calkit}
 \let\ck@linkbase\@empty
@@ -63,12 +73,72 @@
   { ck@v@ \__calkit_name:n {#1} @ \__calkit_name:n {#2} }
 \cs_new:Npn \__calkit_kind_cs:nn #1#2
   { ck@k@ \__calkit_name:n {#1} @ \__calkit_name:n {#2} }
-\cs_new_protected:Npn \__calkit_num_with:nn #1#2 { \num [#1] {#2} }
+% A sign as the text font has it, by its Unicode code point, or else from
+% math, since a font without it would silently drop, e.g., a minus
+\bool_lazy_or:nnTF { \sys_if_engine_xetex_p: } { \sys_if_engine_luatex_p: }
+  {
+    \cs_new_protected:Npn \__calkit_sign:nNN #1#2#3
+      {
+        \iffontchar \font #1 \scan_stop:
+          #2
+        \else:
+          \ensuremath { \m@th #3 }
+        \fi:
+      }
+  }
+  {
+    \cs_new_protected:Npn \__calkit_sign:nNN #1#2#3
+      { \ensuremath { \m@th #3 } }
+  }
+% siunitx's options for the font of the text around a number, or of math in
+% math, which its version 2 doesn't have
+\tl_new:N \l__calkit_font_tl
+\keys_if_exist:nnT { siunitx } { reset-text-family }
+  {
+    \tl_set:Nn \l__calkit_font_tl
+      {
+        mode = match ,
+        reset-text-family = false ,
+        reset-text-series = false ,
+        reset-text-shape = false ,
+      }
+  }
+\cs_new_protected:Npn \__calkit_num_with:nn #1#2
+  {
+    \group_begin:
+    % TeX4ht's Word export would make an equation of a sign from math, and
+    % drop one whose font isn't installed, so it's given the character.
+    % Otherwise the originals are kept, since siunitx can change \times
+    % while it prints.
+    \cs_if_exist:NTF \HCode
+      {
+        \cs_set_protected:Npn \textminus
+          { \HCode { \c_ampersand_str \c_hash_str x2212; } }
+        \cs_set_protected:Npn \texttimes
+          { \HCode { \c_ampersand_str \c_hash_str x00D7; } }
+      }
+      {
+        \cs_set_eq:NN \__calkit_minus: \textminus
+        \cs_set_eq:NN \__calkit_times: \texttimes
+        \cs_set_eq:NN \__calkit_math_times: \times
+        \cs_set_protected:Npn \textminus
+          { \__calkit_sign:nNN { "2212 } \__calkit_minus: - }
+        \cs_set_protected:Npn \texttimes
+          {
+            \__calkit_sign:nNN { "00D7 }
+              \__calkit_times: \__calkit_math_times:
+          }
+      }
+    \exp_args:NV \__calkit_num_font:nnn \l__calkit_font_tl {#1} {#2}
+    \group_end:
+  }
+\cs_new_protected:Npn \__calkit_num_font:nnn #1#2#3 { \num [#1#2] {#3} }
 \cs_new_protected:Npn \__calkit_num:nn #1#2
   {
     \tl_set:Nx \l__calkit_spec_tl { \tl_trim_spaces:n {#1} }
-    % Without a format, siunitx's defaults apply, including \sisetup's
-    \tl_if_empty:NTF \l__calkit_spec_tl { \num {#2} }
+    % Without a format, siunitx's defaults apply, including \sisetup's,
+    % other than for the font
+    \tl_if_empty:NTF \l__calkit_spec_tl { \__calkit_num_with:nn { } {#2} }
       {
         \tl_if_in:NnTF \l__calkit_spec_tl { = }
           { \exp_args:NV \__calkit_num_with:nn \l__calkit_spec_tl {#2} }
@@ -131,7 +201,7 @@
                     \tl_if_empty:NT \l__calkit_type_tl
                       { \tl_set:Nn \l__calkit_type_tl { g } }
                   }
-                % Math is how siunitx always writes scientific notation
+                % siunitx always writes scientific notation as 1.2 x 10^3
                 \str_if_eq:VnT \l__calkit_type_tl { m }
                   { \tl_set:Nn \l__calkit_type_tl { e } }
                 % Fixed notation for f and d, since a number Calkit writes
@@ -201,7 +271,7 @@
               {
                 \PackageWarning { calkit }
                   { Can't~apply~format~'#1'~in~TeX;~printing~the~value~as~is }
-                \num {#2}
+                \__calkit_num_with:nn { } {#2}
               }
           }
       }

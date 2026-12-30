@@ -197,14 +197,23 @@ def _check_inside(path: str) -> None:
 
 
 def get_google_doc(
-    file_id: str, comments: bool = True, **kwargs: Any
+    file_id: str,
+    comments: bool = True,
+    path: str | None = None,
+    **kwargs: Any,
 ) -> tuple[str, dict[str, ExportedImage], str]:
     """A Google Docs document as Markdown, its images by what they're named
     there, and when it was last edited.
 
     Other arguments are for the requests.
     """
-    from calkit.google import add_docx_comments, get_file_response
+    import requests
+
+    from calkit.google import (
+        add_detached_comments,
+        add_docx_comments,
+        get_file_response,
+    )
     from calkit.google_docs import take_images
 
     def export(fmt: str) -> bytes:
@@ -223,6 +232,19 @@ def get_google_doc(
     markdown = export("md").decode("utf-8").replace("\r\n", "\n")
     if comments:
         markdown = add_docx_comments(markdown, export("docx"))
+        try:
+            all_comments = get_file_response(
+                "get",
+                file_id,
+                "/comments",
+                service="docs",
+                **{**kwargs, "connect": False},
+            )
+        except requests.RequestException:
+            # E.g., this hub can't yet
+            all_comments = None
+        known = _read(path) if path and os.path.isfile(path) else ""
+        markdown = add_detached_comments(markdown, all_comments, known)
     return *take_images(markdown), str(info["modified_time"])
 
 
@@ -948,7 +970,9 @@ def sync_google_doc(
     for attempt in range(MAX_ATTEMPTS):
         local = _read(path)
         # As it's exported, with images named by their data
-        raw, exported, modified_time = get_google_doc(file_id, sync.comments)
+        raw, exported, modified_time = get_google_doc(
+            file_id, sync.comments, path
+        )
         remote = raw
         if _is_late(file_id, raw):
             raise SyncError(
@@ -1146,7 +1170,7 @@ def sync_google_doc(
         while True:
             try:
                 now, latest, modified_time = get_google_doc(
-                    file_id, sync.comments
+                    file_id, sync.comments, path
                 )
             except Exception:
                 # What was sent is known without it
@@ -1197,11 +1221,18 @@ def sync_google_doc(
             result["warnings"] += _get_removed_warnings(
                 path, merged.text, raw, last
             )
+        text = merged.text
+        if matches and sync.comments:
+            # Those now detached have moved to the top
+            updated = merge(without_threads(text), text, now)
+            text = updated.text
+            result["pulled"] |= text != merged.text
+            result["n_unsent_comments"] = updated.n_unsent_comments
         done = _write_synced(
             sync,
             file_id,
             local,
-            merged.text,
+            text,
             # If its comments aren't known to be there, they'd look like
             # they were since removed there
             now if matches else without_threads(merged.text),
@@ -1258,9 +1289,16 @@ def _get_removed_warnings(
     path: str, text: str, before: str, after: str
 ) -> list[str]:
     """Say which comments a document stopped showing once it was edited."""
-    from calkit.google_docs import describe_thread, get_removed_threads
+    from calkit.google_docs import describe_thread, get_removed_threads, parse
 
+    was_detached = {tc.id for _, tc in parse(before).threads if tc.detached}
     return [
+        "This sync replaced the text a comment was on, so it's now at the top "
+        f"of {path}, until it's resolved in Google Docs "
+        f"({describe_thread(tc)})"
+        for _, tc in parse(after).threads
+        if tc.detached and tc.id not in was_detached
+    ] + [
         "Google Docs no longer shows a comment, since this sync replaced what "
         f"it was on; it's still in {path}, to delete once it's dealt with "
         f"({describe_thread(tc)})"
@@ -1370,7 +1408,9 @@ def _finish_sync(sync: GoogleDocsSync, file_id: str) -> dict[str, Any] | None:
     done = None
     # If it's been synced elsewhere since, that has what was sent
     if pending["record"] == _read_record(file_id):
-        now, _, modified_time = get_google_doc(file_id, sync.comments)
+        now, _, modified_time = get_google_doc(
+            file_id, sync.comments, sync.path
+        )
         if was_applied(
             pending["before"], pending["merged"], now, pending["resent"]
         ):
@@ -1624,7 +1664,7 @@ def _check_google_doc(
             return
         try:
             text, exported, modified_time = get_google_doc(
-                file_id, sync.comments, **options
+                file_id, sync.comments, sync.path, **options
             )
         except Exception:
             # It most likely was, and the next check may tell

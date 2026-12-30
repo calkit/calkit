@@ -77,8 +77,18 @@ const Sidebar = ({ basePath }: SidebarProps) => {
         left="0"
         top={16}
         display={{ base: "none", md: "flex" }}
+        flexShrink={0}
+        overflowY="auto"
       >
-        <Flex flexDir="column" justify="space-between" bg={secBgColor} p={4}>
+        {/* As tall as its items, so the background is behind all of them */}
+        <Flex
+          flexDir="column"
+          justify="space-between"
+          alignSelf="flex-start"
+          minH="100%"
+          bg={secBgColor}
+          p={4}
+        >
           <Box minW="150px" mt={2}>
             <SidebarItems basePath={basePath} />
           </Box>

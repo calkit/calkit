@@ -172,7 +172,9 @@ export function getReviewThreads(files: Map<string, string>): ReviewThread[] {
     for (const t of parseComments(lines)) {
       const after = t.lineno + t.nlines;
       const start = paragraphStart(lines, after);
-      const para = start === null ? null : paragraphLines(lines, start);
+      // Nothing, if what it was on is gone
+      const para =
+        start === null || t.detached ? null : paragraphLines(lines, start);
       threads.push({
         key: t.id ?? `${path}:${t.lineno}`,
         id: t.id,
@@ -181,7 +183,14 @@ export function getReviewThreads(files: Map<string, string>): ReviewThread[] {
         nlines: t.nlines,
         resolved: t.resolved,
         issue: t.issue,
-        highlight: t.highlight ? { text: t.highlight, occ: t.occ } : null,
+        highlight:
+          t.highlight || t.detached
+            ? {
+                text: t.highlight ?? "",
+                occ: t.occ,
+                ...(t.detached ? { detached: true } : {}),
+              }
+            : null,
         anchor: para && {
           line: para.start,
           end_line: para.end,

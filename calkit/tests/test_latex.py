@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 import calkit.latex
 import calkit.resources
 
@@ -1730,3 +1732,24 @@ def test_render_comment() -> None:
         found = calkit.latex.parse_comments(lines, path=path)
         assert len(found) == 1
         assert found[0].text.startswith("Nice #panic")
+
+
+@pytest.mark.parametrize(
+    "highlight, text",
+    [
+        ('{text: "some text", occ: 1, detached: true}', "some text"),
+        ("{detached: true}", ""),
+    ],
+)
+def test_parse_comments_detached(highlight: str, text: str) -> None:
+    # Still detached after a rewrite, and not about what's below it, even
+    # if that has the same text
+    thread = [f"% COMMENT id=c1 highlight={highlight}", "%   A:", "%     Hi."]
+    lines = [*thread, "Has some text, and some text."]
+    (tc,) = calkit.latex.parse_comments(lines, "a.tex")
+    assert tc.detached and (tc.highlight or "") == text and not tc.attrs
+    assert tc.render() == thread
+    (found,) = calkit.latex.list_comments("a.tex", lambda _: "\n".join(lines))
+    assert found["anchor"] is None
+    assert found["highlight"]["text"] == text
+    assert found["highlight"]["detached"] is True

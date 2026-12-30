@@ -830,6 +830,30 @@ export type BoxAuthStartRequest = {
 }
 
 /**
+ * CaltechDataAuthStart
+ */
+export type CaltechDataAuthStart = {
+  /**
+   * Authorize Url
+   */
+  authorize_url: string
+  /**
+   * Redirect Uri
+   */
+  redirect_uri: string
+}
+
+/**
+ * CaltechDataAuthStartRequest
+ */
+export type CaltechDataAuthStartRequest = {
+  /**
+   * State
+   */
+  state: string
+}
+
+/**
  * CheckIn
  *
  * What a machine reports each time it checks in.
@@ -954,6 +978,28 @@ export type Collaborator = {
    * Access Level
    */
   access_level: string
+  /**
+   * Calkit Access
+   */
+  calkit_access?: "none" | "read" | "write" | "admin" | "owner" | null
+  /**
+   * Github Access
+   */
+  github_access?: string | null
+  /**
+   * Github Listed
+   */
+  github_listed?: boolean
+}
+
+/**
+ * CollaboratorPatch
+ */
+export type CollaboratorPatch = {
+  /**
+   * Access
+   */
+  access: "read" | "write" | "admin"
 }
 
 /**
@@ -1102,6 +1148,10 @@ export type ConnectedAccounts = {
    * Box
    */
   box?: boolean
+  /**
+   * Caltechdata
+   */
+  caltechdata?: boolean
   /**
    * Account Names
    */
@@ -3120,6 +3170,46 @@ export type GoogleDocument = {
 }
 
 /**
+ * GoogleDocumentComment
+ *
+ * A comment thread on a Google Docs document.
+ */
+export type GoogleDocumentComment = {
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Text
+   */
+  text: string
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Resolved
+   */
+  resolved: boolean
+  /**
+   * Assignee
+   */
+  assignee?: string | null
+  /**
+   * Quoted
+   */
+  quoted?: string | null
+  /**
+   * Replies
+   */
+  replies?: Array<GoogleDocumentReply>
+}
+
+/**
  * GoogleDocumentEditsPost
  */
 export type GoogleDocumentEditsPost = {
@@ -3139,6 +3229,24 @@ export type GoogleDocumentEditsPost = {
   images?: {
     [key: string]: string
   }
+}
+
+/**
+ * GoogleDocumentReply
+ */
+export type GoogleDocumentReply = {
+  /**
+   * Author
+   */
+  author: string
+  /**
+   * Created
+   */
+  created: string
+  /**
+   * Text
+   */
+  text: string
 }
 
 /**
@@ -3559,6 +3667,20 @@ export type InfoResult = {
 }
 
 /**
+ * InvenioTokenResponse
+ */
+export type InvenioTokenResponse = {
+  /**
+   * Access Token
+   */
+  access_token: string
+  /**
+   * Base Url
+   */
+  base_url: string
+}
+
+/**
  * Issue
  */
 export type Issue = {
@@ -3795,6 +3917,10 @@ export type LatexCommentThread = {
    * Highlight
    */
   highlight?: string | null
+  /**
+   * Detached
+   */
+  detached?: boolean
   /**
    * Position
    */
@@ -5740,6 +5866,10 @@ export type ProjectOptionalExtended = {
    * Repo Project
    */
   repo_project?: string | null
+  /**
+   * Current User Is Member
+   */
+  current_user_is_member?: boolean
 }
 
 /**
@@ -12561,6 +12691,60 @@ export type PostUserZenodoAuthResponses = {
 export type PostUserZenodoAuthResponse =
   PostUserZenodoAuthResponses[keyof PostUserZenodoAuthResponses]
 
+export type PostUserCaltechdataAuthStartData = {
+  body: CaltechDataAuthStartRequest
+  path?: never
+  query?: never
+  url: "/user/caltechdata-auth/start"
+}
+
+export type PostUserCaltechdataAuthStartErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserCaltechdataAuthStartError =
+  PostUserCaltechdataAuthStartErrors[keyof PostUserCaltechdataAuthStartErrors]
+
+export type PostUserCaltechdataAuthStartResponses = {
+  /**
+   * Successful Response
+   */
+  200: CaltechDataAuthStart
+}
+
+export type PostUserCaltechdataAuthStartResponse =
+  PostUserCaltechdataAuthStartResponses[keyof PostUserCaltechdataAuthStartResponses]
+
+export type PostUserCaltechdataAuthData = {
+  body: AppApiRoutesUsersOAuthCodeExchange
+  path?: never
+  query?: never
+  url: "/user/caltechdata-auth"
+}
+
+export type PostUserCaltechdataAuthErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostUserCaltechdataAuthError =
+  PostUserCaltechdataAuthErrors[keyof PostUserCaltechdataAuthErrors]
+
+export type PostUserCaltechdataAuthResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostUserCaltechdataAuthResponse =
+  PostUserCaltechdataAuthResponses[keyof PostUserCaltechdataAuthResponses]
+
 export type GetUserZenodoTokenData = {
   body?: never
   path?: never
@@ -12582,11 +12766,38 @@ export type GetUserZenodoTokenResponses = {
   /**
    * Successful Response
    */
-  200: ExternalTokenResponse
+  200: InvenioTokenResponse
 }
 
 export type GetUserZenodoTokenResponse =
   GetUserZenodoTokenResponses[keyof GetUserZenodoTokenResponses]
+
+export type GetUserCaltechdataTokenData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/user/caltechdata-token"
+}
+
+export type GetUserCaltechdataTokenErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserCaltechdataTokenError =
+  GetUserCaltechdataTokenErrors[keyof GetUserCaltechdataTokenErrors]
+
+export type GetUserCaltechdataTokenResponses = {
+  /**
+   * Successful Response
+   */
+  200: InvenioTokenResponse
+}
+
+export type GetUserCaltechdataTokenResponse =
+  GetUserCaltechdataTokenResponses[keyof GetUserCaltechdataTokenResponses]
 
 export type GetUserGithubTokenData = {
   body?: never
@@ -13151,6 +13362,40 @@ export type GetUserGoogleDocumentResponses = {
 
 export type GetUserGoogleDocumentResponse =
   GetUserGoogleDocumentResponses[keyof GetUserGoogleDocumentResponses]
+
+export type GetUserGoogleDocumentCommentsData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/docs/{file_id}/comments"
+}
+
+export type GetUserGoogleDocumentCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleDocumentCommentsError =
+  GetUserGoogleDocumentCommentsErrors[keyof GetUserGoogleDocumentCommentsErrors]
+
+export type GetUserGoogleDocumentCommentsResponses = {
+  /**
+   * Response Users-Get User Google Document Comments
+   *
+   * Successful Response
+   */
+  200: Array<GoogleDocumentComment>
+}
+
+export type GetUserGoogleDocumentCommentsResponse =
+  GetUserGoogleDocumentCommentsResponses[keyof GetUserGoogleDocumentCommentsResponses]
 
 export type PostUserGoogleDocumentEditsData = {
   body: GoogleDocumentEditsPost
@@ -16917,6 +17162,48 @@ export type GetProjectGoogleDocumentResponses = {
 export type GetProjectGoogleDocumentResponse =
   GetProjectGoogleDocumentResponses[keyof GetProjectGoogleDocumentResponses]
 
+export type GetProjectGoogleDocumentCommentsData = {
+  body?: never
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/comments"
+}
+
+export type GetProjectGoogleDocumentCommentsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetProjectGoogleDocumentCommentsError =
+  GetProjectGoogleDocumentCommentsErrors[keyof GetProjectGoogleDocumentCommentsErrors]
+
+export type GetProjectGoogleDocumentCommentsResponses = {
+  /**
+   * Response Projects-Get Project Google Document Comments
+   *
+   * Successful Response
+   */
+  200: Array<GoogleDocumentComment>
+}
+
+export type GetProjectGoogleDocumentCommentsResponse =
+  GetProjectGoogleDocumentCommentsResponses[keyof GetProjectGoogleDocumentCommentsResponses]
+
 export type PostProjectGoogleDocumentEditsData = {
   body: GoogleDocumentEditsPost
   path: {
@@ -17547,6 +17834,46 @@ export type DeleteProjectCollaboratorResponses = {
 export type DeleteProjectCollaboratorResponse =
   DeleteProjectCollaboratorResponses[keyof DeleteProjectCollaboratorResponses]
 
+export type PatchProjectCollaboratorData = {
+  body: CollaboratorPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * Github Username
+     */
+    github_username: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}"
+}
+
+export type PatchProjectCollaboratorErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectCollaboratorError =
+  PatchProjectCollaboratorErrors[keyof PatchProjectCollaboratorErrors]
+
+export type PatchProjectCollaboratorResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PatchProjectCollaboratorResponse =
+  PatchProjectCollaboratorResponses[keyof PatchProjectCollaboratorResponses]
+
 export type PutProjectCollaboratorData = {
   body?: never
   path: {
@@ -17587,42 +17914,6 @@ export type PutProjectCollaboratorResponses = {
 export type PutProjectCollaboratorResponse =
   PutProjectCollaboratorResponses[keyof PutProjectCollaboratorResponses]
 
-export type PostProjectCollaboratorByEmailData = {
-  body: NativeCollaboratorPost
-  path: {
-    /**
-     * Owner Name
-     */
-    owner_name: string
-    /**
-     * Project Name
-     */
-    project_name: string
-  }
-  query?: never
-  url: "/projects/{owner_name}/{project_name}/collaborators/by-email"
-}
-
-export type PostProjectCollaboratorByEmailErrors = {
-  /**
-   * Validation Error
-   */
-  422: HttpValidationError
-}
-
-export type PostProjectCollaboratorByEmailError =
-  PostProjectCollaboratorByEmailErrors[keyof PostProjectCollaboratorByEmailErrors]
-
-export type PostProjectCollaboratorByEmailResponses = {
-  /**
-   * Successful Response
-   */
-  200: Message
-}
-
-export type PostProjectCollaboratorByEmailResponse =
-  PostProjectCollaboratorByEmailResponses[keyof PostProjectCollaboratorByEmailResponses]
-
 export type DeleteProjectNativeCollaboratorData = {
   body?: never
   path: {
@@ -17662,6 +17953,82 @@ export type DeleteProjectNativeCollaboratorResponses = {
 
 export type DeleteProjectNativeCollaboratorResponse =
   DeleteProjectNativeCollaboratorResponses[keyof DeleteProjectNativeCollaboratorResponses]
+
+export type PatchProjectNativeCollaboratorData = {
+  body: CollaboratorPatch
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * User Id
+     */
+    user_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}"
+}
+
+export type PatchProjectNativeCollaboratorErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PatchProjectNativeCollaboratorError =
+  PatchProjectNativeCollaboratorErrors[keyof PatchProjectNativeCollaboratorErrors]
+
+export type PatchProjectNativeCollaboratorResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PatchProjectNativeCollaboratorResponse =
+  PatchProjectNativeCollaboratorResponses[keyof PatchProjectNativeCollaboratorResponses]
+
+export type PostProjectCollaboratorByEmailData = {
+  body: NativeCollaboratorPost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/collaborators/by-email"
+}
+
+export type PostProjectCollaboratorByEmailErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectCollaboratorByEmailError =
+  PostProjectCollaboratorByEmailErrors[keyof PostProjectCollaboratorByEmailErrors]
+
+export type PostProjectCollaboratorByEmailResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostProjectCollaboratorByEmailResponse =
+  PostProjectCollaboratorByEmailResponses[keyof PostProjectCollaboratorByEmailResponses]
 
 export type GetProjectIssuesData = {
   body?: never

@@ -15,9 +15,12 @@ from fastapi import HTTPException, Response
 from requests.exceptions import JSONDecodeError
 from sqlmodel import Session, col, func, select
 
+import app.github
 import app.stripe
 import calkit.google
+import calkit.invenio
 import calkit.presentations
+import calkit.releases
 from app import utcnow
 from app.config import settings
 from app.core import (
@@ -65,7 +68,6 @@ from app.security import (
     verify_email_verification_token,
     verify_password,
 )
-from app.zenodo import AUTH_URL as ZENODO_AUTH_URL
 from calkit.overleaf import WebClient
 
 logging.basicConfig(level=logging.INFO)
@@ -604,18 +606,179 @@ def confirm_email_verification_token(*, session: Session, token: str) -> User:
 
 
 def link_github_account(
-    *, session: Session, user: User, github_username: str
+    *,
+    session: Session,
+    user: User,
+    github_username: str,
+    github_id: int | None = None,
 ) -> None:
     """Attach a GitHub identity to an account.
 
-    Only ``github_name`` changes: account names are immutable, since every
-    project URL, configured DVC remote, and object storage path is keyed
-    by them.
+    Only the GitHub name and ID change: account names are immutable, since
+    every project URL, configured DVC remote, and object storage path is
+    keyed by them.
     """
     user.account.github_name = github_username
+    user.account.github_id = github_id
     session.add(user.account)
     session.commit()
     session.refresh(user)
+
+
+def get_github_id(*, session: Session, user: User) -> int | None:
+    """The ID of the GitHub account a user has linked, or None if it isn't
+    known, saving it if it's only now been found from their GitHub token.
+    """
+    if user.account.github_id is None and user.account.github_name is not None:
+        try:
+            token = get_github_token(session=session, user=user)
+            resp = requests.get(
+                "https://api.github.com/user",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=10,
+            )
+        except (HTTPException, requests.RequestException) as e:
+            logger.info(f"Couldn't get GitHub ID of user {user.id}: {e}")
+            return None
+        if resp.status_code == 200:
+            github_id: int | None = resp.json().get("id")
+            # Someone with two accounts here can have linked both to it
+            if not _github_id_taken(session, github_id):
+                user.account.github_id = github_id
+                session.add(user.account)
+                session.commit()
+            return github_id
+    return user.account.github_id
+
+
+def _github_id_taken(session: Session, github_id: int | None) -> bool:
+    return (
+        session.exec(
+            select(Account.id).where(Account.github_id == github_id)
+        ).first()
+        is not None
+    )
+
+
+def save_github_id_from_username(
+    *, session: Session, account: Account, token: str | None = None
+) -> bool:
+    """Save the ID of the GitHub account that has an account's GitHub
+    username, unless it's newer than the account here, since it's then not
+    the one that was linked.
+    """
+    resp = requests.get(
+        f"https://api.github.com/users/{account.github_name}",
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        return False
+    info = resp.json()
+    if not app.github.made_before(info, account.created) or _github_id_taken(
+        session, info["id"]
+    ):
+        return False
+    account.github_id = info["id"]
+    session.add(account)
+    session.commit()
+    return True
+
+
+def refresh_github_username(
+    *, session: Session, user: User, access_token: str | None = None
+) -> None:
+    """Update the GitHub username of a user whose old one is now someone
+    else's.
+    """
+    try:
+        resp = requests.get(
+            f"https://api.github.com/user/{user.account.github_id}",
+            headers=(
+                {"Authorization": f"Bearer {access_token}"}
+                if access_token
+                else {}
+            ),
+            timeout=10,
+        )
+        login = resp.json().get("login") if resp.status_code == 200 else None
+    except requests.RequestException:
+        login = None
+    if login is None or login == user.account.github_name:
+        raise HTTPException(
+            409, "GitHub username in use by another Calkit account"
+        )
+    user.account.github_name = login
+    session.add(user.account)
+    session.commit()
+
+
+def get_user_by_github_account(
+    *,
+    session: Session,
+    github_id: int,
+    github_username: str,
+    access_token: str | None = None,
+) -> User | None:
+    """Get the user a GitHub account belongs to, by its ID, since usernames
+    can change hands, bringing their username up to date.
+
+    For one linked before IDs were saved, that's confirmed with the token
+    they linked it with, or the emails ``access_token`` can see.
+    """
+    holder = get_user_by_github_username(
+        session=session, github_username=github_username
+    )
+    user = session.exec(
+        select(User).join(Account).where(Account.github_id == github_id)
+    ).first()
+    if user is None and holder is not None:
+        known_id = get_github_id(session=session, user=holder)
+        if (
+            known_id is None
+            and access_token is not None
+            and holder.email_verified
+            and app.github.has_verified_email(access_token, holder.email)
+        ):
+            known_id = github_id
+        if known_id is None:
+            raise HTTPException(
+                400,
+                "Can't confirm GitHub account; "
+                + (
+                    "sign in to Calkit with GitHub, then try again"
+                    if access_token is None
+                    else "sign in with email, then reconnect GitHub in "
+                    "settings"
+                ),
+            )
+        if known_id == github_id:
+            user = holder
+        else:
+            refresh_github_username(
+                session=session, user=holder, access_token=access_token
+            )
+    elif user is not None and holder is not None and holder.id != user.id:
+        # Nothing is known of a holder without an ID except that it isn't
+        # them, so that doesn't stop this user from having their username
+        if get_github_id(session=session, user=holder) not in (
+            None,
+            github_id,
+        ):
+            refresh_github_username(
+                session=session, user=holder, access_token=access_token
+            )
+    if user is not None and (
+        user.account.github_name != github_username
+        or user.account.github_id != github_id
+    ):
+        link_github_account(
+            session=session,
+            user=user,
+            github_username=github_username,
+            github_id=github_id,
+        )
+    return user
 
 
 def get_user_by_github_username(
@@ -626,6 +789,8 @@ def get_user_by_github_username(
         select(User)
         .join(Account)
         .where(Account.github_name == github_username)
+        # One with an ID is known to have it, if there's another that did
+        .order_by(col(Account.github_id).is_(None))
     )
     session_user = session.exec(statement).first()
     return session_user
@@ -721,18 +886,28 @@ def get_github_token(session: Session, user: User) -> str:
     if refresh_due(credential):
         logger.info(f"Refreshing GitHub token for {user.email}")
         tokens = json.loads(decrypt_secret(credential.secret_payload))
-        resp = requests.post(
-            "https://github.com/login/oauth/access_token",
-            json=dict(
-                client_id=settings.GH_CLIENT_ID,
-                client_secret=settings.GH_CLIENT_SECRET,
-                grant_type="refresh_token",
-                refresh_token=tokens["refresh_token"],
-            ),
-            timeout=15,
-        )
-        logger.info(f"GitHub token refresh status code: {resp.status_code}")
-        gh_resp = token_resp_text_to_dict(resp.text)
+        try:
+            resp = requests.post(
+                "https://github.com/login/oauth/access_token",
+                json=dict(
+                    client_id=settings.GH_CLIENT_ID,
+                    client_secret=settings.GH_CLIENT_SECRET,
+                    grant_type="refresh_token",
+                    refresh_token=tokens["refresh_token"],
+                ),
+                timeout=15,
+            )
+            logger.info(
+                f"GitHub token refresh status code: {resp.status_code}"
+            )
+            gh_resp = token_resp_text_to_dict(resp.text)
+        # A ValueError is from a body that isn't a token response, e.g., an
+        # error page
+        except (requests.RequestException, ValueError) as e:
+            logger.warning(f"GitHub token refresh failed: {e}")
+            raise HTTPException(502, "Couldn't reach GitHub")
+        if "error" not in gh_resp and "access_token" not in gh_resp:
+            raise HTTPException(502, "Couldn't refresh GitHub token")
         logger.info(
             f"GitHub token refresh response keys: {list(gh_resp.keys())}"
         )
@@ -781,31 +956,56 @@ def save_github_token(
     )
 
 
-def get_zenodo_token(session: Session, user: User) -> str:
-    """Get a user's decrypted Zenodo token, automatically refreshing if
-    necessary. Tries new UserExternalCredential table first, falls back to
-    legacy UserZenodoToken.
+def get_invenio_oauth_client(
+    service: calkit.invenio.ServiceName,
+) -> tuple[str, str] | None:
+    """Get the ID and secret of the hub's OAuth client on an InvenioRDM
+    service, e.g., Zenodo, or None if it has none.
     """
-    # Try new credential system first
+    client_id = getattr(settings, f"{service.upper()}_CLIENT_ID")
+    client_secret = getattr(settings, f"{service.upper()}_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        return None
+    return client_id, client_secret
+
+
+def get_invenio_site_url(service: calkit.invenio.ServiceName) -> str:
+    """Get the URL of the instance of an InvenioRDM service, e.g., Zenodo,
+    the hub connects accounts on, which is the only one their tokens work on.
+    """
+    if service == "caltechdata":
+        url = settings.CALTECHDATA_URL
+        return (url or calkit.invenio.SITE_URLS[service]["production"]).rstrip(
+            "/"
+        )
+    return calkit.invenio.get_site_url(
+        service, production=settings.ENVIRONMENT == "production"
+    )
+
+
+def get_invenio_token(
+    session: Session, user: User, service: calkit.invenio.ServiceName
+) -> str:
+    """Get a user's token for an InvenioRDM service, e.g., Zenodo, refreshing
+    it if needed.
+    """
+    name = calkit.releases.SERVICES[service]["name"]
     query = (
         select(UserExternalCredential)
         .where(
             UserExternalCredential.user_id == user.id,
-            UserExternalCredential.provider == "zenodo",
+            UserExternalCredential.provider == service,
             UserExternalCredential.label == "default",
         )
         .with_for_update()
     )
     credential = session.exec(query).first()
-    # Fall back to legacy table if not in new system
-    if credential is None:
-        logger.info(
-            f"No UserExternalCredential for {user.email}, checking legacy "
-            "Zenodo table"
-        )
-        if user.zenodo_token is None:
-            raise HTTPException(401, "User needs to authenticate with Zenodo")
-        # Migrate from legacy to new system
+    # Zenodo tokens used to have their own table
+    if (
+        credential is None
+        and service == "zenodo"
+        and user.zenodo_token is not None
+    ):
         logger.info(
             f"Migrating {user.email} Zenodo token to new credential system"
         )
@@ -826,71 +1026,109 @@ def get_zenodo_token(session: Session, user: User) -> str:
             expires=user.zenodo_token.expires,
             refresh_token_expires=user.zenodo_token.refresh_token_expires,
         )
-    # Check if refresh needed
-    needs_refresh = (
-        credential.expires is not None and credential.expires <= utcnow()
+    if credential is None:
+        raise HTTPException(401, f"User needs to authenticate with {name}")
+    tokens = json.loads(decrypt_secret(credential.secret_payload))
+    # Early enough for a request made with it to arrive before it expires
+    needs_refresh = credential.expires is not None and credential.expires <= (
+        utcnow() + timedelta(minutes=5)
     )
-    if needs_refresh:
-        logger.info(f"Refreshing Zenodo token for {user.email}")
-        tokens = json.loads(decrypt_secret(credential.secret_payload))
+    if not needs_refresh:
+        return str(tokens["access_token"])
+    client = get_invenio_oauth_client(service)
+    if client is None:
+        raise HTTPException(501, f"{name} isn't configured on this hub")
+    if not tokens.get("refresh_token"):
+        raise HTTPException(401, f"{name} token expired; reconnect {name}")
+    logger.info(f"Refreshing {name} token for {user.email}")
+    client_id, client_secret = client
+    try:
         resp = requests.post(
-            ZENODO_AUTH_URL,
+            f"{get_invenio_site_url(service)}/oauth/token",
             data=dict(
-                client_id=settings.ZENODO_CLIENT_ID,
-                client_secret=settings.ZENODO_CLIENT_SECRET,
+                client_id=client_id,
+                client_secret=client_secret,
                 grant_type="refresh_token",
                 refresh_token=tokens["refresh_token"],
             ),
             timeout=15,
         )
-        logger.info(f"Refreshed Zenodo token; status code: {resp.status_code}")
-        try:
-            zenodo_resp = resp.json()
-        except JSONDecodeError:
-            zenodo_resp = {}
-        logger.info(f"Zenodo token response keys: {list(zenodo_resp.keys())}")
-        # Handle failure
-        if resp.status_code != 200:
-            msg = zenodo_resp.get("error", "Failed to authenticate")
-            logger.error(
-                f"Failed to refresh Zenodo token for {user.email}: {msg}"
-            )
-            # Delete credential if refresh token is invalid
-            if zenodo_resp.get("error") == "invalid_grant":
-                logger.info(
-                    f"Deleting invalid Zenodo credential for {user.email}"
-                )
-                session.delete(credential)
-                session.commit()
-            raise HTTPException(
-                401,
-                "Zenodo token refresh failed. Please reconnect your account.",
-            )
-        save_zenodo_token(session, user=user, zenodo_resp=zenodo_resp)
-        # Re-fetch the updated credential
-        credential = session.exec(query).first()
-        if credential is None:
-            raise HTTPException(500, "Failed to save Zenodo token")
-    tokens = json.loads(decrypt_secret(credential.secret_payload))
-    return tokens["access_token"]
+    except requests.RequestException as e:
+        logger.error(f"Failed to reach {name}: {e}")
+        raise HTTPException(503, f"{name} unavailable") from e
+    logger.info(f"Refreshed {name} token; status code: {resp.status_code}")
+    # An outage isn't the connection's fault
+    if resp.status_code >= 500:
+        raise HTTPException(503, f"{name} unavailable")
+    try:
+        token_resp = resp.json()
+    except JSONDecodeError:
+        token_resp = {}
+    if resp.status_code != 200:
+        error = token_resp.get("error", "Failed to authenticate")
+        logger.error(
+            f"Failed to refresh {name} token for {user.email}: {error}"
+        )
+        # A refresh token that's been refused won't work later either
+        if error == "invalid_grant":
+            logger.info(f"Deleting invalid {name} credential for {user.email}")
+            session.delete(credential)
+            session.commit()
+        raise HTTPException(
+            401,
+            f"{name} token refresh failed. Please reconnect your account.",
+        )
+    save_invenio_token(session, user=user, service=service, resp=token_resp)
+    return str(token_resp["access_token"])
 
 
-def save_zenodo_token(session: Session, user: User, zenodo_resp: dict):
-    """Save Zenodo OAuth token to UserExternalCredential table."""
-    now = utcnow()
-    expires = now + timedelta(seconds=int(zenodo_resp["expires_in"]))
-    payload = json.dumps(
-        {
-            "access_token": zenodo_resp["access_token"],
-            "refresh_token": zenodo_resp["refresh_token"],
-        }
+def save_invenio_token(
+    session: Session,
+    user: User,
+    service: calkit.invenio.ServiceName,
+    resp: dict[str, Any],
+) -> None:
+    """Save an OAuth token response from an InvenioRDM service, e.g., Zenodo,
+    keeping the refresh token and account details when the response doesn't
+    include them.
+    """
+    existing = get_external_credential(
+        session=session, user=user, provider=service
     )
+    refresh_token = resp.get("refresh_token")
+    scopes = resp.get("scope")
+    account_id = None
+    metadata = None
+    if existing is not None:
+        scopes = scopes or existing.scopes
+        account_id = existing.provider_account_id
+        metadata = existing.metadata_json
+        if not refresh_token:
+            refresh_token = json.loads(
+                decrypt_secret(existing.secret_payload)
+            ).get("refresh_token")
+    # Whose token it is, with their email only if that scope was granted
+    account = resp.get("user") or {}
+    if account.get("id") is not None:
+        account_id = str(account["id"])
+        metadata = {"login": account["email"]} if "email" in account else None
+    expires = None
+    if resp.get("expires_in"):
+        expires = utcnow() + timedelta(seconds=int(resp["expires_in"]))
     save_external_credential(
         session=session,
         user=user,
-        provider="zenodo",
-        secret_payload=payload,
+        provider=service,
+        secret_payload=json.dumps(
+            {
+                "access_token": resp["access_token"],
+                "refresh_token": refresh_token,
+            }
+        ),
         credential_type="oauth2",
+        scopes=scopes or None,
+        provider_account_id=account_id,
+        metadata_json=metadata,
         expires=expires,
     )
 

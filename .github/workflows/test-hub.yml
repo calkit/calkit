@@ -152,7 +152,10 @@ jobs:
       - name: Check how it's served
         run: |
           url=http://localhost:8080/office
-          get() { curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$@"; }
+          get() { curl -fsS "$@"; }
+          # A server that's still starting can refuse or reset connections
+          get --retry 10 --retry-all-errors --retry-delay 1 \
+            -o /dev/null "$url/manifest.xml"
           get "$url/manifest.xml" | grep -q https://calkit.io/office/taskpane.html
           # PowerPoint on the web can frame it, and new versions are seen
           get -D headers.txt -o taskpane.html "$url/taskpane.html"

@@ -43,16 +43,32 @@ since that file names the hub the project belongs to, so a project on another
 instance is recognised rather than looking like it isn't one; a private repo,
 which won't serve that file anonymously, falls back to asking your hub.
 
-On a **pull request**, the panel compares DVC-tracked outputs between the
-branch and its base, so a regenerated figure can be looked at next to the one
-it replaces. GitHub's own diff can only show the `.dvc` pointer changing,
-which says an output changed but nothing about how.
+On a **pull request**, the panel compares DVC-tracked outputs, and Plotly
+figures declared in `calkit.yaml` and committed to Git, between the branch
+and its base, so a regenerated figure can be looked at next to the one it
+replaces. GitHub's own diff can only show the `.dvc` pointer changing, which
+says an output changed but nothing about how, or a figure's JSON as one long
+line.
 
 From there you can open the project on its hub, or connect a repo that isn't a
 project yet. For a connected project the extension **adds its DVC-tracked
 files to GitHub's own file listing**, badged as DVC, since GitHub can only show
 the `.dvc` pointer files. Clicking one opens it: image preview or download,
 straight from the project's DVC storage.
+
+<!-- TODO: needs human review -->
+
+A Plotly figure saved as JSON is drawn, with hover and zoom, wherever it's
+opened. On the page of one committed to Git, a **View figure** button beside
+GitHub's Raw button opens it over the page. Comparing two versions of one
+also says what changed, e.g., a trace added, points added to one, or the
+title edited.
+
+Plotly is bundled, since an extension page can only run packaged scripts, as
+the build without function constructors, which an extension's content
+security policy forbids and the usual build needs for WebGL traces, e.g.,
+`scattergl`. It's loaded by the viewer page alone, and only for a figure, so
+content scripts stay small.
 
 ### References
 
@@ -178,7 +194,8 @@ src/overleaf/          Content script for Overleaf, one module per part of
                        script-editor/, the page for editing the script
                        behind a figure or value beside it
 src/github/            Content script for GitHub (pr, repo-home), and
-                       viewer/, the page for a DVC-tracked artifact or diff
+                       viewer/, the page for an artifact, e.g., a PDF or a
+                       Plotly figure, or one side of a diff
 src/references/        Content script for publisher and preprint pages
 src/core/              Shared by all of them: hub config, storage, API
                        client, page detection, UI

@@ -118,6 +118,15 @@ export type Request =
       base: string;
       head: string;
     } & HubScoped)
+  | ({
+      type: "project.figurePaths";
+      owner: string;
+      project: string;
+      /** Git ref to read at, since a branch can declare figures of its own. */
+      ref: string;
+      /** Only figures with this in their path, title, or description. */
+      searchFor?: string;
+    } & HubScoped)
   | { type: "project.contentPaths"; owner: string; project: string }
   | { type: "project.figures"; owner: string; project: string }
   | { type: "project.tables"; owner: string; project: string }
@@ -434,6 +443,7 @@ export interface ResponseMap {
   "project.contents": ContentsItem;
   "project.dvcOutputs": DvcOutput[];
   "project.textDiff": TextDiff;
+  "project.figurePaths": string[];
   "project.contentPaths": string[];
   "project.figures": FiguresPage;
   "project.tables": Table[];

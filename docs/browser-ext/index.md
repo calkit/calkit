@@ -190,6 +190,16 @@ answers "did the wording change". It reads text out of the PDFs themselves,
 so text that reflowed around an edit can show up as changed, and a scanned
 PDF has nothing to read.
 
+<!-- TODO: needs human review -->
+
+A Plotly figure saved as JSON is drawn rather than shown as JSON.
+One committed to Git gets a **View figure** button on its file's page on
+GitHub, next to **Raw**.
+On a pull request, the card also lists the Plotly figures declared in
+`calkit.yaml` and committed to Git that it adds or changes,
+and comparing two versions says what changed,
+e.g., a trace added, points added to one, or the title edited.
+
 ## Reference management
 
 On a journal, publisher, or preprint page, the extension reads the page's

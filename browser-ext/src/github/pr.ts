@@ -1,31 +1,50 @@
 /** The Calkit card on a pull request, with its diffs. */
-import { send } from "../core/messages";
+import { RequestFailed, send } from "../core/messages";
 import { isDiffableDocument, latexDiffPath } from "../core/latex";
 import { renderFailure } from "../core/pickers";
 import {
+  decodeFigure,
+  getFigureChange,
+  mayBeFigure,
+  summarizeChanges,
+  type FileVersion,
+} from "../core/plotly";
+import {
+  type ContentsItemBase,
   type DvcOutput,
   type ProjectPublic,
   type PullRequestRefs,
 } from "../core/types";
 import { clear, el, STYLES, loading } from "../core/ui";
-import { LATEX_DIFF_DIR, openOverlay, describeOutput } from "./index";
+import {
+  LATEX_DIFF_DIR,
+  openOverlay,
+  describeOutput,
+  type Viewable,
+} from "./index";
 
 const PR_CARD_ID = "calkit-pr-card";
+// Each figure committed to Git takes two requests to its hub
+const N_FIGURES_AT_ONCE = 3;
 /**
- * What a pull request does to the project's DVC-tracked outputs.
+ * What a pull request does to the project's DVC-tracked outputs, and to
+ * its Plotly figures committed to Git.
  *
  * A diff on GitHub shows the `.dvc` pointer changing, which says an
- * output changed but nothing about how. Reading the project at both refs
- * gives the actual files, so a new or regenerated figure can be looked at
- * next to the one it replaces.
+ * output changed but nothing about how, and shows a figure saved as JSON
+ * as a line of JSON. Reading the project at both refs gives the actual
+ * files, so a new or regenerated figure can be looked at next to the one
+ * it replaces.
  */
 interface PullRequestChanges {
   refs: PullRequestRefs;
   changed: {
-    item: DvcOutput;
-    before: DvcOutput | undefined;
+    item: Viewable;
+    before: Viewable | undefined;
     /** What the project's own latexdiff stage built, when it has one. */
     latexDiff: DvcOutput | undefined;
+    /** What changed in a Plotly figure, or null if it isn't one. */
+    readChanges?: () => Promise<string[] | null>;
   }[];
 }
 
@@ -72,10 +91,99 @@ async function fetchPullRequest(
     });
     return new Map(outputs.map((item) => [item.path, item]));
   };
-  const [head, base] = await Promise.all([
+  const [head, base, figurePaths] = await Promise.all([
     read(refs.head_sha),
     read(refs.base_sha),
+    // Without them, e.g., from an older hub, there are still DVC outputs
+    send({
+      type: "project.figurePaths",
+      owner: project.owner_account_name,
+      project: project.name,
+      ref: refs.head_sha,
+      searchFor: ".json",
+      hubUrl,
+    }).catch(() => [] as string[]),
   ]);
+  // What changed in a figure saved as JSON, wherever it's kept, which
+  // isn't read until someone opens it
+  const getChangesReader =
+    (after: FileVersion, before: FileVersion) => async () => {
+      const readFigure = async (file: FileVersion) => {
+        if (file.content != null) {
+          return decodeFigure(file.content);
+        }
+        if (!file.url) {
+          return null;
+        }
+        const dataUrl = await send({ type: "content.dataUrl", url: file.url });
+        return decodeFigure(dataUrl.slice(dataUrl.indexOf(",") + 1));
+      };
+      const [old, current] = await Promise.all([
+        readFigure(before),
+        readFigure(after),
+      ]);
+      return old && current ? summarizeChanges(old, current) : null;
+    };
+  // Figures the project declares that are committed to Git, where no DVC
+  // output stands for them. Git says only that a file exists at a ref, so
+  // each is read at both, a few at a time.
+  const readFile = (path: string, ref: string) =>
+    send({
+      type: "project.contents",
+      owner: project.owner_account_name,
+      project: project.name,
+      path,
+      ref,
+      hubUrl,
+    });
+  const toViewable = (file: ContentsItemBase, ref: string): Viewable => ({
+    path: file.path,
+    name: file.name,
+    size: file.size,
+    storage: file.storage,
+    url: file.url,
+    ref,
+  });
+  const candidates = figurePaths.filter(
+    (path) => mayBeFigure(path) && !head.has(path),
+  );
+  const figures: PullRequestChanges["changed"] = [];
+  for (let i = 0; i < candidates.length; i += N_FIGURES_AT_ONCE) {
+    await Promise.all(
+      candidates.slice(i, i + N_FIGURES_AT_ONCE).map(async (path) => {
+        try {
+          const [after, before] = await Promise.all([
+            readFile(path, refs.head_sha),
+            readFile(path, refs.base_sha).catch((e: unknown) => {
+              // Not at the base, so it's new
+              if (e instanceof RequestFailed && e.status === 404) {
+                return null;
+              }
+              throw e;
+            }),
+          ]);
+          const change = getFigureChange(after, before);
+          if (!change) {
+            return;
+          }
+          figures.push({
+            item: toViewable(after, refs.head_sha),
+            before:
+              change === "changed" && before
+                ? toViewable(before, refs.base_sha)
+                : undefined,
+            latexDiff: undefined,
+            readChanges:
+              change === "changed" && before
+                ? getChangesReader(after, before)
+                : undefined,
+          });
+        } catch {
+          // One figure that can't be read doesn't hide the rest
+        }
+      }),
+    );
+  }
   const latexDiffFor = (item: DvcOutput): DvcOutput | undefined => {
     if (!isDiffableDocument(item.path)) {
       return undefined;
@@ -99,12 +207,24 @@ async function fetchPullRequest(
         ? before.md5 !== item.md5
         : before.size !== item.size;
     })
-    .map((item) => ({
-      item,
-      before: base.get(item.path),
-      latexDiff: latexDiffFor(item),
-    }));
-  return { refs, changed };
+    .map((item) => {
+      const before = base.get(item.path);
+      return {
+        item,
+        before,
+        latexDiff: latexDiffFor(item),
+        readChanges:
+          before && mayBeFigure(item.path)
+            ? getChangesReader(item, before)
+            : undefined,
+      };
+    });
+  return {
+    refs,
+    changed: [...changed, ...figures].sort((a, b) =>
+      a.item.path < b.item.path ? -1 : 1,
+    ),
+  };
 }
 
 /**
@@ -121,7 +241,7 @@ export async function renderPullRequest(
   hubUrl: string,
   number: number,
 ): Promise<void> {
-  clear(body).append(loading("Comparing DVC outputs"));
+  clear(body).append(loading("Comparing DVC outputs and figures"));
   let refs: PullRequestRefs;
   let changed: PullRequestChanges["changed"];
   try {
@@ -133,7 +253,7 @@ export async function renderPullRequest(
   clear(body).append(
     el("div", { class: "dim small" }, [
       document.createTextNode(
-        `Comparing DVC outputs in #${number}: ` +
+        `Comparing DVC outputs and figures in #${number}: ` +
           `${refs.head_ref} against ${refs.base_ref}.`,
       ),
     ]),
@@ -143,7 +263,7 @@ export async function renderPullRequest(
       el("div", {
         class: "dim small",
         style: { marginTop: "8px" },
-        text: "No DVC-tracked outputs changed on this branch.",
+        text: "No DVC-tracked outputs or figures changed on this branch.",
       }),
     );
     return;
@@ -161,11 +281,14 @@ export async function renderPullRequest(
     );
   }
   const diffRefs = { base: refs.base_sha, head: refs.head_sha };
-  for (const { item, before, latexDiff } of changed) {
+  for (const { item, before, latexDiff, readChanges } of changed) {
     const versions = [
       { label: refs.head_ref, item },
       ...(before ? [{ label: refs.base_ref, item: before }] : []),
     ];
+    // A file in Git is read through the hub, so only a DVC output can be
+    // missing from storage
+    const viewable = Boolean(item.url) || item.storage === "git";
     body.append(
       el("div", { class: "row" }, [
         el("div", { class: "grow" }, [
@@ -182,14 +305,15 @@ export async function renderPullRequest(
         el("button", {
           class: "action secondary",
           text: diffButtonLabel(before, latexDiff),
-          disabled: !item.url,
-          title: item.url
+          disabled: !viewable,
+          title: viewable
             ? undefined
             : "This version hasn't been pushed to storage yet",
           onClick: () =>
             openOverlay(project, hubUrl, versions, {
               refs: diffRefs,
               latexDiff,
+              readChanges,
             }),
         }),
       ]),
@@ -203,7 +327,7 @@ export async function renderPullRequest(
  * by side if there's something to compare against, else just the file.
  */
 function diffButtonLabel(
-  before: DvcOutput | undefined,
+  before: Viewable | undefined,
   latexDiff: DvcOutput | undefined,
 ): string {
   if (latexDiff) {
@@ -224,9 +348,9 @@ function diffButtonLabel(
  *
  * A pull request is read in the middle of the page, so a panel in the
  * corner is the wrong place for the one thing reviewers can't see from
- * the diff: the figures and papers a `.dvc` pointer stands in for. This
- * card goes at the end of the conversation, where the diff would have
- * shown them.
+ * the diff: the figures and papers a `.dvc` pointer, or a line of JSON,
+ * stands in for. This card goes at the end of the conversation, where the
+ * diff would have shown them.
  */
 export function injectPullRequestCard(
   project: ProjectPublic,
@@ -259,11 +383,12 @@ export function injectPullRequestCard(
   const style = document.createElement("style");
   style.textContent = STYLES;
   const body = el("div", { class: "body" });
-  for (const { item, before, latexDiff } of changed) {
+  for (const { item, before, latexDiff, readChanges } of changed) {
     const versions = [
       { label: refs.head_ref, item },
       ...(before ? [{ label: refs.base_ref, item: before }] : []),
     ];
+    const viewable = Boolean(item.url) || item.storage === "git";
     body.append(
       el("div", { class: "row" }, [
         el("div", { class: "grow" }, [
@@ -278,27 +403,35 @@ export function injectPullRequestCard(
         el("button", {
           class: "action secondary",
           text: diffButtonLabel(before, latexDiff),
-          disabled: !item.url,
-          title: item.url
+          disabled: !viewable,
+          title: viewable
             ? undefined
             : "This version hasn't been pushed to storage yet",
           onClick: () =>
             openOverlay(project, hubUrl, versions, {
               refs: diffRefs,
               latexDiff,
+              readChanges,
             }),
         }),
       ]),
     );
   }
+  // Counted apart, since a figure in Git is no DVC output
+  const nFigures = changed.filter(({ item }) => item.storage === "git").length;
+  const nOutputs = changed.length - nFigures;
+  const counts = [
+    nOutputs
+      ? `${nOutputs} DVC-tracked output${nOutputs === 1 ? "" : "s"}`
+      : null,
+    nFigures ? `${nFigures} figure${nFigures === 1 ? "" : "s"} in Git` : null,
+  ].filter(Boolean);
   root.append(
     style,
     el("div", { class: "panel" }, [
       el("div", { class: "header" }, [
         el("span", {
-          text: `Calkit \u00b7 ${changed.length} DVC-tracked output${
-            changed.length === 1 ? "" : "s"
-          } changed`,
+          text: `Calkit \u00b7 ${counts.join(", ")} changed`,
         }),
       ]),
       body,

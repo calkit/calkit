@@ -91,6 +91,7 @@ import {
   railPipeline,
   watchRail,
   getMissingOrigins,
+  getStaleStages,
   getLinkableTyped,
   ItemAt,
   setRail,
@@ -3154,7 +3155,8 @@ type LauncherTone =
   | "unlinked"
   | "running"
   | "syncing"
-  | "origins";
+  | "origins"
+  | "stale";
 
 function mountLauncher(
   onClick: () => void,
@@ -3205,6 +3207,7 @@ function mountLauncher(
       running: "Calkit: running",
       syncing: "Calkit: syncing",
       origins: `Calkit: ${missing} missing origin`,
+      stale: "Calkit: out of date",
     }[tone],
     class:
       tone === "origins"
@@ -3240,6 +3243,11 @@ function launcherTone(): LauncherTone {
   }
   if (getMissingOrigins().length) {
     return "origins";
+  }
+  // What a run here would remake, which a sync alone wouldn't bring up to
+  // date
+  if (getStaleStages().length) {
+    return "stale";
   }
   return lastSyncNeeded ? "attention" : "idle";
 }

@@ -396,6 +396,21 @@ export function getLinkableTyped(): {
 /** Where an item is in one of the editor's scans. */
 export type ItemAt = { version: number; index: number };
 
+/**
+ * The stages that are out of date or haven't run in the project on this
+ * machine, so what the paper shows from them may be too.
+ */
+export function getStaleStages(): string[] {
+  const link = currentLink;
+  const pipeline =
+    link?.local_path && railPipeline?.key === linkKey(link)
+      ? railPipeline.pipeline
+      : undefined;
+  return (pipeline?.ck_stages ?? []).filter((name) =>
+    ["stale", "not-run"].includes(pipeline?.stage_statuses[name]?.status ?? ""),
+  );
+}
+
 /** A dot on the Calkit tab while something here needs an origin defined. */
 export function markRailTab(): void {
   drawPanelOrigins?.();
@@ -420,8 +435,9 @@ function drawRailDot(): void {
       : null
     : null;
   const n = currentLink ? getOriginGaps().size : 0;
+  const nStale = getStaleStages().length;
   let dot = tab.querySelector<HTMLElement>(".calkit-rail-dot");
-  if (!busy && !n) {
+  if (!busy && !n && !nStale) {
     dot?.remove();
     tab.title = "Calkit";
     return;
@@ -433,8 +449,10 @@ function drawRailDot(): void {
   dot.classList.toggle("busy", Boolean(busy));
   tab.title = busy
     ? `Calkit: ${busy}`
-    : `Calkit: ${n} file${n === 1 ? "" : "s"} this document is made from ` +
-      `need${n === 1 ? "s" : ""} an origin defined`;
+    : n
+    ? `Calkit: ${n} file${n === 1 ? "" : "s"} this document is made from ` +
+      `need${n === 1 ? "s" : ""} an origin defined`
+    : `Calkit: ${nStale} stage${nStale === 1 ? "" : "s"} out of date`;
 }
 
 export function setRail(open: boolean): void {
@@ -550,6 +568,8 @@ export async function refreshRailPipeline(
     });
     railPipeline = { key: linkKey(link), pipeline };
     drawPanelActions();
+    // Its label says when something's out of date
+    remountLauncher();
   } catch (e) {
     railPipeline = {
       key: linkKey(link),
@@ -936,10 +956,8 @@ export function drawRail(): void {
   // How a run is going, and, off this machine, a button to start one
   body.append(renderRuns(link, !link.local_path));
   // On this machine, a run is offered only when something's out of date
-  const staleStages = (pipeline?.ck_stages ?? []).filter((name) =>
-    ["stale", "not-run"].includes(pipeline?.stage_statuses[name]?.status ?? ""),
-  );
-  if (link.local_path && staleStages.length && !running) {
+  const staleStages = getStaleStages();
+  if (staleStages.length && !running) {
     body.append(
       el("div", { class: "actions" }, [
         renderRunButtons(link, {

@@ -475,3 +475,103 @@ stages:
       hash: md5
       md5: dfc386e8ece93b2d8bb7a865690ff2f8
       size: 359069
+  github-engagement:
+    cmd: uv run --locked --script scripts/github-engagement.py 
+      --repo=calkit/calkit --internal-account=petebachant
+    deps:
+    - path: .calkit/local/current-periods/1-day-utc.txt
+      hash: md5
+      md5: e70a63efa7568903f9e6ccc4ffbe6ed0
+      size: 11
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/github-engagement.py
+      hash: md5
+      md5: 40ec7443dcbf2018b177f151cbffcf34
+      size: 5582
+    - path: scripts/github-engagement.py.lock
+      hash: md5
+      md5: 00d7e6f27c6c357c4d2867838af5b4bb
+      size: 52
+    outs:
+    - path: data/growth/github-engagement.csv
+      hash: md5
+      md5: 25b481bb982b666bcfb4242876d9cdd8
+      size: 1067
+  pypi-downloads:
+    cmd: uv run --locked --script scripts/pypi-downloads.py 
+      --package=calkit-python
+    deps:
+    - path: .calkit/local/current-periods/1-day-utc.txt
+      hash: md5
+      md5: e70a63efa7568903f9e6ccc4ffbe6ed0
+      size: 11
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/pypi-downloads.py
+      hash: md5
+      md5: d21fa97798fcfae1139faacc1a727f2c
+      size: 2295
+    - path: scripts/pypi-downloads.py.lock
+      hash: md5
+      md5: 00d7e6f27c6c357c4d2867838af5b4bb
+      size: 52
+    outs:
+    - path: data/growth/pypi-downloads.csv
+      hash: md5
+      md5: bb1749aacdd6d2e93a1ed755b4e51eda
+      size: 2643
+  growth-figures:
+    cmd: uv run --locked --script scripts/plot-growth.py 
+      --exclude-dependent-owner=petebachant --exclude-dependent-owner=pwbachant 
+      --exclude-dependent-owner=calkit --first-release-month=2024-09
+    deps:
+    - path: data/calkit-projects/projects.csv
+      hash: md5
+      md5: e7957c7c5ad5a929419952bdbbf58146
+      size: 12645
+    - path: data/growth/github-engagement.csv
+      hash: md5
+      md5: 25b481bb982b666bcfb4242876d9cdd8
+      size: 1067
+    - path: data/growth/pypi-downloads.csv
+      hash: md5
+      md5: bb1749aacdd6d2e93a1ed755b4e51eda
+      size: 2643
+    - path: results/traction-history.csv
+      hash: md5
+      md5: 4fb87205f83ecfd21f0bf0f67d8b32b6
+      size: 3121
+    - path: scripts/.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: scripts/plot-growth.py
+      hash: md5
+      md5: 13cd4e03bb9af526fb22552480b1d198
+      size: 15640
+    - path: scripts/plot-growth.py.lock
+      hash: md5
+      md5: 0565110ac15a94cc190b613b4c54b49d
+      size: 2282
+    outs:
+    - path: figures/dependents.json
+      hash: md5
+      md5: 38ee61753ac9b6502f729d47725d313a
+      size: 3487
+    - path: figures/github-engagement.json
+      hash: md5
+      md5: 443f8a03475afd1d6166cffa97b44443
+      size: 6521
+    - path: figures/hub-usage.json
+      hash: md5
+      md5: 64fba0713042d18aea7b0a7d26441b12
+      size: 9234
+    - path: figures/pypi-downloads.json
+      hash: md5
+      md5: 5efd9f122b7c4fb97f304f3a7cde0114
+      size: 1556

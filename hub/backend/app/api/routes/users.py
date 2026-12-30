@@ -6,7 +6,7 @@ import secrets
 import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal, Sequence
+from typing import Annotated, Any, Literal, Sequence, get_args
 
 import requests
 import sqlalchemy
@@ -31,6 +31,8 @@ import app.storage
 import app.stripe
 import app.tasks
 import calkit.google
+import calkit.invenio
+import calkit.releases
 from app import mixpanel, users, zotero
 from app.api.deps import (
     PAT_SELECTOR_END_CHAR_IDX,
@@ -108,7 +110,6 @@ from app.subscriptions import (
     get_monthly_price,
     get_storage_limit,
 )
-from app.zenodo import AUTH_URL as ZENODO_AUTH_URL
 from calkit.overleaf import AuthError, WebClient
 
 logging.basicConfig(level=logging.INFO)
@@ -1000,6 +1001,7 @@ class ConnectedAccounts(BaseModel):
     zotero: bool
     huggingface: bool = False
     box: bool = False
+    caltechdata: bool = False
     # Which account each connected service is, where known, e.g., a username
     # or email, by provider
     account_names: dict[str, str] = {}
@@ -1021,12 +1023,16 @@ def get_user_connected_accounts(
         github_connected = True
     except HTTPException:
         pass
-    zenodo_connected = False
-    try:
-        users.get_zenodo_token(session=session, user=current_user)
-        zenodo_connected = True
-    except HTTPException:
-        pass
+    invenio_connected = {}
+    for service in get_args(calkit.invenio.ServiceName):
+        try:
+            users.get_invenio_token(
+                session=session, user=current_user, service=service
+            )
+            invenio_connected[service] = True
+        except HTTPException as e:
+            # An outage doesn't mean the account was disconnected
+            invenio_connected[service] = e.status_code == 503
     # Signing in with Google gives a token too, but only for signing in, so
     # Google counts as connected once it can reach Drive
     google_connected = False
@@ -1095,6 +1101,7 @@ def get_user_connected_accounts(
         ("google", google_connected),
         ("huggingface", huggingface_connected),
         ("box", box_connected),
+        *invenio_connected.items(),
         ("zotero", zotero_cred is not None),
     ):
         credential = current_user.get_external_credential(provider=provider)
@@ -1110,7 +1117,7 @@ def get_user_connected_accounts(
             account_names[provider] = str(name)
     return ConnectedAccounts(
         github=github_connected,
-        zenodo=zenodo_connected,
+        zenodo=invenio_connected["zenodo"],
         overleaf=overleaf_token or overleaf_session,
         overleaf_token=overleaf_token,
         overleaf_session=overleaf_session,
@@ -1118,9 +1125,60 @@ def get_user_connected_accounts(
         zotero=zotero_cred is not None,
         huggingface=huggingface_connected,
         box=box_connected,
+        caltechdata=invenio_connected["caltechdata"],
         account_names=account_names,
         cli=cli_connected,
     )
+
+
+def get_invenio_token_resp(
+    service: calkit.invenio.ServiceName, req: "OAuthCodeExchange"
+) -> dict[str, Any]:
+    """Get the token response of an InvenioRDM service, e.g., Zenodo, for an
+    authorization code.
+
+    It has the keys ``access_token``, ``refresh_token``, ``expires_in``,
+    ``token_type``, ``scope``, and ``user``, a dict with the account's ``id``.
+    """
+    name = calkit.releases.SERVICES[service]["name"]
+    client = users.get_invenio_oauth_client(service)
+    if client is None:
+        raise HTTPException(501, f"{name} isn't configured on this hub")
+    client_id, client_secret = client
+    try:
+        resp = requests.post(
+            f"{users.get_invenio_site_url(service)}/oauth/token",
+            data=dict(
+                client_id=client_id,
+                client_secret=client_secret,
+                grant_type="authorization_code",
+                code=req.code,
+                redirect_uri=req.redirect_uri,
+            ),
+            timeout=15,
+        )
+    except requests.RequestException as e:
+        logger.error(f"Failed to reach {name}: {e}")
+        raise HTTPException(503, f"{name} unavailable") from e
+    logger.info(f"{name} response status code: {resp.status_code}")
+    # Only what the service says went wrong is passed on, since anything
+    # else it answers with may be a page, e.g., from in front of it
+    try:
+        token_resp = resp.json()
+    except ValueError:
+        token_resp = None
+    if resp.status_code >= 500 or not isinstance(token_resp, dict):
+        logger.error(f"{name} auth failed: {resp.status_code}")
+        raise HTTPException(503, f"{name} unavailable")
+    if resp.status_code != 200:
+        error_msg = str(
+            token_resp.get("error_description")
+            or token_resp.get("error")
+            or f"{name} refused the connection"
+        )
+        logger.error(f"{name} auth failed: {error_msg}")
+        raise HTTPException(400, error_msg)
+    return token_resp
 
 
 @router.post("/user/zenodo-auth")
@@ -1130,39 +1188,78 @@ def post_user_zenodo_auth(
     req: "OAuthCodeExchange",
 ) -> Message:
     logger.info(f"Received Zenodo auth request for user {current_user.email}")
-    body = dict(
-        client_id=settings.ZENODO_CLIENT_ID,
-        client_secret=settings.ZENODO_CLIENT_SECRET,
-        grant_type="authorization_code",
-        code=req.code,
-        redirect_uri=req.redirect_uri,
-    )
-    url = ZENODO_AUTH_URL
-    resp = requests.post(url, data=body)
-    logger.info(f"Zenodo response status code: {resp.status_code}")
-    if resp.status_code != 200:
-        try:
-            error_msg = resp.json().get("error_description", resp.text)
-        except Exception:
-            error_msg = resp.text
-        logger.error(f"Zenodo auth failed: {error_msg}")
-        raise HTTPException(resp.status_code, error_msg)
-    resp_json = resp.json()
-    # Response should have these keys
-    # - access_token
-    # - expires_in
-    # - token_type
-    # - scope
-    # - user (dict with key 'id')
-    # - refresh_token
-    zenodo_user_id = resp_json["user"]["id"]
+    token_resp = get_invenio_token_resp("zenodo", req)
+    zenodo_user_id = token_resp["user"]["id"]
     current_user.zenodo_user_id = zenodo_user_id
     logger.info(f"Setting Zenodo user ID as {zenodo_user_id}")
     session.commit()
     logger.info("Saving Zenodo token")
-    users.save_zenodo_token(
-        session=session, user=current_user, zenodo_resp=resp_json
+    users.save_invenio_token(
+        session=session, user=current_user, service="zenodo", resp=token_resp
     )
+    return Message(message="success")
+
+
+class CaltechDataAuthStartRequest(BaseModel):
+    # Generated and checked by the browser, for CSRF protection
+    state: str
+
+
+class CaltechDataAuthStart(BaseModel):
+    authorize_url: str
+    redirect_uri: str
+
+
+@router.post("/user/caltechdata-auth/start")
+def post_user_caltechdata_auth_start(
+    current_user: CurrentUser, req: CaltechDataAuthStartRequest
+) -> CaltechDataAuthStart:
+    """Get the URL to send the user to for connecting CaltechDATA.
+
+    It's built here since the client ID is only configured on the backend.
+    """
+    client = users.get_invenio_oauth_client("caltechdata")
+    if client is None:
+        raise HTTPException(501, "CaltechDATA isn't configured on this hub")
+    client_id, _ = client
+    redirect_uri = f"{settings.frontend_host.rstrip('/')}/auth/caltechdata"
+    params = urllib.parse.urlencode(
+        dict(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            scope=calkit.invenio.OAUTH_SCOPES["caltechdata"],
+            state=req.state,
+            response_type="code",
+        )
+    )
+    site_url = users.get_invenio_site_url("caltechdata")
+    return CaltechDataAuthStart(
+        authorize_url=f"{site_url}/oauth/authorize?{params}",
+        redirect_uri=redirect_uri,
+    )
+
+
+@router.post("/user/caltechdata-auth")
+def post_user_caltechdata_auth(
+    session: SessionDep,
+    current_user: CurrentUser,
+    req: "OAuthCodeExchange",
+) -> Message:
+    """Connect CaltechDATA using an authorization code."""
+    token_resp = get_invenio_token_resp("caltechdata", req)
+    first = (
+        users.get_external_credential(
+            session=session, user=current_user, provider="caltechdata"
+        )
+        is None
+    )
+    users.save_invenio_token(
+        session=session,
+        user=current_user,
+        service="caltechdata",
+        resp=token_resp,
+    )
+    mixpanel.user_connected_caltechdata(current_user, first=first)
     return Message(message="success")
 
 
@@ -1170,12 +1267,44 @@ class ExternalTokenResponse(BaseModel):
     access_token: str
 
 
+class InvenioTokenResponse(ExternalTokenResponse):
+    # The API of the instance the token is for, the only one it works on
+    base_url: str
+
+
 @router.get("/user/zenodo-token", dependencies=[NoMachineSessionToken])
 def get_user_zenodo_token(
     session: SessionDep, current_user: CurrentUser
-) -> ExternalTokenResponse:
-    token = users.get_zenodo_token(session=session, user=current_user)
-    return ExternalTokenResponse(access_token=token)
+) -> InvenioTokenResponse:
+    token = users.get_invenio_token(
+        session=session, user=current_user, service="zenodo"
+    )
+    return InvenioTokenResponse(
+        access_token=token,
+        base_url=f"{users.get_invenio_site_url('zenodo')}/api",
+    )
+
+
+@router.get("/user/caltechdata-token", dependencies=[NoMachineSessionToken])
+def get_user_caltechdata_token(
+    session: SessionDep, current_user: CurrentUser
+) -> InvenioTokenResponse:
+    if users.get_invenio_oauth_client("caltechdata") is None:
+        raise HTTPException(501, "CaltechDATA isn't configured on this hub")
+    try:
+        token = users.get_invenio_token(
+            session=session, user=current_user, service="caltechdata"
+        )
+    except HTTPException as e:
+        # Not 401, which the CLI takes as its own login to the hub having
+        # failed, and so logs in again
+        if e.status_code == 401:
+            raise HTTPException(409, e.detail) from e
+        raise
+    return InvenioTokenResponse(
+        access_token=token,
+        base_url=f"{users.get_invenio_site_url('caltechdata')}/api",
+    )
 
 
 @router.get("/user/github-token", dependencies=[NoMachineSessionToken])
@@ -2088,7 +2217,10 @@ def disconnect_account(
     session.commit()
     if provider == "s3":
         return Message(message=f"S3 connection {label} removed")
-    return Message(message=f"{provider.capitalize()} account disconnected")
+    name = calkit.releases.SERVICES.get(provider, {}).get("name")
+    return Message(
+        message=f"{name or provider.capitalize()} account disconnected"
+    )
 
 
 @router.delete("/user/s3-connections/{name}")

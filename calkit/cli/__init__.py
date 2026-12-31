@@ -178,9 +178,12 @@ def _only_invoked(
             if found is not None:
                 found.append(group_names[0])
             group = copy.copy(group)
-            group.typer_instance = _only_invoked(
-                sub_app, rest, top=False, found=found
-            )
+            sub_narrowed = _only_invoked(sub_app, rest, top=False, found=found)
+            # One with a default command needs it, whatever its args look
+            # like, e.g., 'calkit mv stage a' for a file named 'stage'
+            cls = solve_typer_info_defaults(group).cls
+            if not getattr(cls, "default_command", None):
+                group.typer_instance = sub_narrowed
             narrowed.registered_commands = []
             narrowed.registered_groups = [group]
             return narrowed

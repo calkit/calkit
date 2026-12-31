@@ -8,7 +8,8 @@ The pages in this section cover each tool:
 [LaTeX](../latex.md), with [Overleaf](../overleaf.md) and a
 [round trip through Word](../tutorials/latex-word.md),
 [Quarto](../quarto.md), [MyST](../myst.md), [Typst](../typst.md),
-and [Office](../tutorials/office.md).
+[Office](../tutorials/office.md),
+and [PowerPoint](../powerpoint.md).
 This page covers what they share, and where they differ.
 
 ## Finding documents
@@ -83,6 +84,9 @@ so `calkit run` builds it after the stages that produce those,
 and again whenever one changes.
 A Word document's stage depends on the document and the inputs declared
 for it.
+A PowerPoint deck's export stage depends on the files its shapes are
+[linked to](../powerpoint.md#including-project-components),
+also found by reading it.
 
 ## Environments
 
@@ -104,6 +108,14 @@ from this machine by default, or LibreOffice in a Docker environment.
 [references](../references.md) a document cites are real,
 and `calkit check repro -c numbers` lists numbers typed into a document
 that look like results but have nothing recorded behind them.
+
+<!-- TODO: needs human review -->
+
+`calkit check document values` checks that every value in a LaTeX document
+has a defined origin, i.e., is read from a file or a reference rather than
+typed, or is marked to ignore.
+`calkit fix document values` goes through those that don't;
+see [checking document values](../latex.md#checking-document-values).
 
 ## Building documents
 

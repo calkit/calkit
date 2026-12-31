@@ -441,6 +441,10 @@ def test_get_hub_stats(
         midnight = datetime.combine(day, datetime.min.time(), UTC)
         return midnight.timestamp() + 3600 + minute * 60
 
+    def days_ago_iso(days_ago: int) -> str:
+        day = datetime.now(UTC).date() - timedelta(days=days_ago)
+        return day.isoformat()
+
     pageview = "$mp_web_page_view"
     anonymous = {
         "anonymous": True,
@@ -570,6 +574,42 @@ def test_get_hub_stats(
             )
             for minute in (0, 1)
         ],
+        # CLI users who share usage are counted apart, by the day the CLI
+        # was used, however much later that was sent
+        *[
+            (
+                "Used CLI",
+                {
+                    "distinct_id": "cli:0",
+                    "client": "cli",
+                    "day": days_ago_iso(2),
+                    "time": at(2, minute),
+                },
+            )
+            for minute in (0, 1)
+        ],
+        (
+            "Used CLI",
+            {
+                "distinct_id": "cli:1",
+                "client": "cli",
+                "day": days_ago_iso(40),
+                "time": now_ts - 60,
+            },
+        ),
+        (
+            "Used CLI",
+            {"distinct_id": "cli:2", "client": "cli", "time": now_ts - 60},
+        ),
+        # Another client's isn't a CLI user or someone using the hub
+        (
+            "Used browser-ext",
+            {
+                "distinct_id": "browser-ext:0",
+                "client": "browser-ext",
+                "time": now_ts - 60,
+            },
+        ),
         (
             "Clicked",
             {"distinct_id": "$device:old", "time": now_ts - 40 * 86400},
@@ -675,6 +715,11 @@ def test_get_hub_stats(
                 "last_7_days": 1,
                 "last_30_days": 1,
             },
+            "active_cli_users": {
+                "last_day": 1,
+                "last_7_days": 2,
+                "last_30_days": 2,
+            },
         }
         # Once they are, they count, with their earlier device folded in
         db.add(
@@ -711,6 +756,11 @@ def test_get_hub_stats(
                 "last_day": 1,
                 "last_7_days": 1,
                 "last_30_days": 1,
+            },
+            "active_cli_users": {
+                "last_day": 1,
+                "last_7_days": 2,
+                "last_30_days": 2,
             },
         }
         # Excluded accounts are left out here too, and superusers come back

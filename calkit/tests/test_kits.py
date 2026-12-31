@@ -186,6 +186,55 @@ def test_build_read_unpack(kit_project, tmp_path):
     kit_1, _ = calkit.kits.build("figures/fig.png", up_to_date=True)
     kit_2, _ = calkit.kits.build("figures/fig.png", up_to_date=True)
     assert kit_1 == kit_2
+    # One marked up to date says who did, but not how to reach them, nor
+    # which machine it last ran on
+    with open(".calkit/stage-runs.json") as f:
+        runs_json = f.read()
+    word = {"by": {"name": "Ada", "email": "ada@example.com"}, "notes": "Ok."}
+    with open(".calkit/stage-runs.json", "w") as f:
+        json.dump(
+            {
+                "make": {
+                    "attestation": word,
+                    "earlier_attestations": [word],
+                    "last_run": json.loads(runs_json)["make"],
+                }
+            },
+            f,
+        )
+    marked_kit, _ = calkit.kits.build("figures/fig.png", up_to_date=True)
+    with zipfile.ZipFile(io.BytesIO(marked_kit)) as z:
+        runs_text = z.read(PROJECT_DIR + ".calkit/stage-runs.json").decode()
+    assert "Ada" in runs_text
+    assert "ada@example.com" not in runs_text
+    assert "machine_id" not in runs_text
+    # which describing the kit says too, if that's what made its files
+    with open("dvc.lock") as f:
+        locked = calkit.ryaml.load(f)["stages"]["make"]
+    with open(".calkit/stage-runs.json", "w") as f:
+        json.dump(
+            {
+                "make": {
+                    "attestation": word,
+                    "dvc_lock_hash": calkit.dvc.stage_lock_hash(locked),
+                }
+            },
+            f,
+        )
+    for kit_bytes, attested in [
+        (calkit.kits.build("figures/fig.png", up_to_date=True)[0], True),
+        (kit_1, False),
+    ]:
+        marked_path = str(tmp_path / "marked.png")
+        with open("figures/fig.png", "rb") as f:
+            marked_data = calkit.kits.embed(f.read(), marked_path, kit_bytes)
+        with open(marked_path, "wb") as f:
+            f.write(marked_data)
+        marked = calkit.kits.read(marked_path)
+        said = calkit.kits.describe_attestation(marked)
+        assert (said is not None and "by Ada: Ok." in said) == attested
+    with open(".calkit/stage-runs.json", "w") as f:
+        f.write(runs_json)
     # Data is left out once the calkit is full, or when asked, with its hash
     # kept so a copy can pull it
     for kwargs in [{"max_size": 1000}, {"include_data": False}]:

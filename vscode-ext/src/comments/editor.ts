@@ -258,7 +258,9 @@ export class SourceComments implements vscode.Disposable {
         author: { name: m.author || "Unknown" },
         timestamp: parseCommentDate(m.date),
       }));
-      thread.label = t.highlight ? `"${t.highlight.text}"` : undefined;
+      thread.label = t.highlight?.text
+        ? `"${t.highlight.text}"${t.highlight.detached ? " (removed)" : ""}`
+        : undefined;
       thread.state = t.resolved
         ? vscode.CommentThreadState.Resolved
         : vscode.CommentThreadState.Unresolved;

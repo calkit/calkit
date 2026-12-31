@@ -4140,7 +4140,9 @@ def to_docx(
                 threads.append(tc.messages())
                 anchors.append(para_for_block[id(blk)])
                 highlights.append(
-                    (tc.highlight, tc.highlight_occ) if tc.highlight else None
+                    (tc.highlight, tc.highlight_occ)
+                    if tc.highlight and not tc.detached
+                    else None
                 )
                 resolved.append(tc.resolved)
     doc.add_comments(threads, anchors, highlights, resolved)

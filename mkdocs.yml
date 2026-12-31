@@ -77,6 +77,7 @@ nav:
               - Overview: documents/index.md
               - LaTeX: latex.md
               - MyST: myst.md
+              - PowerPoint: powerpoint.md
               - Quarto: quarto.md
               - Typst: typst.md
           - Write runnable Markdown: pipeline/markdown.md

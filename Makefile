@@ -30,10 +30,11 @@ format: ## Automatically format files and regenerate what's generated.
 
 # Collect data once a day; update-data.yml runs them, so a pull request
 # doesn't carry their results
-DATA_STAGES := find-calkit-projects find-calkit-papers traction
+DATA_STAGES := find-calkit-projects find-calkit-papers traction \
+	github-engagement pypi-downloads
 
 # The examples run-pipeline.yml runs, as its EXAMPLES lists them
-EXAMPLES := latex-word markdown markdown-python myst quarto subprojects
+EXAMPLES := latex-word markdown markdown-python myst powerpoint quarto subprojects
 
 # The examples the branch could make stale, chosen as run-pipeline.yml
 # does: all of them if it changes Calkit itself, apart from its tests,
@@ -121,11 +122,11 @@ schema: ## Generate the published JSON schemas for calkit.yaml and kits.
 	@uv run calkit describe schema --kit -o docs/schemas/calkit-kit.json
 
 .PHONY: sync-docs
-sync-docs: schema ## Sync documentation content from docs/*.md into README.md.
+sync-docs: schema ## Sync documentation content from docs/*.md into README.md and the hub.
 	@echo "🚀 Generating docs references"
 	@uv run python scripts/generate-docs-references.py
 	@echo "🚀 Syncing documentation"
-	@uv run calkit update markdown README.md
+	@uv run calkit update markdown README.md hub/frontend/src/content/privacy.md
 
 .PHONY: unreleased
 unreleased: ## List each product's commits since its last release.

@@ -95,6 +95,7 @@ _SUBMODULES = {
     "schema",
     "templates",
     "upgrade",
+    "usage",
     "workspace",
 }
 

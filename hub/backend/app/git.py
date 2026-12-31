@@ -243,6 +243,64 @@ def shared_read_clone_dir(project: Project) -> str:
     )
 
 
+def _get_checkout_project_id(base_dir: str) -> str | None:
+    """The ID of the project whose checkout *base_dir* was last claimed for."""
+    try:
+        with open(os.path.join(base_dir, "project.txt")) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _claim_checkout_dir(project: Project, base_dir: str) -> None:
+    """Empty *base_dir* if what's in it is from another project, since it's
+    named for the project's owner and name, which can both be reused.
+
+    Raises ``Timeout`` if another request has it locked.
+    """
+    if project.id is None:
+        return
+    project_id = str(project.id)
+    marker = os.path.join(base_dir, "project.txt")
+    lock_name = "updating.lock"
+    if _get_checkout_project_id(base_dir) == project_id:
+        return
+    with FileLock(os.path.join(base_dir, lock_name), timeout=5):
+        claimed_by = _get_checkout_project_id(base_dir)
+        if claimed_by == project_id:
+            return
+        repo_dir = os.path.join(base_dir, "repo")
+        # There may only be a clone from Overleaf in it, which is fine
+        is_ours = claimed_by is None and not os.path.isdir(repo_dir)
+        if claimed_by is None and not is_ours:
+            # From before these were marked, so go by whether it was cloned,
+            # which is when Git writes this file, after the project was made
+            try:
+                cloned = os.path.getmtime(
+                    os.path.join(repo_dir, ".git", "description")
+                )
+                is_ours = (
+                    project.created is None
+                    or cloned
+                    >= project.created.replace(tzinfo=timezone.utc).timestamp()
+                )
+            except FileNotFoundError:
+                pass
+        if not is_ours:
+            # The file that says there's a complete checkout goes first
+            names = sorted(
+                os.listdir(base_dir), key=lambda n: n != "updated.txt"
+            )
+            for name in names:
+                path = os.path.join(base_dir, name)
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                elif name != lock_name:
+                    os.remove(path)
+        with open(marker, "w") as f:
+            f.write(project_id)
+
+
 def expire_shared_read_clone(
     project: Project, branch: str | None = None, head: str | None = None
 ) -> None:
@@ -409,6 +467,14 @@ def get_repo(
     lock_fpath = os.path.join(base_dir, "updating.lock")
     lock = FileLock(lock_fpath, timeout=5)
     os.makedirs(base_dir, exist_ok=True)
+    try:
+        _claim_checkout_dir(project, base_dir)
+    except Timeout:
+        raise HTTPException(
+            503,
+            "This project is still being prepared. Try again in a moment.",
+            headers={"Retry-After": "5"},
+        )
     if fresh and os.path.isdir(repo_dir):
         logger.info("Deleting repo directory to clone a fresh copy")
         shutil.rmtree(repo_dir, ignore_errors=True)
@@ -515,6 +581,16 @@ def get_repo(
                 # Whoever holds the lock owns this directory, so re-check
                 # inside it: another worker may have finished the clone while
                 # we waited, in which case there is nothing left to do.
+                # Or claimed it for another project with the same name.
+                if project.id is not None and _get_checkout_project_id(
+                    base_dir
+                ) != str(project.id):
+                    raise HTTPException(
+                        503,
+                        "This project is still being prepared. Try again in "
+                        "a moment.",
+                        headers={"Retry-After": "5"},
+                    )
                 if not os.path.isfile(updated_fpath):
                     # Clone alongside the destination and move it into place
                     # only once git says it finished. `repo_dir` then either
@@ -852,6 +928,9 @@ def push_to_shared_read_clone(
         return True
     label = f"{project.owner_github_name}/{project.address}"
     try:
+        _claim_checkout_dir(project, base_dir)
+        if not os.path.isfile(updated_fpath):
+            return True
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             shared = git.Repo(repo_dir)
             # ``updateInstead`` only applies to the branch that checkout has
@@ -901,6 +980,7 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
         git_plain_url += ".git"
     try:
         os.makedirs(base_dir, exist_ok=True)
+        _claim_checkout_dir(project, base_dir)
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             try:
                 # A project made seconds ago has no checkout worth keeping;
@@ -1355,10 +1435,16 @@ def get_overleaf_repo(
         return repo
 
     owner_name, project_name = project.owner_github_name, project.address
-    base_dir = (
+    project_dir = (
         f"{settings.CLONE_ROOT}/{user.github_username}/{owner_name}/"
-        f"{project_name}/overleaf/{overleaf_project_id}"
+        f"{project_name}"
     )
+    os.makedirs(project_dir, exist_ok=True)
+    try:
+        _claim_checkout_dir(project, project_dir)
+    except Timeout:
+        raise HTTPException(409, "Project is busy; try again in a moment")
+    base_dir = f"{project_dir}/overleaf/{overleaf_project_id}"
     repo_dir = os.path.join(base_dir, "repo")
     os.makedirs(base_dir, exist_ok=True)
     if overleaf_auth is None:
@@ -2382,7 +2468,17 @@ class WorkingTree(RepoTree):
         # out as `..`, and a listing names what's there
         if fpath is None or (path and not self.is_safe_symlink(path)):
             raise HTTPException(404)
-        return os.listdir(fpath)
+        try:
+            return os.listdir(fpath)
+        except FileNotFoundError:
+            # A project can be on the hub before its folder is on the default
+            # branch, e.g., one added in a pull request, for its storage
+            raise HTTPException(
+                404,
+                f"Folder '{path}' not found"
+                if path
+                else "Project folder not found on default branch",
+            )
 
 
 _ODB_LOCK_ATTR = "_calkit_odb_lock"

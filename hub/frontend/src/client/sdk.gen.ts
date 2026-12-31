@@ -28,7 +28,9 @@ import type {
   BodyProjectsPutProjectContents,
   BodyUsersPostUserGooglePresentationFigure,
   BoxAuthStartRequest,
+  CaltechDataAuthStartRequest,
   CheckIn,
+  CollaboratorPatch,
   CommentReply,
   CommentTodoAcceptance,
   CommentTodoPost,
@@ -218,6 +220,8 @@ import type {
   GetProjectGitRemoteHeadResponses,
   GetProjectGitRepoErrors,
   GetProjectGitRepoResponses,
+  GetProjectGoogleDocumentCommentsErrors,
+  GetProjectGoogleDocumentCommentsResponses,
   GetProjectGoogleDocumentErrors,
   GetProjectGoogleDocumentResponses,
   GetProjectGoogleFileComponentsErrors,
@@ -317,6 +321,8 @@ import type {
   GetSubscriptionPlansResponses,
   GetTemplatesErrors,
   GetTemplatesResponses,
+  GetUserCaltechdataTokenErrors,
+  GetUserCaltechdataTokenResponses,
   GetUserConnectedAccountsErrors,
   GetUserConnectedAccountsResponses,
   GetUserGithubAppInstallationsErrors,
@@ -325,6 +331,8 @@ import type {
   GetUserGithubReposResponses,
   GetUserGithubTokenErrors,
   GetUserGithubTokenResponses,
+  GetUserGoogleDocumentCommentsErrors,
+  GetUserGoogleDocumentCommentsResponses,
   GetUserGoogleDocumentErrors,
   GetUserGoogleDocumentResponses,
   GetUserGoogleFileErrors,
@@ -428,6 +436,8 @@ import type {
   PatchFeedbackResponses,
   PatchProjectAccessLinkErrors,
   PatchProjectAccessLinkResponses,
+  PatchProjectCollaboratorErrors,
+  PatchProjectCollaboratorResponses,
   PatchProjectCommentErrors,
   PatchProjectCommentResponses,
   PatchProjectContentsErrors,
@@ -437,6 +447,8 @@ import type {
   PatchProjectIssueResponses,
   PatchProjectLatexCommentErrors,
   PatchProjectLatexCommentResponses,
+  PatchProjectNativeCollaboratorErrors,
+  PatchProjectNativeCollaboratorResponses,
   PatchProjectResponses,
   PatchProjectTodoErrors,
   PatchProjectTodoResponses,
@@ -626,6 +638,10 @@ import type {
   PostUserBoxAuthResponses,
   PostUserBoxAuthStartErrors,
   PostUserBoxAuthStartResponses,
+  PostUserCaltechdataAuthErrors,
+  PostUserCaltechdataAuthResponses,
+  PostUserCaltechdataAuthStartErrors,
+  PostUserCaltechdataAuthStartResponses,
   PostUserEmailChangeCodeErrors,
   PostUserEmailChangeCodeResponses,
   PostUserEmailVerificationConfirmErrors,
@@ -2298,6 +2314,84 @@ export class UsersService {
   }
 
   /**
+   * Post User Caltechdata Auth Start
+   *
+   * Get the URL to send the user to for connecting CaltechDATA.
+   *
+   * It's built here since the client ID is only configured on the backend.
+   */
+  public static postUserCaltechdataAuthStart<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      caltechDataAuthStartRequest: CaltechDataAuthStartRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserCaltechdataAuthStartResponses,
+    PostUserCaltechdataAuthStartErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "caltechDataAuthStartRequest", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserCaltechdataAuthStartResponses,
+      PostUserCaltechdataAuthStartErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-auth/start",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Post User Caltechdata Auth
+   *
+   * Connect CaltechDATA using an authorization code.
+   */
+  public static postUserCaltechdataAuth<ThrowOnError extends boolean = true>(
+    parameters: {
+      appApiRoutesUsersOAuthCodeExchange: AppApiRoutesUsersOAuthCodeExchange
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostUserCaltechdataAuthResponses,
+    PostUserCaltechdataAuthErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "appApiRoutesUsersOAuthCodeExchange", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostUserCaltechdataAuthResponses,
+      PostUserCaltechdataAuthErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-auth",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Get User Zenodo Token
    */
   public static getUserZenodoToken<ThrowOnError extends boolean = true>(
@@ -2315,6 +2409,28 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/zenodo-token",
+      ...options,
+    })
+  }
+
+  /**
+   * Get User Caltechdata Token
+   */
+  public static getUserCaltechdataToken<ThrowOnError extends boolean = true>(
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserCaltechdataTokenResponses,
+    GetUserCaltechdataTokenErrors,
+    ThrowOnError
+  > {
+    return (options?.client ?? client).get<
+      GetUserCaltechdataTokenResponses,
+      GetUserCaltechdataTokenErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/caltechdata-token",
       ...options,
     })
   }
@@ -2735,7 +2851,8 @@ export class UsersService {
    * Post User Google Presentation Figure
    *
    * Put the latest version of a project figure in a Google Slides
-   * presentation, replacing the images tagged with its path.
+   * presentation, replacing the images linked to its path, and linking a
+   * new one to the ``project`` given, e.g., 'calkit://calkit.io/alice/wake'.
    */
   public static postUserGooglePresentationFigure<
     ThrowOnError extends boolean = true,
@@ -2743,6 +2860,7 @@ export class UsersService {
     parameters: {
       file_id: string
       path: string
+      project?: string | null
       bodyUsersPostUserGooglePresentationFigure: BodyUsersPostUserGooglePresentationFigure
     },
     options?: Options<never, ThrowOnError>,
@@ -2758,6 +2876,7 @@ export class UsersService {
           args: [
             { in: "path", key: "file_id" },
             { in: "query", key: "path" },
+            { in: "query", key: "project" },
             { key: "bodyUsersPostUserGooglePresentationFigure", map: "body" },
           ],
         },
@@ -2868,14 +2987,15 @@ export class UsersService {
   /**
    * Get User Google Presentation Components
    *
-   * Get the project figures, values, and tables a Google Slides
-   * presentation shows.
+   * Get the project components of ``kinds`` a Google Slides presentation
+   * shows, or its figures, values, and tables, which released CLIs know.
    */
   public static getUserGooglePresentationComponents<
     ThrowOnError extends boolean = true,
   >(
     parameters: {
       file_id: string
+      kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -2885,7 +3005,14 @@ export class UsersService {
   > {
     const params = buildClientParams(
       [parameters],
-      [{ args: [{ in: "path", key: "file_id" }] }],
+      [
+        {
+          args: [
+            { in: "path", key: "file_id" },
+            { in: "query", key: "kinds" },
+          ],
+        },
+      ],
     )
     return (options?.client ?? client).get<
       GetUserGooglePresentationComponentsResponses,
@@ -2975,6 +3102,41 @@ export class UsersService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/user/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get User Google Document Comments
+   *
+   * Get a Google Docs document's comment threads, including those on text
+   * that's since been removed, which its exports leave out.
+   */
+  public static getUserGoogleDocumentComments<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleDocumentCommentsResponses,
+    GetUserGoogleDocumentCommentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleDocumentCommentsResponses,
+      GetUserGoogleDocumentCommentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/docs/{file_id}/comments",
       ...options,
       ...params,
     })
@@ -6873,7 +7035,9 @@ export class ProjectsService {
    * Post Project Google File Figure
    *
    * Put the latest version of a project figure in a project's Google
-   * Slides presentation, replacing the images tagged with its path.
+   * Slides presentation, replacing the images linked to its path, and
+   * linking a new one to the ``project`` given, e.g.,
+   * 'calkit://calkit.io/alice/wake'.
    */
   public static postProjectGoogleFileFigure<
     ThrowOnError extends boolean = true,
@@ -6883,6 +7047,7 @@ export class ProjectsService {
       project_name: string
       file_id: string
       path: string
+      project?: string | null
       bodyProjectsPostProjectGoogleFileFigure: BodyProjectsPostProjectGoogleFileFigure
     },
     options?: Options<never, ThrowOnError>,
@@ -6900,6 +7065,7 @@ export class ProjectsService {
             { in: "path", key: "project_name" },
             { in: "path", key: "file_id" },
             { in: "query", key: "path" },
+            { in: "query", key: "project" },
             { key: "bodyProjectsPostProjectGoogleFileFigure", map: "body" },
           ],
         },
@@ -7022,8 +7188,9 @@ export class ProjectsService {
   /**
    * Get Project Google File Components
    *
-   * Get the project figures, values, and tables a project's Google
-   * Slides presentation shows.
+   * Get the project components of ``kinds`` a project's Google Slides
+   * presentation shows, or its figures, values, and tables, which released
+   * CLIs know.
    */
   public static getProjectGoogleFileComponents<
     ThrowOnError extends boolean = true,
@@ -7032,6 +7199,7 @@ export class ProjectsService {
       owner_name: string
       project_name: string
       file_id: string
+      kinds?: Array<"figure" | "table" | "value" | "values" | "result"> | null
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
@@ -7047,6 +7215,7 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "file_id" },
+            { in: "query", key: "kinds" },
           ],
         },
       ],
@@ -7154,6 +7323,52 @@ export class ProjectsService {
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
       url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Get Project Google Document Comments
+   *
+   * Get the comment threads on a project's Google Docs document,
+   * including those on text that's since been removed, which its exports
+   * leave out.
+   */
+  public static getProjectGoogleDocumentComments<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectGoogleDocumentCommentsResponses,
+    GetProjectGoogleDocumentCommentsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectGoogleDocumentCommentsResponses,
+      GetProjectGoogleDocumentCommentsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/docs/{file_id}/comments",
       ...options,
       ...params,
     })
@@ -7941,6 +8156,55 @@ export class ProjectsService {
   }
 
   /**
+   * Patch Project Collaborator
+   *
+   * Change a GitHub collaborator's access, on GitHub and the hub.
+   */
+  public static patchProjectCollaborator<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      github_username: string
+      collaboratorPatch: CollaboratorPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectCollaboratorResponses,
+    PatchProjectCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "github_username" },
+            { key: "collaboratorPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectCollaboratorResponses,
+      PatchProjectCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Put Project Collaborator
    */
   public static putProjectCollaborator<ThrowOnError extends boolean = true>(
@@ -7977,6 +8241,103 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/collaborators/{github_username}",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Delete Project Native Collaborator
+   *
+   * Revoke a collaborator's access on the hub, without changing any they
+   * have on GitHub, which the github-username endpoint does too.
+   */
+  public static deleteProjectNativeCollaborator<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      user_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    DeleteProjectNativeCollaboratorResponses,
+    DeleteProjectNativeCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "user_id" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).delete<
+      DeleteProjectNativeCollaboratorResponses,
+      DeleteProjectNativeCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Patch Project Native Collaborator
+   *
+   * Change the role on the hub of someone who has access there, e.g., from
+   * an invite, or being in the org that owns the project.
+   */
+  public static patchProjectNativeCollaborator<
+    ThrowOnError extends boolean = true,
+  >(
+    parameters: {
+      owner_name: string
+      project_name: string
+      user_id: string
+      collaboratorPatch: CollaboratorPatch
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PatchProjectNativeCollaboratorResponses,
+    PatchProjectNativeCollaboratorErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "user_id" },
+            { key: "collaboratorPatch", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).patch<
+      PatchProjectNativeCollaboratorResponses,
+      PatchProjectNativeCollaboratorErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 
@@ -8028,51 +8389,6 @@ export class ProjectsService {
         ...options?.headers,
         ...params.headers,
       },
-    })
-  }
-
-  /**
-   * Delete Project Native Collaborator
-   *
-   * Revoke a native (non-GitHub) collaborator's access. GitHub collaborators
-   * are removed via the github-username endpoint instead.
-   */
-  public static deleteProjectNativeCollaborator<
-    ThrowOnError extends boolean = true,
-  >(
-    parameters: {
-      owner_name: string
-      project_name: string
-      user_id: string
-    },
-    options?: Options<never, ThrowOnError>,
-  ): RequestResult<
-    DeleteProjectNativeCollaboratorResponses,
-    DeleteProjectNativeCollaboratorErrors,
-    ThrowOnError
-  > {
-    const params = buildClientParams(
-      [parameters],
-      [
-        {
-          args: [
-            { in: "path", key: "owner_name" },
-            { in: "path", key: "project_name" },
-            { in: "path", key: "user_id" },
-          ],
-        },
-      ],
-    )
-    return (options?.client ?? client).delete<
-      DeleteProjectNativeCollaboratorResponses,
-      DeleteProjectNativeCollaboratorErrors,
-      ThrowOnError
-    >({
-      responseType: "json",
-      security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/collaborators/by-user/{user_id}",
-      ...options,
-      ...params,
     })
   }
 

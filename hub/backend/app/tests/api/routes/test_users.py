@@ -1,7 +1,9 @@
 import base64
 import uuid
+import zlib
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import fsspec
@@ -1109,7 +1111,12 @@ def test_put_user_overleaf_session(
     assert not r.json()["overleaf_session"]
 
 
-def _github_auth(client: TestClient, headers: dict[str, str], username: str):
+def _github_auth(
+    client: TestClient,
+    headers: dict[str, str],
+    username: str,
+    github_id: int | None = None,
+) -> Any:
     """Drive POST /user/github-auth with GitHub's responses stubbed out."""
 
     def api_get(url, *args, **kwargs):
@@ -1119,7 +1126,11 @@ def _github_auth(client: TestClient, headers: dict[str, str], username: str):
             )
         if url.endswith("/user"):
             return SimpleNamespace(
-                status_code=200, json=lambda: {"login": username}
+                status_code=200,
+                json=lambda: {
+                    "login": username,
+                    "id": github_id or zlib.crc32(username.encode()),
+                },
             )
         raise AssertionError(f"unexpected URL: {url}")
 
@@ -1194,6 +1205,15 @@ def test_post_user_github_auth_links_without_renaming(
         client=client, email=other.email, db=db
     )
     r = _github_auth(client, other_headers, username)
+    assert r.status_code == 409
+    # The same one can, once it's been renamed, but still isn't another's
+    github_id = zlib.crc32(username.encode())
+    r = _github_auth(client, headers, f"{username}-new", github_id)
+    assert r.status_code == 200, r.text
+    db.refresh(fresh)
+    assert fresh.account.github_name == f"{username}-new"
+    assert fresh.account.github_id == github_id
+    r = _github_auth(client, other_headers, f"{username}-newer", github_id)
     assert r.status_code == 409
 
 
@@ -2245,6 +2265,7 @@ def test_user_google_presentations(
     client: TestClient, normal_user_token_headers: dict[str, str], db: Session
 ) -> None:
     import calkit.google as gs
+    from calkit.presentations import ProjectRef
 
     pid = "1AbCdEfGhIjKlMnOpQrStUv"
     info = {
@@ -2269,11 +2290,13 @@ def test_user_google_presentations(
                 raise gs.GoogleError("Not found", 404)
             return info
 
-        def put_figure(self, presentation_id, path, url):
+        def put_figure(self, presentation_id, path, url, project=None):
             # Held in object storage only while Slides copies it
             fs = storage.get_object_fs()
             held = fs.find(figures_dir)
-            calls.append(("figure", path, [fs.cat(p) for p in held], url))
+            calls.append(
+                ("figure", path, [fs.cat(p) for p in held], url, project)
+            )
             return {"replaced": 2, "added": False, "modified_time": "t2"}
 
         def get_slides(self, presentation_id):
@@ -2294,7 +2317,8 @@ def test_user_google_presentations(
             calls.append(("tags", tags))
             return len(tags)
 
-        def get_components(self, presentation_id):
+        def get_components(self, presentation_id, kinds):
+            calls.append(("find", tuple(kinds)))
             return [
                 {
                     "kind": "value",
@@ -2303,9 +2327,19 @@ def test_user_google_presentations(
                     "format": ".2f",
                     "slide_id": "s1",
                     "element_id": "box",
-                    "tag": "calkit:results/wake.json#u:.2f",
+                    "tag": "calkit:results/wake.json?kind=value&key=u",
                     "text": "1.20",
-                }
+                },
+                {
+                    "kind": "values",
+                    "path": "",
+                    "name": "wake",
+                    "project": "calkit://calkit.io/alice/wake",
+                    "slide_id": "s1",
+                    "element_id": "table",
+                    "tag": "calkit://calkit.io/alice/wake?kind=values&name=wake",
+                    "rows": [["u", "1.20"]],
+                },
             ]
 
         def put_components(self, presentation_id, values, tables):
@@ -2315,6 +2349,21 @@ def test_user_google_presentations(
                 "tables": len(tables),
                 "modified_time": "t3",
             }
+
+        def get_comments(self, file_id):
+            return [
+                {
+                    "id": "c",
+                    "author": "Ian",
+                    "created": "t0",
+                    "text": "Why?",
+                    "resolved": False,
+                    "assignee": None,
+                    "replies": [
+                        {"author": "Pete", "created": "t1", "text": "OK"}
+                    ],
+                }
+            ]
 
         def get_document(self, document_id):
             return {"revision_id": "r1", "n_tabs": 1, "body": {"content": []}}
@@ -2417,7 +2466,10 @@ def test_user_google_presentations(
         r = client.post(
             f"{base}/{pid}/figures",
             headers=normal_user_token_headers,
-            params={"path": "figures/rates.png"},
+            params={
+                "path": "figures/rates.png",
+                "project": "calkit://calkit.io/alice/wake",
+            },
             files={"file": ("rates.png", b"png", "image/png")},
         )
         assert r.json() == {
@@ -2425,8 +2477,10 @@ def test_user_google_presentations(
             "added": False,
             "modified_time": "t2",
         }
-        _, path, held, url = calls[-1]
+        # A new image's link names the project the caller says it's from
+        _, path, held, url, project = calls[-1]
         assert (path, held) == ("figures/rates.png", [b"png"])
+        assert project == ProjectRef("calkit.io", "alice", "wake")
         assert "rates.png" in url and "Signature" in url
         assert not storage.get_object_fs().find(figures_dir)
         # A figure Slides can't show is refused before reaching Google
@@ -2474,6 +2528,12 @@ def test_user_google_presentations(
         r = client.get(f"{docs_base}/{pid}", headers=normal_user_token_headers)
         assert r.status_code == 200, r.text
         assert r.json()["revision_id"] == "r1"
+        r = client.get(
+            f"{docs_base}/{pid}/comments", headers=normal_user_token_headers
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()[0]["text"] == "Why?"
+        assert r.json()[0]["replies"][0]["author"] == "Pete"
         edits = [{"insertText": {"location": {"index": 1}, "text": "a"}}]
         for revision_id, status_code in [("r1", 200), ("r0", 409)]:
             r = client.post(
@@ -2513,23 +2573,36 @@ def test_user_google_presentations(
                 },
             )
             assert r.status_code == 422, r.text
-        # What it shows can be found, and values and tables put in
+        # What it shows can be found, and values and tables put in, with
+        # only the kinds released CLIs know unless more are asked for
         r = client.get(
             f"{base}/{pid}/components", headers=normal_user_token_headers
         )
         assert r.status_code == 200, r.text
-        assert r.json()[0]["tag"] == "calkit:results/wake.json#u:.2f"
+        assert calls[-1] == ("find", ("figure", "value", "table"))
+        tag = "calkit:results/wake.json?kind=value&key=u"
+        assert r.json()[0]["tag"] == tag
+        r = client.get(
+            f"{base}/{pid}/components",
+            headers=normal_user_token_headers,
+            params={"kinds": ["value", "values"]},
+        )
+        assert calls[-1] == ("find", ("value", "values"))
+        assert r.json()[1]["name"] == "wake"
+        assert r.json()[1]["project"] == "calkit://calkit.io/alice/wake"
+        r = client.get(
+            f"{base}/{pid}/components",
+            headers=normal_user_token_headers,
+            params={"kinds": ["plot"]},
+        )
+        assert r.status_code == 422
         r = client.put(
             f"{base}/{pid}/components",
             headers=normal_user_token_headers,
-            json={"values": {"calkit:results/wake.json#u:.2f": "1.50"}},
+            json={"values": {tag: "1.50"}},
         )
         assert r.json() == {"values": 1, "tables": 0, "modified_time": "t3"}
-        assert calls[-1] == (
-            "components",
-            {"calkit:results/wake.json#u:.2f": "1.50"},
-            {},
-        )
+        assert calls[-1] == ("components", {tag: "1.50"}, {})
     # Google's file picker gets the user's token, the picker's key, and the
     # Cloud project's number, once the hub has a key for it
     with patch("app.api.routes.users.settings.GOOGLE_PICKER_API_KEY", None):
@@ -2953,6 +3026,353 @@ def test_connect_box(client: TestClient, db: Session) -> None:
     )
     assert login("7") == 409
     assert login("8") == 200
+
+
+def test_connect_invenio_services(client: TestClient, db: Session) -> None:
+    import json
+    import urllib.parse
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+    from datetime import timedelta
+    from typing import Any
+
+    import requests
+
+    from app.core import utcnow
+    from app.models import UserExternalCredential, UserZenodoToken
+    from app.security import decrypt_secret, encrypt_secret
+
+    email = random_email()
+    headers = authentication_token_from_email(
+        client=client, email=email, db=db
+    )
+    user = users.get_user_by_email(session=db, email=email)
+    assert user is not None
+
+    @contextmanager
+    def use_caltechdata_client() -> Iterator[None]:
+        with (
+            patch("app.config.settings.CALTECHDATA_CLIENT_ID", "id"),
+            patch("app.config.settings.CALTECHDATA_CLIENT_SECRET", "secret"),
+            patch("app.config.settings.CALTECHDATA_URL", None),
+        ):
+            yield
+
+    # CaltechDATA is unavailable until the hub has an OAuth client there
+    with (
+        patch("app.config.settings.CALTECHDATA_CLIENT_ID", None),
+        patch("app.config.settings.CALTECHDATA_CLIENT_SECRET", None),
+    ):
+        response = client.post(
+            "/user/caltechdata-auth/start",
+            headers=headers,
+            json={"state": "s"},
+        )
+        assert response.status_code == 501
+        response = client.post(
+            "/user/caltechdata-auth",
+            headers=headers,
+            json={"code": "code", "redirect_uri": "http://x/auth/caltechdata"},
+        )
+        assert response.status_code == 501
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 501
+        response = client.get("/user/connected-accounts", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["caltechdata"] is False
+    # It's CaltechDATA itself in every environment, since its instance for
+    # testing has no way to register an OAuth client, unless the hub says
+    with use_caltechdata_client():
+        response = client.post(
+            "/user/caltechdata-auth/start",
+            headers=headers,
+            json={"state": "s"},
+        )
+        assert response.status_code == 200
+        started = response.json()
+        with patch(
+            "app.config.settings.CALTECHDATA_URL",
+            "https://data.caltechlibrary.dev/",
+        ):
+            response = client.post(
+                "/user/caltechdata-auth/start",
+                headers=headers,
+                json={"state": "s"},
+            )
+        assert response.json()["authorize_url"].startswith(
+            "https://data.caltechlibrary.dev/oauth/authorize?"
+        )
+        # Not connected is a 409, since the CLI takes a 401 as its own login
+        # to the hub having failed
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 409
+        response = client.get("/user/connected-accounts", headers=headers)
+        assert response.json()["caltechdata"] is False
+    assert started["redirect_uri"].endswith("/auth/caltechdata")
+    assert started["authorize_url"].startswith(
+        "https://data.caltech.edu/oauth/authorize?"
+    )
+    params = urllib.parse.parse_qs(
+        urllib.parse.urlparse(started["authorize_url"]).query
+    )
+    assert params["client_id"] == ["id"]
+    assert params["state"] == ["s"]
+    assert params["scope"] == ["user:email"]
+    assert params["response_type"] == ["code"]
+    assert params["redirect_uri"] == [started["redirect_uri"]]
+
+    def get_token_resp(
+        status_code: int, body: dict[str, Any]
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            status_code=status_code, json=lambda: body, text=json.dumps(body)
+        )
+
+    def raise_not_json() -> None:
+        raise ValueError("Not JSON")
+
+    def get_credential(service: str) -> UserExternalCredential | None:
+        db.expire_all()
+        return users.get_external_credential(
+            session=db, user=user, provider=service
+        )
+
+    def expire_credential(service: str) -> None:
+        credential = get_credential(service)
+        assert credential is not None
+        credential.expires = utcnow() - timedelta(minutes=1)
+        db.add(credential)
+        db.commit()
+
+    # A refused code says why, and anything else the service answers with,
+    # e.g., a page from in front of it, or nothing at all, is an outage
+    refused = {"error": "invalid_grant", "error_description": "Bad code"}
+    for answer, status_code, detail in [
+        (get_token_resp(400, refused), 400, "Bad code"),
+        (get_token_resp(400, {}), 400, "CaltechDATA refused the connection"),
+        (get_token_resp(502, refused), 503, "CaltechDATA unavailable"),
+        (
+            SimpleNamespace(status_code=403, json=raise_not_json, text="<p>"),
+            503,
+            "CaltechDATA unavailable",
+        ),
+        (requests.ConnectionError("down"), 503, "CaltechDATA unavailable"),
+    ]:
+        with (
+            use_caltechdata_client(),
+            patch("requests.post", side_effect=[answer]),
+        ):
+            response = client.post(
+                "/user/caltechdata-auth",
+                headers=headers,
+                json={"code": "code", "redirect_uri": started["redirect_uri"]},
+            )
+        assert response.status_code == status_code
+        assert response.json()["detail"] == detail
+    assert get_credential("caltechdata") is None
+    # Connecting exchanges the code for tokens, saved with whose they are
+    token_resp = get_token_resp(
+        200,
+        {
+            "access_token": "access_1",
+            "refresh_token": "refresh_1",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+            "scope": "user:email",
+            "user": {"id": "12", "email": "someone@example.edu"},
+        },
+    )
+    with (
+        use_caltechdata_client(),
+        patch("requests.post", return_value=token_resp) as post,
+    ):
+        response = client.post(
+            "/user/caltechdata-auth",
+            headers=headers,
+            json={"code": "code", "redirect_uri": started["redirect_uri"]},
+        )
+        assert response.status_code == 200, response.text
+        assert post.call_args.args == ("https://data.caltech.edu/oauth/token",)
+        assert post.call_args.kwargs["data"] == dict(
+            client_id="id",
+            client_secret="secret",
+            grant_type="authorization_code",
+            code="code",
+            redirect_uri=started["redirect_uri"],
+        )
+        credential = get_credential("caltechdata")
+        assert credential is not None
+        assert credential.provider_account_id == "12"
+        assert credential.scopes == "user:email"
+        assert credential.expires is not None
+        assert credential.expires > utcnow() + timedelta(minutes=55)
+        assert json.loads(decrypt_secret(credential.secret_payload)) == {
+            "access_token": "access_1",
+            "refresh_token": "refresh_1",
+        }
+        # A token that isn't about to expire is handed out as it is, with
+        # the API of the instance it's for
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {
+            "access_token": "access_1",
+            "base_url": "https://data.caltech.edu/api",
+        }
+        with patch(
+            "app.config.settings.CALTECHDATA_URL",
+            "https://data.caltechlibrary.dev",
+        ):
+            response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.json()["base_url"] == (
+            "https://data.caltechlibrary.dev/api"
+        )
+        response = client.get("/user/connected-accounts", headers=headers)
+        assert response.json()["caltechdata"] is True
+        assert response.json()["account_names"]["caltechdata"] == (
+            "someone@example.edu"
+        )
+        assert post.call_count == 1
+    # One about to expire is refreshed first, keeping what the response
+    # leaves out
+    expire_credential("caltechdata")
+    refreshed = get_token_resp(
+        200, {"access_token": "access_2", "expires_in": 3600}
+    )
+    with (
+        use_caltechdata_client(),
+        patch("requests.post", return_value=refreshed) as post,
+    ):
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["access_token"] == "access_2"
+        assert post.call_args.args == ("https://data.caltech.edu/oauth/token",)
+        assert post.call_args.kwargs["data"] == dict(
+            client_id="id",
+            client_secret="secret",
+            grant_type="refresh_token",
+            refresh_token="refresh_1",
+        )
+    credential = get_credential("caltechdata")
+    assert credential is not None
+    assert credential.provider_account_id == "12"
+    assert credential.scopes == "user:email"
+    assert credential.metadata_json == {"login": "someone@example.edu"}
+    assert json.loads(decrypt_secret(credential.secret_payload)) == {
+        "access_token": "access_2",
+        "refresh_token": "refresh_1",
+    }
+    assert credential.expires is not None and credential.expires > utcnow()
+    # An outage leaves the account connected
+    expire_credential("caltechdata")
+    with (
+        use_caltechdata_client(),
+        patch("requests.post", return_value=get_token_resp(502, {})),
+    ):
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 503
+        response = client.get("/user/connected-accounts", headers=headers)
+        assert response.json()["caltechdata"] is True
+    assert get_credential("caltechdata") is not None
+    # A refused refresh token disconnects it
+    with (
+        use_caltechdata_client(),
+        patch(
+            "requests.post",
+            return_value=get_token_resp(400, {"error": "invalid_grant"}),
+        ),
+    ):
+        response = client.get("/user/caltechdata-token", headers=headers)
+        assert response.status_code == 409
+        assert "reconnect" in response.json()["detail"]
+    assert get_credential("caltechdata") is None
+    # Disconnecting deletes the tokens
+    with (
+        use_caltechdata_client(),
+        patch("requests.post", return_value=token_resp),
+    ):
+        response = client.post(
+            "/user/caltechdata-auth",
+            headers=headers,
+            json={"code": "code", "redirect_uri": started["redirect_uri"]},
+        )
+        assert response.status_code == 200
+        response = client.delete(
+            "/user/external-credentials/caltechdata", headers=headers
+        )
+        assert response.status_code == 200
+        assert response.json()["message"] == "CaltechDATA account disconnected"
+    assert get_credential("caltechdata") is None
+    # Zenodo connects the same way, with the routes released CLIs use, on
+    # its instance for testing outside production
+    response = client.get("/user/zenodo-token", headers=headers)
+    assert response.status_code == 401
+    assert response.json()["detail"] == (
+        "User needs to authenticate with Zenodo"
+    )
+    zenodo_resp = get_token_resp(
+        200,
+        {
+            "access_token": "zenodo_access_1",
+            "refresh_token": "zenodo_refresh_1",
+            "expires_in": 3600,
+            "token_type": "Bearer",
+            "scope": "deposit:write deposit:actions",
+            "user": {"id": "34"},
+        },
+    )
+    with (
+        patch("app.config.settings.ZENODO_CLIENT_ID", "zenodo-id"),
+        patch("app.config.settings.ZENODO_CLIENT_SECRET", "zenodo-secret"),
+        patch("requests.post", return_value=zenodo_resp) as post,
+    ):
+        response = client.post(
+            "/user/zenodo-auth",
+            headers=headers,
+            json={"code": "code", "redirect_uri": "http://x/auth/zenodo"},
+        )
+        assert response.status_code == 200, response.text
+        assert post.call_args.args == (
+            "https://sandbox.zenodo.org/oauth/token",
+        )
+        assert post.call_args.kwargs["data"]["client_id"] == "zenodo-id"
+        response = client.get("/user/zenodo-token", headers=headers)
+        assert response.json() == {
+            "access_token": "zenodo_access_1",
+            "base_url": "https://sandbox.zenodo.org/api",
+        }
+        response = client.get("/user/connected-accounts", headers=headers)
+        assert response.json()["zenodo"] is True
+        # Named by its ID, since Zenodo isn't asked for an email
+        assert response.json()["account_names"]["zenodo"] == "34"
+        assert post.call_count == 1
+    db.expire_all()
+    db.refresh(user)
+    assert user.zenodo_user_id == "34"
+    response = client.delete(
+        "/user/external-credentials/zenodo", headers=headers
+    )
+    assert response.json()["message"] == "Zenodo account disconnected"
+    assert get_credential("zenodo") is None
+    # A Zenodo token from before credentials shared a table still works
+    db.add(
+        UserZenodoToken(
+            user_id=user.id,
+            access_token=encrypt_secret("legacy_access"),
+            refresh_token=encrypt_secret("legacy_refresh"),
+            expires=utcnow() + timedelta(hours=1),
+            refresh_token_expires=None,
+        )
+    )
+    db.commit()
+    response = client.get("/user/zenodo-token", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"] == "legacy_access"
+    credential = get_credential("zenodo")
+    assert credential is not None
+    assert json.loads(decrypt_secret(credential.secret_payload)) == {
+        "access_token": "legacy_access",
+        "refresh_token": "legacy_refresh",
+    }
 
 
 def test_s3_connections(client: TestClient, db: Session) -> None:

@@ -3738,7 +3738,8 @@ def _inject_markdown_stage_output(log_content: str) -> list[str]:
 
 def _inject_markdown_values() -> tuple[list[str], list[str]]:
     """Bring each Markdown file's includes into line with the files they
-    name, and then its value markers into line with its results.
+    name, then its value markers into line with its results, and its frozen
+    figures with their copies.
 
     Done after every run rather than only for stages that ran: the
     results files are tracked outputs, so whatever they hold is what the
@@ -3747,6 +3748,7 @@ def _inject_markdown_values() -> tuple[list[str], list[str]]:
     the rest from being written.
     """
     import calkit.markdown
+    import calkit.syncs
 
     ck_info = calkit.load_calkit_info()
     results = calkit.markdown.results_by_name(ck_info)
@@ -3761,12 +3763,15 @@ def _inject_markdown_values() -> tuple[list[str], list[str]]:
             text = f.read()
         try:
             new_text = calkit.markdown.fill(text, md_path, results=results)
-        except calkit.markdown.MarkdownParseError as e:
+            if new_text != text:
+                calkit.markdown.write_filled(new_text, md_path)
+                changed_paths.append(md_path)
+            calkit.syncs.update_frozen_figures(new_text, md_path)
+        except (
+            calkit.markdown.MarkdownParseError,
+            calkit.syncs.SyncError,
+        ) as e:
             error_messages.append(str(e))
-            continue
-        if new_text != text:
-            calkit.markdown.write_filled(new_text, md_path)
-            changed_paths.append(md_path)
     return changed_paths, error_messages
 
 
@@ -8032,6 +8037,119 @@ def install_app(
     if not _install.add_agent_plugin(name, binary_path):
         raise_error(f"Failed to add Calkit plugin to '{name}'")
     calkit.echo(f"✅ Added Calkit plugin to '{name}'")
+
+
+@app.command(name="freeze")
+def freeze(
+    path: Annotated[str, typer.Argument(help="Markdown file.")],
+    ref: Annotated[
+        str,
+        typer.Option(
+            "--ref",
+            help="Commit, tag, or branch to show values and figures from. "
+            "The commit it is now is what's recorded.",
+        ),
+    ] = "HEAD",
+) -> None:
+    """Keep the values and figures a document shows as they were at a commit,
+    e.g., once it's been sent to someone.
+
+    Each still says where it came from, and at which commit. Values are left
+    alone by 'calkit run', and figures are shown from copies in .calkit/frozen,
+    which are to be committed with it. The text can still be edited and synced.
+    Ones already frozen are left as they are; undo it with 'calkit unfreeze'.
+    """
+    import calkit.markdown
+    import calkit.syncs
+    from calkit.pipeline import read_artifact_at_ref
+
+    path = Path(path).as_posix()
+    if not path.lower().endswith((".md", ".markdown")):
+        raise_error("Only Markdown files can be frozen so far")
+    if not os.path.isfile(path):
+        raise_error(f"{path} does not exist")
+    if calkit.markdown.has_includes(path):
+        raise_error(
+            f"{path} includes text from other files, which can't be frozen yet"
+        )
+    repo = calkit.git.get_repo()
+    full_sha = calkit.git.resolve_ref(repo, f"{ref}^{{commit}}")
+    if full_sha is None:
+        raise_error(f"'{ref}' is not a commit, tag, or branch")
+    # What's recorded is the commit, since a ref can be moved to another one
+    rev = str(repo.git.rev_parse("--short", full_sha))
+
+    def read(source_path: str) -> bytes:
+        return read_artifact_at_ref(source_path, full_sha)
+
+    ck_info = calkit.load_calkit_info()
+    try:
+        then = calkit.ryaml.load(read("calkit.yaml").decode("utf-8")) or {}
+    except FileNotFoundError:
+        then = {}
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    try:
+        frozen = calkit.markdown.freeze(
+            text,
+            path,
+            rev=rev,
+            read=read,
+            is_made=lambda p: (
+                calkit.syncs.get_image_source(p, ck_info) is not None
+            ),
+            results=calkit.markdown.results_by_name(ck_info),
+            ck_info=then,
+        )
+    except calkit.markdown.MarkdownParseError as e:
+        raise_error(str(e))
+    if frozen.text == text:
+        typer.echo(f"Nothing in {path} to freeze")
+        return
+    calkit.markdown.write_filled(frozen.text, path)
+    try:
+        calkit.syncs.update_frozen_figures(frozen.text, path)
+    except (calkit.markdown.MarkdownParseError, calkit.syncs.SyncError) as e:
+        raise_error(str(e))
+    typer.echo(
+        f"Froze {frozen.n_values} value(s) and {frozen.n_figures} "
+        f"figure(s) in {path} at {rev}"
+    )
+    if frozen.n_changed_values:
+        typer.echo(
+            f"{frozen.n_changed_values} value(s) changed to what they were "
+            "then"
+        )
+
+
+@app.command(name="unfreeze")
+def unfreeze(
+    path: Annotated[str, typer.Argument(help="Markdown file.")],
+) -> None:
+    """Let the values and figures in a document follow the project again,
+    undoing 'calkit freeze'.
+
+    Values are updated the next time the pipeline runs, or with 'calkit update
+    markdown'. The figures' copies are removed if no other document shows them.
+    """
+    import calkit.markdown
+    import calkit.syncs
+
+    path = Path(path).as_posix()
+    if not os.path.isfile(path):
+        raise_error(f"{path} does not exist")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    try:
+        text, n_values, n_figures = calkit.markdown.unfreeze(text, path)
+    except calkit.markdown.MarkdownParseError as e:
+        raise_error(str(e))
+    if not n_values and not n_figures:
+        typer.echo(f"Nothing in {path} is frozen")
+        return
+    calkit.markdown.write_filled(text, path)
+    calkit.syncs.update_frozen_figures(text, path)
+    typer.echo(f"Unfroze {n_values} value(s) and {n_figures} figure(s)")
 
 
 @app.command(name="xproc|runproc", help="Execute a procedure.")

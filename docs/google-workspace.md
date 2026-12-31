@@ -350,6 +350,23 @@ Google can only copy an image from a URL,
 so the hub gives it one that can't be guessed
 and stops working once the image is copied.
 
+### Freezing a document
+
+<!-- TODO: needs human review -->
+
+After sending a document to someone,
+freeze its values and figures so later results don't replace them:
+
+```sh
+calkit freeze docs/methods.md
+```
+
+The document isn't changed by this,
+as long as it shows what the project has at that commit;
+if it was last synced at an earlier one, give that with `--ref`.
+Edits to the text, and comments, still sync both ways.
+See [freezing what a document shows](pipeline/markdown.md#freezing-what-a-document-shows).
+
 ### What can't be sent yet
 
 Text, headings, lists, links, images, and table rows can be edited from the

@@ -94,7 +94,7 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "4 of 4 linked shapes were out of date" in result.output
     result = update("deck.pptx")
     assert "0 of 4" in result.output
-    # One locked to a version is left alone, saying so
+    # One frozen at a version is left alone, saying so
     pres = Presentation("deck.pptx")
     pres.get_linked_shapes()[0].set_tag(
         "calkit:figures/plot.png?kind=figure&rev=v1"
@@ -102,7 +102,7 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pres.save("locked.pptx")
     Image.new("RGB", (600, 200), "blue").save("figures/plot.png")
     result = update("locked.pptx")
-    assert "Left figures/plot.png on slide 1's 'Picture 1': locked to v1" in (
+    assert "Left figures/plot.png on slide 1's 'Picture 1': frozen at v1" in (
         result.output
     )
     assert "0 of 3" in result.output and "and 1 locked" in result.output

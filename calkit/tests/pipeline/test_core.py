@@ -5255,6 +5255,18 @@ def test_compiled_pipeline_is_platform_stable(tmp_dir):
         check=True,
     ).stdout
     assert attrs.count("eol: lf") == 2, attrs
+    # Copies of the project's files can be binary, which would lose bytes
+    data = b"%PDF-1.7\r\nstream\r\n"
+    subprocess.run(["git", "config", "core.autocrlf", "true"], check=True)
+    for path in [".calkit/releases/v0/p-v0.pdf", ".calkit/frozen/1a2b/x.pdf"]:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        subprocess.run(["git", "add", path], check=True)
+        res = subprocess.run(
+            ["git", "show", f":{path}"], capture_output=True, check=True
+        )
+        assert res.stdout == data
     # Recompiling replaces the managed block rather than stacking copies
     calkit.pipeline.to_dvc(ck_info=ck_info, write=True)
     with open(".gitattributes") as f:

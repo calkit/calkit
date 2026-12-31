@@ -2847,3 +2847,198 @@ def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
     readme.write_text(text.replace("if x", "<<<<<<< ours"))
     (tmp_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n")
     assert "Six." in update()
+
+
+def test_freeze(tmp_path, monkeypatch):
+    from calkit.google_docs import get_images, parse
+    from calkit.markdown import (
+        FrozenFigure,
+        MarkdownParseError,
+        extract_values,
+        freeze,
+        get_frozen_figures,
+        get_shown_values,
+        pdf_inputs,
+        set_figures,
+        set_values,
+        unfreeze,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "r.json").write_text('{"a": 9, "b": 8.25, "c": "new"}')
+    then = {
+        "r.json": b'{"a": 1, "b": 2.25, "c": "old"}',
+        "figures/x.png": b"x then",
+        "other/x.png": b"other x then",
+        "figures/my plot.png": b"plot then",
+    }
+    text = (
+        "<!-- calkit values path=r.json -->\n\n"
+        "Got <!-- calkit value key=a -->1<!-- /calkit value -->, "
+        "<!-- ckvalue b format=.1f -->0<!-- /ckvalue -->, and "
+        "<!-- ckvalue path=r.json key=c -->old<!-- /ckvalue -->.\n\n"
+        "<!-- /calkit values -->\n\n"
+        "By <!-- ckrefval liu n -->5<!-- /ckrefval -->.\n\n"
+        "![X](../figures/x.png)\n\n"
+        "- ![X](../other/x.png) and ![by hand](sketch.png)\n\n"
+        "> 1. ![X](../figures/x.png)\n\n"
+        "See ![X](../figures/x.png)\n\n"
+        '[![X](../figures/x.png "A title")](x.html)\n\n'
+        "![X](../figures/x.png)  \n*Figure 1. X.*\n\n"
+        "Below:  \n![X](../figures/x.png)\n\n"
+        "| ![X](../figures/x.png) | X |\n|---|---|\n\n"
+        '  <img src="../figures/my plot.png" width="40">\n\n'
+        "`![X](../figures/x.png)`\n\n"
+        "```md\n<!-- ckvalue r.json a -->?<!-- /ckvalue -->\n"
+        "![X](../figures/x.png)\n```\n"
+    )
+    ck_info = {
+        "references": [
+            {
+                "path": "r.bib",
+                "values": {"liu": {"n": 5}},
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "calkit.references.values.get_values_by_key",
+        lambda info: {"liu": {"n": 5}} if info else {},
+    )
+    options = dict(
+        rev="967e051",
+        read=then.__getitem__,
+        is_made=lambda p: p in then,
+        ck_info=ck_info,
+    )
+    frozen = freeze(text, "docs/x.md", **options)
+    assert (frozen.n_values, frozen.n_changed_values) == (4, 1)
+    assert frozen.n_figures == 9
+    # What each was is still there, and what's in code or was made by hand
+    # is as it was
+    assert frozen.text == (
+        "<!-- calkit values path=r.json -->\n\n"
+        'Got <!-- calkit value key=a rev="967e051" -->1<!-- /calkit value -->, '
+        "<!-- ckvalue b format=.1f rev=967e051 -->2.2<!-- /ckvalue -->, and "
+        "<!-- ckvalue path=r.json key=c rev=967e051 -->old<!-- /ckvalue -->.\n\n"
+        "<!-- /calkit values -->\n\n"
+        "By <!-- ckrefval liu n rev=967e051 -->5<!-- /ckrefval -->.\n\n"
+        "<!-- ckfigure figures/x.png rev=967e051 -->\n\n"
+        "![X](../.calkit/frozen/967e051/figures/x.png)\n\n"
+        "<!-- /ckfigure -->\n\n"
+        "- <!-- ckfigure other/x.png rev=967e051 -->\n"
+        "  ![X](../.calkit/frozen/967e051/other/x.png)<!-- /ckfigure --> and "
+        "![by hand](sketch.png)\n\n"
+        "> 1. <!-- ckfigure figures/x.png rev=967e051 -->\n"
+        ">    ![X](../.calkit/frozen/967e051/figures/x.png)\n"
+        ">    <!-- /ckfigure -->\n\n"
+        "See <!-- ckfigure figures/x.png rev=967e051 -->"
+        "![X](../.calkit/frozen/967e051/figures/x.png)<!-- /ckfigure -->\n\n"
+        "[<!-- ckfigure figures/x.png rev=967e051 -->"
+        '![X](../.calkit/frozen/967e051/figures/x.png "A title")<!-- /ckfigure -->]'
+        "(x.html)\n\n"
+        "<!-- ckfigure figures/x.png rev=967e051 -->\n\n"
+        "![X](../.calkit/frozen/967e051/figures/x.png)<!-- /ckfigure -->  \n"
+        "*Figure 1. X.*\n\n"
+        "Below:<!-- ckfigure figures/x.png rev=967e051 -->  \n"
+        "![X](../.calkit/frozen/967e051/figures/x.png)<!-- /ckfigure -->\n\n"
+        "| <!-- ckfigure figures/x.png rev=967e051 -->"
+        "![X](../.calkit/frozen/967e051/figures/x.png)<!-- /ckfigure --> | X |\n"
+        "|---|---|\n\n"
+        '  <!-- ckfigure "figures/my plot.png" rev=967e051 -->\n\n'
+        '  <img src="../.calkit/frozen/967e051/figures/my plot.png" width="40">\n\n'
+        "  <!-- /ckfigure -->\n\n"
+        "`![X](../figures/x.png)`\n\n"
+        "```md\n<!-- ckvalue r.json a -->?<!-- /ckvalue -->\n"
+        "![X](../figures/x.png)\n```\n"
+    )
+    # The document is otherwise what it was, as Markdown reads it
+    folder = "../.calkit/frozen/967e051"
+    x = f"{folder}/figures/x.png"
+    assert get_images(frozen.text) == [
+        x,
+        f"{folder}/other/x.png",
+        "sketch.png",
+        *[x] * 6,
+        f"{folder}/figures/my plot.png",
+    ]
+    assert [(u.kind, len(u.cells)) for u in parse(frozen.text).units] == [
+        (u.kind, len(u.cells)) for u in parse(text).units
+    ]
+    assert get_frozen_figures(frozen.text, "docs/x.md") == {
+        f".calkit/frozen/967e051/{path}": FrozenFigure(path, "967e051")
+        for path in ["figures/x.png", "other/x.png", "figures/my plot.png"]
+    }
+    # They no longer follow their files, so nothing updates them, and the
+    # document doesn't depend on them
+    assert set_values(frozen.text, "docs/x.md") == (frozen.text, False)
+    assert [v.rev for v in extract_values(frozen.text, "docs/x.md")] == (
+        ["967e051"] * 4
+    )
+    assert "r.json" not in pdf_inputs(frozen.text, "docs/x.md")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "x.md").write_text(frozen.text)
+    assert get_shown_values("docs/x.md", "docs/x.md", {}) == []
+    # Freezing again, even at another version, changes nothing
+    again = freeze(frozen.text, "docs/x.md", **{**options, "rev": "abc1234"})
+    assert (again.text, again.n_values, again.n_figures) == (frozen.text, 0, 0)
+    # The path of a figure's copy is Calkit's to write, so it follows an edit
+    # to where the figure's from or its commit
+    assert set_figures(frozen.text, "docs/x.md") == (frozen.text, False)
+    edited = frozen.text.replace(
+        '"figures/my plot.png" rev=967e051', '"other/a b.png" rev=abc1234'
+    )
+    edited, changed = set_figures(edited, "docs/x.md")
+    assert changed
+    assert (
+        '<img src="../.calkit/frozen/abc1234/other/a b.png" width="40">'
+        in edited
+    )
+    # Unfreezing puts it all back, other than the value that had changed
+    undone, n_values, n_figures = unfreeze(frozen.text, "docs/x.md")
+    assert (n_values, n_figures) == (4, 9)
+    assert undone == text.replace(".1f -->0<", ".1f -->2.2<")
+    assert unfreeze(undone, "docs/x.md") == (undone, 0, 0)
+    # A commit that YAML would read as a number has to be quoted
+    bad = frozen.text.replace('rev="967e051"', "rev=967e051")
+    with pytest.raises(MarkdownParseError, match="needs quotes"):
+        extract_values(bad, "docs/x.md")
+    # A ref can move, so it isn't a rev
+    for rev in ["v1.0", "main"]:
+        with pytest.raises(MarkdownParseError, match=f"--ref {rev}'"):
+            extract_values(
+                f"<!-- ckvalue r.json a rev={rev} -->1<!-- /ckvalue -->",
+                "docs/x.md",
+            )
+        with pytest.raises(MarkdownParseError, match=f"--ref {rev}'"):
+            get_frozen_figures(
+                f"<!-- ckfigure x.png rev={rev} -->![](y.png)"
+                "<!-- /ckfigure -->",
+                "docs/x.md",
+            )
+    # Nor is there a copy to write for one that isn't what it should be
+    ckfigure = "Text.\n\n<!-- ckfigure {} -->\n\n{}\n\n<!-- /ckfigure -->\n"
+    for args, image, message in [
+        (
+            "x.png",
+            "![](x.png)",
+            "x.md:3: .* takes a figure's path and the rev",
+        ),
+        ("../x.png rev=abc1234", "![](x.png)", "not a path from the project"),
+        ("/x.png rev=abc1234", "![](x.png)", "not a path from the project"),
+        ("x.png rev=abc1234", "Gone", "needs one image .* not 0"),
+        ("x.png rev=abc1234", "![](a.png) ![](b.png)", "not 2"),
+        ("x.png rev=abc1234 -->![](a.png)<!-- ckfigure b", "", "not ended"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=message):
+            set_figures(ckfigure.format(args, image), "docs/x.md")
+    for lone, message in [
+        ("<!-- ckfigure x.png rev=abc1234 -->\n![](x.png)", "not ended"),
+        ("![](x.png)<!-- /ckfigure -->", "no 'ckfigure' before it"),
+    ]:
+        with pytest.raises(MarkdownParseError, match=message):
+            set_figures(lone, "docs/x.md")
+    # What wasn't there then can't be frozen
+    options["is_made"] = lambda p: p.startswith("figures/")
+    del then["figures/x.png"]
+    with pytest.raises(MarkdownParseError, match="Can't read 'figures/x.png'"):
+        freeze(text, "docs/x.md", **options)

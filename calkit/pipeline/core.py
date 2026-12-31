@@ -4163,7 +4163,7 @@ def _warn_on_latexmkrc_out_dir_mismatch(
     )
 
 
-def _ensure_calkit_gitattributes(wdir: str | None = None) -> bool:
+def ensure_calkit_gitattributes(wdir: str | None = None) -> bool:
     """Pin the line endings of Calkit's own generated files to LF.
 
     Several of them are committed *and* hashed by DVC as stage
@@ -4192,7 +4192,10 @@ def _ensure_calkit_gitattributes(wdir: str | None = None) -> bool:
     ``env-locks`` and ``envs``, in ``.json``, ``.yml`` and ``.txt``, and
     an allowlist of those would silently stop covering the next one
     added. Ignored files inside ``.calkit`` pick up the rule too, which
-    costs nothing, since Git never rewrites what it isn't tracking.
+    costs nothing, since Git never rewrites what it isn't tracking. The
+    exceptions are the folders with copies of the project's files, i.e.,
+    frozen figures and internal releases, since calling a PNG or PDF text
+    has Git take out bytes that look like line endings.
 
     Locks a project keeps outside ``.calkit`` --- ``uv.lock``,
     ``pixi.lock``, a ``.python-version`` beside an environment spec ---
@@ -4203,7 +4206,12 @@ def _ensure_calkit_gitattributes(wdir: str | None = None) -> bool:
     return _write_managed_gitignore_block(
         os.path.join(wdir, ".gitattributes") if wdir else ".gitattributes",
         marker="calkit generated files",
-        lines=["/.calkit/** text eol=lf"],
+        lines=[
+            "/.calkit/** text eol=lf",
+            "# Copies of the project's own files, e.g., PDFs, are kept as is",
+            "/.calkit/frozen/** -text",
+            "/.calkit/releases/** -text",
+        ],
     )
 
 
@@ -5837,7 +5845,7 @@ def to_dvc(
                 for p in paths
             )
         ):
-            _ensure_calkit_gitattributes(wdir=wdir)
+            ensure_calkit_gitattributes(wdir=wdir)
     # Ensure environment lock files are set as stage inputs if necessary
     pipeline.ensure_env_lock_paths_are_inputs(env_lock_fpaths=env_lock_fpaths)
     # Now convert Calkit stages into DVC stages

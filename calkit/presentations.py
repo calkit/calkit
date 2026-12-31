@@ -31,7 +31,7 @@ the project holding the presentation, e.g.,
 Links are written and read by tools, not typed, so they're encoded as any
 URI is, and settings a version doesn't know are kept.
 
-A link with a ``rev`` is locked to that version of its project, e.g., a slide
+A link with a ``rev`` is frozen at that version of its project, e.g., a slide
 kept as it was presented, so updating leaves what its shape shows alone.
 """
 
@@ -84,7 +84,7 @@ class Component:
     the part of the key that comes from the name.
     ``options`` are settings this version doesn't know, and ``project`` is
     the one the link names, or None for the project holding the presentation.
-    ``rev`` is the version of the project it's locked to, if any.
+    ``rev`` is the version of the project it's frozen at, if any.
     """
 
     kind: ComponentKind
@@ -274,7 +274,7 @@ def get_component(
     project, or one in ``local``, i.e., what that project is called now,
     and what it was called when the presentation was last updated, in case
     it's since been forked or renamed.
-    One locked to a version is returned as the link has it, whichever
+    One frozen at a version is returned as the link has it, whichever
     project it's to, since nothing is read for it.
 
     Raises ``ValueError`` as ``parse_tag`` does, for a link to another

@@ -416,6 +416,67 @@ A marker written with its format in brackets, as LaTeX's `\ckvalue[.4f]`
 takes one, e.g., `<!-- ckvalue[.4f] metrics rms -->`, has the format moved
 after the key whenever its value is updated.
 
+## Freezing what a document shows
+
+<!-- TODO: needs human review -->
+
+Once a document has been sent to someone, e.g., as a report,
+its values and figures should stay as they were
+while the pipeline keeps running:
+
+```sh
+calkit freeze docs/report.md --ref v1.0
+```
+
+shows each as it was at a commit, tag, or branch,
+by default the current commit,
+and keeps saying where it came from:
+
+```md
+The RMS is <!-- ckvalue metrics rms .4f rev=1a2b3c4 -->0.2933<!-- /ckvalue -->.
+
+<!-- ckfigure figures/power.png rev=1a2b3c4 -->
+
+![Power](../.calkit/frozen/1a2b3c4/figures/power.png)
+
+<!-- /ckfigure -->
+```
+
+- A frozen value is left as it is when values are updated,
+  and doesn't make the document out of date.
+- A frozen figure is shown from a copy in `.calkit/frozen`,
+  which is like an internal release of the figure.
+  Commit it along with the document, so it's right wherever that's read,
+  e.g., on GitHub.
+  Documents that show the same figure from the same commit share a copy.
+- What's between the `ckfigure` comments is one image,
+  whose path is up to Calkit.
+  To show the figure from another commit, change `rev`,
+  and `calkit run` or `calkit update markdown` writes the copy,
+  points the image at it,
+  and removes the one it replaces if no other document shows it.
+- Images the project neither makes nor imports are left alone.
+- The text can still be edited,
+  and synced with [Google Docs](../google-workspace.md#freezing-a-document).
+- What's added later isn't frozen until `calkit freeze` is run again,
+  which leaves what's already frozen as it is.
+- Text [included from other files](#including-text-from-other-files)
+  can't be frozen yet.
+
+`calkit unfreeze docs/report.md` lets them follow the project again,
+and removes the copies no other document shows.
+
+"Frozen" means the same everywhere in Calkit:
+kept as it is, whatever it came from does since,
+e.g., a [stage](index.md) with `frozen: true` isn't rerun.
+A `ref` is a name for a commit, e.g., a branch or a tag, and can move,
+while a `rev` is the commit itself.
+So `calkit freeze` takes a `--ref`, and records the `rev` it was,
+the same one a link in
+[PowerPoint](../powerpoint.md#including-project-components) can have.
+A lock file is something else:
+it records the exact versions an environment resolved to.
+
 ## Including text from other files
 
 <!-- TODO: needs human review -->

@@ -199,7 +199,7 @@ def update_pptx(
             typer.echo(f"Updated {shown} on {linked.where}")
         elif c.rev is not None:
             n_locked += 1
-            typer.echo(f"Left {shown} on {linked.where}: locked to {c.rev}")
+            typer.echo(f"Left {shown} on {linked.where}: frozen at {c.rev}")
     n_changed = sum(changed for _, changed in done)
     n_unlocked = len(done) - n_locked
     typer.echo(

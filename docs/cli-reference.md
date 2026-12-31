@@ -24,6 +24,8 @@
 | [`xenv\|runenv`](#top-command-xenv-runenv)       | Execute a command in an environment.                                                                         |
 | [`shell`](#top-command-shell)                    | Open a shell with an environment activated.                                                                  |
 | [`install`](#top-command-install)                | Install a registered native dependency (e.g., pixi, uv) via its upstream installer for the current platform. |
+| [`freeze`](#top-command-freeze)                  | Keep the values and figures a document shows as they were at a commit, e.g., once it's been sent to someone. |
+| [`unfreeze`](#top-command-unfreeze)              | Let the values and figures in a document follow the project again, undoing 'calkit freeze'.                  |
 | [`xproc\|runproc`](#top-command-xproc-runproc)   | Execute a procedure.                                                                                         |
 | [`calc`](#top-command-calc)                      | Run a project's calculation.                                                                                 |
 | [`set-env-var`](#top-command-set-env-var)        | Set an environmental variable for the project in its '.env' file.                                            |
@@ -489,6 +491,52 @@ Options:
 | Option        | Type    | Required | Default | Description                                           |
 | ------------- | ------- | -------- | ------- | ----------------------------------------------------- |
 | `--yes`, `-y` | boolean | no       | False   | Skip the confirmation prompt and install immediately. |
+
+<a id="top-command-freeze"></a>
+
+### `calkit freeze`
+
+Keep the values and figures a document shows as they were at a commit, e.g., once it's been sent to someone.
+
+Each still says where it came from, and at which commit. Values are left alone by 'calkit run', and figures are shown from copies in .calkit/frozen, which are to be committed with it. The text can still be edited and synced. Ones already frozen are left as they are; undo it with 'calkit unfreeze'.
+
+Usage:
+
+```text
+calkit freeze [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description    |
+| -------- | ---- | -------- | ------- | -------------- |
+| `path`   | str  | yes      |         | Markdown file. |
+
+Options:
+
+| Option  | Type | Required | Default | Description                                                                                      |
+| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `--ref` | str  | no       | HEAD    | Commit, tag, or branch to show values and figures from. The commit it is now is what's recorded. |
+
+<a id="top-command-unfreeze"></a>
+
+### `calkit unfreeze`
+
+Let the values and figures in a document follow the project again, undoing 'calkit freeze'.
+
+Values are updated the next time the pipeline runs, or with 'calkit update markdown'. The figures' copies are removed if no other document shows them.
+
+Usage:
+
+```text
+calkit unfreeze PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description    |
+| -------- | ---- | -------- | ------- | -------------- |
+| `path`   | str  | yes      |         | Markdown file. |
 
 <a id="top-command-xproc-runproc"></a>
 
@@ -4360,32 +4408,32 @@ Options:
 
 Update objects.
 
-| Command                                               | Description                                                                          |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [`devcontainer`](#subcommand-update-devcontainer)     | Update a project's devcontainer to match this version of Calkit's spec.              |
-| [`license`](#subcommand-update-license)               | Update license with a reasonable default (MIT for code, CC-BY-4.0 for other files).  |
-| [`release`](#subcommand-update-release)               | Update a release.                                                                    |
-| [`vscode-config`](#subcommand-update-vscode-config)   | Update a project's VS Code config to match this version of Calkit's recommendations. |
-| [`github-actions`](#subcommand-update-github-actions) | Update a project's GitHub Actions to match this version of Calkit's recommendations. |
-| [`notebook`](#subcommand-update-notebook)             | Update notebook information.                                                         |
-| [`markdown`](#subcommand-update-markdown)             | Update Markdown files' values and included text, and check their imported images.    |
-| [`agent-skills`](#subcommand-update-agent-skills)     | Update Calkit's plugin in each coding agent on this machine.                         |
-| [`uv-env`](#subcommand-update-uv-env)                 | Update a uv environment.                                                             |
-| [`pixi-env`](#subcommand-update-pixi-env)             | Update a pixi environment.                                                           |
-| [`julia-env`](#subcommand-update-julia-env)           | Update a Julia environment.                                                          |
-| [`conda-env`](#subcommand-update-conda-env)           | Update a conda environment spec file.                                                |
-| [`docker-env`](#subcommand-update-docker-env)         | Update a docker environment.                                                         |
-| [`latex-image`](#subcommand-update-latex-image)       | Point LaTeX environments at Calkit's pinned LaTeX image.                             |
-| [`slurm-env`](#subcommand-update-slurm-env)           | Update a SLURM environment.                                                          |
-| [`env`](#subcommand-update-env)                       | Update an environment.                                                               |
-| [`environment`](#subcommand-update-environment)       | Update an environment.                                                               |
-| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml, or mark it up to date.                       |
-| [`figure`](#subcommand-update-figure)                 | Update a figure entry in calkit.yaml.                                                |
-| [`question`](#subcommand-update-question)             | Update a question in calkit.yaml, or verify or validate it.                          |
-| [`path-storage`](#subcommand-update-path-storage)     | Move paths between Git and DVC storage without rerunning anything.                   |
-| [`dataset`](#subcommand-update-dataset)               | Update a dataset entry in calkit.yaml.                                               |
-| [`hub`](#subcommand-update-hub)                       | Connect this project to a Calkit hub.                                                |
-| [`comment`](#subcommand-update-comment)               | Reply to, resolve, or reopen a review comment thread, printing its ID.               |
+| Command                                               | Description                                                                                        |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [`devcontainer`](#subcommand-update-devcontainer)     | Update a project's devcontainer to match this version of Calkit's spec.                            |
+| [`license`](#subcommand-update-license)               | Update license with a reasonable default (MIT for code, CC-BY-4.0 for other files).                |
+| [`release`](#subcommand-update-release)               | Update a release.                                                                                  |
+| [`vscode-config`](#subcommand-update-vscode-config)   | Update a project's VS Code config to match this version of Calkit's recommendations.               |
+| [`github-actions`](#subcommand-update-github-actions) | Update a project's GitHub Actions to match this version of Calkit's recommendations.               |
+| [`notebook`](#subcommand-update-notebook)             | Update notebook information.                                                                       |
+| [`markdown`](#subcommand-update-markdown)             | Update Markdown files' values, included text, and frozen figures, and check their imported images. |
+| [`agent-skills`](#subcommand-update-agent-skills)     | Update Calkit's plugin in each coding agent on this machine.                                       |
+| [`uv-env`](#subcommand-update-uv-env)                 | Update a uv environment.                                                                           |
+| [`pixi-env`](#subcommand-update-pixi-env)             | Update a pixi environment.                                                                         |
+| [`julia-env`](#subcommand-update-julia-env)           | Update a Julia environment.                                                                        |
+| [`conda-env`](#subcommand-update-conda-env)           | Update a conda environment spec file.                                                              |
+| [`docker-env`](#subcommand-update-docker-env)         | Update a docker environment.                                                                       |
+| [`latex-image`](#subcommand-update-latex-image)       | Point LaTeX environments at Calkit's pinned LaTeX image.                                           |
+| [`slurm-env`](#subcommand-update-slurm-env)           | Update a SLURM environment.                                                                        |
+| [`env`](#subcommand-update-env)                       | Update an environment.                                                                             |
+| [`environment`](#subcommand-update-environment)       | Update an environment.                                                                             |
+| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml, or mark it up to date.                                     |
+| [`figure`](#subcommand-update-figure)                 | Update a figure entry in calkit.yaml.                                                              |
+| [`question`](#subcommand-update-question)             | Update a question in calkit.yaml, or verify or validate it.                                        |
+| [`path-storage`](#subcommand-update-path-storage)     | Move paths between Git and DVC storage without rerunning anything.                                 |
+| [`dataset`](#subcommand-update-dataset)               | Update a dataset entry in calkit.yaml.                                                             |
+| [`hub`](#subcommand-update-hub)                       | Connect this project to a Calkit hub.                                                              |
+| [`comment`](#subcommand-update-comment)               | Reply to, resolve, or reopen a review comment thread, printing its ID.                             |
 
 <a id="subcommand-update-devcontainer"></a>
 
@@ -4521,9 +4569,9 @@ Options:
 
 #### `calkit update markdown`
 
-Update Markdown files' values and included text, and check their imported images.
+Update Markdown files' values, included text, and frozen figures, and check their imported images.
 
-What each include holds, e.g., between '<!-- calkit include path=README.md section=results -->' and '<!-- /calkit include -->', is rewritten from the section, fragment, or whole file it names, unless it was edited there, which that would undo. Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
+What each include holds, e.g., between '<!-- calkit include path=README.md section=results -->' and '<!-- /calkit include -->', is rewritten from the section, fragment, or whole file it names, unless it was edited there, which that would undo. Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. The image between '<!-- ckfigure figures/plot.png rev=1a2b3c4 -->' and '<!-- /ckfigure -->' is pointed at a copy of the figure as it was at that commit, which is written if it's not there. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
 Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
 

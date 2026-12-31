@@ -336,7 +336,9 @@ def parse(markdown: str) -> Parsed:
                 end -= 1
             text = "\n".join(lines[start:end])
             if t.type == "html_block":
-                shown = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+                # Without what makes it part of a list or quote
+                shown = re.sub(r"<!--.*?-->", "", t.content, flags=re.S)
+                shown = shown.strip()
                 if not shown:
                     continue
                 # One on its own, e.g., to say how wide it is
@@ -708,6 +710,8 @@ def merge(
     shown, e.g., ones that say where an image comes from, and the values the
     pipeline fills in, which an edit in the document doesn't change.
     """
+    from calkit.markdown import keep_ckfigures
+
     # How the file shows an image, e.g., its alt text, isn't in the document
     remote = _write_images_like(remote, local)
     parsed_base, ours, theirs = parse(base), parse(local), parse(remote)
@@ -975,6 +979,7 @@ def merge(
         return f"{m['open']}{value}{m['close']}"
 
     out.text = _VALUE_RE.sub(restore, "\n".join(lines))
+    out.text = keep_ckfigures(out.text, "\n".join(ours.lines))
     return _place_threads(out, parsed_base, ours, theirs, comments)
 
 
@@ -1338,6 +1343,26 @@ def _write_images_like(markdown: str, other: str) -> str:
         lambda m: written.get(_get_image_name(m["src"] or m["quoted"]), m[0]),
         markdown,
     )
+
+
+def rename_images(markdown: str, names: Mapping[str, str]) -> str:
+    """Give images other paths, by the ones they have, relative to the
+    file.
+    """
+
+    def rename(m: re.Match) -> str:
+        group = "quoted" if m.groupdict().get("quoted") else "src"
+        name = names.get(_get_image_name(m[group]))
+        if name is None:
+            return str(m[0])
+        start, end = (at - m.start() for at in m.span(group))
+        if group == "src" and re.search(r"[\s()]", name):
+            name = f"<{name}>"
+        return f"{m[0][:start]}{name}{m[0][end:]}"
+
+    for regex in (_IMAGE_RE, _HTML_IMAGE_RE):
+        markdown = regex.sub(rename, markdown)
+    return markdown
 
 
 def name_images(markdown: str, names: Sequence[str]) -> str:

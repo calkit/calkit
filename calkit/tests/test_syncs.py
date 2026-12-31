@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import zipfile
 from types import SimpleNamespace
@@ -1675,3 +1676,143 @@ def test_status_overleaf(tmp_path, monkeypatch):
     config.overleaf_session = None
     set_checked_long_ago()
     assert "calkit overleaf login" in get_status()[2]
+
+
+def test_sync_google_docs_frozen(hub):
+    """What's frozen isn't sent again once the pipeline makes it again, but
+    text still syncs.
+    """
+
+    def read_bytes(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    with open("calkit.yaml", "a") as f:
+        f.write(
+            "environments:\n  _: {kind: system}\n"
+            "pipeline:\n  stages:\n    plot:\n      kind: command\n"
+            "      environment: _system\n"
+            "      command: echo\n      outputs:\n"
+            "        - {path: figures/power.png, storage: git}\n"
+            "        - {path: results.json, storage: git}\n"
+        )
+    power = make_image("figures/power.png")
+    with open("results.json", "w") as f:
+        f.write('{"n": 30}')
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    git("add", ".")
+    git("commit", "-qm", "Add results")
+    run("new", "google-docs-sync", URL, PATH)
+    write(
+        read()
+        + "\nFound <!-- ckvalue results.json n -->30<!-- /ckvalue -->.\n\n"
+        "![Power](../figures/power.png)\n"
+    )
+    run("sync", "all", "--allow-stale", PATH)
+    assert "Found 30." in hub.doc.to_markdown()
+    sent = git("rev-parse", "--short", "HEAD")
+    revision = hub.doc.revision
+    # The pipeline runs again
+    newer = make_image("figures/power.png", "yellow")
+    assert newer != power
+    with open("results.json", "w") as f:
+        f.write('{"n": 40}')
+    git("commit", "-qam", "Run again")
+    assert "edited here" in run("status", "-c", "syncs")
+    # Frozen, there's nothing to send, though the figure is another file
+    # A tag is recorded as its commit, since it can be moved
+    git("tag", "sent", sent)
+    # A rule from an earlier version would have Git change the copy's bytes
+    with open(".gitattributes", "w") as f:
+        f.write(
+            "# >>> calkit generated files (managed by calkit) >>>\n"
+            "/.calkit/** text eol=lf\n"
+            "# <<< calkit generated files <<<\n"
+        )
+    out = run("freeze", PATH, "--ref", "sent")
+    assert f"Froze 1 value(s) and 1 figure(s) in {PATH} at {sent}" in out
+    copy_path = f".calkit/frozen/{sent}/figures/power.png"
+    assert read_bytes(copy_path) == power
+    assert f"<!-- ckfigure figures/power.png rev={sent} -->\n\n![Power](" in (
+        read()
+    )
+    assert "edited here" not in run("status", "-c", "syncs")
+    run("sync")
+    run("update", "markdown", PATH)
+    assert f"rev={sent} -->30<!-- /ckvalue -->" in read()
+    assert hub.doc.revision == revision
+    assert git("ls-files", copy_path) == copy_path
+    assert git("check-attr", "text", copy_path).endswith(": unset")
+    git("add", ".gitattributes")
+    git("commit", "-qm", "Update attributes")
+    assert not git("status", "--porcelain")
+    # Text still goes both ways
+    write(read().replace("The end.", "The very end."))
+    hub.doc.blocks[1].chars += [(c, {}) for c in " More."]
+    hub.doc.revision += 1
+    run("sync")
+    assert "One two three. More." in read()
+    assert "The very end." in hub.doc.to_markdown()
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [power]
+    # Replacing the figure there doesn't change the copy, which would no
+    # longer be what it says it is
+    hub.doc.get_shown_images()[0]["data"] = make_image("x.png", "green")
+    os.remove("x.png")
+    hub.doc.revision += 1
+    assert "is being put back" in " ".join(run("sync").split())
+    assert read_bytes(copy_path) == power
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [power]
+    # The copy is Calkit's, so it's written again if it's removed, and it
+    # and the path to it follow an edit to the commit it's from
+    os.remove(copy_path)
+    assert "values, included text, or frozen" in " ".join(
+        run("update", "markdown", PATH, "--check", exit_code=1).split()
+    )
+    run("update", "markdown", PATH)
+    assert read_bytes(copy_path) == power
+    frozen = read()
+    now = git("rev-parse", "--short", "HEAD~1")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    run("update", "markdown", PATH)
+    assert f"](../.calkit/frozen/{now}/figures/power.png)" in read()
+    assert not os.path.exists(copy_path)
+    copy_path = copy_path.replace(sent, now)
+    assert read_bytes(copy_path) == newer
+    # One edited by hand isn't what it says it is, so it's not removed
+    make_image(copy_path, "purple")
+    write(frozen)
+    run("update", "markdown", PATH)
+    assert os.path.isfile(copy_path)
+    os.remove(copy_path)
+    run("update", "markdown", PATH)
+    assert not os.path.exists(os.path.dirname(copy_path))
+    # Another document can show the same copy, which it then keeps
+    shutil.copy(PATH, "docs/other.md")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    run("update", "markdown", PATH)
+    assert os.path.isfile(f".calkit/frozen/{sent}/figures/power.png")
+    assert read_bytes(copy_path) == newer
+    os.remove("docs/other.md")
+    write(frozen)
+    run("update", "markdown", PATH)
+    assert not os.path.exists(copy_path)
+    # One Git ignores would be missing for everyone else
+    with open(".git/info/exclude", "a") as f:
+        f.write("power.png\n")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    assert "Git ignores it" in " ".join(
+        run("update", "markdown", PATH, exit_code=1).split()
+    )
+    write(frozen)
+    # Unfrozen, it's what the project has now
+    assert "Unfroze 1 value(s) and 1 figure(s)" in run("unfreeze", PATH)
+    assert not os.path.exists(f".calkit/frozen/{sent}")
+    run("update", "markdown", PATH)
+    run("sync", "all", "--allow-stale", PATH)
+    assert "Found 40." in hub.doc.to_markdown()
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [newer]
+    # Only what can be frozen is
+    assert "not a commit, tag, or branch" in run(
+        "freeze", PATH, "--ref", "nope", exit_code=1
+    )
+    assert "Only Markdown" in run("freeze", "calkit.yaml", exit_code=1)

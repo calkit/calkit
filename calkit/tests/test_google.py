@@ -276,7 +276,7 @@ def test_client(tmp_path, monkeypatch):
     assert client.create_presentation("Poster") == expected
     # A linked image is replaced where it is, whether its link names the
     # project or, written before links did, none, but not one linked to
-    # another project's figure, nor one locked to a version
+    # another project's figure, nor one frozen at a version
     here = ProjectRef("calkit.io", "alice", "wake")
     resp = client.put_figure(
         pid, "figures/a.png", "https://signed/a.png", here

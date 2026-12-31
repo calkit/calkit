@@ -366,6 +366,37 @@ def _is_resized(known: SyncedImage, now: SyncedImage) -> bool:
     )
 
 
+def _with_moved_images(path: str, synced: Synced) -> Synced:
+    """What a file last had in common with its document, with its images
+    named as in the file now.
+
+    One whose file was only moved, or that's shown from a copy since it was
+    frozen, is still the same image, so it isn't sent again.
+    """
+    from calkit.google_docs import get_images, rename_images
+
+    shown = set(get_images(_read(path)))
+    gone = {n: i for n, i in synced.images.items() if n not in shown}
+    moved: dict[str, str] = {}
+    for name in sorted(shown - set(synced.images)):
+        image_path = get_image_path(path, name)
+        if _is_url(name) or not os.path.isfile(image_path):
+            continue
+        old = next(
+            (n for n, i in gone.items() if not _is_edited(image_path, i)), None
+        )
+        if old is not None:
+            moved[old] = name
+            del gone[old]
+    if not moved:
+        return synced
+    return Synced(
+        rename_images(synced.text, moved),
+        synced.modified_time,
+        {moved.get(n, n): i for n, i in synced.images.items()},
+    )
+
+
 def _with_document_stages(ck_info: dict) -> dict:
     """Project info with the stages documents make to export what they show,
     e.g., from Google Drawings.
@@ -377,7 +408,7 @@ def _with_document_stages(ck_info: dict) -> dict:
     return ck_info | {"pipeline": {**pipeline, "stages": stages}}
 
 
-def _get_image_source(path: str, ck_info: dict) -> str | None:
+def get_image_source(path: str, ck_info: dict) -> str | None:
     """What an image comes from if it isn't edited in the project, since
     an edit to it would be lost.
     """
@@ -416,10 +447,12 @@ def read_images(
     """
     from copy import deepcopy
 
+    import calkit.markdown
     from calkit.google_docs import get_images, match_images
 
     out = ReadImages([], deepcopy(synced.images))
     digests = get_images(remote)
+    frozen = calkit.markdown.get_frozen_figures(local, path)
     base, shown = get_images(synced.text), set(get_images(local))
     folder = f"img/{posixpath.basename(path)}"
     in_use = {posixpath.splitext(n)[0] for n in [*shown, *base]}
@@ -478,7 +511,9 @@ def read_images(
             out.names.append(name)
             continue
         image_path = get_image_path(path, name)
-        source = _get_image_source(image_path, ck_info)
+        source = get_image_source(image_path, ck_info)
+        if source is None and image_path in frozen:
+            source = f"{frozen[image_path].path} at {frozen[image_path].rev}"
         if source is not None:
             known.exported.append(digest)
             # So it's sent whenever something next is
@@ -966,6 +1001,8 @@ def sync_google_doc(
     if finished is not None and finished["n_conflicts"]:
         return finished
     synced = get_synced(path, file_id)
+    if synced is not None:
+        synced = _with_moved_images(path, synced)
     check_image_versions(path, synced.images if synced is not None else {})
     for attempt in range(MAX_ATTEMPTS):
         local = _read(path)
@@ -1528,6 +1565,36 @@ def track_images(paths: list[str]) -> list[str]:
     return [p for p in to_commit if os.path.isfile(p)]
 
 
+def update_frozen_figures(text: str, path: str) -> None:
+    """Write the copies of the frozen figures a Markdown file's text shows,
+    and remove any the project no longer does. The file itself should have
+    been written already.
+    """
+    from calkit.markdown import remove_unused_figures, write_frozen_figures
+    from calkit.pipeline.core import ensure_calkit_gitattributes
+
+    written = write_frozen_figures(text, path)
+    git = calkit.git.get_git()
+    # A project's rule for Calkit's files can be from before these were in it
+    if written and ": text: set" in git.check_attr("text", "--", *written):
+        ensure_calkit_gitattributes()
+    for image in written:
+        if (
+            git.execute(
+                ["git", "check-ignore", "-q", image],
+                with_extended_output=True,
+                with_exceptions=False,
+            )[0]
+            == 0
+        ):
+            raise SyncError(
+                f"{path} shows {image}, a frozen figure's copy, but Git "
+                "ignores it, so no one else would see it; change .gitignore"
+            )
+    track_images(written)
+    remove_unused_figures()
+
+
 def get_untracked_images(path: str, ck_info: dict) -> list[str]:
     """The images a file shows that have changes to commit along with it,
     other than those the pipeline makes, which are committed after a run.
@@ -1538,7 +1605,7 @@ def get_untracked_images(path: str, ck_info: dict) -> list[str]:
         for p in get_shown_images(path)
         if os.path.isfile(p)
         and git.status("--porcelain", "--", p)
-        and _get_image_source(p, ck_info) is None
+        and get_image_source(p, ck_info) is None
     ]
 
 
@@ -1633,6 +1700,7 @@ def _check_google_doc(
     status["has_conflicts"] = has_conflict_markers(sync.path)
     synced = get_synced(sync.path, file_id)
     if synced is not None:
+        synced = _with_moved_images(sync.path, synced)
         status["edited_here"] = not is_same_text(
             _read(sync.path), synced.text
         ) or bool(get_changed_images(sync.path, synced.images))

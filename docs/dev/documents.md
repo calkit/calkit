@@ -270,11 +270,11 @@ with the settings in a fixed order,
 so the same component is always written the same way.
 Settings a version doesn't know are kept when it rewrites a link,
 so an older add-in doesn't drop a newer Calkit's setting.
-A link with a `rev` is locked to that version of its project,
+A link with a `rev` is frozen at that version of its project,
 e.g., last week's slide in an append-only deck,
 so updating skips it and nothing depends on its file.
 It's understood before anything writes one,
-since a version ignoring it would update a figure someone had locked.
+since a version ignoring it would update a figure someone had frozen.
 A link without a kind is an error,
 and so is a `#`, so a link in the first form is never misread,
 and a link naming both a path and a result.

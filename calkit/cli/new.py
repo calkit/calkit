@@ -6727,7 +6727,7 @@ def new_release(
     if archived:
         # Add to references so it can be cited
         typer.echo("Adding BibTeX entry to references")
-        reference_collections = ck_info.get("references", [])
+        reference_collections = ck_info.get("references") or []
         if len(reference_collections) > 1:
             warn("Multiple references collections; writing to first")
         if not reference_collections:

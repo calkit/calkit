@@ -258,8 +258,8 @@ e.g., `\ckrelease[submitted-paper]`,
 and `\ckrelease*` prints only the citation, for a sentence of your own,
 e.g., `Everything is archived at \ckrelease*.`
 
-Until the project has a release, it prints as **??**, like anything else
-not in the project yet.
+Until the project has a release, the citation prints as **??**,
+like anything else not in the project yet.
 
 ### Tables from CSV files
 

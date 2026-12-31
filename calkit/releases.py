@@ -60,6 +60,8 @@ def create_bibtex(
     service: Literal["zenodo", "caltechdata"] = "zenodo",
 ) -> str:
     """Create a BibTeX entry for a release."""
+    import calkit.latex
+
     first_author_last_name = authors[0]["last_name"]
     authors_string = f"{authors[0]['last_name']}, {authors[0]['first_name']}"
     if len(authors) > 1:
@@ -80,8 +82,9 @@ def create_bibtex(
     )
     return BIBTEX_TEMPLATE.format(
         entry_key=entry_key,
-        authors=_escape_bibtex_value(authors_string),
-        title=_escape_bibtex_value(title),
+        # Plain text a document typesets, where, e.g., & or % is markup
+        authors=calkit.latex.escape_tex(authors_string),
+        title=calkit.latex.escape_tex(title or ""),
         doi=_escape_bibtex_value(doi),
         month=month,
         year=year,
@@ -222,10 +225,15 @@ def find_references_path(ck_info: dict, wdir: str | None = None) -> str | None:
 
     The documents are those the project's publications and LaTeX stages
     are built from, and those in a folder synced with Overleaf. A file that
-    isn't there, or is outside the project, doesn't count.
+    isn't there, or is outside the project, doesn't count, and nor does one
+    a stage writes or that's kept out of Git, which an entry wouldn't last
+    in.
     """
     import copy
 
+    import git
+
+    import calkit.git
     import calkit.latex
     import calkit.overleaf
     from calkit.references.values import get_document_bibliographies
@@ -251,6 +259,14 @@ def find_references_path(ck_info: dict, wdir: str | None = None) -> str | None:
                 for document in calkit.latex.root_documents(folder)
             ]
     real_root = os.path.realpath(root)
+    try:
+        repo = git.Repo(root, search_parent_directories=True)
+    except Exception:
+        repo = None
+    try:
+        out_paths = set(calkit.dvc.get_lock_out_paths(wdir))
+    except Exception:
+        out_paths = set()
     paths: list[str] = []
     for document in dict.fromkeys(documents):
         for path in get_document_bibliographies(document, wdir=wdir):
@@ -261,6 +277,14 @@ def find_references_path(ck_info: dict, wdir: str | None = None) -> str | None:
                 and os.path.isfile(full_path)
                 and calkit.core.is_path_within(
                     os.path.realpath(full_path), real_root
+                )
+                and posixpath.normpath(path) not in out_paths
+                and not os.path.isfile(full_path + ".dvc")
+                and not (
+                    repo is not None
+                    and calkit.git.get_ignored_by_rule(
+                        repo, os.path.abspath(full_path)
+                    )
                 )
             ):
                 paths.append(path)

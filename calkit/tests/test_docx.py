@@ -271,6 +271,21 @@ def test_latex_source_helpers(project: Path) -> None:
             assert result is None, edited_text
         else:
             assert result is not None and expected in result[0], edited_text
+    # Nor is the sentence a release's statement prints, whose words may be
+    # typed beside it too
+    released = calkit.latex.Block(
+        [calkit.latex.SourceLine("x.tex", 1, "See the appendix. \\ckrelease")]
+    )
+    sent_r = f"See the appendix. {calkit.latex.RELEASE_STATEMENT} [1]."
+    assert (
+        calkit.latex.apply_edit(
+            released, sent_r, sent_r.replace("All the code", "All code")
+        )
+        is None
+    )
+    assert calkit.latex.apply_edit(
+        released, sent_r, sent_r.replace("See the", "See the first")
+    ) == ["See the first appendix. \\ckrelease"]
     # Comment blocks parse and render back to the same lines
     src = Path("paper/methods.tex").read_text(encoding="utf-8").split("\n")
     comments = calkit.latex.parse_comments(src)

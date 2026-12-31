@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from pprint import pprint
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -6023,6 +6024,33 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc"]
     cli_core._tell_hub_we_pushed(["dvc", "docker", "git"], [])
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
+    # A subproject the hub doesn't have, e.g., since it was just renamed, is
+    # reported to its top-level project, but not one it couldn't be asked
+    # about
+    for status_code, expected in [
+        (404, ["o/p~new~figs", "o/p"]),
+        (401, ["o/p~new~figs"]),
+        (None, ["o/p~new~figs"]),
+    ]:
+        asked: list[str] = []
+        targets: list[list[str]] = []
+
+        def post(path: str, **kw) -> None:
+            asked.append(path.split("/", 2)[2].removesuffix("/events/push"))
+            targets.append(list(kw["json"]["targets"]))
+            error = RuntimeError("failed")
+            if status_code is not None:
+                error.response = SimpleNamespace(status_code=status_code)
+            if "~" in path:
+                raise error
+
+        monkeypatch.setattr(calkit.hub, "post", post)
+        monkeypatch.setattr(
+            calkit.hub, "get_project_name", lambda: "o/p~new~figs"
+        )
+        cli_core._tell_hub_we_pushed(["dvc", "git"], [])
+        assert asked == expected
+        assert targets == [["dvc", "git"], ["git"]][: len(expected)]
 
 
 def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
@@ -6152,6 +6180,48 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
+    # It's the same one in another folder if it was just moved, or this is a
+    # branch from before it was
+    folder: list[str | None] = ["examples/new"]
+    monkeypatch.setattr(
+        calkit.cli.update,
+        "get_repo_url_and_path",
+        lambda ck_info: ("https://github.com/o/p", folder[0]),
+    )
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["git", "config", "user.name", "CI Test"])
+    subprocess.check_call(["git", "config", "user.email", "ci@example.com"])
+    os.makedirs("examples/old")
+    Path("examples/old/calkit.yaml").write_text("name: p\n")
+    subprocess.check_call(["git", "add", "examples"])
+    subprocess.check_call(["git", "commit", "-m", "Add example"])
+
+    def is_here(hub_path: str | None, *former_paths: str) -> bool:
+        lookups[:] = [
+            {
+                "git_repo_url": "https://github.com/o/p",
+                "path": hub_path,
+                "name": "p",
+                "former_paths": list(former_paths),
+            }
+        ]
+        try:
+            return cli_core._ensure_on_declared_hub()
+        except typer.Exit:
+            return False
+
+    # Both are here
+    assert not is_here("examples/old")
+    os.rename("examples/old", "examples/new")
+    assert is_here("examples/old")
+    # Never here, so it's one this branch doesn't have, unless the hub had it
+    # in this folder before
+    assert not is_here("examples/other")
+    assert is_here("examples/other", "examples/new")
+    # The hub doesn't follow one moved into or out of the repo's root
+    assert not is_here(None)
+    folder[0] = None
+    assert not is_here("examples/old")
     # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})

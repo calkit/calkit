@@ -116,6 +116,7 @@ def test_post_project_overleaf_publication_replace_existing(
     repo, origin = _make_repo(tmp_path, files, ck_info)
     wdir = str(repo.working_dir)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -315,6 +316,7 @@ def test_get_project_publication_components(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -489,6 +491,7 @@ def test_post_project_overleaf_publication_creates_tex_env(
     repo, _ = _make_repo(tmp_path, {"README.md": b"Hi\n"}, {"name": "p"})
     wdir = str(repo.working_dir)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -581,6 +584,7 @@ def test_get_project_publications_latex_diffs(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -649,6 +653,7 @@ def test_post_project_latex_components(
     files["references.bib"] = b"@misc{Doe2026_1,\n  doi = {10.0000/a},\n}\n"
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -750,6 +755,7 @@ def test_post_project_quarto_components(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -893,6 +899,7 @@ def test_post_project_typst_components(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -1048,6 +1055,7 @@ def test_post_project_myst_components(
     }
     repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -1174,6 +1182,7 @@ def test_post_project_components_odd_calkit_yaml(
     for ck_info in shapes:
         repo, _ = _make_repo(tmp_path, files, {"name": "p"} | ck_info)
         fake_project = SimpleNamespace(
+            former_locations=[],
             path=None,
             owner_account_name="o",
             address="p",
@@ -1242,6 +1251,7 @@ def test_post_project_components_in_repo_folder(
     }
     repo, _ = _make_repo(tmp_path, files, {"name": "root"})
     fake_project = SimpleNamespace(
+        former_locations=[],
         path="sub",
         owner_account_name="o",
         address="sub",

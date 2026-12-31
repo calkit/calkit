@@ -291,8 +291,24 @@ def test_project_in_repo_subfolder(tmp_path):
         assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
         assert tree.read_text("calkit.yaml") == "name: demo\n"
         assert not tree.exists("notes.txt")
+    # One whose folder isn't there, e.g., a project added on a branch that
+    # hasn't merged, reads as empty from the checkout, with nothing to list
+    tree = app.git.get_repo_tree_for_ref(repo, None, path="missing")
+    assert not tree.is_dir(None)
+    assert not tree.exists("calkit.yaml")
+    with pytest.raises(HTTPException) as e:
+        tree.listdir(None)
+    assert e.value.status_code == 404
+    assert e.value.detail == "Project folder not found on default branch"
+    # A commit without it isn't read at all
     with pytest.raises(HTTPException) as e:
         app.git.get_repo_tree_for_ref(repo, sha, path="missing")
+    assert e.value.status_code == 404
+    assert "'missing' not found" in e.value.detail
+    # Nor is a folder that's gone from one that's there
+    tree = app.git.get_repo_tree_for_ref(repo, None, path=path)
+    with pytest.raises(HTTPException) as e:
+        tree.listdir("gone")
     assert e.value.status_code == 404
     # A folder that's a symlink, committed by whoever pushed, could point
     # anywhere on the server, e.g., another project's checkout, so it isn't
@@ -444,6 +460,7 @@ class _StubProject:
         self.is_public = True
         self.id = None
         self.path: str | None = None
+        self.former_locations: list[object] = []
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):
@@ -1760,6 +1777,7 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_github_name="o",
         address="p",

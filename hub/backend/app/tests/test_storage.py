@@ -72,6 +72,7 @@ def test_dedicated_storage() -> None:
     )
 
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="project-id",
         address="My-Project",

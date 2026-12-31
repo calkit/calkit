@@ -1255,18 +1255,20 @@ def find_release_citation_key(
         re.I,
     )
     collections = ck_info.get("references")
+    paths = [
+        collection.get("path") if isinstance(collection, dict) else collection
+        for collection in (
+            collections if isinstance(collections, list) else []
+        )
+    ]
+    # A document can read a copy of the references instead, e.g., one a
+    # map-paths stage puts beside it
+    paths += bibliography_paths or []
     # An entry in a file the documents don't name, kept in case no other
     # file has one, and a file that couldn't be searched
     unnamed_entry: tuple[str, str] | None = None
     undecoded_path = None
-    for collection in collections if isinstance(collections, list) else []:
-        path = (
-            collection.get("path")
-            if isinstance(collection, dict)
-            else collection
-        )
-        if not isinstance(path, str) or not path:
-            continue
+    for path in dict.fromkeys(p for p in paths if isinstance(p, str) and p):
         try:
             text = read_text(path)
         except UnicodeDecodeError:

@@ -2735,7 +2735,14 @@ def get_repo_tree_for_ref(
     with no filesystem extraction.
     """
     if ref is None:
-        return WorkingTree(get_project_dir(repo, path))
+        project_dir = get_project_dir(repo, path)
+        # A project can be on the hub before its folder is on the default
+        # branch, e.g., one added in a pull request, for its storage
+        if not os.path.isdir(project_dir):
+            raise HTTPException(
+                404, f"Project folder '{path}' not found on default branch"
+            )
+        return WorkingTree(project_dir)
     if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
     return GitTree(repo, ref, path=path)

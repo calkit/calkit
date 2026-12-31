@@ -291,9 +291,13 @@ def test_project_in_repo_subfolder(tmp_path):
         assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
         assert tree.read_text("calkit.yaml") == "name: demo\n"
         assert not tree.exists("notes.txt")
-    with pytest.raises(HTTPException) as e:
-        app.git.get_repo_tree_for_ref(repo, sha, path="missing")
-    assert e.value.status_code == 404
+    # One whose folder isn't there, e.g., a project added on a branch that
+    # hasn't merged, isn't found, whether the checkout or a commit is read
+    for ref in [None, sha]:
+        with pytest.raises(HTTPException) as e:
+            app.git.get_repo_tree_for_ref(repo, ref, path="missing")
+        assert e.value.status_code == 404
+        assert "'missing' not found" in e.value.detail
     # A folder that's a symlink, committed by whoever pushed, could point
     # anywhere on the server, e.g., another project's checkout, so it isn't
     # read through, nor is one inside it

@@ -4,6 +4,8 @@
  */
 import {
   getGithubPath,
+  getPathInProject,
+  getRepoProject,
   getGithubPullNumber,
   getGithubRepo,
 } from "../core/detect";
@@ -138,7 +140,12 @@ async function resolveRepo(repo: string): Promise<RepoState> {
     githubRepo: repo,
     hubUrl: target,
   }).catch(() => null);
-  state.project = projects?.data[0] ?? null;
+  // A repo can hold several projects, so the one shown is the one the
+  // folder on screen is in
+  state.project = getRepoProject(
+    projects?.data ?? [],
+    getGithubPath(window.location.href),
+  );
   return state;
 }
 
@@ -326,7 +333,7 @@ async function renderProject(
   body.append(list);
   clear(list).append(loading("Reading DVC artifacts"));
   try {
-    const path = getGithubPath(window.location.href) ?? undefined;
+    const path = getPathInProject(project, getGithubPath(window.location.href));
     const contents = await send({
       type: "project.contents",
       owner: project.owner_account_name,
@@ -765,7 +772,10 @@ async function refresh(repo: string): Promise<void> {
     return;
   }
   try {
-    const path = getGithubPath(window.location.href) ?? undefined;
+    const path = getPathInProject(
+      state.project,
+      getGithubPath(window.location.href),
+    );
     const contents = await send({
       type: "project.contents",
       owner: state.project.owner_account_name,

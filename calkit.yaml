@@ -409,6 +409,7 @@ pipeline:
 
     export-caltech-2026-slides:
       kind: google-slides-export
+      frozen: true
       inputs:
         - docs/tutorials/img/overleaf-connection-diagram.png
       outputs:

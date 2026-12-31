@@ -240,6 +240,7 @@ stages:
       - .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ-components.json:
           cache: false
           persist: true
+    frozen: true
     desc: Automatically generated from the 'export-caltech-2026-slides' stage in
       calkit.yaml. Changes made here will be overwritten.
   one-pager/pdf:

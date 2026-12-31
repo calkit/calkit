@@ -444,6 +444,7 @@ class _StubProject:
         self.is_public = True
         self.id = None
         self.path: str | None = None
+        self.former_locations: list[object] = []
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):

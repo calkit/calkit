@@ -568,6 +568,7 @@ def test_post_project_release_blocks_non_reproducible(
 ) -> None:
     """A stale artifact is rejected with 409 unless acknowledged."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id=uuid.uuid4(),
         owner_account_name="test-owner",
@@ -698,6 +699,7 @@ def test_post_github_release(
     upload_url = "https://uploads.github.com/assets"
     release_url = "https://github.com/test-owner/test-project/releases/tag/ws"
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id=uuid.uuid4(),
         owner_account_name="test-owner",

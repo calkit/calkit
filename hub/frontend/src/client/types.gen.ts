@@ -5870,6 +5870,10 @@ export type ProjectOptionalExtended = {
    * Current User Is Member
    */
   current_user_is_member?: boolean
+  /**
+   * Former Paths
+   */
+  former_paths?: Array<string>
 }
 
 /**

@@ -952,6 +952,12 @@ class Project(ProjectBase, table=True):
     storage_history: list["ProjectStorageHistory"] = Relationship(
         back_populates="project", cascade_delete=True
     )
+    former_locations: list["ProjectFormerLocation"] = Relationship(
+        cascade_delete=True,
+        sa_relationship_kwargs={
+            "foreign_keys": "[ProjectFormerLocation.project_id]"
+        },
+    )
     user_access_records: list["UserProjectAccess"] = Relationship(
         back_populates="project", cascade_delete=True
     )
@@ -1353,6 +1359,30 @@ class ProjectStorageHistory(SQLModel, table=True):
     # Relationships
     project: "Project" = Relationship(back_populates="storage_history")
     storage_resource: StorageResource = Relationship()
+
+
+class ProjectFormerLocation(SQLModel, table=True):
+    """Where a project was before it was moved or renamed in its repo.
+
+    Links to its old address lead to it as long as nothing else has that
+    address, and commits from before the move are read in its old folder.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    # The project it was nested in and its name there, or None for a project
+    # of its own, which keeps its name when its folder moves
+    superproject_id: uuid.UUID | None = Field(
+        default=None, foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    subproject_name: str | None = Field(default=None, max_length=255)
+    path: str = Field(max_length=512)
+    # The commit on the default branch that took it out of that folder, or
+    # None if it was only renamed, or its move was undone by a force push
+    commit_sha: str | None = Field(default=None, max_length=64)
+    created: datetime = Field(default_factory=utcnow)
 
 
 class ProjectPipelineRun(SQLModel, table=True):

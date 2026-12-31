@@ -16,6 +16,8 @@ export interface ProjectPublic {
   title: string;
   description?: string | null;
   git_repo_url: string;
+  // Its folder in the repo, if it isn't the repo's root
+  path?: string | null;
   is_public: boolean;
   owner_account_name: string;
   current_user_access?: "read" | "write" | "admin" | "owner" | null;

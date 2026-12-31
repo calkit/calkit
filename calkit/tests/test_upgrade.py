@@ -259,8 +259,16 @@ def test_upgrade_with_hub_links(tmp_path, monkeypatch, capsys):
     assert "hub links will restart" in capsys.readouterr().out
     # On Windows they stop so their files can be replaced, the upgrade
     # waits for them, and those installed as a service start again either
-    # way
+    # way, as does the PowerPoint add-in's link
+    from calkit import office_link
+
     monkeypatch.setattr(sys, "platform", "win32")
+    office_startup = tmp_path / "calkit-office-link.vbs"
+    monkeypatch.setattr(office_link, "stop", lambda: [789])
+    monkeypatch.setattr(
+        office_link, "get_login_path", lambda: str(office_startup)
+    )
+    office_startup.write_text("")
     startup = tmp_path / "calkit-hub-link-calkit.io.vbs"
     startup.write_text("")
     monkeypatch.setattr(
@@ -276,8 +284,11 @@ def test_upgrade_with_hub_links(tmp_path, monkeypatch, capsys):
     assert upgrade.run_after_exit([["up"]], [1]) == ["calkit.io", "other.hub"]
     assert requests == [True]
     script = started[0][-1]
-    for pid in [1, 123, 456]:
+    for pid in [1, 123, 456, 789]:
         assert f"Wait-Process -Id {pid} " in script
     assert script.index("& 'up'") < script.index(f"& wscript '{startup}'")
-    assert script.count("wscript") == 1
+    assert script.index("& 'up'") < script.index(
+        f"& wscript '{office_startup}'"
+    )
+    assert script.count("wscript") == 2
     assert script.endswith("exit $failed")

@@ -217,6 +217,39 @@ questions:
           system_fonts: composed.system_fonts
           store_fonts: composed.store_fonts
           release: release
+  - question: >-
+      What's left of a PowerPoint deck's links to its project after
+      LibreOffice saves it, and can lost ones be found again?
+    answer:
+      if links_after == 0 and names and not titles and not descriptions and project and restored == links and restored_changed == 0 and from_names == links - 1: >-
+        No links: LibreOffice {version} dropped all {links} from a deck, both
+        those in shape tags and the one in a field, though not the deck's
+        record of its project. Of the other places on a shape a link could
+        go, it kept the name on every kind of shape, but the alt text title
+        only on text boxes, not on pictures or tables, and the description
+        on all but tables. With the project's files unchanged, what the deck
+        showed was enough for 'calkit office connect-pptx' to find
+        {restored} of {links} again, and with every one of them changed,
+        {restored_changed}, so a deck can be reconnected only before its
+        project moves on. So Calkit also puts each shape's link in its name,
+        and with that, {from_names} of {links} came through, all but the
+        value in a sentence, whatever had changed.
+      else: >-
+        Not as first found; see results/pptx-round-trip.json.
+    evidence:
+      - kind: result
+        path: results/pptx-round-trip.json
+        values:
+          version: libreoffice
+          links: links_before
+          links_after: links_after
+          from_names: links_after_with_backup
+          project: project_kept
+          names: kept_on_all.name
+          titles: kept_on_all.alt_text_title
+          descriptions: kept_on_all.alt_text_description
+          restored: restored.unchanged.restored
+          restored_changed: restored.changed.restored
 
 environments:
   pure:
@@ -369,4 +402,19 @@ pipeline:
         - ../calkit/latex.py
       outputs:
         - path: results/latex-build.json
+          storage: git
+    check-pptx-round-trip:
+      kind: python-script
+      frozen: true
+      script_path: scripts/check-pptx-round-trip.py
+      environment: calkit
+      args:
+        - --out=results/pptx-round-trip.json
+      inputs:
+        - ../calkit/pptx.py
+        - ../calkit/pptx_links.py
+        - ../calkit/presentations.py
+        - ../examples/powerpoint/presentations/talk.pptx
+      outputs:
+        - path: results/pptx-round-trip.json
           storage: git

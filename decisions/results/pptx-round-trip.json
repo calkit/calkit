@@ -1,0 +1,55 @@
+{
+  "libreoffice": "26.8.1.1",
+  "image": "ghcr.io/calkit/libreoffice:0.1.0",
+  "links_before": 5,
+  "links_after": 0,
+  "links_after_with_backup": 4,
+  "project_kept": true,
+  "kept": {
+    "picture": {
+      "tag": false,
+      "alt_text_title": false,
+      "alt_text_description": true,
+      "name": true
+    },
+    "text_box": {
+      "tag": false,
+      "alt_text_title": true,
+      "alt_text_description": true,
+      "name": true
+    },
+    "sentence": {
+      "tag": false,
+      "field": false,
+      "alt_text_title": true,
+      "alt_text_description": true,
+      "name": true
+    },
+    "table": {
+      "tag": false,
+      "alt_text_title": false,
+      "alt_text_description": false,
+      "name": true
+    }
+  },
+  "kept_on_all": {
+    "tag": false,
+    "alt_text_title": false,
+    "alt_text_description": false,
+    "name": true
+  },
+  "restored": {
+    "unchanged": {
+      "links": 5,
+      "restored": 5,
+      "wrong": 0,
+      "ambiguous": 0
+    },
+    "changed": {
+      "links": 5,
+      "restored": 0,
+      "wrong": 0,
+      "ambiguous": 0
+    }
+  }
+}

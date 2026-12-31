@@ -40,10 +40,34 @@ ENV VITE_TEXMF_PROXY=${VITE_TEXMF_PROXY}
 RUN npm run build
 
 
-# Stage 1, based on Nginx, to have only the compiled app, ready for production with Nginx
-FROM nginx:1
+# The Office add-in, which is served beside the app so it shares its origin,
+# from its own folder, given as the build context "office-addin"
+FROM node:20.19.5 AS office-addin-stage
 
-COPY --from=build-stage /app/dist/ /usr/share/nginx/html
+WORKDIR /app
+
+COPY --from=office-addin package*.json /app/
+
+RUN npm ci
+
+COPY --from=office-addin . /app/
+
+ARG HUB_URL
+
+RUN npm run build && npm run manifest
+
+
+# The Nginx config with only the add-in, so CI can check both without
+# building the app
+FROM nginx:1 AS office-addin-server
+
+COPY --from=office-addin-stage /app/dist/ /usr/share/nginx/html/office/
 
 COPY ./nginx.conf /etc/nginx/conf.d/default.conf
 COPY ./nginx-backend-not-found.conf /etc/nginx/extra-conf.d/backend-not-found.conf
+
+
+# Final stage, based on Nginx, to have only the compiled app, ready for production with Nginx
+FROM office-addin-server
+
+COPY --from=build-stage /app/dist/ /usr/share/nginx/html

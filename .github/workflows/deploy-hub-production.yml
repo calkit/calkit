@@ -164,3 +164,21 @@ jobs:
           echo "::error::Deployed stack reports version" \
             "'${SERVED:-no response}', expected '$EXPECTED'."
           exit 1
+
+  # Microsoft's validator fetches the manifest's icons, so it can only pass
+  # once they're served
+  validate-office-addin:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20.19.5"
+      - name: Validate the deployed Office add-in manifest
+        env:
+          HUB_URL: https://calkit.io
+        run: |
+          curl -fsS --retry 10 --retry-delay 5 --retry-all-errors \
+            -o manifest.xml "$HUB_URL/office/manifest.xml"
+          grep -q "$HUB_URL/office/taskpane.html" manifest.xml
+          npx --yes office-addin-manifest@3.0.1 validate -p manifest.xml

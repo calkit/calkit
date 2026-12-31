@@ -58,6 +58,9 @@ MACOS_MEDIA_FOLDERS = (
 )
 # Those macOS asks about where projects may be kept
 MACOS_PROTECTED_FOLDERS = ("Desktop", "Documents", "Downloads")
+# Folders in the home folder whose Calkit projects are listed, and are
+# workspaces for the hub link
+PROJECT_ROOTS = ("calkit", "dev")
 
 
 class _FoldedPlainStr(str):
@@ -849,6 +852,85 @@ def find_project_dirs(
             continue
         final_res.append(path)
     return final_res
+
+
+def list_projects(warn: Any = None) -> list[dict]:
+    """The projects in this machine's :data:`PROJECT_ROOTS`, by name, each
+    with its ``owner``, or None if it has none, ``name``, ``title``, if any,
+    the host of its ``hub``, its ``git_repo_url``, if any, and the ``paths``
+    of its checkouts, with those in ``~/calkit`` first, and in each folder,
+    worktrees last.
+
+    ``warn`` is called with why a project that can't be read was skipped.
+    """
+    from urllib.parse import urlsplit
+
+    from calkit.config import normalize_hub_url
+    from calkit.hub import DEFAULT_HUB_URL
+
+    found: dict[tuple[str | None, str], dict] = {}
+    seen = set()
+    for root_name in PROJECT_ROOTS:
+        root = os.path.join(get_user_home(), root_name)
+        try:
+            paths = [os.path.join(root, name) for name in os.listdir(root)]
+        except OSError:
+            continue
+        # A worktree's .git is a file
+        paths.sort(key=lambda p: (os.path.isfile(os.path.join(p, ".git")), p))
+        for path in paths:
+            path = os.path.realpath(path)
+            if path in seen or not os.path.isfile(
+                os.path.join(path, "calkit.yaml")
+            ):
+                continue
+            seen.add(path)
+            try:
+                info = load_calkit_info(wdir=path, read_only=True)
+                hub = normalize_hub_url(
+                    str(info.get("hub") or DEFAULT_HUB_URL)
+                )
+                owner: str | None
+                try:
+                    owner, name = detect_project_name(wdir=path).split("/", 1)
+                except ValueError:
+                    owner = None
+                    name = detect_project_name(wdir=path, prepend_owner=False)
+            except Exception as e:
+                if warn is not None:
+                    warn(f"Skipping {path}, which can't be read: {e}")
+                continue
+            try:
+                git_repo_url = normalize_git_url(
+                    calkit.git.get_repo(path).remote().url
+                )
+            except (ValueError, calkit.git.InvalidGitRepositoryError):
+                git_repo_url = None
+            # Projects without an owner aren't the same for having the same
+            # name
+            key = (owner, name if owner is not None else path)
+            title = info.get("title")
+            project = found.setdefault(
+                key,
+                {
+                    "owner": owner,
+                    "name": name,
+                    # One folded over lines can end in a break
+                    "title": (
+                        " ".join(title.split())
+                        if isinstance(title, str)
+                        else None
+                    ),
+                    "hub": urlsplit(hub).netloc.lower(),
+                    "git_repo_url": git_repo_url,
+                    "paths": [],
+                },
+            )
+            project["paths"].append(path)
+    return sorted(
+        found.values(),
+        key=lambda p: (p["name"].lower(), (p["owner"] or "").lower()),
+    )
 
 
 def get_project_checkouts(

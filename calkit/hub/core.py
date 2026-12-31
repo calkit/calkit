@@ -774,3 +774,67 @@ delete = partial(_request, "delete")
 
 def get_current_user() -> dict:
     return get("/user")
+
+
+def join_projects(projects: list[dict]) -> list[dict]:
+    """The projects on this machine, as ``calkit.list_projects`` gives them,
+    with the user's on the hub, by name, each saying whether it's
+    ``in_hub_projects``, i.e., one they own or were given access to.
+
+    Those only on the hub have no ``paths``. A project here is the hub's if
+    it's in the same Git repo, or says it's on this hub with the same owner
+    and name.
+    """
+    from urllib.parse import urlsplit
+
+    from calkit.core import normalize_git_url
+
+    host = urlsplit(get_hub_url()).netloc.lower()
+    on_hub: list[dict] = []
+    while True:
+        page = get(
+            "/user/projects", params={"limit": 100, "offset": len(on_hub)}
+        )
+        on_hub += page["data"]
+        if not page["data"] or len(on_hub) >= page["count"]:
+            break
+
+    def get_name_key(owner: str | None, name: str) -> tuple[str, str]:
+        return (owner or "").lower(), name.lower()
+
+    names = {get_name_key(p["owner_account_name"], p["name"]) for p in on_hub}
+    urls = {
+        normalize_git_url(p["git_repo_url"]).lower()
+        for p in on_hub
+        if p.get("git_repo_url")
+    }
+    joined = []
+    names_here = set()
+    urls_here = set()
+    for project in projects:
+        name_key = get_name_key(project["owner"], project["name"])
+        url = (project["git_repo_url"] or "").lower()
+        by_name = project["hub"] == host and name_key in names
+        joined.append(project | {"in_hub_projects": by_name or url in urls})
+        if by_name:
+            names_here.add(name_key)
+        urls_here.add(url)
+    for p in on_hub:
+        name_key = get_name_key(p["owner_account_name"], p["name"])
+        url = normalize_git_url(p.get("git_repo_url") or "")
+        if name_key in names_here or (url and url.lower() in urls_here):
+            continue
+        joined.append(
+            {
+                "owner": p["owner_account_name"],
+                "name": p["name"],
+                "title": p.get("title"),
+                "hub": host,
+                "git_repo_url": url or None,
+                "paths": [],
+                "in_hub_projects": True,
+            }
+        )
+    return sorted(
+        joined, key=lambda p: (p["name"].lower(), (p["owner"] or "").lower())
+    )

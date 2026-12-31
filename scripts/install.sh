@@ -2,19 +2,29 @@
 # Install Calkit with uv (installing the latter if it isn't yet)
 #
 # Options, passed with `curl -LsSf install.calkit.org | sh -s -- <options>`:
-#   --link                 Also link this machine to the hub, which connects
+#   --all                  Set up everything below that links Calkit to
+#                          something else, i.e., --browser, --office, and
+#                          --hub
+#   --browser              Let the browser extension work with projects on
+#                          this machine (the default; --no-browser skips it)
+#   --office               Also let the PowerPoint add-in work with projects
+#                          on this machine, which trusts a certificate for
+#                          localhost (or set CALKIT_INSTALL_OFFICE=1)
+#   --hub, --link          Also link this machine to the hub, which connects
 #                          its workspaces to the hub
 #                          (or set CALKIT_INSTALL_LINK=1)
 #   --no-shell-completion  Skip installing shell completion
-#   --no-browser           Skip letting the browser extension work with
-#                          projects on this machine
 
 LINK="${CALKIT_INSTALL_LINK:-0}"
+OFFICE="${CALKIT_INSTALL_OFFICE:-0}"
 COMPLETION=1
 BROWSER=1
 for arg in "$@"; do
     case "$arg" in
-        --link) LINK=1 ;;
+        --all) LINK=1; OFFICE=1 ;;
+        --browser) ;; # Already the default
+        --office) OFFICE=1 ;;
+        --hub|--link) LINK=1 ;;
         --no-shell-completion) COMPLETION=0 ;;
         --no-browser) BROWSER=0 ;;
         *) echo "⚠️ Ignoring unknown option '$arg'" ;;
@@ -96,6 +106,20 @@ fi
 if [ "$BROWSER" = 1 ] && calkit --help 2>/dev/null | grep -q browser-link; then
     if ! calkit browser-link install; then
         echo "⚠️ Failed to set up Calkit for the browser extension; run 'calkit browser-link install' to try again"
+    fi
+fi
+
+if [ "$OFFICE" = 1 ]; then
+    echo "Setting up Calkit for the PowerPoint add-in"
+    # Trusting the certificate can ask for a password, which needs the
+    # terminal's input when this script is piped into sh
+    if (exec </dev/tty) 2>/dev/null; then
+        calkit office link install </dev/tty
+    else
+        calkit office link install
+    fi
+    if [ $? -ne 0 ]; then
+        echo "⚠️ Failed to set up Calkit for the PowerPoint add-in; run 'calkit office link install' to try again"
     fi
 fi
 

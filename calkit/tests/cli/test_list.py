@@ -290,6 +290,104 @@ def test_list_stages(tmp_dir):
     assert out.split() == ["stage1", "stage2", "sub:s", "sub/nested:n"]
 
 
+def test_list_projects(tmp_dir, monkeypatch):
+    for var in ["HOME", "USERPROFILE", "CALKIT_USER_HOME"]:
+        monkeypatch.setenv(var, os.getcwd())
+    for dirname, text in {
+        "calkit/wake": "owner: me\nname: wake\ntitle: A wake\n",
+        "dev/wake": "owner: me\nname: wake\n",
+        "dev/renamed": "owner: me\nname: new-name\n",
+        "dev/else": "owner: me\nname: remote\nhub: https://hub.org\n",
+        "dev/mine": "name: mine\n",
+    }.items():
+        os.makedirs(dirname)
+        with open(f"{dirname}/calkit.yaml", "w") as f:
+            f.write(text)
+        subprocess.check_call(["git", "init", "-q", dirname])
+    subprocess.check_call(
+        ["git", "remote", "add", "origin", "git@github.com:Me/old-name.git"],
+        cwd="dev/renamed",
+    )
+    # As many as take two requests
+    on_hub = [
+        {
+            "owner_account_name": "me",
+            "name": name,
+            "title": name.title(),
+            "git_repo_url": f"https://github.com/me/{name}",
+        }
+        for name in ["Wake", "old-name", "remote"]
+        + [f"z-{n}" for n in range(100)]
+    ]
+    hubs = []
+
+    def get(path, params):
+        assert path == "/user/projects"
+        hubs.append(calkit.hub.get_hub_url())
+        start = params["offset"]
+        data = on_hub[start : start + params["limit"]]
+        return {"data": data, "count": len(on_hub)}
+
+    monkeypatch.setattr("calkit.hub.core.get", get)
+    # Put back after, since --hub sets it for the rest of the process
+    monkeypatch.setenv("CALKIT_HUB", "https://calkit.io")
+
+    def run(*args):
+        result = CliRunner().invoke(calkit_app, ["list", "projects", *args])
+        assert result.exit_code == 0, result.output
+        return result.stdout
+
+    root = os.path.realpath(".")
+    out = run()
+    assert (
+        "- project: me/wake\n  title: A wake\n  hub: calkit.io\n  paths:\n"
+        f"    - {os.path.join(root, 'calkit', 'wake')}\n"
+        f"    - {os.path.join(root, 'dev', 'wake')}\n"
+    ) in out
+    assert (
+        "- project: mine\n  hub: calkit.io\n"
+        f"  path: {os.path.join(root, 'dev', 'mine')}\n"
+    ) in out
+    assert "status" not in out and hubs == []
+    assert len(json.loads(run("--json"))) == 4
+    # The same project by name, or by its repo if it's been renamed here,
+    # but not by a name it has on another hub
+    projects = json.loads(run("--hub", "--json"))
+    assert hubs == ["https://calkit.io"] * 2
+    assert [
+        (p["hub"], p["name"], p["in_hub_projects"], len(p["paths"]))
+        for p in projects
+        if not p["name"].startswith("z-")
+    ] == [
+        ("calkit.io", "mine", False, 1),
+        ("calkit.io", "new-name", True, 1),
+        ("hub.org", "remote", False, 1),
+        ("calkit.io", "remote", True, 0),
+        ("calkit.io", "wake", True, 2),
+    ]
+    assert len(projects) == 105
+    out = run("--hub")
+    assert (
+        "- project: me/remote\n  title: Remote\n  hub: calkit.io\n"
+        "  status: not cloned\n- "
+    ) in out
+    assert "  hub: calkit.io\n  status: cloned\n  paths:\n" in out
+    assert "  hub: hub.org\n  status: not in your hub projects\n" in out
+    # From another hub
+    projects = json.loads(run("--hub", "https://hub.org", "--json"))
+    assert hubs[4:] == ["https://hub.org"] * 2
+    assert [
+        p["in_hub_projects"] for p in projects if p["name"] == "remote"
+    ] == [True]
+
+    def fail(path, params):
+        raise ValueError("Not logged in")
+
+    monkeypatch.setattr("calkit.hub.core.get", fail)
+    result = CliRunner().invoke(calkit_app, ["list", "projects", "--hub"])
+    assert result.exit_code == 1 and "Not logged in" in result.output
+
+
 def test_list_subprojects(tmp_dir):
     out = subprocess.check_output(["calkit", "list", "subprojects"], text=True)
     assert out == ""

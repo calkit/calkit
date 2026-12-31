@@ -17,5 +17,24 @@
       "cpu_count": 10,
       "memory_gb": 64.0
     }
+  },
+  "check-pptx-round-trip": {
+    "start_time": "2026-12-31T00:46:58.879000",
+    "end_time": "2026-12-31T00:47:01.783000",
+    "environment": "calkit",
+    "git_rev": "163e2400579c2216e5bf3b2d3d6aebb2e111f36c",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:de554e9e0aaa16825e1cf842f8e8799f1e23ecc326a8225c734670872b8120d3",
+    "calkit_version": "0.57.4.dev177+g163e24005",
+    "calkit_git_rev": "163e2400579c2216e5bf3b2d3d6aebb2e111f36c",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
   }
 }

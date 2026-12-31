@@ -194,6 +194,8 @@ INVALID_ACCOUNT_NAMES = [
     "machines",
     "new",
     "notifications",
+    # The Office add-in is served from /office/
+    "office",
     "organizations",
     "orgs",
     "pipeline",

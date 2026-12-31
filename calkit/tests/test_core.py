@@ -78,6 +78,82 @@ def test_find_project_dirs():
         assert calkit.find_project_dirs(relative=False)
 
 
+def test_list_projects(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    # Windows finds the home folder from USERPROFILE
+    for var in ["HOME", "USERPROFILE", "CALKIT_USER_HOME"]:
+        monkeypatch.setenv(var, str(home))
+    assert calkit.list_projects() == []
+    texts = {
+        "dev/wake": "owner: me\nname: wake\n",
+        "calkit/wake-2": "owner: me\nname: wake\ntitle: >\n  A\n  wake\n",
+        "calkit/Array": "owner: you\nname: array\nhub: https://Hub.org/\n",
+        "calkit/from-remote": "title: Named by its remote\n",
+        "calkit/no-owner": "name: mine\n",
+        "dev/no-owner": "name: mine\n",
+        "calkit/broken": "<<<<<<< HEAD\nname: [\n",
+        # Neither in a folder projects are listed from, nor directly in one
+        "calkit/group/nested": "owner: me\nname: nested\n",
+        "elsewhere/other": "owner: me\nname: other\n",
+    }
+    for dirname, text in texts.items():
+        path = home / dirname
+        os.makedirs(path)
+        (path / "calkit.yaml").write_text(text)
+        git.Repo.init(path)
+    git.Repo(home / "calkit/from-remote").create_remote(
+        "origin", "git@github.com:me/remote.git"
+    )
+    # A worktree goes after the repo it's from, whatever its name
+    repo = git.Repo(home / "dev/wake")
+    repo.git.add("calkit.yaml")
+    repo.git.execute(
+        "git -c user.name=a -c user.email=a@b.c commit -m x".split()
+    )
+    repo.git.worktree("add", str(home / "dev" / "a-wake"))
+    (home / "calkit" / "file").write_text("Not a folder")
+    warnings: list[str] = []
+    projects = calkit.list_projects(warn=warnings.append)
+    assert len(warnings) == 1 and "broken" in warnings[0]
+    root = os.path.realpath(home)
+    found = [
+        (
+            p["owner"],
+            p["name"],
+            p["title"],
+            p["hub"],
+            p["git_repo_url"],
+            [
+                os.path.relpath(x, root).replace(os.sep, "/")
+                for x in p["paths"]
+            ],
+        )
+        for p in projects
+    ]
+    remote_url = "https://github.com/me/remote"
+    assert found == [
+        ("you", "array", None, "hub.org", None, ["calkit/Array"]),
+        (None, "mine", None, "calkit.io", None, ["calkit/no-owner"]),
+        (None, "mine", None, "calkit.io", None, ["dev/no-owner"]),
+        (
+            "me",
+            "remote",
+            "Named by its remote",
+            "calkit.io",
+            remote_url,
+            ["calkit/from-remote"],
+        ),
+        (
+            "me",
+            "wake",
+            "A wake",
+            "calkit.io",
+            None,
+            ["calkit/wake-2", "dev/wake", "dev/a-wake"],
+        ),
+    ]
+
+
 def test_get_project_checkouts(tmp_path, monkeypatch):
     home = tmp_path / "home"
     # Windows finds the home folder from USERPROFILE

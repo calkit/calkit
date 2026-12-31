@@ -236,3 +236,36 @@ stages:
       hash: md5
       md5: 13bf6cb448a6cd56d1eab098f20cd283
       size: 2211
+  check-pptx-round-trip:
+    cmd: calkit xenv -n calkit --no-check -- python 
+      scripts/check-pptx-round-trip.py --out=results/pptx-round-trip.json
+    deps:
+    - path: ../.python-version
+      hash: md5
+      md5: 61939823fbcc7e8de3b61ab105331baf
+      size: 5
+    - path: ../calkit/pptx.py
+      hash: md5
+      md5: 4057528bcfea15c82d0a167f8b562982
+      size: 64697
+    - path: ../calkit/pptx_links.py
+      hash: md5
+      md5: a4938a5a9478fde8f7ac405a7c30ea12
+      size: 15774
+    - path: ../examples/powerpoint/presentations/talk.pptx
+      hash: md5
+      md5: 8e296e762bac421343550d544d5e7c4f
+      size: 219011
+    - path: ../uv.lock
+      hash: md5
+      md5: 611e43e8901930446154b07a2140b0da
+      size: 1733115
+    - path: scripts/check-pptx-round-trip.py
+      hash: md5
+      md5: 27a2d1f5e1462bca02d260f79daabe45
+      size: 7151
+    outs:
+    - path: results/pptx-round-trip.json
+      hash: md5
+      md5: a76317abe76e678d5359f012b23dda6a
+      size: 1050

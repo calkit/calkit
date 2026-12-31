@@ -160,7 +160,7 @@ def update_pptx(
 ) -> None:
     import os
 
-    from calkit.pptx import update_components
+    from calkit.pptx import get_lost_links_text, update_components
 
     _check_not_open(source if output is None else output)
     unmatched: list = []
@@ -182,6 +182,10 @@ def update_pptx(
             "so it's not linked; insert it again"
         )
     if not done:
+        lost_text = get_lost_links_text(source)
+        if lost_text is not None:
+            warn(lost_text)
+            return
         typer.echo(
             f"Nothing in {source} is linked to a project; link a shape by "
             "setting its alt text title to, e.g., "
@@ -253,7 +257,7 @@ def check_pptx(
     PowerPoint file is from, and whether there's a newer one.
     """
     from calkit.cli import echo_json
-    from calkit.pptx import check_components
+    from calkit.pptx import check_components, get_lost_links_text
     from calkit.presentations import parse_project_uri
 
     try:
@@ -264,7 +268,11 @@ def check_pptx(
         echo_json(found)
         return
     if not found:
-        typer.echo(f"Nothing in {source} is linked to a project")
+        lost_text = get_lost_links_text(source)
+        if lost_text is not None:
+            warn(lost_text)
+        else:
+            typer.echo(f"Nothing in {source} is linked to a project")
         return
     for item in found:
         shown = (item["path"] or item["name"]) + (

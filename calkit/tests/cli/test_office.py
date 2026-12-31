@@ -113,6 +113,16 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = update("plain.pptx")
     assert result.exit_code == 0, result.output
     assert "link a shape" in result.output
+    # One that names a project may have lost them, e.g., to LibreOffice
+    pres = Presentation("plain.pptx")
+    pres.set_project("calkit://calkit.io/alice/wake")
+    pres.save("lost.pptx")
+    for command in ["update-pptx", "check-pptx"]:
+        result = CliRunner().invoke(app, ["office", command, "lost.pptx"])
+        assert result.exit_code == 0, result.output
+        assert "lost.pptx was used with alice/wake" in result.output
+        assert "connect-pptx lost.pptx" in result.output
+        assert "link a shape" not in result.output
     # One open in PowerPoint is left alone, and errors say where
     Path("~$deck.pptx").write_text("")
     result = update("deck.pptx")

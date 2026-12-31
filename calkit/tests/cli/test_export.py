@@ -166,6 +166,7 @@ def test_export_slides(
 
     import calkit
     from calkit.cli.main.core import app
+    from calkit.pptx import Presentation
 
     def pdf_sizes(path: str) -> list[tuple[float, float]]:
         pdf = pdfium.PdfDocument(path)
@@ -281,6 +282,15 @@ def test_export_slides(
             dst.writestr(item, data)
     export("one.pptx", "-o", "one.pdf")
     assert pdf_sizes("one.pdf") == [(960.0, 540.0)]
+    # One that names a project but links nothing may have lost its links
+    pres = Presentation("one.pptx")
+    pres.set_project("calkit://calkit.io/alice/wake")
+    pres.save("lost.pptx")
+    result = CliRunner().invoke(
+        app, ["export", "pptx", "lost.pptx", "-o", "lost.pdf"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "connect-pptx lost.pptx" in result.output
     result = CliRunner().invoke(
         app, ["export", "pptx", "slides.pptx", "-o", "4-=a.pdf"]
     )

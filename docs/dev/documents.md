@@ -352,8 +352,21 @@ and Calkit moves it into the tag whenever it saves the deck,
 clearing the title.
 A title link wins over the tag,
 since it can only have been written since that save.
-LibreOffice drops shape tags when it saves,
+
+<!-- TODO: needs human review -->
+
+LibreOffice drops shape tags and links in fields when it saves,
 so linked decks are edited in PowerPoint.
+It keeps the deck's `calkit-project` property,
+so a deck that names a project with nothing in it linked is warned about.
+`calkit office connect-pptx` can link it again from what it shows,
+but only what hasn't changed in the project since.
+No alt text field would do better on every kind of shape:
+LibreOffice keeps the title only on text boxes,
+and the description on all but tables.
+It keeps the shape's name on all of them,
+i.e., what PowerPoint's selection pane lists, e.g., "Picture 2".
+A question in `decisions/calkit.yaml` has the evidence.
 
 ### Values inside sentences
 

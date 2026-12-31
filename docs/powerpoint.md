@@ -330,10 +330,26 @@ run the pipeline, and save, as the browser extension does for Overleaf.
 
 ## Editing in other apps
 
+<!-- TODO: needs human review -->
+
 PowerPoint keeps links, including values in sentences,
 when it saves a deck.
-LibreOffice drops the hidden tags they're kept in when it saves,
+LibreOffice drops all of them when it saves,
 so edit linked decks in PowerPoint.
+The slides look the same afterwards,
+but their figures, values, and tables no longer update,
+which Calkit warns about when it updates, checks, or exports the deck.
+
+If that happens, go back to a version of the deck from before,
+or [connect what it shows](#connecting-what-a-deck-already-shows) again:
+
+```sh
+calkit office connect-pptx slides/deck.pptx
+```
+
+Do so before running the pipeline again,
+since a figure or value that has changed in the project
+no longer matches what the deck shows.
 
 ## Asking an agent to build a deck
 

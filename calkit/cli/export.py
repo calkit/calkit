@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import typer
 from typing_extensions import Annotated
 
-from calkit.cli import raise_error
+from calkit.cli import raise_error, warn
 
 if TYPE_CHECKING:
     from calkit.export import Exporter
@@ -165,7 +165,7 @@ def export_slides(
 
     import calkit
     from calkit.export import LIBREOFFICE, get_slide_exporter
-    from calkit.pptx import Presentation
+    from calkit.pptx import Presentation, get_lost_links_text
 
     def settle(pdf_path: str) -> None:
         """Fix the dates and hashes that differ from run to run, keeping
@@ -323,7 +323,10 @@ def export_slides(
         raise ValueError(f"'{source}' doesn't exist")
     # Which slides each shows
     pres = Presentation(source)
-    pres.fill(project_dir=project_dir)
+    if not pres.fill(project_dir=project_dir):
+        lost_text = get_lost_links_text(source)
+        if lost_text is not None:
+            warn(lost_text)
     every = list(range(1, len(pres.slides) + 1))
     shown: list[tuple[list[int], str]] = []
     trims = []

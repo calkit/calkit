@@ -1535,6 +1535,23 @@ def update_components(
     return done
 
 
+def get_lost_links_text(path: str) -> str | None:
+    """Why a deck nothing is linked in may have had links, if it names the
+    project it was updated in, which LibreOffice keeps when it saves a
+    deck, though it drops the links.
+    """
+    from calkit.presentations import parse_project_uri
+
+    project = parse_project_uri(Presentation(path).get_project())
+    if project is None:
+        return None
+    return (
+        f"{path} was used with {project.owner}/{project.name}, but nothing "
+        "in it is linked, e.g., because LibreOffice saved it; if it had "
+        f"links, run 'calkit office connect-pptx {path}'"
+    )
+
+
 def check_components(
     source: str, project_dir: str | None = None
 ) -> list[dict[str, Any]]:

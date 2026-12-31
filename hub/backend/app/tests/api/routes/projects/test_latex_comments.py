@@ -86,6 +86,7 @@ def test_latex_comments(
     with (
         patch(f"{MODULE}.app.projects.get_project", return_value=project),
         patch(f"{MODULE}.get_repo", return_value=repo),
+        patch(f"{MODULE}.add_todo") as add_todo,
     ):
         # The threads in the source are placed on the PDF
         resp = client.get(
@@ -102,6 +103,7 @@ def test_latex_comments(
             thread["key"] == "0a1b2c3d" and thread["path"] == "paper/intro.tex"
         )
         assert thread["highlight"] == "turbine wakes"
+        assert not thread["detached"]
         assert thread["position"]["pageNumber"] == 1
         assert thread["messages"][0]["author"] == "A. Reviewer"
         # A PDF no latex stage builds has no source to comment in
@@ -143,6 +145,14 @@ def test_latex_comments(
         assert (tc.highlight, tc.highlight_occ) == ("the wake recovers", 1)
         assert main[tc.lineno - 1 + tc.nlines].startswith("The model fits")
         assert tc.entries[0].email and tc.id == new["id"]
+        # It's a to-do for the project's writers, found by its thread
+        (todo,) = [call.args[1] for call in add_todo.call_args_list]
+        assert (todo.kind, todo.comment_state) == ("comment", "in_source")
+        assert (todo.thread_id, todo.body) == (tc.id, "How quickly?")
+        assert (todo.doc_path, todo.path) == (
+            "paper/main.pdf",
+            "paper/main.tex",
+        )
         # It's a commit on the branch, authored by the commenter, and the
         # rest of the file is untouched
         commit = origin.commit(branch)
@@ -188,8 +198,8 @@ def test_latex_comments(
         ]
         assert origin_file("paper/main.tex").endswith("% An unrelated edit\n")
         assert "resolved=true" in origin_file("paper/intro.tex")
-        # A comment without a selection is on the whole document, at the
-        # top of its body
+        # A comment without a selection, as from an older client, goes at
+        # the top of its body
         resp = client.post(
             URL,
             json={"path": "paper/main.pdf", "comment": "Nice paper."},
@@ -199,6 +209,8 @@ def test_latex_comments(
         main = origin_file("paper/main.tex").split("\n")
         tc = calkit.latex.parse_comments(main)[0]
         assert tc.text == "Nice paper." and tc.highlight is None
+        # At the top of the body, right above its first line
+        assert main[tc.lineno - 2] == "\\begin{document}"
         assert main[tc.lineno - 1 + tc.nlines] == "\\section{Introduction}"
         # An equation, which has no words to find it by, is found by its
         # symbols
@@ -292,6 +304,85 @@ def test_latex_comments(
         assert thread["resolved"]
         assert "resolved=true" in origin_file("paper/intro.tex")
         assert "closed on GitHub" in origin.commit(branch).message
+        # A typst stage's PDF, wherever it writes it, keeps its comments in
+        # the Typst source as line comments
+        other.git.pull("origin", branch)
+        notes = tmp_path / "other" / "notes"
+        os.makedirs(notes)
+        (notes / "notes.typ").write_text(
+            '#import "calkit.typ": *\n= Notes\n\nSome text.\n'
+        )
+        ck_path = tmp_path / "other" / "calkit.yaml"
+        ck_info = ryaml.load(ck_path.read_text())
+        ck_info["pipeline"]["stages"]["build-notes"] = {
+            "kind": "typst",
+            "target_path": "notes/notes.typ",
+            "output_path": "notes/build/notes.pdf",
+        }
+        with open(ck_path, "w") as f:
+            ryaml.dump(ck_info, f)
+        other.git.add(all=True)
+        other.git.commit("-m", "Add notes")
+        other.git.push("origin", branch)
+        repo.git.fetch("origin")
+        resp = client.post(
+            URL,
+            json={"path": "notes/build/notes.pdf", "comment": "Typst too."},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["source"] == "notes/notes.typ"
+        notes_lines = origin_file("notes/notes.typ").split("\n")
+        # One without a selection goes at the top
+        assert notes_lines[0].startswith("// COMMENT id=")
+        assert notes_lines[2:4] == [
+            "//     Typst too.",
+            '#import "calkit.typ": *',
+        ]
+
+
+def test_get_latex_comments_detached(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    """One on text that's gone is listed, but not placed on the PDF, even if
+    what's below it has the same text."""
+    repo, _ = _make_paper_repo(tmp_path)
+    intro = tmp_path / "repo" / "paper" / "intro.tex"
+    content = intro.read_text()
+    highlight = '{text: "turbine wakes"}'
+    assert highlight in content
+    intro.write_text(
+        content.replace(highlight, '{text: "turbine wakes", detached: true}')
+    )
+    repo.git.commit("-am", "Detach")
+    # Comments are read from the remote's branch
+    repo.git.push("origin", repo.active_branch.name)
+    project = SimpleNamespace(
+        path=None,
+        id=uuid.uuid4(),
+        address="p",
+        name="p",
+        owner_account=SimpleNamespace(name="o"),
+        owner_github_name="o",
+        git_repo_url="https://example.com/o/p",
+        github_repo=None,
+        current_user_access="write",
+    )
+    with (
+        patch(f"{MODULE}.app.projects.get_project", return_value=project),
+        patch(f"{MODULE}.get_repo", return_value=repo),
+    ):
+        resp = client.get(
+            URL,
+            params={"path": "paper/main.pdf"},
+            headers=normal_user_token_headers,
+        )
+    assert resp.status_code == 200, resp.text
+    (thread,) = resp.json()["threads"]
+    assert thread["detached"] and thread["position"] is None
+    assert thread["highlight"] == "turbine wakes"
 
 
 def test_post_project_latex_comments_move(
@@ -401,12 +492,12 @@ def test_post_project_latex_comments_move(
     assert tc.entries[0].email == owner.email
     assert src[tc.lineno - 1 + tc.nlines].startswith("The model fits")
     assert texts["How quickly?"]["position"] is not None
-    # One whose paragraph is gone goes on the whole document, quoting what
-    # it was about, still resolved
+    # One whose paragraph is gone goes at the top, quoting what it was
+    # about, still resolved
     tc = next(t for t in threads if t.text.endswith("Cut this?"))
     assert tc.text == 'On "A final paragraph": Cut this?'
     assert tc.resolved and tc.highlight is None
-    # Those on the whole document go at the top of its body, in order
+    # Those without a place go at the top of its body, in order
     top = [
         t.text
         for t in threads

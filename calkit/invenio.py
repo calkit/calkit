@@ -16,47 +16,189 @@ ServiceName = Literal["zenodo", "caltechdata"]
 DEFAULT_SERVICE: ServiceName = "zenodo"
 
 
-def get_token(service: ServiceName = DEFAULT_SERVICE) -> str:
+# Where each service is, and its instance for testing
+SITE_URLS: dict[ServiceName, dict[Literal["production", "test"], str]] = {
+    "zenodo": {
+        "production": "https://zenodo.org",
+        "test": "https://sandbox.zenodo.org",
+    },
+    "caltechdata": {
+        "production": "https://data.caltech.edu",
+        "test": "https://data.caltechlibrary.dev",
+    },
+}
+# What the hub asks for when connecting an account. Zenodo checks these two
+# before allowing uploads, and no other InvenioRDM service has them: a token
+# there can do what its user can, so the hub only asks who that is.
+OAUTH_SCOPES: dict[ServiceName, str] = {
+    "zenodo": "deposit:write deposit:actions",
+    "caltechdata": "user:email",
+}
+# What the hub answers when asked for the token of an account that isn't
+# connected: 401 for Zenodo, as it always has, and 409 for the rest, since
+# a 401 is taken as the hub login itself having failed
+NOT_CONNECTED_STATUS_CODES = (401, 409)
+# How long an account being connected in a browser is waited for, and how
+# often the hub is asked if it has been
+ACCOUNT_CONNECT_WAIT_SECONDS = 300
+ACCOUNT_CONNECT_POLL_SECONDS = 3
+# When the hub last had no token to give for a service, and what it said,
+# which stands for a while
+HUB_REFUSAL_SECONDS = 60
+_hub_refusals: dict[str, tuple[float, Exception]] = {}
+
+
+def get_token_and_base_url(
+    service: ServiceName = DEFAULT_SERVICE, connect: bool = False
+) -> tuple[str, str]:
+    """Get a token for a service and the base URL of the instance it's for.
+
+    The token is the one in the Calkit config, else for the account connected
+    to the hub, which says which instance that account is on, since its token
+    only works there.
+
+    With ``connect``, an account that isn't connected yet can be: in a
+    terminal someone's at, the hub's page for it is opened in a browser and
+    waited on, as logging in to the hub is.
+    """
+    import sys
+    import webbrowser
+
+    def get_status_code(e: HTTPError) -> int | None:
+        return None if e.response is None else e.response.status_code
+
+    def wait_for_connection(not_connected: HTTPError) -> dict:
+        # The hub's token response once the account is connected
+        print(f"Connect {name} by opening this URL:", flush=True)
+        print(settings_url, flush=True)
+        print("Waiting for connection", flush=True)
+        try:
+            webbrowser.open(settings_url)
+        except Exception:
+            pass
+        deadline = time.monotonic() + ACCOUNT_CONNECT_WAIT_SECONDS
+        while time.monotonic() < deadline:
+            time.sleep(ACCOUNT_CONNECT_POLL_SECONDS)
+            try:
+                connected: dict = calkit.hub.get(path, allow_login=False)
+                return connected
+            except HTTPError as e:
+                if get_status_code(e) not in NOT_CONNECTED_STATUS_CODES:
+                    raise
+        raise not_connected
+
     dotenv.load_dotenv()
-    config = calkit.config.read()
-    if service == "zenodo":
-        token = config.zenodo_token
-        if token is None:
-            token = os.getenv("ZENODO_TOKEN")
-        if token is None:
-            token = calkit.hub.get("/user/zenodo-token")["access_token"]
-        return token
-    elif service == "caltechdata":
-        token = config.caltechdata_token
-        if token is None:
-            raise ValueError(f"No token for {service} found")
-        return token
-    else:
+    if service not in SITE_URLS:
         raise ValueError(f"Unknown archival service '{service}'")
+    config = calkit.config.read()
+    token = getattr(config, f"{service}_token")
+    # The config reads CALKIT_ZENODO_TOKEN; this older name still works
+    if not token and service == "zenodo":
+        token = os.getenv("ZENODO_TOKEN")
+    if token:
+        return token, get_base_url(service)
+    name = calkit.releases.SERVICES[service]["name"]
+    set_token = f"set one with 'calkit config set {service}_token'"
+    hub_url = calkit.hub.get_hub_url()
+    settings_url = f"{hub_url}/settings?tab=connected-accounts"
+    path = f"/user/{service}-token"
+    can_connect = connect and calkit.hub.is_interactive_login_allowed()
+    if can_connect:
+        try:
+            can_connect = sys.stdin.isatty() and sys.stdout.isatty()
+        except Exception:
+            can_connect = False
+    # A command that asks for each release, e.g., to list them, only waits
+    # once on a hub that has no token to give
+    refusal = _hub_refusals.get(service)
+    if (
+        refusal is not None
+        and not can_connect
+        and time.monotonic() - refusal[0] < HUB_REFUSAL_SECONDS
+    ):
+        raise refusal[1]
+    error: Exception
+    try:
+        try:
+            resp = calkit.hub.get(path)
+        except HTTPError as e:
+            if (
+                not can_connect
+                or get_status_code(e) not in NOT_CONNECTED_STATUS_CODES
+            ):
+                raise
+            resp = wait_for_connection(e)
+    except HTTPError as e:
+        status_code = get_status_code(e)
+        # A hub from before it could connect the service has no such route,
+        # and one without an OAuth client for it says so
+        if status_code in [404, 501]:
+            error = ValueError(
+                f"No {name} token, and {hub_url} can't connect {name}; "
+                f"{set_token}"
+            )
+        elif status_code in NOT_CONNECTED_STATUS_CODES:
+            error = ValueError(
+                f"No {name} token; connect {name} at {settings_url} or "
+                f"{set_token}"
+            )
+        # E.g., in a hub link's session, whose token can't ask for another's
+        elif status_code == 403:
+            error = ValueError(
+                f"No {name} token, and {hub_url} won't give one here; "
+                f"{set_token}"
+            )
+        else:
+            _hub_refusals[service] = (time.monotonic(), e)
+            raise
+        _hub_refusals[service] = (time.monotonic(), error)
+        raise error from e
+    except ValueError as e:
+        # Not logged in to the hub, with nobody there to ask
+        error = ValueError(
+            f"No {name} token; connect {name} at {settings_url} or "
+            f"{set_token} ({e})"
+        )
+        _hub_refusals[service] = (time.monotonic(), error)
+        raise error from e
+    except requests.RequestException as e:
+        _hub_refusals[service] = (time.monotonic(), e)
+        raise
+    _hub_refusals.pop(service, None)
+    base_url = resp.get("base_url")
+    # An older hub doesn't say, and an override is for every request
+    if not base_url or os.getenv(f"CALKIT_INVENIO_BASE_URL_{service.upper()}"):
+        base_url = get_base_url(service)
+    return str(resp["access_token"]), base_url
+
+
+def get_token(
+    service: ServiceName = DEFAULT_SERVICE, connect: bool = False
+) -> str:
+    return get_token_and_base_url(service, connect=connect)[0]
+
+
+def get_site_url(
+    service: ServiceName = DEFAULT_SERVICE, production: bool | None = None
+) -> str:
+    """Get the URL of a service's site: its instance for testing unless
+    ``production``, which defaults to what the active hub calls for.
+    """
+    if service not in SITE_URLS:
+        raise ValueError(f"Unknown archival service '{service}'")
+    if production is None:
+        production = (
+            calkit.config.get_env() not in ["local", "test"]
+            or os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
+        )
+    return SITE_URLS[service]["production" if production else "test"]
 
 
 def get_base_url(service: ServiceName = DEFAULT_SERVICE) -> str:
     override = os.getenv(f"CALKIT_INVENIO_BASE_URL_{service.upper()}")
     if override:
         return override
-    current_env = calkit.config.get_env()
-    if service == "zenodo":
-        if (
-            current_env in ["local", "test"]
-            and not os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
-        ):
-            return "https://sandbox.zenodo.org/api"
-        return "https://zenodo.org/api"
-    elif service == "caltechdata":
-        if (
-            current_env in ["local", "test"]
-            and not os.getenv("CALKIT_USE_PROD_FOR_TESTS") == "1"
-        ):
-            return "https://data.caltechlibrary.dev/api"
-        else:
-            return "https://data.caltech.edu/api"
-    else:
-        raise ValueError(f"Unknown archival service '{service}'")
+    return get_site_url(service) + "/api"
 
 
 # Pushing a release can mean sending hundreds of megabytes over a slow or
@@ -92,8 +234,12 @@ def _request(
 ):
     if params is None:
         params = {}
+    base_url = None
     if auth and "access_token" not in params:
-        params = params | {"access_token": get_token(service=service)}
+        token, base_url = get_token_and_base_url(service=service)
+        params = params | {"access_token": token}
+    if base_url is None:
+        base_url = get_base_url(service=service)
     kwargs.setdefault("timeout", get_timeout())
     func = getattr(requests, kind)
     # A POST that timed out may still have been carried out on the far end,
@@ -108,7 +254,7 @@ def _request(
             data.seek(start)
         try:
             resp = func(
-                get_base_url(service=service) + path,
+                base_url + path,
                 params=params,
                 json=json,
                 data=data,
@@ -142,7 +288,7 @@ def _request(
                 f"{service} may have carried it out despite the error. "
                 "Check for a leftover draft record before trying again."
             )
-        raise HTTPError(msg)
+        raise HTTPError(msg, response=resp)
     resp.raise_for_status()
     if as_json:
         return resp.json()

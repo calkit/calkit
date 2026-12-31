@@ -14,6 +14,8 @@ def test_track_skips_users_without_consent(consent):
     user.analytics_consent = consent
     with patch.object(mixpanel.mp, "track") as mp_track:
         mixpanel.track(user, "Created new project")
+        # Nor someone with no account, e.g., who was sent a link
+        mixpanel.track(None, "Submitted suggestion")
     mp_track.assert_not_called()
 
 

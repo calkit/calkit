@@ -34,6 +34,8 @@ interface DeleteProps {
   id: string
   isOpen: boolean
   onClose: () => void
+  // What's shown as being deleted
+  name?: string
   projectOwner?: string
   projectName?: string
   // For a GitHub-less (native) collaborator, whose removal is keyed by user id
@@ -50,6 +52,7 @@ const Delete = ({
   id,
   isOpen,
   onClose,
+  name,
   projectOwner,
   projectName,
   userId,
@@ -138,8 +141,9 @@ const Delete = ({
     },
     onError: (err: AxiosError) => {
       // Some refusals have a reason worth showing, e.g., an org member who's
-      // its last owner, or project storage that can't be reached
-      if (type === "Org member" || type === "Project") {
+      // its last owner, project storage that can't be reached, or a
+      // collaborator's Google files that are still shared
+      if (["Org member", "Project", "Collaborator"].includes(type)) {
         handleError(err, showToast)
         return
       }
@@ -198,6 +202,11 @@ const Delete = ({
                 </span>
               )}
               Are you sure? You will not be able to undo this action.
+              {name && (
+                <Text mt={2} fontWeight="bold">
+                  {name}
+                </Text>
+              )}
               {type === "Project" && (
                 <>
                   <Text mt={2}>Its subprojects are deleted too.</Text>
@@ -231,18 +240,18 @@ const Delete = ({
             </AlertDialogBody>
             <AlertDialogFooter gap={3}>
               <Button
-                variant="danger"
-                type="submit"
-                isLoading={isSubmitting || mutation.isPending}
-              >
-                Delete
-              </Button>
-              <Button
                 ref={cancelRef}
                 onClick={onClose}
                 isDisabled={isSubmitting}
               >
                 Cancel
+              </Button>
+              <Button
+                variant="danger"
+                type="submit"
+                isLoading={isSubmitting || mutation.isPending}
+              >
+                Delete
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

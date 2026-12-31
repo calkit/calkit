@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 import typer
 from typer.testing import CliRunner
@@ -99,3 +101,20 @@ def test_warn_app_control(
     out, err = capsys.readouterr()
     assert err.count("Smart App Control is on") == 1
     assert "Windows blocked" not in err
+
+
+def test_load_dotenv(tmp_path, monkeypatch):
+    from calkit.cli.core import load_dotenv
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("CK_TEST_FROM_DOTENV=1\n")
+    monkeypatch.delenv("CK_TEST_FROM_DOTENV", raising=False)
+    # Ignored when the hub runs the CLI in a checkout someone else wrote
+    monkeypatch.setenv("CALKIT_NO_DOTENV", "1")
+    load_dotenv()
+    assert "CK_TEST_FROM_DOTENV" not in os.environ
+    # Loaded otherwise
+    monkeypatch.delenv("CALKIT_NO_DOTENV")
+    load_dotenv()
+    assert os.environ["CK_TEST_FROM_DOTENV"] == "1"
+    monkeypatch.delenv("CK_TEST_FROM_DOTENV")

@@ -16,6 +16,10 @@ COPY ./ /app/
 # them from the upstream busytex release.
 RUN bash /app/scripts/download-tex-engine.sh
 
+# Quarto 2's WebAssembly build, for the Quarto editor's preview, likewise
+# git-ignored and fetched from its pinned release.
+RUN bash /app/scripts/download-quarto-wasm.sh
+
 ARG VITE_API_URL
 ARG VITE_STRIPE_PUBLISHABLE_KEY
 ARG VITE_MIXPANEL_TOKEN

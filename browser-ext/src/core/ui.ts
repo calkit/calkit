@@ -634,6 +634,29 @@ function makeDraggable(host: HTMLElement, handle: HTMLElement): void {
   });
 }
 
+/**
+ * Put an element in a parent where its last copy was, or else among its
+ * siblings in the order their IDs are given, before the first that comes
+ * after it.
+ */
+export function placeInOrder(
+  parent: HTMLElement,
+  element: HTMLElement,
+  existing: HTMLElement | null,
+  order: string[],
+): void {
+  if (existing?.parentElement === parent) {
+    existing.replaceWith(element);
+    return;
+  }
+  existing?.remove();
+  const rank = order.indexOf(element.id);
+  const next = [...parent.children].find(
+    (child) => order.indexOf(child.id) > rank,
+  );
+  parent.insertBefore(element, next ?? null);
+}
+
 export function loading(text = "Loading"): HTMLElement {
   return el("div", { class: "row" }, [
     el("span", { class: "spinner" }),

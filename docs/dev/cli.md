@@ -84,8 +84,8 @@ environment, as it does Julia's, rather than taking MATLAB code.
 
 ## Hidden commands
 
-`calkit quarto`, `calkit myst`, and `calkit matlab` are hidden at the
-top level, since
+`calkit quarto`, `calkit myst`, `calkit matlab`, and `calkit detect`
+are hidden at the top level, since
 they're what stages run,
 not something for people to use,
 so nobody comes to depend on them as an API.

@@ -73,10 +73,18 @@ calkit import google-drawings https://docs.google.com/drawings/d/... \
 - A drawing can be exported to PNG, JPEG, SVG, or PDF,
   and is added to the project's figures.
 - A document can be exported to PDF, Word (`.docx`), Markdown, or text.
+  Its comments are kept in Markdown, as
+  `<!-- COMMENT ... -->` blocks above what they're about,
+  unless `--no-comments` is used.
+  Anyone who can see the project can see them.
 - A spreadsheet can be exported to Excel (`.xlsx`), PDF, CSV, or TSV.
   A CSV or TSV holds the first sheet.
 - A presentation can be exported to PDF or PowerPoint (`.pptx`),
   and its PDFs are added to the project's presentations.
+
+<!-- TODO: needs human review -->
+
+The file is exported right away, unless `--no-run` is used.
 
 If Calkit can't open the file yet, e.g., because you made it in Google
 Drive, Calkit opens Google's file picker with it selected,
@@ -196,8 +204,9 @@ The first time, a figure is added to the first slide,
 so move and resize it where it belongs.
 After that, each run replaces it in place with the latest version,
 keeping its position and size.
-Calkit finds it by its alt text title, `calkit:` followed by the figure's
-path, e.g., `calkit:figures/rates.png`,
+Calkit finds it by its alt text title, a link to the figure,
+e.g., `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure`,
+or `calkit:figures/rates.png?kind=figure` for short,
 so a figure can be shown in more than one place by copying it.
 If no image has that title, e.g., because it was deleted,
 the next run adds the figure to the first slide again.
@@ -210,17 +219,18 @@ like `\ckvalue` and `\cktable` in LaTeX.
 
 - For a value, add a text box, then set its alt text title
   (right-click, **Alt text**, **Advanced options**, **Title**)
-  to `calkit:`, the results file, `#`, and the key,
-  optionally followed by `:` and a format, e.g.,
-  `calkit:results/wake.json#mean_deficit:.2f`.
+  to `calkit:`, the results file, and its settings, as in
+  [PowerPoint](powerpoint.md#including-project-components), e.g.,
+  `calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f`.
   Results files can be JSON, YAML, or TOML,
   and keys reach into nested values with dots, e.g., `case.score`.
   Formats are Python format specs, e.g., `.2f` for two decimal places,
   `.2r` for [two significant figures in full](latex.md#formatting-values),
-  or `.2m` for [scientific notation](latex.md#formatting-values),
-  e.g., 1.23 × 10⁻⁴.
-- For a table, add a table, then set its alt text title to `calkit:` and a
-  CSV or TSV file, e.g., `calkit:results/cases.csv`.
+  `.2m` for [scientific notation](latex.md#formatting-values),
+  e.g., 1.23 × 10⁻⁴, or a template, e.g., `{value:.1f} m/s`.
+- For a table, add a table, then set its alt text title to `calkit:`, a
+  CSV or TSV file, and its kind, e.g.,
+  `calkit:results/cases.csv?kind=table`.
   Its cells are filled with the file's, header first,
   and rows and columns are added or removed to fit.
 
@@ -244,6 +254,117 @@ pipeline:
 ```
 
 On the hub, a presentation lists the figures, values, and tables it shows.
+
+<!-- TODO: needs human review -->
+
+## Editing a document in the project too
+
+A Google Docs document can be kept the same as a Markdown file in the
+project, so collaborators can write in Google Docs
+while you, or an agent, edit the file:
+
+```sh
+calkit new google-docs-sync https://docs.google.com/document/d/... \
+    docs/methods.md
+```
+
+This writes the file from the document and adds it to `calkit.yaml`:
+
+```yaml
+syncs:
+  - kind: google-docs
+    path: docs/methods.md
+    url: https://docs.google.com/document/d/.../edit
+```
+
+Edit it in either place, then run:
+
+```sh
+calkit sync
+```
+
+which brings in what was edited in Google Docs, sends what was edited in the
+file, and commits and pushes the file.
+See [`calkit sync`](version-control.md#sync) for what else it syncs.
+`calkit status` says which side has edits,
+asking Google at most every five minutes.
+To ask right away, run `calkit status -c syncs`.
+The file is also listed with the project's documents on the Hub,
+with buttons to open it in Google Docs and to sync it.
+
+- Only the words that changed are edited in the document,
+  so its formatting stays as it is.
+  They're edited directly, not suggested.
+- How the file is written doesn't matter,
+  e.g., a formatter can wrap its lines or change its list markers.
+- If both sides changed the same words, nothing is sent,
+  and the file gets both versions between `<<<<<<<` and `>>>>>>>` marks.
+  Keep what should stay, delete the marks, and sync again.
+- The document's comments are kept in the file,
+  as `<!-- COMMENT ... -->` blocks above what they're about,
+  unless `--no-comments` is used.
+  Comments and replies written in the file aren't sent to Google Docs yet.
+  A comment whose text is gone from the document, whichever side removed it,
+  goes to the top of the file, with any replies,
+  until it's resolved in Google Docs.
+  Its `highlight` says what it was on, with `detached: true`.
+- If a sync would change text in the document that wasn't changed in the
+  file, it stops with an error instead.
+- [Values](pipeline/markdown.md#values) the pipeline fills in are sent as
+  text.
+  If someone edits only the value in Google Docs, it's put back,
+  since the next run would do so anyway.
+  If they rewrote the sentence it's in, that's a conflict to resolve.
+  A document showing out-of-date values or figures isn't sent;
+  run `calkit run` first.
+
+### Images and figures
+
+Images are synced too, including figures the pipeline makes:
+
+```markdown
+![Power at each wind speed.](../figures/power.png)
+```
+
+- After `calkit run` changes a figure, `calkit sync` replaces it in the
+  document, where it is and as wide as it is there.
+- An image added in Google Docs is saved beside the Markdown file, e.g.,
+  `docs/img/methods.md/1.png` for `docs/methods.md`,
+  and one replaced there replaces its file here.
+  Google exports these only as large as they're shown,
+  so put the original in the project instead if you need its full resolution.
+  Large ones go in DVC.
+- Resizing an image in Google Docs doesn't change its file.
+- A figure the pipeline makes, or one that's imported,
+  is put back if it's replaced in Google Docs.
+- If one was changed on both sides, nothing is sent,
+  and the file gets both for you to choose from, like any other conflict.
+
+Google Docs takes PNG, JPEG, and GIF images, up to 25 megapixels,
+so save a copy of a PDF or SVG figure as one of those.
+To say how wide a new one should be, use HTML,
+e.g., `<img src="../figures/power.png" width="400">`.
+Alt text and captions in the brackets stay in the file.
+
+Google can only copy an image from a URL,
+so the hub gives it one that can't be guessed
+and stops working once the image is copied.
+
+### What can't be sent yet
+
+Text, headings, lists, links, images, and table rows can be edited from the
+file.
+New tables, table columns, code blocks, footnotes, checklists, and other HTML
+can't be sent yet, nor can edits to text with suggestions waiting,
+rows with cells merged across them, or a document with several tabs.
+If the file has any of those, the sync says where and changes nothing.
+Math is sent as it's written, e.g., `$x^2$`.
+
+`calkit import google-docs` is different:
+it adds a stage that exports the document,
+which overwrites any edits made to the file in the project.
+If one already exports the document to the file,
+`calkit new google-docs-sync` takes its place.
 
 ## Making figures in Google Slides
 

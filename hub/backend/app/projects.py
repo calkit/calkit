@@ -11,7 +11,9 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from contextvars import ContextVar
 from copy import deepcopy
+from datetime import datetime, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 import git
@@ -71,6 +73,7 @@ from app.models import (
     Org,
     OverleafLink,
     Project,
+    ProjectAccessLink,
     ProjectDvcPush,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
@@ -84,8 +87,11 @@ from app.pipeline import find_stage_for_path
 from app.storage import (
     ProjectStorage,
     get_internal_storage,
+    get_nested_folder_paths,
+    get_nested_submodules,
     get_object_fs,
     get_object_url,
+    get_own_folder_name,
     get_project_object_url,
     get_project_storage_locations,
     make_data_fpath,
@@ -96,6 +102,39 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 RETURN_CONTENT_SIZE_LIMIT = 1_000_000
+
+# The access link's token a request came with, from its header, so whoever
+# has a personal link, e.g., a PI asked to review a draft, can read a private
+# project without an account
+link_token: ContextVar[str | None] = ContextVar("link_token", default=None)
+
+
+def has_link_read_access(session: Session, project: Project) -> bool:
+    """Whether the request's access link lets whoever has it read a project:
+    a usable one for anyone, which only admins make on a private project,
+    on it or a project it's in, giving access to some part of it.
+    """
+    from app.security import hash_refresh_token
+
+    token = link_token.get()
+    if not token:
+        return False
+    link = session.exec(
+        select(ProjectAccessLink).where(
+            ProjectAccessLink.token_hash == hash_refresh_token(token)
+        )
+    ).first()
+    return (
+        link is not None
+        and not link.revoked
+        and (link.expires is None or link.expires > utcnow())
+        and link.identity == "anyone"
+        and bool(link.part_access)
+        and link.project.root.id == project.root.id
+        # Not a submodule's link, or a submodule, which is its own repo's
+        and link.project.git_repo_url.lower().removesuffix(".git")
+        == project.git_repo_url.lower().removesuffix(".git")
+    )
 
 
 class CkInfoAndOuts(NamedTuple):
@@ -130,19 +169,27 @@ _ck_dvc_cache: OrderedDict[str, tuple[float, CkInfoAndOuts]] = OrderedDict()
 _ck_dvc_cache_lock = threading.Lock()
 
 
+# How long what GitHub says about someone's access is relied on, which is less
+# if it's none, since they may be about to accept an invitation
+GITHUB_ACCESS_MAX_AGE = timedelta(days=1)
+GITHUB_NO_ACCESS_MAX_AGE = timedelta(hours=1)
+GITHUB_ACCESS_RETRY_AFTER = timedelta(minutes=10)
+
+
 def _resolve_github_collaborator_access(
     session: Session, project: Project, current_user: User
 ) -> None:
-    """Resolve a non-member user's access from the cached GitHub permission,
-    querying GitHub and caching the result on a miss. Sets
+    """Resolve a user's access from the cached GitHub permission, querying
+    GitHub and caching the result if there's none or it's old, in which case
+    it's kept if GitHub doesn't answer. Sets
     ``project.current_user_access`` (left None if it can't be determined).
     """
     # Plain read, deliberately not SELECT ... FOR UPDATE. The row lock would
     # be held until the request's session closes, so every concurrent request
     # for this (user, project) would serialize behind whichever one is doing
-    # the slowest Git/object-storage work. Nothing here needs the lock: the
-    # row is write-once, and the insert race below is settled by catching the
-    # unique violation.
+    # the slowest Git/object-storage work. Nothing here needs the lock:
+    # concurrent updates write the same answer, and the insert race below is
+    # settled by catching the unique violation.
     access_query = (
         select(UserProjectAccess)
         .where(UserProjectAccess.project_id == project.id)
@@ -151,29 +198,167 @@ def _resolve_github_collaborator_access(
     access = session.exec(access_query).first()
     if access is not None:
         project.current_user_access = access.github_access
+        max_age = (
+            GITHUB_NO_ACCESS_MAX_AGE
+            if access.github_access is None
+            else GITHUB_ACCESS_MAX_AGE
+        )
+        if utcnow() - access.updated < max_age:
+            return
+    if current_user.github_username is None:
         return
+    is_cached = access is not None
+    # Kept from before anything's committed, which expires them
+    user_id = current_user.id
+    project_id = project.id
+    cached_access = project.current_user_access
+    cached_at = access.updated if access is not None else None
+    github_username = current_user.github_username
+    github_id = current_user.account.github_id
+    repo = project.github_repo
+    repo_id = project.github_repo_id
+    owner_github_id = get_repo_owner_github_id(project)
+    project_created = project.created
+    is_unrelated = False
+
+    def save_cached(github_access: str | None, updated: datetime) -> None:
+        # Unless it's been changed since, e.g., by an admin removing them
+        session.exec(
+            sqlalchemy.update(UserProjectAccess)
+            .where(
+                col(UserProjectAccess.project_id) == project_id,
+                col(UserProjectAccess.user_id) == user_id,
+                col(UserProjectAccess.updated) == cached_at,
+            )
+            .values(github_access=github_access, updated=updated)
+        )
+        session.commit()
+        project.current_user_access = cast(Any, github_access)
+
+    def ask_github(token: str) -> requests.Response:
+        nonlocal repo_id, is_unrelated
+        headers = {"Authorization": f"Bearer {token}"}
+        timeout = 5 if is_cached else 15
+
+        def get_permission() -> requests.Response:
+            # By ID, since another repo can take its name
+            return requests.get(
+                f"https://api.github.com/repositories/{repo_id}"
+                f"/collaborators/{github_username}/permission",
+                headers=headers,
+                timeout=timeout,
+            )
+
+        resp = get_permission() if repo_id else None
+        if resp is not None and (
+            resp.status_code != 404 or not owner_github_id
+        ):
+            return resp
+        # Its ID isn't known, or its owner may have made it again
+        repo_resp = requests.get(
+            f"https://api.github.com/repos/{repo}",
+            headers=headers,
+            timeout=timeout,
+        )
+        if repo_resp.status_code != 200:
+            return repo_resp if resp is None else resp
+        repo_info = repo_resp.json()
+        if repo_info["id"] == repo_id or not is_owners_repo(
+            repo_info, owner_github_id, project_created
+        ):
+            is_unrelated = resp is None
+            return repo_resp if resp is None else resp
+        repo_id = repo_info["id"]
+        session.exec(
+            sqlalchemy.update(Project)
+            .where(col(Project.id) == project_id)
+            .values(github_repo_id=repo_id)
+        )
+        session.commit()
+        return get_permission()
+
     # Query GitHub for permissions
-    try:
-        github_token = app.users.get_github_token(session, current_user)
-    except HTTPException:
-        github_token = None
-        logger.info(f"User {current_user.email} has no GitHub token")
-    if github_token is None:
-        return
     logger.info("Fetching permissions from GitHub")
-    url = (
-        f"https://api.github.com/repos/{project.github_repo}"
-        f"/collaborators/{current_user.github_username}/permission"
-    )
-    resp = requests.get(
-        url,
-        headers={"Authorization": f"Bearer {github_token}"},
-        timeout=15,
-    )
-    if resp.status_code == 200:
+    resp = None
+    is_down = False
+    try:
+        resp = ask_github(app.users.get_github_token(session, current_user))
+    except (HTTPException, requests.RequestException) as e:
+        logger.warning(f"Failed to fetch permissions from GitHub: {e}")
+        is_down = not isinstance(e, HTTPException) or e.status_code >= 500
+    # The user's own token can't always say if they still have access, e.g.,
+    # if they've signed out of the app on GitHub, but the app's can if it's
+    # installed on the repo and it's certain who they are there
+    if (
+        cached_access is not None
+        and github_id
+        and repo
+        and not is_down
+        and not is_unrelated
+        and (
+            resp is None
+            or (
+                resp.status_code != 200
+                and not (
+                    resp.status_code == 403 and "push access" in resp.text
+                )
+            )
+        )
+    ):
+        repo_owner, repo_name = repo.split("/", 1)
+        try:
+            app_resp = ask_github(
+                app.github.get_app_installation_token(
+                    repo_owner, repo_name, read_only=True
+                )
+            )
+            if app_resp.status_code == 200:
+                resp = app_resp
+                # Anyone can read a public repo, which says nothing about a
+                # project that isn't
+                app_says_read = app_resp.json().get("permission") == "read"
+                if (
+                    app_says_read
+                    and not project.is_public
+                    and app.github.repo_is_public(repo) is not False
+                ):
+                    is_unrelated = True
+        except Exception as e:
+            logger.info(f"No answer from GitHub for the app: {e}")
+    # Not an answer about the user, so not one to keep, nor a reason to take
+    # away access they had, unless it's that they can't push
+    if (
+        resp is None
+        or resp.status_code == 429
+        or resp.status_code >= 500
+        or (
+            resp.status_code == 403
+            and resp.headers.get("x-ratelimit-remaining") == "0"
+        )
+        or (
+            is_cached
+            and resp.status_code in (401, 403)
+            and "push access" not in resp.text
+        )
+    ):
+        logger.warning("No answer from GitHub")
+        if is_cached:
+            save_cached(
+                cached_access, utcnow() - max_age + GITHUB_ACCESS_RETRY_AFTER
+            )
+        return
+    if is_unrelated:
+        permissions = None
+        logger.info("GitHub's answer isn't about this project")
+    elif resp.status_code == 200:
         logger.info("Fetched permissions from GitHub")
-        permissions = resp.json()["permission"]
-        if permissions == "none":
+        permission_info = resp.json()
+        permissions = permission_info["permission"]
+        answer_id = (permission_info.get("user") or {}).get("id")
+        # Or it's about whoever has their old username
+        if permissions == "none" or (
+            github_id and answer_id and answer_id != github_id
+        ):
             permissions = None
     else:
         permissions = None
@@ -181,13 +366,15 @@ def _resolve_github_collaborator_access(
             f"Failed to fetch permissions from GitHub ({resp.status_code})"
         )
     project.current_user_access = permissions
-    # Read off the instances before the commit that may fail. A failed flush
-    # expires every attribute and refuses to load one back until the session
-    # is rolled back, so reading `current_user.id` in the handler below is a
-    # second, uncatchable error on top of the first -- which is what turned
-    # this race into a 500 rather than the no-op it is meant to be.
-    user_id = current_user.id
-    project_id = project.id
+    if is_cached:
+        save_cached(permissions, utcnow())
+        return
+    # The IDs were read off the instances before the commit that may fail. A
+    # failed flush expires every attribute and refuses to load one back until
+    # the session is rolled back, so reading `current_user.id` in the handler
+    # below is a second, uncatchable error on top of the first -- which is
+    # what turned this race into a 500 rather than the no-op it is meant to
+    # be.
     # Concurrent requests for the same user and project can both get here and
     # try to insert. Losing that race is harmless (the winner cached the same
     # permission), but the unique violation would otherwise 500 the request.
@@ -313,33 +500,42 @@ def get_project(
             raise HTTPException(403)
         return project
     is_public = project.is_public
-    if min_access_level is not None and current_user is None and not is_public:
+    # Reading by a personal link, without an account
+    link_read = not is_public and has_link_read_access(session, project)
+    if (
+        min_access_level is not None
+        and current_user is None
+        and not (min_access_level == "read" and (is_public or link_read))
+    ):
         raise HTTPException(403, "User is not authenticated")
     if current_user is None:
-        project.current_user_access = "read" if is_public else None
+        project.current_user_access = (
+            "read" if is_public or link_read else None
+        )
     elif current_user is not None:
         # Compute access, not keeping one worked out for whoever this
         # instance was last fetched for in the same session
         project.current_user_access = None
+        is_org_member = False
         if project.owner == current_user:
             project.current_user_access = "owner"
         elif isinstance(project.owner, Org):
-            # Org admins/owners get full access; plain members get read. This
-            # matches the org condition in the project search/listing queries,
-            # so a member never sees a project they then can't open.
+            # Org admins/owners get full access; plain members get at least
+            # read. This matches the org condition in the project
+            # search/listing queries, so a member never sees a project they
+            # then can't open.
             for org_membership in current_user.org_memberships:
                 if org_membership.org_id == project.owner.account.org_id:
-                    project.current_user_access = (
-                        "owner"
-                        if org_membership.role_name in ["admin", "owner"]
-                        else "read"
-                    )
+                    is_org_member = True
+                    if org_membership.role_name in ["admin", "owner"]:
+                        project.current_user_access = "owner"
                     break
         if project.current_user_access is None:
             # Non-owner: a native Calkit grant (role_id, e.g., from an invite)
             # takes precedence over GitHub-derived access, and is the only
             # access path for GitHub-less collaborators. This includes
-            # collaborators on an org's repo who aren't in the org.
+            # collaborators on an org's repo, whether or not they're in the
+            # org.
             access_row = session.exec(
                 select(UserProjectAccess)
                 .where(UserProjectAccess.project_id == project.id)
@@ -351,7 +547,9 @@ def get_project(
                 _resolve_github_collaborator_access(
                     session, project, current_user
                 )
-        if is_public and project.current_user_access is None:
+        if (
+            is_public or link_read or is_org_member
+        ) and project.current_user_access is None:
             project.current_user_access = "read"
         if project.current_user_access is None:
             raise HTTPException(403)
@@ -385,46 +583,158 @@ def get_storage_locations_for_project(
     return get_project_storage_locations(cast(Session, session), project)
 
 
+def get_import_source(dvc_out: dict[str, Any]) -> tuple[str, str] | None:
+    """The owner and name of the Calkit project a DVC output was imported
+    from, which its ``remote`` names, or None if it wasn't.
+    """
+    remote = str(dvc_out.get("remote") or "")
+    if not remote.startswith("calkit:") or "/" not in remote:
+        return None
+    owner_name, project_name = remote[len("calkit:") :].split("/", 1)
+    return owner_name, project_name
+
+
+def get_file_import_sources(
+    tree: RepoTree, path: str, dvc_lock_outs: dict[str, Any]
+) -> list[tuple[str, str]]:
+    """The projects a file's bytes may be from, if they aren't this one's, so
+    who can read it depends on them too.
+    """
+    path = normalize_artifact_path(path)
+    outs = [dvc_lock_outs.get(path)]
+    if tree.is_file(path + ".dvc"):
+        # One that can't be read, e.g., with merge conflicts, names none
+        try:
+            pointer = _yaml_load(tree.read_text(path + ".dvc"))
+        except (yaml.YAMLError, UnicodeDecodeError, HTTPException) as e:
+            logger.warning(f"Failed to read {path}.dvc: {e}")
+            pointer = None
+        pointer_outs = pointer.get("outs") if isinstance(pointer, dict) else []
+        if isinstance(pointer_outs, list):
+            outs += pointer_outs
+    sources = [get_import_source(o) for o in outs if isinstance(o, dict)]
+    return [source for source in sources if source is not None]
+
+
+def get_import_storage_locations(
+    session: Session,
+    owner_name: str,
+    project_name: str,
+    current_user: User | None,
+) -> list[ProjectStorage] | None:
+    """Every storage an import's source project may have it in, or None if
+    ``current_user``, or anyone when it's None, can't read that project.
+
+    Worked out once per session, since a page can have many imports from one
+    project, and working out access can mean asking GitHub.
+    """
+    found: dict[Any, list[ProjectStorage] | None] = session.info.setdefault(
+        "import_storage_locations", {}
+    )
+    key = (
+        current_user.id if current_user is not None else None,
+        owner_name.lower(),
+        project_name.lower(),
+    )
+    if key not in found:
+        try:
+            source = find_project(session, owner_name, project_name)
+            # Anyone can read a public one, so there's no need to ask GitHub
+            # about them, but one nested in it may not be as public
+            if (
+                source is None
+                or not source.is_public
+                or source.superproject_id is not None
+            ):
+                source = get_project(
+                    session=session,
+                    owner_name=owner_name,
+                    project_name=project_name,
+                    current_user=current_user,
+                    min_access_level="read",
+                )
+        except HTTPException as e:
+            logger.info(
+                f"Can't read import from {owner_name}/{project_name}: "
+                f"{e.detail}"
+            )
+            found[key] = None
+        else:
+            found[key] = get_storage_locations_for_project(source)
+    return found[key]
+
+
+def load_import_sources(
+    session: Session,
+    tree: RepoTree,
+    paths: list[str],
+    dvc_lock_outs: dict[str, Any],
+    current_user: User | None,
+) -> None:
+    """Work out where files' imports are before reading them on worker
+    threads, which can't use the session.
+    """
+    for path in paths:
+        for owner_name, project_name in get_file_import_sources(
+            tree, path, dvc_lock_outs
+        ):
+            get_import_storage_locations(
+                session, owner_name, project_name, current_user
+            )
+
+
 def find_out_object(
     project: Project,
     dvc_out: dict[str, Any],
     storage_locations: list[ProjectStorage] | None = None,
+    *,
+    current_user: User | None,
 ) -> tuple[ProjectStorage, str] | None:
     """Where a DVC output's bytes sit in storage, or None if not pushed.
 
     An output imported from another Calkit project is a pointer whose
     ``remote`` names that project (``calkit:owner/project``) and is
     ``push: false``, so its bytes only ever live in the source project's
-    storage locations. That is where such a lookup goes; anything else is
+    storage locations. That is where such a lookup goes, if ``current_user``
+    can read that project, or anyone can when it's None; anything else is
     looked up in ``storage_locations``, which default to this project's.
+
+    On a worker thread, ``load_import_sources`` must come first.
     """
     md5 = dvc_out.get("md5")
     if not md5:
         return None
-    remote = str(dvc_out.get("remote") or "")
-    if remote.startswith("calkit:") and "/" in remote:
-        owner_name, project_name = remote[len("calkit:") :].split("/", 1)
-        # A session of its own, since this may run on a worker thread
-        with Session(engine) as session:
-            try:
-                source: Project | None = get_project(
-                    session=session,
-                    owner_name=owner_name,
-                    project_name=project_name,
+    source_names = get_import_source(dvc_out)
+    if source_names is not None and [n.lower() for n in source_names] != [
+        project.owner_account_name.lower(),
+        project.address.lower(),
+    ]:
+        owner_name, project_name = source_names
+        state = sqlalchemy.inspect(project, raiseerr=False)
+        session = state.session if state is not None else None
+        if session is not None:
+            source_storage_locations = get_import_storage_locations(
+                session, owner_name, project_name, current_user
+            )
+        else:
+            # Not from the database, so there's no session to use
+            with Session(engine) as session:
+                source_storage_locations = get_import_storage_locations(
+                    session,
+                    owner_name,
+                    project_name,
+                    session.get(User, current_user.id)
+                    if current_user is not None
+                    else None,
                 )
-            except HTTPException:
-                source = None
-            source_storage_locations = (
-                get_storage_locations_for_project(source)
-                if source is not None
-                else [get_internal_storage()]
-            )
-            return find_md5_object(
-                owner_name=owner_name,
-                project_name=project_name,
-                md5=md5,
-                storage_locations=source_storage_locations,
-            )
+        if source_storage_locations is None:
+            return None
+        return find_md5_object(
+            owner_name=owner_name,
+            project_name=project_name,
+            md5=md5,
+            storage_locations=source_storage_locations,
+        )
     if storage_locations is None:
         storage_locations = get_storage_locations_for_project(project)
     return find_md5_object(
@@ -453,7 +763,12 @@ def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
 
     def walk(dirname: str) -> list[str]:
         found = []
-        for name in tree.listdir(dirname or None):
+        try:
+            names = tree.listdir(dirname or None)
+        except HTTPException:
+            # A symlink out of the project, which the tree won't list
+            return found
+        for name in names:
             path = os.path.join(dirname, name) if dirname else name
             if path in [".git", ".dvc"]:
                 continue
@@ -490,8 +805,10 @@ def read_project_file(
     path: str,
     max_bytes: int,
     session: Session | None = None,
-    current_user: User | None = None,
+    *,
+    current_user: User | None,
     dvc_only: bool = False,
+    dvc_outs: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
     """A file's bytes at a ref, from Git or from DVC storage.
 
@@ -511,6 +828,9 @@ def read_project_file(
     Raises 400 for a path outside the project: callers reach here with one
     straight out of a request URL, and ``WorkingTree`` reads the live
     checkout. The tree refuses it too; this just answers more clearly.
+
+    ``dvc_outs``, as ``dvc_outputs_from_tree`` returns them for ``tree``,
+    saves reading them again for a caller reading many files.
     """
     if os.path.isabs(path) or ".." in path.split("/"):
         raise HTTPException(400, "Path traversal is not allowed")
@@ -519,7 +839,11 @@ def read_project_file(
         if len(data) > max_bytes:
             raise HTTPException(413, f"'{path}' is too large to read")
         return data
-    outs = dvc_outputs_from_tree(project=project, tree=tree)
+    outs = (
+        dvc_outs
+        if dvc_outs is not None
+        else dvc_outputs_from_tree(project=project, tree=tree)
+    )
     out = outs.get(path)
     if out is None or not out.get("md5"):
         what = "DVC-tracked" if dvc_only else "a file in this project"
@@ -539,7 +863,9 @@ def read_project_file(
             current_user=current_user,
             min_access_level="read",
         )
-    found = find_out_object(project=project, dvc_out=out)
+    found = find_out_object(
+        project=project, dvc_out=out, current_user=current_user
+    )
     if found is None:
         where = (
             f"{remote[len('calkit:') :]}'s storage"
@@ -667,11 +993,14 @@ def get_contents_from_repo(
     repo: git.Repo,
     path: str | None = None,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
         tree=get_repo_tree_for_ref(repo, ref, path=project.path),
         path=path,
+        current_user=current_user,
     )
 
 
@@ -694,6 +1023,67 @@ def normalize_project_path(path: str | None) -> str | None:
     return path
 
 
+def get_repo_owner_github_id(project: Project) -> int | None:
+    """The GitHub ID of who a project's repo should belong to, or None if
+    it's not known, e.g., for a submodule, which is listed under the owner of
+    the project it's in, but can be anyone's.
+    """
+    if project.superproject_id is not None and project.path is None:
+        return None
+    return project.owner_account.github_id
+
+
+def is_owners_repo(
+    repo_info: dict[str, Any],
+    owner_github_id: int | None,
+    project_created: datetime | None,
+) -> bool:
+    """Whether the GitHub repo with a project's repo's name is its owner's,
+    rather than one of someone who has the name now, or if it's not known who
+    its owner is on GitHub, whether it's at least as old as the project.
+    """
+    if owner_github_id is not None:
+        return bool(repo_info["owner"]["id"] == owner_github_id)
+    return app.github.made_before(repo_info, project_created)
+
+
+def save_github_repo_id(
+    *,
+    session: Session,
+    project: Project,
+    token: str | None = None,
+    allow_moved: bool = False,
+) -> bool:
+    """Save the ID of a project's GitHub repo, unless it's not its owner's.
+
+    ``allow_moved`` also takes one GitHub redirects to, e.g., since it was
+    transferred, if it's at least as old as the project.
+    """
+    resp = requests.get(
+        f"https://api.github.com/repos/{project.github_repo}",
+        headers={"Authorization": f"Bearer {token}"} if token else {},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        return False
+    info = resp.json()
+    was_moved = (
+        info["full_name"].lower() != (project.github_repo or "").lower()
+    )
+    if not is_owners_repo(
+        info, get_repo_owner_github_id(project), project.created
+    ) and not (
+        allow_moved
+        and was_moved
+        and app.github.made_before(info, project.created)
+    ):
+        return False
+    project.github_repo_id = info["id"]
+    session.add(project)
+    session.commit()
+    return True
+
+
 def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     """Return every project backed by the repo at *git_repo_url*, e.g., a
     project at its root and others in its subfolders.
@@ -702,22 +1092,28 @@ def get_repo_projects(session: Session, git_repo_url: str) -> list[Project]:
     another owner's, rather than the repo's.
     """
     url = git_repo_url.lower().removesuffix(".git")
-    return list(
-        session.exec(
-            select(Project)
-            .where(
-                sqlalchemy.func.lower(Project.git_repo_url).in_(
-                    [url, f"{url}.git"]
-                )
+    repo = app.github.parse_github_repo(git_repo_url)
+    stored = sqlalchemy.func.lower(Project.git_repo_url)
+    projects = session.exec(
+        select(Project)
+        .where(
+            stored.contains(repo, autoescape=True)
+            if repo
+            else stored.in_([url, f"{url}.git"])
+        )
+        .where(
+            or_(
+                col(Project.superproject_id).is_(None),
+                col(Project.path).is_not(None),
             )
-            .where(
-                or_(
-                    col(Project.superproject_id).is_(None),
-                    col(Project.path).is_not(None),
-                )
-            )
-        ).all()
-    )
+        )
+    ).all()
+    # A GitHub URL is saved in many forms, and SQL can't parse them
+    return [
+        p
+        for p in projects
+        if not repo or app.github.parse_github_repo(p.git_repo_url) == repo
+    ]
 
 
 def top_level_clause() -> Any:
@@ -822,19 +1218,26 @@ def get_submodule_subprojects(
 def has_stored_objects(session: Session, project: Project) -> bool:
     """Whether *project* has DVC objects that nesting it, or making it
     top-level, would leave behind, since they're stored under its top-level
-    project's name, unless its storage is its own.
+    project's name, unless its storage is its own. The folders of
+    submodules nested in it, now or before, are named for that project too.
     """
-    if project.superproject_id is not None:
-        # Mixed in with its top-level project's, so known only by its pushes
-        return (
-            session.exec(
-                select(ProjectDvcPush.id).where(
-                    ProjectDvcPush.project_id == project.id
-                )
-            ).first()
-            is not None
+    storage_locations = []
+    if project.superproject_id is None:
+        storage_locations = get_project_storage_locations(session, project)
+    # Mixed in with its top-level project's, so known only by its pushes
+    elif session.exec(
+        select(ProjectDvcPush.id).where(
+            ProjectDvcPush.project_id == project.id
         )
-    for storage in get_project_storage_locations(session, project):
+    ).first():
+        return True
+    for nested in get_nested_submodules(session, project):
+        storage_locations += [
+            storage
+            for storage in get_project_storage_locations(session, nested)
+            if storage.folder is not None
+        ]
+    for storage in storage_locations:
         if storage.is_dedicated:
             continue
         base = storage.fs._strip_protocol(
@@ -843,6 +1246,10 @@ def has_stored_objects(session: Session, project: Project) -> bool:
             )
         )
         try:
+            if project.superproject_id is None and get_nested_folder_paths(
+                storage, project.owner_account_name, project.address
+            ):
+                return True
             if storage.fs.ls(base):
                 return True
         except FileNotFoundError:
@@ -1439,7 +1846,11 @@ def writable_project_clause(current_user: User):
             UserProjectAccess.user_id == current_user.id,
             or_(
                 UserProjectAccess.role_id >= ROLE_IDS["write"],  # type: ignore
-                UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                # A role outranks access from GitHub
+                and_(
+                    UserProjectAccess.role_id.is_(None),  # type: ignore
+                    UserProjectAccess.github_access.in_(["write", "admin"]),  # type: ignore
+                ),
             ),
         ),
         Project.owner_account.has(  # type: ignore
@@ -1606,6 +2017,7 @@ def record_overleaf_links(
 # CATEGORIES_PLURAL_TO_SINGULAR, which only covers the kinds that can be
 # imported between projects, so they're listed explicitly.
 _PATH_CATEGORIES = list(CATEGORIES_PLURAL_TO_SINGULAR) + [
+    "documents",
     "presentations",
     "results",
     "tables",
@@ -1813,12 +2225,17 @@ def get_contents_from_tree(
     zip_path_map: dict | None = None,
     dvc_lock: dict | None = None,
     storage_locations: list[ProjectStorage] | None = None,
+    *,
+    current_user: User | None,
 ) -> ContentsItem:
     """Get a file or directory listing from a tree.
 
     DVC objects are looked up in ``storage_locations``, which default to the
     project's, looked up through the session it was loaded in. Callers on a
     worker thread must pass them.
+
+    A file imported from another project has no content or URL unless
+    ``current_user``, or anyone if it's None, can read that project.
     """
     owner_name = project.owner_account_name
     project_name = project.address
@@ -2083,6 +2500,7 @@ def get_contents_from_tree(
                 project_name=project_name,
                 idx=md5[:2],
                 md5=md5[2:],
+                folder=get_own_folder_name(project),
             )
             if not fs.isfile(fp):
                 logger.info(f"Writing {path} to object storage")
@@ -2152,6 +2570,7 @@ def get_contents_from_tree(
                 project=project,
                 dvc_out=dvc_out,
                 storage_locations=storage_locations,
+                current_user=current_user,
             )
             if found is not None:
                 url = get_project_object_url(
@@ -2197,6 +2616,7 @@ def get_contents_from_tree(
                 project=project,
                 dvc_out=dvc_out,
                 storage_locations=storage_locations,
+                current_user=current_user,
             )
             url = (
                 get_project_object_url(
@@ -2266,6 +2686,8 @@ def get_ck_info_for_ref(
             repo=repo,
             path="calkit.yaml",
             ref=ref,
+            # Always in Git, so never imported from a project to check
+            current_user=None,
         )
     except HTTPException as e:
         if e.status_code == 404:
@@ -2306,6 +2728,8 @@ def get_figure_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Figure:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     figures = ck_info.get("figures", [])
@@ -2317,6 +2741,7 @@ def get_figure_from_repo(
                 repo=repo,
                 path=fig["path"],
                 ref=ref,
+                current_user=current_user,
             )
             fig["content"] = item.content
             fig["url"] = item.url
@@ -2330,6 +2755,8 @@ def get_publication_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Publication:
     ck_info = get_ck_info_for_ref(project=project, repo=repo, ref=ref)
     publications = ck_info.get("publications", [])
@@ -2341,6 +2768,7 @@ def get_publication_from_repo(
                 repo=repo,
                 path=pub["path"],
                 ref=ref,
+                current_user=current_user,
             )
             pub["content"] = item.content
             pub["storage"] = item.storage
@@ -2429,6 +2857,50 @@ def find_notebook_paths_in_tree(tree: RepoTree) -> list[str]:
     return found
 
 
+def get_quarto_notebook_path(stage: dict[str, Any]) -> str | None:
+    """The project-relative path of the notebook a Quarto stage renders, if
+    its target is one.
+    """
+    target_path = stage.get("target_path")
+    if (
+        stage.get("kind") != "quarto"
+        or not isinstance(target_path, str)
+        or not target_path.endswith(".ipynb")
+    ):
+        return None
+    return posixpath.normpath(
+        posixpath.join(stage.get("wdir") or "", target_path)
+    )
+
+
+def get_notebook_html_paths(
+    notebook: dict[str, Any], ck_info: dict[str, Any]
+) -> list[str]:
+    """Where a notebook's HTML rendering may be, best first.
+
+    A notebook Quarto renders is shown as its stage renders it, e.g., with
+    its title and cross-references, in the HTML its stage outputs, or else
+    the page Quarto writes beside it; otherwise, where a notebook stage writes
+    its executed copy.
+    """
+    paths = []
+    stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
+    stage = stages.get(notebook.get("stage") or "")
+    if isinstance(stage, dict) and get_quarto_notebook_path(stage):
+        wdir = stage.get("wdir") or ""
+        for out in stage.get("outputs") or []:
+            out_path = out.get("path") if isinstance(out, dict) else out
+            if isinstance(out_path, str) and out_path.endswith(".html"):
+                paths.append(
+                    posixpath.normpath(posixpath.join(wdir, out_path))
+                )
+        paths.append(notebook["path"].removesuffix(".ipynb") + ".html")
+    paths.append(
+        get_executed_notebook_path(notebook_path=notebook["path"], to="html")
+    )
+    return list(dict.fromkeys(paths))
+
+
 def link_notebook_to_stage_and_app(
     notebook: dict[str, Any], ck_info: dict[str, Any]
 ) -> None:
@@ -2437,15 +2909,18 @@ def link_notebook_to_stage_and_app(
 
     Any stage kind counts: naming the notebook in ``notebook_path`` is what
     ties a stage to it, so a marimo stage runs one just as a
-    jupyter-notebook stage does. Shared with the notebooks listing so the
-    two can't disagree about which stage a notebook belongs to.
+    jupyter-notebook stage does, and a Quarto stage renders one it targets.
+    Shared with the notebooks listing so the two can't disagree about which
+    stage a notebook belongs to.
     """
     if not notebook.get("stage"):
         stages = (ck_info.get("pipeline") or {}).get("stages", {}) or {}
         for stage_name, stage in stages.items():
-            if isinstance(stage, dict) and stage.get(
-                "notebook_path"
-            ) == notebook.get("path"):
+            if not isinstance(stage, dict):
+                continue
+            if stage.get("notebook_path") == notebook.get(
+                "path"
+            ) or get_quarto_notebook_path(stage) == notebook.get("path"):
                 notebook["stage"] = stage_name
                 break
     # An app records the stage that builds it, so a notebook whose stage
@@ -2466,6 +2941,8 @@ def get_notebook_from_repo(
     repo: git.Repo,
     path: str,
     ref: str | None = None,
+    *,
+    current_user: User | None,
 ) -> Notebook:
     """Get a notebook from a project's repo, fetching its HTML export if it
     exists.
@@ -2488,6 +2965,7 @@ def get_notebook_from_repo(
         repo=repo,
         path=path,
         ref=ref,
+        current_user=current_user,
     )
     # A marimo notebook is a Python module, and running it produces an app
     # rather than an executed copy of itself, so there's no HTML export to
@@ -2495,21 +2973,22 @@ def get_notebook_from_repo(
     if item_is_marimo_notebook(path, item):
         notebook["output_format"] = "source"
     else:
-        try:
-            # If the notebook has HTML output, return that
-            html_path = get_executed_notebook_path(
-                notebook_path=path, to="html"
-            )
-            html_item = get_contents_from_repo(
-                project=project,
-                repo=repo,
-                path=html_path,
-                ref=ref,
-            )
-            item = html_item
-            notebook["output_format"] = "html"
-        except HTTPException as e:
-            logger.info(f"Notebook HTML does not exist at {html_path}: {e}")
+        # If the notebook has HTML output, return that
+        for html_path in get_notebook_html_paths(notebook, ck_info):
+            try:
+                item = get_contents_from_repo(
+                    project=project,
+                    repo=repo,
+                    path=html_path,
+                    ref=ref,
+                    current_user=current_user,
+                )
+                notebook["output_format"] = "html"
+                break
+            except HTTPException as e:
+                logger.info(
+                    f"Notebook HTML does not exist at {html_path}: {e}"
+                )
     notebook["url"] = item.url
     notebook["content"] = item.content
     notebook["storage"] = item.storage
@@ -2611,6 +3090,37 @@ def get_project_user_levels(
         ):
             levels[user.id] = (user, str(level))
     return list(levels.values())
+
+
+def user_is_member(
+    session: Session, project: Project, user: User | None
+) -> bool:
+    """Whether a user who's been checked by ``get_project`` has access to a
+    project for more than it being public or having been sent a link to it.
+    """
+    if user is None:
+        return False
+    if project.current_user_can_write:
+        return True
+    # As in get_project_user_levels, but without fetching everyone, since this
+    # is checked each time a project is opened
+    org_ids = {m.org_id for m in user.org_memberships}
+    for p in {p.id: p for p in (project, project.root)}.values():
+        if p.owner_account.user_id == user.id or (
+            p.owner_account.org_id is not None
+            and p.owner_account.org_id in org_ids
+        ):
+            return True
+        access = session.get(UserProjectAccess, (user.id, p.id))
+        if access is not None and (
+            access.role_id is not None
+            or (
+                access.github_access in ROLE_IDS
+                and not (p.is_public and access.github_access == "read")
+            )
+        ):
+            return True
+    return False
 
 
 def get_google_email(session: Session, user: User) -> str | None:

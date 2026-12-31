@@ -811,6 +811,11 @@ GoogleStageName = Annotated[
     ),
 ]
 
+GoogleNoRun = Annotated[
+    bool,
+    typer.Option("--no-run", help="Don't export it yet."),
+]
+
 
 # One command per Google app, as for 'calkit export'
 @import_app.command(name="google-slides")
@@ -833,6 +838,7 @@ def import_google_slides(
         ),
     ] = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+    no_run: GoogleNoRun = False,
 ) -> None:
     """Add a Google Slides presentation to the project, with a stage that
     exports it, its PDFs as presentations.
@@ -847,6 +853,7 @@ def import_google_slides(
         figures=figures,
         presentation_kind=kind,
         no_commit=no_commit,
+        no_run=no_run,
     )
 
 
@@ -856,6 +863,7 @@ def import_google_drawings(
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+    no_run: GoogleNoRun = False,
 ) -> None:
     """Add a Google Drawings drawing to the project, with a stage that
     exports it, its exports as figures.
@@ -863,7 +871,12 @@ def import_google_drawings(
     from calkit.google import import_file
 
     import_file(
-        url, "drawing", outputs, stage_name=stage_name, no_commit=no_commit
+        url,
+        "drawing",
+        outputs,
+        stage_name=stage_name,
+        no_commit=no_commit,
+        no_run=no_run,
     )
 
 
@@ -873,6 +886,13 @@ def import_google_docs(
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+    no_run: GoogleNoRun = False,
+    no_comments: Annotated[
+        bool,
+        typer.Option(
+            "--no-comments", help="Leave its comments out of Markdown."
+        ),
+    ] = False,
 ) -> None:
     """Add a Google Docs document to the project, with a stage that exports
     it.
@@ -880,7 +900,13 @@ def import_google_docs(
     from calkit.google import import_file
 
     import_file(
-        url, "document", outputs, stage_name=stage_name, no_commit=no_commit
+        url,
+        "document",
+        outputs,
+        stage_name=stage_name,
+        no_commit=no_commit,
+        no_run=no_run,
+        comments=not no_comments,
     )
 
 
@@ -890,6 +916,7 @@ def import_google_sheets(
     outputs: GoogleOutputs,
     stage_name: GoogleStageName = None,
     no_commit: Annotated[bool, typer.Option("--no-commit")] = False,
+    no_run: GoogleNoRun = False,
 ) -> None:
     """Add a Google Sheets spreadsheet to the project, with a stage that
     exports it.
@@ -902,4 +929,5 @@ def import_google_sheets(
         outputs,
         stage_name=stage_name,
         no_commit=no_commit,
+        no_run=no_run,
     )

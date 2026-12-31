@@ -114,6 +114,18 @@ def complete_stage_names(incomplete: str) -> list[str]:
         return []
 
 
+def load_dotenv(verbose: bool = False) -> None:
+    """Load the project's ``.env``, unless ``CALKIT_NO_DOTENV`` is set,
+    e.g., by the hub, which runs the CLI in checkouts written by anyone who
+    can push to them.
+    """
+    import dotenv
+
+    if os.getenv("CALKIT_NO_DOTENV"):
+        return
+    dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+
+
 def print_sep(name: str):
     width = 66
     txt_width = len(name) + 2

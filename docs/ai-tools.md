@@ -114,13 +114,16 @@ This gives you these action skills:
   paper, thesis, or poster, to a Calkit project and its associated
   code and data, so its figures, tables, and numerical values
   update automatically
+- **`/calkit:build-pptx`**: builds a PowerPoint deck from the project's
+  results, with its figures, values, and tables linked to the files they
+  show, so they stay current. See [PowerPoint](powerpoint.md).
+  <!-- TODO: needs human review -->
 - **`/calkit:check-questions`**: reviews whether the project's answers still
   follow from their evidence
 - **`/calkit:review-paper`**: helps peer review a manuscript, checking its
   references, trying to reproduce its results, and filing your comments,
   while leaving the judgment to you. See
-  [peer reviewing a paper](tutorials/peer-review.md).
-  <!-- TODO: needs human review -->
+  [peer reviewing a paper](tutorials/peer-review.md). <!-- TODO: needs human review -->
 - **`/calkit:resolve-merge-conflicts`**: resolves merge conflicts, choosing
   for each pipeline stage which run's results to keep. See
   [merging branches](version-control.md#merging-branches).

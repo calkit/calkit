@@ -1,0 +1,40 @@
+\documentclass[final]{beamer}
+
+\usepackage[orientation=portrait, size=a0, scale=1.4]{beamerposter}
+\setbeamertemplate{navigation symbols}{}
+
+\title{Poster title}
+\author{Author Name}
+\institute{Institution}
+
+\begin{document}
+
+\begin{frame}[t]
+  \begin{center}
+    {\Huge\bfseries\inserttitle\par}
+    \vspace{1ex}
+    {\Large\insertauthor\par}
+    {\large\insertinstitute\par}
+  \end{center}
+  \vspace{2ex}
+  \begin{columns}[t]
+    \begin{column}{0.45\linewidth}
+      \begin{block}{Introduction}
+        Start writing here.
+      \end{block}
+      \begin{block}{Methods}
+        How it was done.
+      \end{block}
+    \end{column}
+    \begin{column}{0.45\linewidth}
+      \begin{block}{Results}
+        What was found.
+      \end{block}
+      \begin{block}{Conclusions}
+        What it means.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\end{document}

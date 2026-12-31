@@ -66,12 +66,12 @@ repos:
         entry: bash -c 'uv run python scripts/generate-docs-references.py'
         pass_filenames: false
         files: ^(calkit/.*\.py|scripts/generate-docs-references\.py)$
-      - id: sync-docs
-        name: sync docs into README
+      - id: update-readme
+        name: update docs included in README and hub
         language: system
-        entry: bash -c 'uv run python scripts/sync-docs.py'
+        entry: uv run calkit update markdown README.md hub/frontend/src/content/privacy.md
         pass_filenames: false
-        files: ^(docs/.*\.md|README\.md|scripts/sync-docs\.py)$
+        files: ^(docs/.*\.md|README\.md|hub/frontend/src/content/privacy\.md)$
       - id: sync-resources
         name: sync project resources
         language: system
@@ -90,9 +90,9 @@ repos:
         # long 'desc:' value goes, so formatting it here just means the two
         # take turns reformatting the same file.
         # Likewise results files, here, in the example projects, and in
-        # decisions, which are stage outputs and have to match what the stage
-        # wrote byte for byte.
-        exclude: calkit|^hub/|(^|/)dvc\.yaml$|^((examples/.*|decisions)/)?results/
+        # decisions, and this project's figures, which are stage outputs and
+        # have to match what the stage wrote byte for byte.
+        exclude: calkit|^hub/|(^|/)dvc\.yaml$|^((examples/.*|decisions)/)?results/|^figures/
 
   - repo: local
     hooks:

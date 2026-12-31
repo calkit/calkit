@@ -47,6 +47,15 @@ export type ToReview =
   | { calkit: "review"; type: "status"; text: string }
   | { calkit: "review"; type: "boxes"; boxes: PdfBox[] }
   | { calkit: "review"; type: "reveal"; rect: PdfRect }
+  // Which of these boxes, drawn or not, a point in the viewer is in
+  | {
+      calkit: "review";
+      type: "findBox";
+      reqId: number;
+      boxes: PdfBox[];
+      clientX: number;
+      clientY: number;
+    }
   // Whether a reply or post to Overleaf the viewer asked for went through
   | { calkit: "review"; type: "sent"; reqId: number; ok: boolean }
   | {
@@ -117,14 +126,10 @@ export type FromReview =
   | {
       calkit: "review";
       type: "pointer";
-      point: {
-        page: number;
-        x: number;
-        y: number;
-        clientX: number;
-        clientY: number;
-      } | null;
-    };
+      point: { clientX: number; clientY: number } | null;
+    }
+  // The item of the box a point is in, if it's in one
+  | { calkit: "review"; type: "foundBox"; reqId: number; item: number | null };
 
 /** Who's writing a comment, as the schema names them. */
 export interface CommentAuthor {
@@ -167,7 +172,9 @@ export function getReviewThreads(files: Map<string, string>): ReviewThread[] {
     for (const t of parseComments(lines)) {
       const after = t.lineno + t.nlines;
       const start = paragraphStart(lines, after);
-      const para = start === null ? null : paragraphLines(lines, start);
+      // Nothing, if what it was on is gone
+      const para =
+        start === null || t.detached ? null : paragraphLines(lines, start);
       threads.push({
         key: t.id ?? `${path}:${t.lineno}`,
         id: t.id,
@@ -176,7 +183,14 @@ export function getReviewThreads(files: Map<string, string>): ReviewThread[] {
         nlines: t.nlines,
         resolved: t.resolved,
         issue: t.issue,
-        highlight: t.highlight ? { text: t.highlight, occ: t.occ } : null,
+        highlight:
+          t.highlight || t.detached
+            ? {
+                text: t.highlight ?? "",
+                occ: t.occ,
+                ...(t.detached ? { detached: true } : {}),
+              }
+            : null,
         anchor: para && {
           line: para.start,
           end_line: para.end,

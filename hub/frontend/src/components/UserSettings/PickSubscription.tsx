@@ -522,10 +522,8 @@ const PickSubscription = ({
             </UnorderedList>
             <Text>Are you sure you want to continue?</Text>
           </ModalBody>
-          <ModalFooter>
-            <Button variant="ghost" mr={3} onClick={onClose}>
-              Cancel
-            </Button>
+          <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               colorScheme="red"
               onClick={handleConfirmedSubmit}

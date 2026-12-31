@@ -253,6 +253,9 @@ const EditReferenceItemModal = ({
           </SimpleGrid>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             variant="primary"
             type="submit"
@@ -260,9 +263,6 @@ const EditReferenceItemModal = ({
             isLoading={mutation.isPending}
           >
             {isEdit ? "Save" : "Add"}
-          </Button>
-          <Button type="button" onClick={onClose}>
-            Cancel
           </Button>
         </ModalFooter>
       </ModalContent>

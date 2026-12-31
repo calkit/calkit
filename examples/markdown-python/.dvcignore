@@ -4,3 +4,7 @@
 
 # Caches that differ by machine
 __pycache__
+
+# >>> calkit environment source ignores (managed by calkit) >>>
+/src/wavetools/**/__pycache__/
+# <<< calkit environment source ignores <<<

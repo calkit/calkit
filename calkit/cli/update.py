@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from importlib import resources
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import typer
 from typing_extensions import Annotated
@@ -239,20 +240,10 @@ def update_release(
                 ),
             )
             typer.echo(f"Created GitHub release at: {resp['url']}")
-    if delete:
-        try:
-            calkit.invenio.delete(
-                f"/records/{record_id}/draft", service=publisher
-            )
-        except Exception as e:
-            raise_error(f"Failed to delete release draft: {e}")
-        ck_info["releases"].pop(name)
-        calkit.save_calkit_info(ck_info)
-        repo.git.add("calkit.yaml")
-        if "calkit.yaml" in calkit.git.get_staged_files():
-            repo.git.commit(["calkit.yaml", "-m", f"Delete release {name}"])
-        # TODO: Delete release files, GitHub release, DVC MD5s, etc.
-        typer.echo(f"Deleted release '{name}'")
+    if delete and name is not None:
+        from calkit.cli.delete import delete_release
+
+        delete_release(name=name, no_commit=False)
     if reupload:
         # Regenerate archive data and reupload
         path = release["path"]
@@ -565,19 +556,36 @@ def update_markdown(
             "--check",
             help=(
                 "Change nothing, and fail if any file shows a value its "
-                "results file no longer holds, or an imported image that "
-                "doesn't match its import."
+                "results file no longer holds, text that's no longer what "
+                "it includes, or an imported image that doesn't match its "
+                "import."
+            ),
+        ),
+    ] = False,
+    allow_missing: Annotated[
+        bool,
+        typer.Option(
+            "--allow-missing",
+            help=(
+                "Leave a file's values as they are if any can't be read, "
+                "e.g., from results not made yet."
             ),
         ),
     ] = False,
 ) -> None:
-    """Update the values Markdown files show, and check their imported images.
+    """Update Markdown files' values and included text, and check their
+    imported images.
 
+    What each include holds, e.g., between
+    '<!-- calkit include path=README.md section=results -->' and
+    '<!-- /calkit include -->', is rewritten from the section, fragment, or
+    whole file it names, unless it was edited there, which that would undo.
     Each value marker's text, e.g., the 0.29 in
     '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is
     rewritten from the JSON, YAML, or TOML results file and key it names.
     A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \\ckvalue
-    takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running
+    takes one, is moved after the key. Nothing else in the file changes.
+    This is the update 'calkit run' makes after running
     the pipeline, for a project without one, e.g., one whose results are
     imported.
 
@@ -633,25 +641,46 @@ def update_markdown(
                     f"was imported from {source}"
                 )
         try:
-            new_text, changed = calkit.markdown.set_values(
-                text, path, results=results, data=refvals
-            )
+            new_text = calkit.markdown.fill_includes(text, path)
+            try:
+                new_text, _ = calkit.markdown.set_values(
+                    new_text, path, results=results, data=refvals
+                )
+            except calkit.markdown.MarkdownParseError:
+                if not allow_missing:
+                    raise
         except calkit.markdown.MarkdownParseError as e:
             raise_error(str(e))
-        if not changed:
+        if new_text == text:
             continue
         stale.append(path)
+        # Say whether filling the values alone would have done it
+        try:
+            values_text, _ = calkit.markdown.set_values(
+                text, path, results=results, data=refvals
+            )
+        except calkit.markdown.MarkdownParseError:
+            values_text = text
+        what = " and ".join(
+            w
+            for w, c in (
+                ("included text", values_text != new_text),
+                ("values", values_text != text),
+            )
+            if c
+        )
         if check:
-            typer.echo(f"Values in {path} are out of date")
+            verb = "is" if what == "included text" else "are"
+            typer.echo(f"{what.capitalize()} in {path} {verb} out of date")
             continue
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(new_text)
-        typer.echo(f"Updated values in {path}")
+        calkit.markdown.write_filled(new_text, path)
+        typer.echo(f"Updated {what} in {path}")
     for problem in problems:
         warn(problem)
     if check and (stale or problems):
         raise_error(
-            f"{len(stale)} file(s) show out-of-date values and "
+            f"{len(stale)} file(s) show out-of-date values or included "
+            "text and "
             f"{len(problems)} imported image(s) don't match their imports"
         )
 
@@ -1505,9 +1534,59 @@ def update_environment(
     typer.echo(f"Updated environment '{env_name}'")
 
 
+def _make_sign_off(notes: str | None, with_ai: list[str] | None = None) -> Any:
+    """A record of someone vouching for something, by their Git name and
+    email, now.
+    """
+    import git
+    from ruamel.yaml.comments import CommentedMap
+
+    def git_config(key: str) -> str | None:
+        try:
+            return git.Git().config("--get", key).strip() or None
+        except git.GitCommandError:
+            return None
+
+    email = git_config("user.email") or ""
+    if not email:
+        if not calkit.core.is_tty():
+            raise_error(
+                "A sign-off is recorded with your Git email; set it with "
+                "'git config user.email'."
+            )
+        typer.echo(
+            "Git has no email for you, which is needed to record who signed "
+            "off. It will be saved in this repo's Git config."
+        )
+        while "@" not in email:
+            email = typer.prompt("Enter your email").strip()
+        try:
+            git.Git().config("--local", "user.email", email)
+        except git.GitCommandError as e:
+            warn(f"Couldn't save the email in Git's config: {e.stderr}")
+    by = CommentedMap()
+    if name := git_config("user.name"):
+        by["name"] = name
+    by["email"] = email
+    if with_ai:
+        by["with_ai"] = with_ai[0] if len(with_ai) == 1 else with_ai
+    now = datetime.now().astimezone().replace(microsecond=0)
+    sign_off = CommentedMap(by=by, date=now)
+    if notes:
+        sign_off["notes"] = notes
+    return sign_off
+
+
 @update_app.command(name="stage")
 def update_stage(
-    name: Annotated[str, typer.Argument(help="Stage name.")],
+    names: Annotated[
+        list[str],
+        typer.Argument(
+            help="Stage name. With --mark-repro, can be several, or items "
+            "of an iterated stage, e.g., 'stage@item'.",
+            metavar="NAME...",
+        ),
+    ],
     environment: Annotated[
         str | None,
         typer.Option("--environment", "-e", help="Set environment."),
@@ -1546,13 +1625,58 @@ def update_stage(
         list[str],
         typer.Option("--rm-output", help="Remove an output path."),
     ] = [],
+    mark_repro: Annotated[
+        str | None,
+        typer.Option(
+            "--mark-repro",
+            help=(
+                "Vouch that running the stage now would reproduce the outputs "
+                "that are here, so it's up to date without a run, and say "
+                "why, e.g., 'Only renamed a variable.'"
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Update a pipeline stage in calkit.yaml."""
+    """Update a pipeline stage in calkit.yaml, or mark it up to date.
+
+    Marking a stage up to date is recorded with your Git name and email, the
+    time, and what was out of date, in .calkit/stage-runs.json, until the
+    stage is next run. Use it for outputs made before the stage was added to
+    the pipeline, or for a change that can't affect them.
+    """
+    if mark_repro is not None and not mark_repro.strip():
+        raise_error("Say why running the stage would change nothing.")
     with open("calkit.yaml") as f:
         ck_info = calkit.ryaml.load(f)
     if ck_info is None:
         ck_info = {}
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    has_updates = environment is not None or any(
+        [
+            add_input,
+            rm_input,
+            set_inputs,
+            set_outputs,
+            set_outputs_git,
+            add_output,
+            rm_output,
+        ]
+    )
+    attestation = {}
+    if mark_repro is not None:
+        attestation = dict(_make_sign_off(mark_repro.strip()))
+        attestation["by"] = dict(attestation["by"])
+        # In UTC, as runs' times are, so they compare as text
+        attestation["date"] = (
+            attestation["date"].astimezone(timezone.utc).isoformat()
+        )
+        if not has_updates:
+            if not _mark_stages_reproduced(names, attestation):
+                raise_error(f"{', '.join(names)} already up to date")
+            return
+    if len(names) > 1:
+        raise_error("Only --mark-repro can be used with several stages.")
+    name = names[0]
     if name not in stages:
         raise_error(f"Stage '{name}' not found in calkit.yaml.")
     stage = stages[name]
@@ -1595,7 +1719,68 @@ def update_stage(
         stage["outputs"] = outputs_list
     elif "outputs" in stage:
         del stage["outputs"]
+    before = Path("calkit.yaml").read_bytes()
     calkit.save_calkit_info(ck_info)
+    if mark_repro is not None:
+        try:
+            _mark_stages_reproduced([name], attestation)
+        except BaseException:
+            Path("calkit.yaml").write_bytes(before)
+            raise
+
+
+def _mark_stages_reproduced(names: list[str], attestation: dict) -> bool:
+    """Mark stages up to date without running them, saying what was, and
+    return whether any weren't already.
+    """
+    import git
+
+    import calkit.file_parts
+    import calkit.git
+    from calkit.cli.main.core import _store_git_outputs
+    from calkit.pipeline import get_shown_stage_name as get_shown_name
+
+    try:
+        marked, missing, current = calkit.pipeline.mark_stages_reproduced(
+            names, attestation
+        )
+    except ValueError as e:
+        raise_error(str(e))
+    for stage_name in current:
+        typer.echo(f"'{get_shown_name(stage_name)}' was already up to date")
+    for stage_name, record in marked.items():
+        overrode = record["attestation"].get("overrode") or {}
+        changed = calkit.file_parts.describe(
+            overrode.get("modified_inputs", [])
+            + overrode.get("modified_outputs", [])
+        )
+        if overrode.get("modified_command"):
+            changed.insert(0, "its command")
+        if overrode.get("unrecorded_changes"):
+            changed.append("dvc.lock that no run made")
+        details = []
+        if overrode.get("never_run"):
+            details.append("never run here")
+        if changed:
+            details.append("despite changes to " + ", ".join(changed))
+        if unmet := overrode.get("unmet_requirements"):
+            details.append("last run with " + ", ".join(unmet))
+        shown_name = get_shown_name(stage_name)
+        typer.echo(", ".join([f"Marked '{shown_name}' up to date"] + details))
+    for stage_name, paths in missing.items():
+        warn(
+            f"Left '{get_shown_name(stage_name)}' as it was, since it's missing "
+            + ", ".join(paths)
+        )
+    if not marked:
+        return bool(missing)
+    try:
+        _store_git_outputs(calkit.git.get_repo(), set(marked))
+    except git.InvalidGitRepositoryError:
+        pass
+    except Exception as e:
+        warn(f"Couldn't check where the stages' outputs are stored: {e}")
+    return True
 
 
 def _resolve_imported_from(source: str, date: str | None = None) -> dict:
@@ -1812,16 +1997,9 @@ def update_question(
     replaces any earlier one of yours of the same kind, and applies to the
     question as updated by this command.
     """
-    import git
     from ruamel.yaml.comments import CommentedMap
 
     from calkit.questions import question_index
-
-    def git_config(key: str) -> str | None:
-        try:
-            return git.Git().config("--get", key).strip() or None
-        except git.GitCommandError:
-            return None
 
     sign_offs = {
         k: v
@@ -1875,28 +2053,13 @@ def update_question(
         )
     if "validations" in sign_offs and not entry.get("answer"):
         raise_error("A validation checks the answer; add one with --answer.")
-    email = git_config("user.email") if sign_offs else None
-    if sign_offs and email is None:
-        raise_error(
-            "A sign-off is recorded with your Git email; set it with "
-            "'git config user.email'."
-        )
     for field, sign_off_notes in sign_offs.items():
-        by = CommentedMap()
-        if name := git_config("user.name"):
-            by["name"] = name
-        by["email"] = email
-        if with_ai:
-            by["with_ai"] = with_ai[0] if len(with_ai) == 1 else with_ai
-        now = datetime.now().astimezone().replace(microsecond=0)
-        new = CommentedMap(by=by, date=now)
-        if sign_off_notes:
-            new["notes"] = sign_off_notes
+        new = _make_sign_off(sign_off_notes, with_ai=with_ai)
         # One per person: signing off again replaces their earlier one
         entry[field] = [
             r
             for r in entry.get(field) or []
-            if (r.get("by") or {}).get("email") != email
+            if (r.get("by") or {}).get("email") != new["by"]["email"]
         ] + [new]
     ck_info["questions"] = questions
     calkit.save_calkit_info(ck_info)
@@ -1912,17 +2075,25 @@ def update_path_storage(
         str,
         typer.Option("--to", "-t", help="Where to store them: git or dvc."),
     ],
+    no_commit: Annotated[
+        bool,
+        typer.Option("--no-commit", help="Do not commit changes to repo."),
+    ] = False,
 ) -> None:
     """Move paths between Git and DVC storage without rerunning anything.
 
     A pipeline output's storage is changed where the pipeline declares it,
     e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file
     added on its own is added again with the other system. Either way it's
-    untracked from where it was, so it isn't left in both. The tracking
-    changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+    untracked from where it was, so it isn't left in both. The changes are
+    committed, leaving out anything else already staged. With --no-commit,
+    the tracking changes are staged, and calkit.yaml and dvc.yaml are left to
+    commit.
     """
+    import posixpath
     from pathlib import Path
 
+    from git.exc import GitCommandError
     from ruamel.yaml.comments import CommentedMap
 
     import calkit.dvc
@@ -2134,13 +2305,70 @@ def update_path_storage(
     system = "Git" if to == "git" else "DVC"
     for path in [*outputs, *others]:
         typer.echo(f"{path} is now stored in {system}")
-    if outputs:
-        typer.echo(
-            "Commit calkit.yaml and dvc.yaml along with the staged changes"
+    moved = [*outputs, *others]
+    # Git refuses to commit only some paths mid-merge, and committing them
+    # alone would end the merge without the rest
+    merging = any(
+        os.path.exists(os.path.join(repo.git_dir, head))
+        for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+    )
+    if merging and not no_commit:
+        warn("Not committing since a merge is in progress")
+    if no_commit or merging:
+        if outputs:
+            typer.echo(
+                "Commit calkit.yaml and dvc.yaml along with the staged changes"
+            )
+    else:
+        repo_root = Path(str(repo.working_dir)).resolve()
+
+        def from_root(path: str) -> str:
+            return Path(
+                os.path.relpath(Path(path).resolve(), repo_root)
+            ).as_posix()
+
+        own = {from_root(path) for path in moved}
+        own |= {from_root(f"{path}.dvc") for path in others}
+        if outputs:
+            written = ["calkit.yaml", "dvc.yaml"]
+            # Recording an output in DVC writes its hash
+            if to == "dvc":
+                written.append("dvc.lock")
+            written = [from_root(p) for p in written if os.path.isfile(p)]
+            repo.git.add("--", *written)
+            own.update(written)
+        # Anything else staged isn't part of the move, including a
+        # .gitignore that already had changes. A removal is listed even if
+        # Git sees it as a rename to something else that's staged.
+        staged: str = repo.git.diff(
+            "--staged", "--name-only", "--no-renames", "-z"
         )
+        to_commit = [
+            path
+            for path in staged.split("\0")
+            if path in own
+            or any(path.startswith(f"{p}/") for p in own)
+            or (
+                posixpath.basename(path) == ".gitignore"
+                and path not in gitignores
+            )
+        ]
+        if to_commit:
+            what = moved[0] if len(moved) == 1 else f"{len(moved)} paths"
+            try:
+                calkit.git.commit_staged(
+                    repo, to_commit, f"Move {what} to {system}"
+                )
+            except GitCommandError as e:
+                raise_error(
+                    f"Git commit failed: {(e.stderr or str(e)).strip()}"
+                )
+            typer.echo("Committed changes")
+        else:
+            typer.echo("No changes to commit")
     if to == "dvc":
         typer.echo(
-            "Then 'calkit push' to send them to the project's DVC remote"
+            "Run 'calkit push' to send them to the project's DVC remote"
         )
 
 
@@ -2844,6 +3072,8 @@ def update_comment(
     """Reply to, resolve, or reopen a review comment thread, printing its
     ID."""
     from calkit.cli.latex import comment_entry, edit_comment
+    from calkit.cli.quarto import edit_comment as edit_quarto_comment
+    from calkit.cli.quarto import find_comment_file
 
     if resolve and reopen:
         raise_error("Specify only one of --resolve or --reopen")
@@ -2857,4 +3087,12 @@ def update_comment(
         if resolve or reopen:
             tc.resolved = resolve
 
+    qmd_path = find_comment_file(path, id)
+    if qmd_path is not None:
+        resolved = True if resolve else False if reopen else None
+        comment = edit_quarto_comment(
+            qmd_path, id, line, reply=entry, resolved=resolved
+        )
+        typer.echo(comment.id)
+        return
     typer.echo(edit_comment(path, id, line, edit).id)

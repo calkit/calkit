@@ -689,8 +689,7 @@ minutes, once the relay token it can no longer refresh expires.
   It also lists the sign-ins its open channels came from, and those its
   sessions' and running actions' credentials came from, browser or not
   (`channel_sessions`, the grants' `sid`s), and its `public_key`, which
-  the hub keeps the first time it's sent and never replaces.
-  <!-- TODO: needs human review -->
+  the hub keeps the first time it's sent and never replaces. <!-- TODO: needs human review -->
   With `usage`, it counts the requests browsers made since its last
   check-in, by kind, e.g., `workspace.run` or `sessions.open`, leaving
   out ones the hub's pages poll or send with every keystroke, and

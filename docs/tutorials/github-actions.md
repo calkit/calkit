@@ -82,6 +82,29 @@ credentials to act as the GitHub Actions bot.
 The workflow also limits concurrency so multiple jobs don't attempt to push
 to the same branch at the same time.
 
+<!-- TODO: needs human review -->
+
+The action signs in to the Calkit Hub as whoever started the run,
+without needing a saved token.
+Pushes and manual runs on the default branch can use all of your projects.
+Other runs, e.g., scheduled ones and those for pull requests,
+can only pull and push the projects in the same repo.
+If they use other private projects, e.g., as submodules,
+create a Calkit token with "API" as its purpose,
+save it as a secret in the repo, e.g., `CALKIT_TOKEN`,
+and give it to the action:
+
+```yaml
+- name: Run Calkit
+  uses: calkit/calkit/actions/run@main
+  with:
+    dvc_token: ${{ secrets.CALKIT_TOKEN }}
+```
+
+Anyone who can push to a repo can use its secrets,
+so only do this if you trust them with your projects,
+and set the token to expire.
+
 It's possible to configure the action to not save results, e.g., if you
 just want to check that the pipeline can run without errors.
 See the

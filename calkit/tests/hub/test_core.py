@@ -487,6 +487,92 @@ def test_request_invalid_credentials_403_triggers_refresh(monkeypatch):
     assert call_count["n"] == 2
 
 
+def test_request_replaces_expired_pat_through_github_oidc(monkeypatch, caplog):
+    base_url = hub.get_base_url()
+    fresh = _make_jwt(time.time() + 3600)
+    sent: list[str] = []
+    details = ["Token has expired"]
+    oidc_logins = []
+
+    class Resp:
+        def __init__(self, status_code: int, data: dict):
+            self.status_code = status_code
+            self._data = data
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise hub.HTTPError(str(self.status_code))
+
+        def json(self):
+            return self._data
+
+    def _fake_get(url, headers=None, **kwargs):
+        sent.append(headers["Authorization"])
+        if headers["Authorization"] == f"Bearer {fresh}":
+            return Resp(200, {"ok": True})
+        return Resp(403, {"detail": details[0]})
+
+    def _fake_oidc(url):
+        oidc_logins.append(url)
+        if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"):
+            return None
+        hub._tokens[url] = fresh
+        return fresh
+
+    monkeypatch.setattr(hub._session, "get", _fake_get)
+    monkeypatch.setattr(hub, "_try_refresh", lambda: None)
+    monkeypatch.setattr(hub, "_token_from_github_oidc", _fake_oidc)
+    monkeypatch.setattr(hub, "is_interactive_login_allowed", lambda _: False)
+    # An expired PAT, e.g., an old CI secret, is replaced by the job's login
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://gh.example")
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    with caplog.at_level("WARNING", logger=hub.logger.name):
+        assert hub._request("get", "/test", base_url=base_url) == {"ok": True}
+    assert sent == ["Bearer ckp_expired", f"Bearer {fresh}"]
+    assert oidc_logins == [base_url]
+    assert "Hub token has expired" in caplog.text
+    # A token another thread already replaced is used without logging in
+    sent.clear()
+    oidc_logins.clear()
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    real_get_headers = hub.get_headers
+
+    def _get_headers_then_replace(headers=None, auth=True):
+        result = real_get_headers(headers, auth=auth)
+        hub._tokens[base_url] = fresh
+        return result
+
+    monkeypatch.setattr(hub, "get_headers", _get_headers_then_replace)
+    assert hub._request("get", "/test", base_url=base_url) == {"ok": True}
+    assert oidc_logins == []
+    monkeypatch.setattr(hub, "get_headers", real_get_headers)
+    # Without GitHub to vouch for the run, the hub's refusal is raised, once
+    sent.clear()
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+    monkeypatch.setitem(hub._tokens, base_url, "ckp_expired")
+    with pytest.raises(hub.HTTPError, match="403: Token has expired"):
+        hub._request("get", "/test", base_url=base_url)
+    assert sent == ["Bearer ckp_expired"]
+    assert oidc_logins == [base_url]
+    # A token that's invalid rather than expired isn't replaced
+    oidc_logins.clear()
+    details[0] = "Invalid token"
+    monkeypatch.setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "https://gh.example")
+    with pytest.raises(hub.HTTPError, match="403: Invalid token"):
+        hub._request("get", "/test", base_url=base_url)
+    assert oidc_logins == []
+    # Nor is one refused by another endpoint, which would be sent the hub's
+    # new token, or with no attempt left to use it
+    details[0] = "Token has expired"
+    for kwargs in [
+        {"base_url": "https://other.example"},
+        {"base_url": base_url, "max_retries": 0},
+    ]:
+        with pytest.raises(hub.HTTPError, match="403: Token has expired"):
+            hub._request("get", "/test", **kwargs)
+    assert oidc_logins == []
+
+
 def test_request_permission_403_does_not_trigger_refresh(monkeypatch):
     """A 403 that's a real permission denial (e.g. user not allowed to
     create a project under an org) must surface as an HTTPError, not

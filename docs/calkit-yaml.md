@@ -252,6 +252,7 @@ the properties that go inside pipeline stages are covered under
 | [`datasets`](datasets.md)               | list[Dataset]                                                                                                                                                                                         | no       | The project's datasets.                                                                                                                                                                                                                                                                                                                                                    |
 | `figures`                               | list[Figure]                                                                                                                                                                                          | no       | The project's figures.                                                                                                                                                                                                                                                                                                                                                     |
 | `results`                               | list[Result]                                                                                                                                                                                          | no       | The project's findings, each referring to a file, or to part of one.                                                                                                                                                                                                                                                                                                       |
+| `documents`                             | list[Document]                                                                                                                                                                                        | no       | The project's documents not yet labeled a publication or presentation.                                                                                                                                                                                                                                                                                                     |
 | `publications`                          | list[Publication]                                                                                                                                                                                     | no       | The project's papers, reports, and proposals.                                                                                                                                                                                                                                                                                                                              |
 | `presentations`                         | list[Presentation]                                                                                                                                                                                    | no       | The project's slides and posters.                                                                                                                                                                                                                                                                                                                                          |
 | `tables`                                | list[Table]                                                                                                                                                                                           | no       | The project's tables. Only needed for tables worth a title of their own; evidence can point at one inline.                                                                                                                                                                                                                                                                 |
@@ -267,6 +268,7 @@ the properties that go inside pipeline stages are covered under
 | `subprojects`                           | list[Subproject]                                                                                                                                                                                      | no       | Smaller projects executed as part of this one.                                                                                                                                                                                                                                                                                                                             |
 | `calculations`                          | dict[str, Formula \| Linear \| LookupTable]                                                                                                                                                           | no       | Calculations that can be run with 'calkit calc run'.                                                                                                                                                                                                                                                                                                                       |
 | `env_vars`                              | dict[str, str]                                                                                                                                                                                        | no       | Environmental variables set when running project commands.                                                                                                                                                                                                                                                                                                                 |
+| `syncs`                                 | list[GoogleDocsSync]                                                                                                                                                                                  | no       | Files that can also be edited somewhere else, which 'calkit sync' keeps the same in both places.                                                                                                                                                                                                                                                                           |
 | `overleaf_sync`                         | dict[str, OverleafSync]                                                                                                                                                                               | no       | Overleaf sync configuration, keyed by the path of the synced directory.                                                                                                                                                                                                                                                                                                    |
 
 ### Nested types
@@ -327,6 +329,24 @@ addressing can be added without reshaping what a result is.
 | `stage`       | str \| None | no       | null    | Name of the pipeline stage that produces this.                                                                                                |
 | `key`         | str \| None | no       | null    | Which value within the file this result refers to, e.g., 'metrics.mean'. Omit it when the result is the whole file.                           |
 | `name`        | str \| None | no       | null    | A short handle for referring to this result, which stays stable if the file is renamed. Optional, since the path and key already identify it. |
+
+#### `Document`
+
+A document not yet labeled a publication or presentation, declared
+when it needs a description, or when nothing else would find it, since
+one in a usual folder of them, e.g., `docs`, or built by a stage is
+found without being declared.
+
+Its format is read from its extension, e.g., `.tex` for LaTeX or
+`.qmd` for Quarto. Labeling it moves its entry into `publications`
+or `presentations`.
+
+| Parameter     | Type        | Required | Default | Description                                                                                     |
+| ------------- | ----------- | -------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `path`        | str         | yes      |         | Path to the file, relative to the project root.                                                 |
+| `title`       | str \| None | no       | null    | A human-readable title.                                                                         |
+| `description` | str \| None | no       | null    | A longer description.                                                                           |
+| `stage`       | str \| None | no       | null    | Name of the pipeline stage that builds it, e.g., a source file into a PDF, or that produces it. |
 
 #### `Publication`
 
@@ -541,6 +561,18 @@ A 1-D lookup table.
 | `description` | str \| None              | no       | null           |             |
 | `inputs`      | list[Input] \| list[str] | yes      |                |             |
 | `output`      | Output \| str            | yes      |                |             |
+
+#### `GoogleDocsSync`
+
+A Markdown file kept the same as a Google Docs document, so it can be
+edited in either place.
+
+| Parameter  | Type                   | Required | Default | Description                                          |
+| ---------- | ---------------------- | -------- | ------- | ---------------------------------------------------- |
+| `kind`     | Literal['google-docs'] | yes      |         |                                                      |
+| `path`     | str                    | yes      |         | Path to the Markdown file.                           |
+| `url`      | str                    | yes      |         | URL of the Google Docs document.                     |
+| `comments` | bool                   | no       | True    | Whether to keep the document's comments in the file. |
 
 #### `OverleafSync`
 

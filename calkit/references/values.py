@@ -664,7 +664,8 @@ def iter_declared_values(ck_info: dict) -> list[tuple[str, str, str, dict]]:
     name, value info)``.
     """
     out = []
-    for collection in ck_info.get("references") or []:
+    collections = ck_info.get("references")
+    for collection in collections if isinstance(collections, list) else []:
         if not isinstance(collection, dict):
             continue
         path = collection.get("path")
@@ -948,7 +949,7 @@ def find_uses(documents: list[str], wdir: str | None = None) -> list[Use]:
         if is_markdown_like(document):
             for n, line in _markdown_prose_lines(full):
                 found = [
-                    m.group("args")
+                    m.group("args").strip()
                     for m in _REFVAL_SHORTCODE_RE.finditer(line)
                 ] + [
                     m.group("args")

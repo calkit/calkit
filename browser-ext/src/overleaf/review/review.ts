@@ -21,7 +21,7 @@ import {
   type TextRange,
 } from "../../../../vscode-ext/src/latex/pdf";
 import { getLocalPdf, getLocalSynctex } from "../../core/local";
-import { type PdfBox, placePdfBoxes } from "../../core/pdf-boxes";
+import { type PdfBox, findPdfBoxAt, placePdfBoxes } from "../../core/pdf-boxes";
 import type {
   FromReview,
   PdfRect,
@@ -568,7 +568,7 @@ async function draw(): Promise<void> {
     );
     pin.textContent = String(t.messages.length);
     pin.title = `${t.messages[0]?.author}: ${t.messages[0]?.text}`;
-    if (t.highlight) {
+    if (t.highlight && !t.highlight.detached) {
       const last = t.end ?? t.start;
       const found = await getOccurrences(
         t.highlight.text,
@@ -658,8 +658,10 @@ function renderPanel(): void {
           ? '<span title="Its paragraph was not found in the PDF">Not placed</span>'
           : "") +
         "</div>" +
-        (t.highlight
-          ? `<div class="quote">${esc(t.highlight.text)}</div>`
+        (t.highlight?.text
+          ? `<div class="quote">${esc(t.highlight.text)}${
+              t.highlight.detached ? " (removed)" : ""
+            }</div>`
           : "") +
         msgs +
         `<div class="actions">${actions}</div></div>`,
@@ -1158,16 +1160,12 @@ container.addEventListener("mousemove", (e) => {
   pointerTimer ??= setTimeout(() => {
     pointerTimer = undefined;
     const event = lastPointer;
-    const point = event && pointAt(event.clientX, event.clientY);
     post({
       type: "pointer",
-      point: point && {
-        page: point.page,
-        x: point.at.x,
-        y: point.at.y,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      },
+      point:
+        event && pointAt(event.clientX, event.clientY)
+          ? { clientX: event.clientX, clientY: event.clientY }
+          : null,
     });
   }, 100);
 });
@@ -1356,6 +1354,12 @@ window.addEventListener("message", (e) => {
   } else if (msg.type === "boxes") {
     boxes = msg.boxes;
     drawBoxes();
+  } else if (msg.type === "findBox") {
+    post({
+      type: "foundBox",
+      reqId: msg.reqId,
+      item: findPdfBoxAt(msg.boxes, msg.clientX, msg.clientY)?.item ?? null,
+    });
   } else if (msg.type === "reveal") {
     reveal(msg.rect);
   } else if (msg.type === "located") {

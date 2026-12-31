@@ -9,7 +9,8 @@ import platform as _platform
 import re
 import shutil
 import subprocess
-from typing import Annotated, Any, Callable
+import sys
+from typing import Annotated, Callable
 
 import dotenv
 import typer
@@ -356,7 +357,12 @@ def check_repro(
     from calkit.reproducibility import DETAIL_CATEGORIES, check_reproducibility
 
     valid = list(DETAIL_CATEGORIES)
-    for category in categories or []:
+    # Short for 'document-values'
+    categories = [
+        "document-values" if category == "doc-values" else category
+        for category in categories or []
+    ]
+    for category in categories:
         if category not in valid:
             raise_error(
                 f"Invalid category: {category}. Valid categories are: {valid}"
@@ -392,6 +398,14 @@ def check_repro(
             _echo_retyped(items)
         elif category == "numbers":
             _echo_unattributed(items)
+        elif category == "document-values":
+            _echo_document_values(
+                items, f"Values with no defined origin ({len(items)})"
+            )
+            calkit.echo(
+                "\nTo check one document, see 'calkit check document values'; "
+                "to go through them, run 'calkit fix document values'."
+            )
         elif category == "line-endings":
             _echo_line_endings(items)
         elif category == "refvals":
@@ -443,7 +457,8 @@ def _echo_retyped(findings: list[dict]) -> None:
         "rounds or reformats before typing, since it is compared as "
         "written; and anything in a results file the document doesn't "
         "read with \\ckvalue and no 'json-to-latex' stage reads, or a "
-        "value a 'json-to-latex' stage leaves out of the 'keys' it names."
+        "value a 'json-to-latex' stage leaves out of the 'keys' it names. "
+        "'calkit check document values' matches those in a LaTeX document."
     )
 
 
@@ -2008,6 +2023,26 @@ def check_matlab_docker_env(
 )
 @check_app.command(name="reqs|requirements")
 def check_project_requirements(
+    names: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help=(
+                "Only check requirements with these names, e.g., an app's, "
+                "wherever they're declared."
+            ),
+        ),
+    ] = None,
+    app_env_name: Annotated[
+        str | None,
+        typer.Option(
+            "--env",
+            "-e",
+            help=(
+                "Look for the apps named in this environment (rather "
+                "than checking the project's requirements)."
+            ),
+        ),
+    ] = None,
     verbose: Annotated[
         bool,
         typer.Option(
@@ -2055,10 +2090,18 @@ def check_project_requirements(
     That's the project's own, and those of every stage and environment,
     including the app each environment is built with, e.g., Conda, and the
     one a stage's kind runs, e.g., Word, so this says whether the whole
-    project can run here. Subprojects' are checked too. On a terminal,
+    project can run here. One that runs in its stage's environment, e.g.,
+    Inkscape in a Docker one, is asked for there, which checks the
+    environment first. Subprojects' are checked too. On a terminal,
     what's missing is offered, as by 'calkit run', and with '--install' it's
     installed or set up without asking. Those of an environment
     on another machine are checked there, by 'calkit run'.
+
+    With names, only requirements with those names are checked, e.g.,
+    'calkit check reqs inkscape docker', to debug them. With '--env' too,
+    each is an app looked for in that environment, by asking its version
+    there, whether or not anything requires it, e.g.,
+    'calkit check reqs soffice --env libreoffice'.
     """
     import contextlib
     import io
@@ -2066,21 +2109,142 @@ def check_project_requirements(
     import calkit.environments as envs_mod
     import calkit.markdown
     import calkit.pipeline
+    import calkit.progress
+    from calkit.core import _normalize_requirement
 
-    def check(where: str, **kwargs: Any) -> None:
-        """Check some requirements, listing how each is met, and what isn't
-        rather than stopping, so everything is reported at once."""
+    def select(requirements: list) -> list:
+        """Get those with the name asked for, if one is, and any that
+        can't be read, which checking them says."""
+        if names is None:
+            return requirements
+        selected = []
+        for req in requirements:
+            try:
+                req_name = str(_normalize_requirement(req)["name"]).lower()
+            except ValueError:
+                selected.append(req)
+                continue
+            if req_name in names:
+                names_found.add(req_name)
+                selected.append(req)
+        return selected
+
+    def check(
+        where: str,
+        requirements: list | None = None,
+        ck_info: dict | None = None,
+    ) -> bool:
+        """Check some requirements, or a project's own, listing how each is
+        met, and what isn't rather than stopping, so everything is reported
+        at once, and return whether they're all met. With a name asked for,
+        only those with it are checked, and nothing is said without any."""
+        if requirements is not None:
+            requirements = select(requirements)
+        elif names is not None:
+            try:
+                own = calkit.get_requirements(ck_info or {})
+                # Git is required of a project whether or not it's declared
+                if not any(
+                    r["kind"] == "app" and r["name"] == "git"
+                    for r in map(_normalize_requirement, own)
+                ):
+                    own.append("git")
+                requirements = select(own)
+                ck_info = None
+            except ValueError:
+                # Said by the check
+                pass
+        if requirements is not None and not requirements:
+            return True
         typer.echo(f"Checking requirements of {where}")
         try:
             calkit.check_requirements(
+                ck_info=ck_info,
+                requirements=requirements,
                 use_cache=not no_cache,
                 checked=checked,
                 report=lambda line: typer.echo(f"  {line}"),
-                **kwargs,
             )
         except Exception as e:
             typer.echo(f"  {e}")
             problems.append(f"{where}: {e}")
+            return False
+        return True
+
+    def check_env_app(where: str | None, app_name: str, env_name: str) -> None:
+        """Check an app in an environment, e.g., the one a stage's kind
+        runs there, like Inkscape in a Docker one, by asking its version
+        there, which checks the environment first, so it may be built or
+        pulled."""
+        # By project too, since each names its own environments
+        env_key = f"{os.getcwd()}:{env_name}"
+        key = f"{env_key}:{app_name}"
+        if env_key not in envs_checked:
+            envs_checked[env_key] = None
+            try:
+                with calkit.progress.spinner(
+                    f"Checking environment '{env_name}'", label=env_name
+                ):
+                    check_environment(env_name=env_name)
+            except typer.Exit:
+                # Its reason is already printed
+                envs_checked[env_key] = (
+                    f"environment '{env_name}' failed its check"
+                )
+            except Exception as e:
+                envs_checked[env_key] = (
+                    f"environment '{env_name}' failed its check: {e}"
+                )
+        if key not in env_apps_checked:
+            problem = envs_checked[env_key]
+            raw_version = None
+            if problem is None:
+                raw_version = calkit.core.get_dep_version(
+                    app_name, env_name=env_name
+                )
+            if problem is None and raw_version is None:
+                problem = (
+                    f"app '{app_name}' not found in environment '{env_name}'"
+                )
+                # One named by hand may not say its version, which is how
+                # it's asked for
+                if where is None:
+                    problem += ", or it doesn't say its version"
+            env_apps_checked[key] = problem
+            if problem is None:
+                version = calkit.core.extract_version(raw_version or "")
+                typer.echo(
+                    f"  {app_name}: {version or 'found'} in environment "
+                    f"'{env_name}'"
+                )
+        elif env_apps_checked[key] is None:
+            typer.echo(f"  {app_name}: checked above")
+        problem = env_apps_checked[key]
+        if problem is not None:
+            typer.echo(f"  {problem}")
+            problems.append(f"{where}: {problem}" if where else problem)
+
+    def prerequisites_met(env_names: list[str], envs: dict) -> bool:
+        """Whether what environments need to be built here is met, i.e.,
+        their own requirements and the apps they're built with, e.g.,
+        Docker, wherever those are declared, without saying, since checking
+        them has."""
+        used = [(n, envs_mod.get_env(n, envs) or {}) for n in env_names]
+        requirements = list(
+            envs_mod.get_implied_requirements({}, used, []).values()
+        )
+        for _, env in used:
+            requirements += env.get("requirements") or []
+        try:
+            calkit.check_requirements(
+                requirements=requirements,
+                interactive=False,
+                use_cache=not no_cache,
+                checked=checked,
+            )
+        except Exception:
+            return False
+        return True
 
     def add_env(
         env_name: str, envs: dict, env_names: list[str], where: str
@@ -2109,7 +2273,38 @@ def check_project_requirements(
         calkit.requirements.cache_clear()
     # Each requirement is checked once, however many declare it
     checked: dict[str, str | None] = {}
+    # As is each environment an app is asked for in, and each app, with
+    # what's wrong, if so
+    envs_checked: dict[str, str | None] = {}
+    env_apps_checked: dict[str, str | None] = {}
     problems: list[str] = []
+    # Apps looked for in an environment, whatever requires them
+    if app_env_name is not None:
+        if not names:
+            raise_error("--env needs a name, i.e., an app to look for in it")
+        if (
+            envs_mod.get_env(
+                app_env_name,
+                calkit.load_calkit_info().get("environments") or {},
+            )
+            is None
+        ):
+            raise_error(
+                f"Environment '{app_env_name}' not found in calkit.yaml"
+            )
+        typer.echo(f"Checking apps in environment '{app_env_name}'")
+        for app_name in names:
+            check_env_app(None, app_name, app_env_name)
+        if problems:
+            raise_error(
+                "This machine doesn't meet these requirements:\n"
+                + "\n".join(f"  {p}" for p in problems)
+            )
+        calkit.echo("✅ All set!")
+        return
+    # The names asked for, however they're cased, and those something has
+    names = [n.lower() for n in names] if names else None
+    names_found: set[str] = set()
     projects = list(calkit.iter_projects())
     # The projects' own first, since what's out of date can't be known
     # until, e.g., the apps its environments are checked with are here
@@ -2164,8 +2359,11 @@ def check_project_requirements(
             # 'calkit run' finds it, and those a stage uses at all
             implied: dict[str, str] = {}
             used_by_stages: set[str] = set()
-            # The app each stage's kind runs from the system, e.g., Word
+            # The app each stage's kind runs from the system, e.g., Word,
+            # or in its environment, e.g., Inkscape in a Docker one
             stage_apps: dict[str, str] = {}
+            # With that environment, and what it picks if a switch
+            stage_env_apps: dict[str, tuple[str, str, list[str]]] = {}
             try:
                 project_requirements = calkit.get_requirements(info)
             except ValueError:
@@ -2174,15 +2372,15 @@ def check_project_requirements(
             # A frozen stage never runs, unless named with 'calkit run
             # --force', so nor do environments only frozen stages use
             frozen_env_names: set[str] = set()
-            for name, stage in stages.items():
-                qualified = calkit.qualify_with_project(wdir, name)
+            for stage_name, stage in stages.items():
+                qualified = calkit.qualify_with_project(wdir, stage_name)
                 if isinstance(stage, dict) and stage.get("frozen"):
                     frozen_env_names.update(
                         str(stage.get("environment") or "").split(
                             envs_mod.COMPOSITE_ENV_SEP
                         )
                     )
-                    if stage.get("requirements"):
+                    if select(stage.get("requirements") or []):
                         calkit.echo(
                             f"Not checking stage '{qualified}', since it's "
                             "frozen"
@@ -2193,12 +2391,14 @@ def check_project_requirements(
                 ):
                     continue
                 used = []
+                added: list[str] = []
                 for env_name in str(stage.get("environment") or "").split(
                     envs_mod.COMPOSITE_ENV_SEP
                 ):
-                    used += add_env(
+                    added = add_env(
                         env_name, envs, env_names, f"stage '{qualified}'"
                     )
+                    used += added
                 remote_env_names = [
                     n
                     for n in used
@@ -2206,7 +2406,7 @@ def check_project_requirements(
                 ]
                 # A kind that runs an app here does so whatever machine it
                 # names
-                remote_env_by_stage[name] = (
+                remote_env_by_stage[stage_name] = (
                     remote_env_names[0]
                     if remote_env_names
                     and stage.get("kind") not in envs_mod.STAGE_KIND_APPS
@@ -2223,7 +2423,16 @@ def check_project_requirements(
                     stage, used_envs, project_requirements
                 )
                 if stage_app is not None:
-                    stage_apps[name] = stage_app
+                    stage_apps[stage_name] = stage_app
+                stage_app_env_name = envs_mod.get_stage_app_env_name(
+                    stage, envs
+                )
+                if stage_app_env_name is not None:
+                    stage_env_apps[stage_name] = (
+                        envs_mod.STAGE_KIND_APPS[str(stage.get("kind"))],
+                        stage_app_env_name,
+                        added or [stage_app_env_name],
+                    )
             # Without --stale, those no stage uses too, except a switch's
             # options it doesn't pick here, which nothing needs
             if stale is None:
@@ -2264,6 +2473,7 @@ def check_project_requirements(
                     requirements += envs_mod.get_implied_requirements(
                         {}, [(env_name, env)], project_requirements
                     ).values()
+                requirements = select(requirements)
                 if not requirements:
                     continue
                 where = (
@@ -2277,19 +2487,39 @@ def check_project_requirements(
                     )
                     continue
                 check(where, requirements=requirements)
-            for name, elsewhere in remote_env_by_stage.items():
-                stage_reqs = list(stages[name].get("requirements") or [])
-                if name in stage_apps:
-                    stage_reqs.append(stage_apps[name])
+            for stage_name, elsewhere in remote_env_by_stage.items():
+                stage_reqs = list(stages[stage_name].get("requirements") or [])
+                if stage_name in stage_apps:
+                    stage_reqs.append(stage_apps[stage_name])
                 if elsewhere is None:
                     stage_reqs += (
                         calkit.pipeline.get_implied_font_requirements(
-                            stages[name], project_requirements
+                            stages[stage_name], project_requirements
                         )
                     )
-                if not stage_reqs:
+                stage_reqs = select(stage_reqs)
+                env_app = stage_env_apps.get(stage_name)
+                if (
+                    env_app is not None
+                    and names is not None
+                    and env_app[0] not in names
+                ):
+                    env_app = None
+                if env_app is not None:
+                    names_found.add(env_app[0])
+                # What an environment that can't be built here needs has
+                # been said, unless names left it out, when its check says
+                if (
+                    env_app is not None
+                    and names is None
+                    and not prerequisites_met(env_app[2], envs)
+                ):
+                    env_app = None
+                if not stage_reqs and env_app is None:
                     continue
-                where = f"stage '{calkit.qualify_with_project(wdir, name)}'"
+                where = (
+                    f"stage '{calkit.qualify_with_project(wdir, stage_name)}'"
+                )
                 if elsewhere is not None:
                     calkit.echo(
                         f"Not checking {where} here, since it runs on "
@@ -2297,11 +2527,23 @@ def check_project_requirements(
                         "machine; 'calkit run' checks it there"
                     )
                     continue
-                check(where, requirements=stage_reqs)
+                stage_reqs_met = True
+                if stage_reqs:
+                    stage_reqs_met = check(where, requirements=stage_reqs)
+                else:
+                    typer.echo(f"Checking requirements of {where}")
+                # Nor is it asked for by a stage that can't run here
+                if env_app is not None and stage_reqs_met:
+                    check_env_app(where, env_app[0], env_app[1])
     if problems:
         raise_error(
             "This machine doesn't meet these requirements:\n"
             + "\n".join(f"  {p}" for p in problems)
+        )
+    missing = [n for n in names or [] if n not in names_found]
+    if missing:
+        raise_error(
+            "No requirement named " + ", ".join(f"'{n}'" for n in missing)
         )
     message = "✅ All set!"
     calkit.echo(message)
@@ -2317,7 +2559,8 @@ def check_stage_runs() -> None:
     edit or merge of dvc.lock, or running it outside Calkit. This catches
     mistakes and shortcuts, not forgery, since a matching entry can be
     written by anyone. Like DVC, it ignores the entries of stages no longer
-    in the pipeline.
+    in the pipeline. Stages marked up to date with 'calkit update stage
+    --mark-repro' are listed, with who vouched for them and why.
     """
     from dvc.parsing import DataResolver
 
@@ -2387,6 +2630,7 @@ def check_stage_runs() -> None:
     if dvc_repo is not None:
         dvc_repo.close()
     problems = []
+    attested = []
     for lock_dir in lock_dirs:
         lock_stages = calkit.dvc.read_lock_stages(lock_dir)
         # DVC writes a frozen stage's entry whenever it verifies the stage's
@@ -2400,7 +2644,7 @@ def check_stage_runs() -> None:
                 lock_dir, set()
             ):
                 continue
-            if lock_name.split("@")[0] in frozen:
+            if calkit.pipeline.get_calkit_stage_name(lock_name) in frozen:
                 continue
             name = (
                 lock_name
@@ -2414,22 +2658,43 @@ def check_stage_runs() -> None:
                 candidates.append(parent_runs.get(name))
             records = [r for r in candidates if isinstance(r, dict)]
             lock_hash = calkit.dvc.stage_lock_hash(locked)
+            # Undoing what one was marked up to date after brings its run back
+            matching = [
+                r
+                for record in records
+                for r in [record, record.get("last_run") or {}]
+                if r.get("dvc_lock_hash") == lock_hash
+            ]
             if not records:
                 problems.append(f"Stage '{name}' has no recorded run")
-            elif all(r.get("dvc_lock_hash") != lock_hash for r in records):
+            elif not matching:
                 problems.append(
                     f"Stage '{name}' has changed in dvc.lock since its last "
                     "recorded run"
                 )
+            elif note := calkit.pipeline.describe_attestation(matching[0]):
+                shown_name = calkit.pipeline.get_shown_stage_name(name)
+                attested.append(f"Stage '{shown_name}': {note}")
+    for note in attested:
+        typer.echo(note)
     for problem in problems:
         typer.echo(problem)
     if problems:
         raise_error(
             f"{len(problems)} stage(s) in dvc.lock don't match a recorded "
             f"run in {calkit.STAGE_RUNS_FPATH}; rerunning them with "
-            "'calkit run --force <stage>' records them"
+            "'calkit run --force <stage>' records them, or if that would "
+            "change nothing, 'calkit update stage <stage> --mark-repro "
+            "<reason>' does, from its own project's folder"
         )
-    typer.echo("Every stage in dvc.lock matches its recorded run")
+    typer.echo(
+        "Every stage in dvc.lock matches its recorded run"
+        + (
+            f", besides {len(attested)} marked up to date without one"
+            if attested
+            else ""
+        )
+    )
 
 
 @check_app.command(name="env-vars")
@@ -2653,7 +2918,10 @@ def check_storage(
             stale = None
     for problem in to_record:
         stage = problem["stage"]
-        if stage and (stale is None or stage.split("@")[0] in stale):
+        if stage and (
+            stale is None
+            or calkit.pipeline.get_calkit_stage_name(stage) in stale
+        ):
             typer.echo(f"Run '{stage}' to record {problem['path']} in DVC")
             continue
         target = problem["dvc_file"] or stage
@@ -2857,6 +3125,265 @@ def check_references(
         calkit.echo(format_check(check, verbose=verbose))
     if not check.ok:
         raise typer.Exit(1)
+
+
+def _echo_document_values(numbers: list[dict], title: str) -> None:
+    """Values typed into LaTeX documents, and what each could be."""
+    from rich.console import Console
+    from rich.markup import escape
+    from rich.table import Table
+
+    statuses = {
+        "mismatch": ("Mismatch", "red"),
+        "matches": ("Matches", "yellow"),
+        "no-source": ("No match", "dim"),
+    }
+    table = Table(title=title, title_justify="left", header_style="bold")
+    # file:line:column in one column, which most terminals make clickable.
+    # It wraps, so a long path leaves room for the values.
+    table.add_column("Where", style="cyan", overflow="fold", ratio=2)
+    table.add_column("Typed", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    # Left out if empty, so there's more room for the context
+    show_values = any(
+        n["candidates"] or n["printed"] or n["cited"] for n in numbers
+    )
+    if show_values:
+        table.add_column("Pipeline value", overflow="fold", ratio=4)
+    table.add_column("Context", ratio=3)
+    for n in numbers:
+        label, style = statuses[n["status"]]
+        typed = (
+            (f"{n['constraint']} " if n["constraint"] else "")
+            + n["text"]
+            + n["suffix"]
+            + ("%" if n["percent"] else "")
+        )
+        values = [
+            f"{candidate['value']:g} -> {suggestion}"
+            for candidate, suggestion in zip(n["candidates"], n["suggestions"])
+        ]
+        if n["status"] == "mismatch":
+            values[0] = (
+                f"{n['candidates'][0]['value']:g}, which rounds to "
+                f"{n['shown']}: {n['suggestion']}"
+            )
+        values += [
+            f"{v['value']:g}, printed by {v['notebook']} cell "
+            f"{v['cell_index'] + 1}, but not saved"
+            for v in n["printed"]
+        ]
+        if not values and n["cited"]:
+            values = ["cites a reference"]
+        row = [
+            escape(f"{n['file']}:{n['line']}:{n['column']}"),
+            escape(typed),
+            f"[{style}]{label}[/{style}]",
+        ]
+        if show_values:
+            row.append(escape("\n".join(values)))
+        table.add_row(*row, escape(n["context"]))
+    Console().print(table)
+
+
+check_document_app = typer.Typer(cls=AliasGroup)
+check_app.add_typer(check_document_app, name="document|doc")
+
+
+@check_document_app.callback(invoke_without_command=True)
+def check_documents(ctx: typer.Context) -> None:
+    """Check documents (every check if none given)."""
+    if ctx.invoked_subcommand is None:
+        check_document_values()
+
+
+@check_document_app.command(name="values")
+def check_document_values(
+    path: Annotated[
+        str | None,
+        typer.Argument(
+            help="Document to check: its LaTeX source, or a PDF a pipeline "
+            "stage builds from one. Defaults to every LaTeX document that's "
+            "a publication or built by a stage in calkit.yaml.",
+        ),
+    ] = None,
+    wdir: Annotated[
+        str, typer.Option("--wdir", help="Project working directory.")
+    ] = ".",
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Output the report as JSON.")
+    ] = False,
+    fix: Annotated[
+        bool,
+        typer.Option(
+            "--fix",
+            help="In a terminal, go through each typed value, choosing a "
+            "\\ckvalue to replace it with or marking it to ignore. "
+            "Otherwise, replace clear matches.",
+        ),
+    ] = False,
+    ignore_small_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-small-integers",
+            help="Skip integers from 1 to 9.",
+        ),
+    ] = False,
+    ignore_math_integers: Annotated[
+        bool,
+        typer.Option(
+            "--ignore-math-integers",
+            help="Skip integers in LaTeX math mode.",
+        ),
+    ] = False,
+) -> None:
+    """Check that every value in a document has a defined origin.
+
+    A value has one if the document reads it, with \\ckvalue from a file,
+    e.g., a pipeline output or a config file with a setting, or with
+    \\ckrefval from a reference. This finds the numbers typed into a LaTeX
+    document, and the files it inputs, instead, and fails if there are any
+    that aren't marked with a '% calkit: ignore' comment on their line.
+
+    Each is matched to the values in the JSON, YAML, and TOML files the
+    pipeline writes, including those notebook stages save from their cells,
+    to say what it could be read from. One a pipeline value only nearly
+    rounds to, e.g., 235 where the pipeline says 235.85, is a likely
+    mismatch. One that only a notebook's printed output has is shown with
+    its cell, whose variable can be saved.
+
+    Comments, the preamble but for an abstract, citations,
+    cross-references, options, years, days of a month, names, e.g., GPT-4,
+    and numbers naming, e.g., a figure or section, are skipped.
+
+    'calkit fix document values' is the same as using --fix.
+    """
+    from calkit.references.check import get_source_path
+    from calkit.reproducibility import (
+        DocumentValuesCheck,
+        fix_document_values,
+        get_latex_documents,
+    )
+    from calkit.reproducibility import (
+        check_document_values as _check_document_values,
+    )
+
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    if path is None:
+        documents = get_latex_documents(wdir, ck_info)
+        if not documents:
+            raise_error(
+                "No LaTeX documents in calkit.yaml; give a document's path"
+            )
+    else:
+        try:
+            document = get_source_path(path, wdir=wdir)
+        except FileNotFoundError as e:
+            raise_error(str(e))
+        if not document.lower().endswith(".tex"):
+            raise_error(f"Can only check LaTeX documents, not {document}")
+        if not os.path.isfile(os.path.join(wdir, document)):
+            raise_error(f"{document} doesn't exist")
+        documents = [document]
+
+    def run_check(document: str) -> DocumentValuesCheck:
+        return _check_document_values(
+            document,
+            wdir=wdir,
+            ck_info=ck_info,
+            ignore_small_integers=ignore_small_integers,
+            ignore_math_integers=ignore_math_integers,
+        )
+
+    checks = []
+    replaced: list[str] = []
+    ignored: list[str] = []
+    for document in documents:
+        # One at a time, since documents can share files a fix changes
+        check = run_check(document)
+        if fix:
+            interactive = not json_output and calkit.core.is_terminal(
+                sys.stdin
+            )
+            new_replaced, new_ignored = fix_document_values(
+                check, wdir=wdir, interactive=interactive
+            )
+            replaced += new_replaced
+            ignored += new_ignored
+            if new_replaced or new_ignored:
+                # Notebook stages may save more values now
+                ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+                check = run_check(document)
+        checks.append(check)
+    numbers = [n for check in checks for n in check.numbers]
+    if json_output:
+        calkit.echo(
+            json.dumps([c.model_dump(mode="json") for c in checks], indent=2)
+        )
+        if numbers:
+            raise typer.Exit(1)
+        return
+    for verb, items in [
+        ("Replaced with \\ckvalue", replaced),
+        ("Marked to ignore", ignored),
+    ]:
+        if items:
+            calkit.echo(f"{verb} ({len(items)}):")
+            for item in items:
+                calkit.echo(f"  {item}")
+            calkit.echo("")
+    for check in checks:
+        n_typed = len(check.numbers)
+        if n_typed:
+            _echo_document_values(
+                [n.model_dump() for n in check.numbers],
+                f"{check.document}: values with no defined origin ({n_typed})",
+            )
+        calkit.echo(
+            f"{check.document}: {check.n_read} values read with "
+            f"\\ckvalue or \\ckrefval, {n_typed} typed {calkit.check_or_x(not n_typed)}"
+        )
+        if n_typed and check.unbuilt:
+            calkit.echo(
+                "Not built yet, so not matched against: "
+                + ", ".join(check.unbuilt)
+            )
+    if not numbers:
+        return
+    matches = [n for n in numbers if n.status == "matches"]
+    n_mismatches = sum(n.status == "mismatch" for n in numbers)
+    # How many typed numbers each pipeline value could be, since a match is
+    # only clear if neither has another
+    n_uses: dict[tuple[str, str], int] = {}
+    for n in matches:
+        for key in {(c.path, c.key) for c in n.candidates}:
+            n_uses[key] = n_uses.get(key, 0) + 1
+    n_exact = sum(
+        len(n.candidates) == 1
+        and n_uses[(n.candidates[0].path, n.candidates[0].key)] == 1
+        for n in matches
+    )
+    calkit.echo(
+        f"\nOf {len(numbers)} typed values, {n_exact} match one pipeline "
+        f"value, {len(matches) - n_exact} match ambiguously, {n_mismatches} "
+        f"nearly match, and {len(numbers) - len(matches) - n_mismatches} "
+        "match none."
+    )
+    if n_mismatches:
+        calkit.echo(
+            "One that nearly matches may be a typo, truncated rather than "
+            "rounded, or copied before the pipeline last ran. Check which "
+            "is right."
+        )
+    calkit.echo(
+        "Read each from its origin, i.e., with \\ckvalue from a pipeline "
+        "output or a file with a setting, or \\ckrefval from a reference, "
+        "or end its line with '% calkit: ignore'. If it's a result that "
+        "matches none, have a script or notebook in the pipeline save it "
+        "first. To go through them, run "
+        "'calkit fix document values'."
+    )
+    raise typer.Exit(1)
 
 
 @check_app.command(name="kit")

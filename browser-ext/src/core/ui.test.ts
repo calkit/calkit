@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { el, fileIcon, launcherPosition, STYLES } from "./ui";
+import { el, fileIcon, launcherPosition, placeInOrder, STYLES } from "./ui";
 
 describe("el", () => {
   test("sets value on every element that carries one", () => {
@@ -121,5 +121,32 @@ describe("fileIcon", () => {
     expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(icon.querySelector("path")).not.toBeNull();
     expect(icon.style.marginRight).toBe("8px");
+  });
+});
+
+describe("placeInOrder", () => {
+  test("keeps elements in order as each is redrawn", () => {
+    const order = ["a", "b", "c"];
+    const parent = el("div", {}, [el("span", { attrs: { id: "theirs" } })]);
+    const make = (id: string) => el("button", { attrs: { id } });
+    const ids = () => [...parent.children].map((c) => c.id);
+    // Added in any order, they take their places after what was there
+    placeInOrder(parent, make("c"), null, order);
+    placeInOrder(parent, make("a"), null, order);
+    placeInOrder(parent, make("b"), null, order);
+    expect(ids()).toEqual(["theirs", "a", "b", "c"]);
+    // Redrawn, e.g., on a click, each stays where it was
+    for (const id of ["a", "c", "b"]) {
+      const existing = parent.querySelector<HTMLElement>(`#${id}`);
+      placeInOrder(parent, make(id), existing, order);
+      expect(ids()).toEqual(["theirs", "a", "b", "c"]);
+    }
+    // One left behind elsewhere is moved into its place
+    const stray = make("b");
+    parent.querySelector("#b")?.remove();
+    el("div", {}, [stray]);
+    placeInOrder(parent, make("b"), stray, order);
+    expect(ids()).toEqual(["theirs", "a", "b", "c"]);
+    expect(stray.parentElement).toBeNull();
   });
 });

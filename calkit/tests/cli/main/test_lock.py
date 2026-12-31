@@ -222,6 +222,43 @@ def test_get_status_reports_dvc_op_in_progress_during_pull(tmp_dir):
         assert str(proc.pid) in joined
 
 
+def test_get_status_names_run_not_itself_while_stage_runs(tmp_dir):
+    # DVC releases its repo lock while a stage's command runs, so status
+    # takes it, then fails on the stage's paths, and the repo lock file
+    # holds status's own PID
+    _init_project_with_command_stage(
+        f"{sys.executable} slow_out.py", "out.txt"
+    )
+    _write(
+        "slow_out.py",
+        "import time\n"
+        "open('started.txt', 'w').close()\n"
+        "time.sleep(10)\n"
+        "with open('out.txt', 'w') as f:\n    f.write('hi')\n",
+    )
+    run = subprocess.Popen(["calkit", "run"])
+    try:
+        deadline = time.monotonic() + 60
+        while not os.path.exists("started.txt"):
+            assert time.monotonic() < deadline, "stage never started"
+            time.sleep(0.05)
+        status = calkit.pipeline.get_status(
+            check_environments=False,
+            clean_notebooks=False,
+            compile_to_dvc=False,
+        )
+    finally:
+        run.wait(timeout=60)
+    joined = " ".join(status.errors)
+    # The run is named, not the fallback that names nothing
+    assert "pipeline run is in progress" in joined
+    assert f"PID {os.getpid()}" not in joined
+    # On Windows the PID Popen gives is the calkit launcher's, not the
+    # Python process running the pipeline
+    if sys.platform != "win32":
+        assert f"PID {run.pid}" in joined
+
+
 def test_concurrent_calkit_runs_do_not_fail_on_lock(tmp_dir):
     """Two ``calkit run`` processes for different stages must not collide.
 

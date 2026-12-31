@@ -32,6 +32,7 @@ import {
   privacyPolicyUrl,
 } from "../../lib/analytics"
 import {
+  isGuestEditing,
   peekPostLoginRedirect,
   popPostLoginRedirect,
   storeTokens,
@@ -218,6 +219,12 @@ function Auth() {
       centerContent
     >
       <Image src={Logo} alt="Logo" height="120px" alignSelf="center" mb={-4} />
+      {/* Sent here from the editor, they should know their edits wait */}
+      {isGuestEditing((peekPostLoginRedirect() ?? "").split("?")[0]) && (
+        <Text fontSize="sm" textAlign="center">
+          Sign in with GitHub to submit suggestion. Edits are kept.
+        </Text>
+      )}
       <OAuthButtons
         verb={creating ? "Sign up" : "Sign in"}
         page={creating ? "signup" : "login"}

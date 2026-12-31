@@ -483,7 +483,6 @@ def import_publication(
     ] = False,
 ):
     """Import a publication from an Overleaf project."""
-    from calkit.cli.main import ignore as git_ignore
     from calkit.cli.new import new_latex_stage
 
     # First check that the user can access Overleaf
@@ -515,7 +514,9 @@ def import_publication(
     # otherwise pull
     overleaf_dir = os.path.join(".calkit", "overleaf")
     os.makedirs(overleaf_dir, exist_ok=True)
-    git_ignore(overleaf_dir, no_commit=no_commit)
+    # Ignore the folder from inside it, so the project's .gitignore doesn't
+    # need a line for it
+    calkit.git.ignore_dir_from_inside(overleaf_dir)
     overleaf_project_dir = calkit.overleaf.get_project_dir(overleaf_project_id)
     if os.path.isdir(overleaf_project_dir):
         warn("This Overleaf project has already been cloned; removing")

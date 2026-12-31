@@ -20,6 +20,33 @@ skipif_windows_gitignore = pytest.mark.skipif(
 )
 
 
+def test_ignore_dir_from_inside(tmp_dir):
+    repo = git.Repo.init(tmp_dir)
+    (tmp_dir / "README.md").write_text("x")
+    repo.index.add(["README.md"])
+    repo.index.commit("Initial commit")
+    some_dir = tmp_dir / "some_dir"
+    some_dir.mkdir()
+    (some_dir / "file.txt").write_text("x")
+    calkit.git.ignore_dir_from_inside(str(some_dir))
+    assert (some_dir / ".gitignore").read_text() == "*\n"
+    # The folder is ignored from inside, so nothing in it is untracked and the
+    # project's own .gitignore is left alone
+    assert repo.untracked_files == []
+    assert not (tmp_dir / ".gitignore").exists()
+    # A .gitignore that ignores nothing gets a line added to it
+    (some_dir / ".gitignore").write_text("custom\n")
+    calkit.git.ignore_dir_from_inside(str(some_dir))
+    assert (some_dir / ".gitignore").read_text() == "custom\n*\n"
+    assert repo.untracked_files == []
+    # One that already ignores everything is left alone, with or without a
+    # trailing newline
+    for content in ("# keep this\n*\n", "/*", "*"):
+        (some_dir / ".gitignore").write_text(content)
+        calkit.git.ignore_dir_from_inside(str(some_dir))
+        assert (some_dir / ".gitignore").read_text() == content
+
+
 def test_ensure_path_is_ignored(tmp_dir):
     repo = git.Repo.init()
     with open("test.txt", "w") as f:
@@ -792,6 +819,26 @@ def test_get_staged_files_for_a_deleted_path(tmp_dir):
         calkit.git.get_staged_files_with_status(repo=repo)
     )
     assert "é.txt" in calkit.git.get_staged_files(repo=repo)
+
+
+def test_get_web_url() -> None:
+    for url, web_url in [
+        ("git@github.com:alice/wake.git", "https://github.com/alice/wake"),
+        (
+            "https://alice:secret@gitlab.com/alice/wake.git",
+            "https://gitlab.com/alice/wake",
+        ),
+        (
+            "https://git.example.edu:8443/a/b/",
+            "https://git.example.edu:8443/a/b",
+        ),
+        ("https://example.org/a?token=x#y", "https://example.org/a"),
+        ("git@gitlab.com:alice/wake.git", None),
+        ("/home/alice/wake", None),
+        ("https://example.org:port/a", None),
+        ("", None),
+    ]:
+        assert calkit.git.get_web_url(url) == web_url
 
 
 def test_get_web_file_url() -> None:

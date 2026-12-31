@@ -1,10 +1,13 @@
 /**
- * Boxes around what's wrong with what a LaTeX document shows from its
- * project, drawn on the pages of a pdf.js viewer.
+ * Boxes around what a LaTeX document shows from its project, and what's
+ * wrong with it, drawn on the pages of a pdf.js viewer.
  */
 import { el } from "./ui";
 
-/** Where a problem lands in the PDF, in points from the page's top left. */
+/**
+ * Where a problem, or a component, lands in the PDF, in points from the
+ * page's top left.
+ */
 export interface PdfBox {
   page: number;
   h: number;
@@ -20,6 +23,14 @@ export interface PdfBox {
   textLeft?: number;
   /** A value as shown, to box it rather than its whole line. */
   text?: string;
+  /** Boxed only to show it comes from the project, with nothing wrong. */
+  component?: boolean;
+  /** Typed, rather than shown from the project, boxed like a component. */
+  typed?: boolean;
+  /** Out of date, rather than wrong, so in amber. */
+  warning?: boolean;
+  /** Which of the document's items it's for, to say what's under a point. */
+  item?: number;
 }
 
 /**
@@ -114,9 +125,79 @@ function findValueRect(
 }
 
 /**
+ * Where a box goes on its page, in points: a figure at the size its
+ * options give it, and a value around its text, with a little room.
+ */
+function getPlacedRect(
+  page: HTMLElement,
+  box: PdfBox,
+  scale: number,
+): { h: number; v: number; width: number; height: number; pad: number } {
+  let placed = { h: box.h, v: box.v, width: box.width, height: box.height };
+  if (box.options !== undefined) {
+    const width = getFigureWidth(box, page.clientWidth / scale);
+    placed = { ...placed, width, height: (box.height * width) / box.width };
+  } else if (box.text) {
+    placed = findValueRect(page, box, scale) ?? placed;
+  }
+  return { ...placed, pad: box.text ? 2 : 0 };
+}
+
+/**
+ * The box a point in the window is in, as it's drawn, whether or not it
+ * is, and the smallest if it's in several, e.g., a value's rather than its
+ * table's.
+ */
+export function findPdfBoxAt(
+  boxes: PdfBox[],
+  clientX: number,
+  clientY: number,
+): PdfBox | null {
+  for (const page of document.querySelectorAll<HTMLElement>(
+    ".pdfViewer .page[data-page-number]",
+  )) {
+    const bounds = page.getBoundingClientRect();
+    const scale = parseFloat(
+      getComputedStyle(page).getPropertyValue("--scale-factor"),
+    );
+    if (
+      clientX < bounds.left ||
+      clientX > bounds.right ||
+      clientY < bounds.top ||
+      clientY > bounds.bottom ||
+      !Number.isFinite(scale)
+    ) {
+      continue;
+    }
+    const number = Number(page.dataset.pageNumber);
+    const h = (clientX - bounds.left - page.clientLeft) / scale;
+    const v = (clientY - bounds.top - page.clientTop) / scale;
+    let best: { box: PdfBox; area: number } | null = null;
+    for (const box of boxes) {
+      if (box.page !== number) {
+        continue;
+      }
+      const { pad, ...placed } = getPlacedRect(page, box, scale);
+      const area = (placed.width + 2 * pad) * (placed.height + 2 * pad);
+      if (
+        h >= placed.h - pad &&
+        h <= placed.h + placed.width + pad &&
+        v >= placed.v - placed.height - pad &&
+        v <= placed.v + pad &&
+        (!best || area < best.area)
+      ) {
+        best = { box, area };
+      }
+    }
+    return best?.box ?? null;
+  }
+  return null;
+}
+
+/**
  * Put a red box around each error on the PDF's pages, with a dot beside
  * it in the margin that says what's wrong on hover and goes to it in the
- * editor on a click.
+ * editor on a click, and a plain one around each component without one.
  *
  * pdf.js clears a page it redraws, e.g., on zooming, so this runs whenever
  * the viewer changes, and leaves a page alone that already has its boxes.
@@ -135,6 +216,12 @@ export function placePdfBoxes(
       .calkit-pdf-box { position: absolute; border: 2px solid #e5484d;
         border-radius: 2px; box-sizing: border-box; pointer-events: none;
         z-index: 5; }
+      .calkit-pdf-box.calkit-pdf-component { border: 2px dashed #009688;
+        background: rgba(0, 150, 136, 0.06); }
+      .calkit-pdf-box.calkit-pdf-component.calkit-pdf-typed {
+        border-color: #d97706; background: rgba(217, 119, 6, 0.08); }
+      .calkit-pdf-box.calkit-pdf-warning { border-color: #d97706; }
+      .calkit-pdf-tag.calkit-pdf-warning { background: #d97706; }
       .calkit-pdf-tag { position: absolute; display: flex; align-items: center; gap: 4px;
         height: 16px; min-width: 16px; padding: 0 5px; box-sizing: border-box;
         border: none; border-radius: 8px; background: #e5484d; color: #fff;
@@ -159,7 +246,17 @@ export function placePdfBoxes(
     // Values are found in the text layer, which comes after the page
     const texts = page.querySelector(".textLayer span") ? "t" : "";
     const signature = `${scale}|${texts}|${wanted
-      .map((box) => [box.h, box.v, box.width, box.height].join(","))
+      .map((box) =>
+        [
+          box.h,
+          box.v,
+          box.width,
+          box.height,
+          box.component ? "c" : "",
+          box.typed ? "t" : "",
+          box.warning ? "w" : "",
+        ].join(","),
+      )
       .join(";")}`;
     const existing = page.querySelectorAll(":scope > .calkit-pdf-box");
     if (
@@ -173,22 +270,33 @@ export function placePdfBoxes(
       .querySelectorAll(":scope > .calkit-pdf-tag")
       .forEach((node) => node.remove());
     page.dataset.calkitBoxes = signature;
-    const pageWidth = page.clientWidth / scale;
     // Dots already in the margin, by height, so ones on a line go in a row
     const dots = new Map<number, number>();
     for (const box of wanted) {
-      let placed = { h: box.h, v: box.v, width: box.width, height: box.height };
-      if (box.options !== undefined) {
-        const width = getFigureWidth(box, pageWidth);
-        placed = { ...placed, width, height: (box.height * width) / box.width };
-      } else if (box.text) {
-        placed = findValueRect(page, box, scale) ?? placed;
+      const { pad, ...placed } = getPlacedRect(page, box, scale);
+      const outline = el("div", {
+        class: box.component
+          ? `calkit-pdf-box calkit-pdf-component${
+              box.typed ? " calkit-pdf-typed" : ""
+            }`
+          : `calkit-pdf-box${box.warning ? " calkit-pdf-warning" : ""}`,
+      });
+      const top = (placed.v - placed.height - pad) * scale;
+      Object.assign(outline.style, {
+        left: `${(placed.h - pad) * scale}px`,
+        top: `${top}px`,
+        width: `${(placed.width + 2 * pad) * scale}px`,
+        height: `${(placed.height + 2 * pad) * scale}px`,
+      });
+      // Hovering it shows its card, as for anything else on the PDF
+      if (box.component) {
+        page.append(outline);
+        continue;
       }
-      const pad = box.text ? 2 : 0;
       const tag = el(
         "button",
         {
-          class: "calkit-pdf-tag",
+          class: `calkit-pdf-tag${box.warning ? " calkit-pdf-warning" : ""}`,
           title: `${box.message}. Click to show it in the editor.`,
           onClick: () => onClick(box),
         },
@@ -197,14 +305,6 @@ export function placePdfBoxes(
           el("span", { class: "calkit-pdf-message", text: box.message }),
         ],
       );
-      const outline = el("div", { class: "calkit-pdf-box" });
-      const top = (placed.v - placed.height - pad) * scale;
-      Object.assign(outline.style, {
-        left: `${(placed.h - pad) * scale}px`,
-        top: `${top}px`,
-        width: `${(placed.width + 2 * pad) * scale}px`,
-        height: `${(placed.height + 2 * pad) * scale}px`,
-      });
       // In the margin beside the line, off the text, expanding leftward
       const row = Math.round(top / 8);
       const n = dots.get(row) ?? 0;

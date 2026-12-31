@@ -7,7 +7,7 @@ import os
 import shutil
 import socket
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -43,7 +43,7 @@ UPLOAD_URL_EXPIRES = 900
 # its own folder within the storage root so other kinds can be added
 # alongside it without touching every deployment's config
 DVC_DATA_DIR = "data"
-# Figures held only until Google Slides has copied them
+# Figures held only until Google Slides or Docs has copied them
 GOOGLE_SLIDES_FIGURES_DIR = "google-slides-figures"
 STORAGE_USAGE_CACHE_TTL_SECONDS = 300
 STORAGE_USAGE_CACHE_MAXSIZE = 2048
@@ -174,6 +174,7 @@ def make_data_fpath(
     idx: str,
     md5: str,
     legacy: bool = False,
+    folder: str | None = None,
 ) -> str:
     """Make a data file path for a given owner, project, index, and md5 hash.
 
@@ -183,10 +184,13 @@ def make_data_fpath(
     The legacy flag allows generating paths in the old format
     (without 'files/md5/') for backward compatibility with existing data.
     New uploads should use the new format.
+
+    ``folder`` is used rather than the project's name, if given, e.g., from
+    ``get_own_folder_name``.
     """
     # A subproject's objects are its top superproject's, as in
     # ProjectStorage.make_project_path, e.g., 'paper~figs' -> 'paper'
-    project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
+    project_name = folder or project_name.split(SUBPROJECT_SEP, 1)[0]
     prefix = get_data_prefix_for_owner(owner_name, lowercase=not legacy)
     if legacy:
         return f"{prefix}/{project_name}/{idx}/{md5}"
@@ -379,6 +383,8 @@ class ProjectStorage:
     resource: "StorageResource | None" = None
     # Owner's credential for the backend, when the hub holds one
     token: str | None = None
+    # Used rather than the project's name, from ``get_own_folder_name``
+    folder: str | None = None
     bucket: str | None = field(init=False, default=None)
     is_dedicated: bool = field(init=False, default=False)
 
@@ -394,7 +400,7 @@ class ProjectStorage:
     ) -> str:
         # A subproject's objects are its top superproject's, since it
         # shares that project's DVC storage, e.g., 'paper~figs' -> 'paper'
-        project_name = project_name.split(SUBPROJECT_SEP, 1)[0]
+        project_name = self.folder or project_name.split(SUBPROJECT_SEP, 1)[0]
         base = (
             self.data_prefix
             if self.is_dedicated
@@ -608,6 +614,63 @@ def get_storage_project(session: "Session", project: "Project") -> "Project":
     return project.root
 
 
+def get_own_folder_name(project: "Project") -> str | None:
+    """Get the name of the folder a nested submodule's DVC objects go in.
+
+    It's a repo of its own, with its own readers, so its objects are kept
+    apart from its superproject's. Other projects' are under their top-level
+    project's name, so this is ``None`` for them.
+
+    It's named for the top-level project and the submodule's repo, e.g.,
+    ``paper~someone~solver``, so it's found again if the submodule is
+    deleted from the hub and nested again.
+    """
+    from app.github import parse_github_repo
+
+    nested: Project | None = project
+    while nested is not None and nested.superproject_id is not None:
+        if nested.path is None:
+            repo = parse_github_repo(nested.git_repo_url) or nested.id.hex
+            # Not a name a project can have
+            return SUBPROJECT_SEP.join(
+                [nested.root.address.lower(), *repo.split("/")]
+            )
+        nested = nested.superproject
+    return None
+
+
+def use_own_folder(
+    storage: ProjectStorage, project: "Project"
+) -> ProjectStorage:
+    """Get storage with a project's objects in its own folder, if it has
+    one.
+    """
+    folder = get_own_folder_name(project)
+    if folder is None or storage.is_dedicated:
+        return storage
+    return replace(storage, folder=folder)
+
+
+def get_nested_submodules(
+    session: "Session", project: "Project"
+) -> list["Project"]:
+    """Get the submodules nested at any depth under a project."""
+    from sqlmodel import select
+
+    from app.models import Project
+
+    nested = []
+    queue = [project]
+    while queue:
+        parent = queue.pop()
+        children = session.exec(
+            select(Project).where(Project.superproject_id == parent.id)
+        ).all()
+        nested += [child for child in children if child.path is None]
+        queue += children
+    return nested
+
+
 def get_project_storage_locations(
     session: "Session", project: "Project"
 ) -> list[ProjectStorage]:
@@ -619,9 +682,13 @@ def get_project_storage_locations(
     Storage that can't be reached right now, e.g., because the account that
     connected it disconnected Hugging Face, is skipped so everything else
     stays readable. New objects go to ``get_project_storage``.
+
+    A nested submodule's own folders come first, then its superproject's,
+    which has the objects pushed before it had its own.
     """
     from fastapi import HTTPException
 
+    requested = project
     project = get_storage_project(session, project)
     resources = []
     if project.dvc_storage is not None:
@@ -642,8 +709,25 @@ def get_project_storage_locations(
             )
     internal = get_internal_storage()
     if project.dvc_storage is None:
-        return [internal] + storage_locations
-    return storage_locations + [internal]
+        storage_locations.insert(0, internal)
+    else:
+        storage_locations.append(internal)
+    if get_own_folder_name(requested) is None:
+        return storage_locations
+    # Storage dedicated to its superproject has no folder for it, so its new
+    # objects are in the hub's own
+    own = [
+        use_own_folder(st, requested)
+        for st in storage_locations
+        if not st.is_dedicated or project.id == requested.id
+    ]
+    if (
+        project.id != requested.id
+        and project.dvc_storage is not None
+        and project.dvc_storage.project_id is not None
+    ):
+        own.insert(0, own.pop())
+    return own + [st for st in storage_locations if st not in own]
 
 
 def get_project_storage(
@@ -654,10 +738,18 @@ def get_project_storage(
     Unlike reads, this fails if that storage can't be reached, rather than
     putting objects somewhere else.
     """
+    requested = project
     project = get_storage_project(session, project)
-    if project.dvc_storage is None:
-        return get_internal_storage()
-    return get_resource_storage(session, project.dvc_storage)
+    resource = project.dvc_storage
+    # Access to dedicated storage can cover all of it, so a nested submodule
+    # doesn't share its superproject's
+    if resource is None or (
+        resource.project_id is not None
+        and project.id != requested.id
+        and get_own_folder_name(requested) is not None
+    ):
+        return use_own_folder(get_internal_storage(), requested)
+    return use_own_folder(get_resource_storage(session, resource), requested)
 
 
 def find_project_object(
@@ -717,17 +809,49 @@ def set_project_bucket_visibility(
     return len(targets)
 
 
-def delete_project_objects(project: "Project") -> None:
-    """Delete a project's DVC objects from the hub's own storage.
+def get_nested_folder_paths(
+    storage: ProjectStorage, owner_name: str, project_name: str
+) -> list[str]:
+    """Get the paths of the folders submodules nested in a top-level project
+    have in a storage, including any that aren't on the hub anymore.
+    """
+    base = storage.make_project_path(owner_name, project_name)
+    owner_dir, name = base.rsplit("/", 1)
+    try:
+        paths = storage.fs.ls(owner_dir, detail=False, refresh=True)
+    except FileNotFoundError:
+        return []
+    return [
+        path
+        for path in paths
+        if path.rstrip("/")
+        .rsplit("/", 1)[-1]
+        .startswith(f"{name}{SUBPROJECT_SEP}")
+    ]
+
+
+def delete_project_objects(session: "Session", project: "Project") -> None:
+    """Delete a project's DVC objects from the hub's own storage, and for a
+    top-level project, those of submodules nested in it, now or before.
 
     The hub never deletes anything from connected storage, e.g., an HF
     bucket. Its owner does that with the service.
     """
     owner_name = project.owner_account_name
-    target = get_internal_storage()
+    target = use_own_folder(get_internal_storage(), project)
     base = target.make_project_path(owner_name, project.address)
-    if target.fs.exists(base):
-        target.fs.rm(base, recursive=True)
+    bases = [base]
+    if target.folder is None:
+        bases += get_nested_folder_paths(target, owner_name, project.address)
+    elif any(
+        other.id != project.id and get_own_folder_name(other) == target.folder
+        for other in get_nested_submodules(session, project.root)
+    ):
+        # Nested somewhere else in the top-level project too
+        return
+    for path in bases:
+        if target.fs.exists(path):
+            target.fs.rm(path, recursive=True)
     invalidate_storage_usage_cache(owner_name)
 
 
@@ -794,6 +918,36 @@ def get_resource_projects(
     )
 
 
+def get_folders_to_copy(
+    session: "Session", resource: "StorageResource"
+) -> list[tuple["Project", str | None]]:
+    """Get every folder with objects in a storage resource, each as a project
+    using it and the folder's name, or ``None`` if it's the project's.
+
+    That includes those of submodules nested in a project, unless the
+    storage is dedicated to it.
+    """
+    found: dict[tuple[str, str], tuple[Project, str | None]] = {}
+    for project in get_resource_projects(session, resource):
+        nested = (
+            get_nested_submodules(session, project)
+            if resource.project_id is None
+            else []
+        )
+        for used_by in [project, *nested]:
+            folder = get_own_folder_name(used_by)
+            key = (used_by.owner_account_name, folder or used_by.root.address)
+            found.setdefault(key, (used_by, folder))
+        # One that chose the storage itself may have used the shared folder
+        if (
+            get_own_folder_name(project) is not None
+            and resource.project_id is None
+        ):
+            key = (project.owner_account_name, project.root.address)
+            found.setdefault(key, (project, None))
+    return list(found.values())
+
+
 def get_project_object_sizes(
     target: ProjectStorage, owner_name: str, project_name: str
 ) -> dict[str, int]:
@@ -819,10 +973,11 @@ def get_resource_gb_to_copy(
     """Get how many GB of each owner account's projects in a storage
     resource aren't in the hub's own storage yet.
     """
-    source = get_resource_storage(session, resource)
-    internal = get_internal_storage()
+    resource_storage = get_resource_storage(session, resource)
     needed: dict[str, float] = {}
-    for project in get_resource_projects(session, resource):
+    for project, folder in get_folders_to_copy(session, resource):
+        source = replace(resource_storage, folder=folder)
+        internal = replace(get_internal_storage(), folder=folder)
         owner_name = project.owner_account_name
         copied = get_project_object_sizes(
             internal, owner_name, project.address
@@ -847,12 +1002,14 @@ def copy_resource_to_internal(
     """
     import tempfile
 
-    internal = get_internal_storage()
     n_copied = 0
-    for project in get_resource_projects(session, resource):
+    for project, folder in get_folders_to_copy(session, resource):
+        internal = replace(get_internal_storage(), folder=folder)
         owner_name = project.owner_account_name
         project_name = project.address
-        source = get_resource_storage(session, resource)
+        source = replace(
+            get_resource_storage(session, resource), folder=folder
+        )
         copied = get_project_object_sizes(internal, owner_name, project_name)
         for path, size in get_project_object_sizes(
             source, owner_name, project_name
@@ -862,7 +1019,9 @@ def copy_resource_to_internal(
             # This can outlast a token, so get a current one for each object,
             # though S3's keys don't expire
             if resource.kind != "s3-bucket":
-                source = get_resource_storage(session, resource)
+                source = replace(
+                    get_resource_storage(session, resource), folder=folder
+                )
             dest = internal.make_project_path(owner_name, project_name, path)
             # Uploaded once complete, so a failed read can't leave part of it
             with tempfile.NamedTemporaryFile() as tmp:
@@ -1008,7 +1167,8 @@ def claim_project_folder(
         project.owner_account_name, project.address
     )
     marker = f"{path}/{PROJECT_FILE}"
-    project_id = str(project.id)
+    # A submodule's own folder is its repo's, however it's nested
+    claimed_by = storage.folder or str(project.id)
     names = None
     # Twice, since a folder moved to the trash since its ID was cached is
     # only found to be gone by trying
@@ -1019,12 +1179,12 @@ def claim_project_folder(
         except FileNotFoundError:
             continue
     if names is not None and PROJECT_FILE in names:
-        if fs.cat_file(marker).decode().strip() != project_id:
+        if fs.cat_file(marker).decode().strip() != claimed_by:
             raise FolderTakenError(path)
     elif names and not adopt:
         raise FolderTakenError(path)
     else:
-        fs.pipe_file(marker, project_id.encode())
+        fs.pipe_file(marker, claimed_by.encode())
 
 
 def folder_is_writable(storage: ProjectStorage, project: "Project") -> bool:

@@ -9,14 +9,17 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import git
 import pytest
+import typer
 
 import calkit
 import calkit.conda
 import calkit.environments
 import calkit.fonts
+from calkit.export import GIMP, INKSCAPE
 
 
 def engine_records_build_digests() -> bool:
@@ -590,6 +593,179 @@ def test_check_reqs(tmp_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code != 0
     assert "environment 'script.py': app 'uv' not found" in result.output
     assert result.output.count("App 'uv' is not installed") == 1
+    # The app a stage's kind runs in its environment, e.g., Inkscape in a
+    # Docker one, is asked for there, once, after checking the environment
+    env_checks: list[str] = []
+    versions = {("inkscape", "img"): "1.4.2"}
+    missing_apps: set[str] = set()
+    monkeypatch.setattr(
+        calkit.core,
+        "check_dep_exists",
+        lambda name, *args, **kwargs: name not in missing_apps,
+    )
+    monkeypatch.setattr(
+        "calkit.cli.check.check_environment",
+        lambda env_name, **kwargs: env_checks.append(env_name),
+    )
+    for exporter in (INKSCAPE, GIMP):
+        monkeypatch.setattr(
+            exporter,
+            "version",
+            lambda env_name=None, name=exporter.name: versions.get(
+                (name, env_name)
+            ),
+        )
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {"img": {"kind": "docker", "image": "ink"}},
+                "pipeline": {
+                    "stages": {
+                        name: {
+                            "kind": kind,
+                            "source_path": source,
+                            "environment": env_name,
+                            "outputs": [f"{name}.png"],
+                        }
+                        for name, kind, source, env_name in [
+                            ("fig", "inkscape-export", "fig.svg", "img"),
+                            ("fig2", "inkscape-export", "fig2.svg", "img"),
+                            ("sys", "inkscape-export", "sys.svg", "_system"),
+                            ("photo", "gimp-export", "photo.xcf", "img"),
+                        ]
+                    }
+                },
+            },
+            f,
+        )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    for heading, line in [
+        ("stage 'fig'", "inkscape: 1.4.2 in environment 'img'"),
+        ("stage 'fig2'", "inkscape: checked above"),
+        ("stage 'photo'", "app 'gimp' not found in environment 'img'"),
+    ]:
+        assert (
+            f"Checking requirements of {heading}\n  {line}\n" in result.output
+        )
+    assert "Checking requirements of stage 'sys'\n  inkscape: " in (
+        result.output
+    )
+    assert "stage 'photo': app 'gimp' not found in environment 'img'" in (
+        result.output
+    )
+    assert "stage 'fig" not in result.output.split("doesn't meet")[1]
+    assert env_checks == ["img"]
+    versions["gimp", "img"] = "3.0.4"
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code == 0, result.output
+    assert "gimp: 3.0.4 in environment 'img'" in result.output
+    # One is checked alone by its name, however it's cased, wherever it's
+    # declared or implied, e.g., Git, which every project needs
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "Inkscape"])
+    assert result.exit_code == 0, result.output
+    assert "inkscape: 1.4.2 in environment 'img'" in result.output
+    assert "Checking requirements of stage 'sys'" in result.output
+    for other in ("gimp", "docker", "git", "stage 'photo'", "the project"):
+        assert other not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "git"])
+    assert result.exit_code == 0, result.output
+    assert "Checking requirements of the project\n  git: " in result.output
+    assert "stage" not in result.output
+    versions.pop(("gimp", "img"))
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "gimp"])
+    assert result.exit_code != 0
+    assert "stage 'photo': app 'gimp' not found in environment 'img'" in (
+        result.output
+    )
+    assert "inkscape" not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "nope"])
+    assert result.exit_code != 0
+    assert "No requirement named 'nope'" in result.output
+    assert "Checking requirements" not in result.output
+    # Several can be named, and each nothing has is said
+    result = CliRunner().invoke(
+        calkit_app, ["check", "reqs", "git", "Inkscape", "a", "b"]
+    )
+    assert result.exit_code != 0
+    assert "Checking requirements of the project\n  git: " in result.output
+    assert "inkscape: 1.4.2 in environment 'img'" in result.output
+    assert "No requirement named 'a', 'b'" in result.output
+    # With an environment, each is an app looked for in it, whether or not
+    # anything requires it, by its name as cased
+    env_checks.clear()
+    asked: list[tuple[str, str | None]] = []
+    versions_said = {"Rscript": "Rscript (R) version 4.5.1"}
+    with patch.object(
+        calkit.core,
+        "get_dep_version",
+        lambda name, env_name=None: (
+            asked.append((name, env_name)) or versions_said.get(name)
+        ),
+    ):
+        result = CliRunner().invoke(
+            calkit_app, ["check", "reqs", "Rscript", "sh", "-e", "img"]
+        )
+        assert result.exit_code != 0
+        assert (
+            "Checking apps in environment 'img'\n"
+            "  Rscript: 4.5.1 in environment 'img'\n"
+            "  app 'sh' not found in environment 'img', or it doesn't say "
+            "its version\n"
+        ) in result.output
+        assert "Checking requirements" not in result.output
+        assert asked == [("Rscript", "img"), ("sh", "img")]
+        assert env_checks == ["img"]
+        result = CliRunner().invoke(
+            calkit_app, ["check", "reqs", "Rscript", "--env", "img"]
+        )
+        assert result.exit_code == 0, result.output
+    for args, error in [
+        (["-e", "img"], "--env needs a name"),
+        (["sh", "-e", "nope"], "Environment 'nope' not found"),
+    ]:
+        result = CliRunner().invoke(calkit_app, ["check", "reqs", *args])
+        assert result.exit_code != 0
+        assert error in result.output
+    # An environment that fails its check is what's wrong, and one that
+    # can't be built here, e.g., without Docker, isn't asked
+    monkeypatch.setattr(
+        "calkit.cli.check.check_environment", Mock(side_effect=typer.Exit(1))
+    )
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "stage 'fig': environment 'img' failed its check" in result.output
+    assert "not found in environment" not in result.output
+    missing_apps.add("docker")
+    result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+    assert result.exit_code != 0
+    assert "environment 'img': app 'docker' not found" in result.output
+    assert "failed its check" not in result.output
+    # Nor is one a switch picks, or whose app the stage or the project
+    # declares, and Git is checked by name alongside what's declared
+    with open("calkit.yaml") as f:
+        ck_info = calkit.ryaml.load(f)
+    ck_info["environments"]["pick"] = {
+        "kind": "switch",
+        "switch": [{"use": "img"}],
+    }
+    ck_info["pipeline"]["stages"]["fig2"]["environment"] = "pick"
+    ck_info["pipeline"]["stages"]["photo"]["requirements"] = ["docker"]
+    for project_requirements, where in [
+        ([], "stage 'photo'"),
+        (["docker"], "the project"),
+    ]:
+        ck_info["requirements"] = project_requirements
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+        result = CliRunner().invoke(calkit_app, ["check", "reqs"])
+        assert result.exit_code != 0
+        assert f"{where}: app 'docker' not found" in result.output
+        assert "failed its check" not in result.output
+    result = CliRunner().invoke(calkit_app, ["check", "reqs", "docker", "git"])
+    assert result.exit_code != 0
+    assert "the project: app 'docker' not found" in result.output
+    assert "\n  git: " in result.output
     # With --install, what's missing is installed without asking, e.g., a
     # font, for the user
     if sys.platform == "win32":
@@ -1276,7 +1452,10 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
     """Stand in for a Docker host with the given ``platform.machine()``.
 
     Pulling an image gives the architecture it's pulled for, as Docker
-    does, so what ends up locked says which one was asked for.
+    does, so what ends up locked says which one was asked for. With
+    ``state["host_variant"]``, the name also holds this machine's image, as
+    the containerd image store can, which is what inspecting it without a
+    platform describes.
     """
     import platform
 
@@ -1291,13 +1470,23 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
         }
 
     host_arch = calkit.environments.get_docker_arch
-    state: dict = {"local": None, "pulls": [], "remote_asked": 0}
+    state: dict = {
+        "local": None,
+        "pulls": [],
+        "remote_asked": 0,
+        "host_variant": False,
+    }
 
     def pull(ref: str, platform: str | None = None) -> bool:
         state["pulls"].append((ref, platform))
         arch = calkit.environments.get_docker_platform_arch(platform)
         state["local"] = identity(arch or host_arch())
         return True
+
+    def inspect(ref: str, platform: str | None = None) -> dict | None:
+        if platform is None and state["host_variant"] and state["local"]:
+            return identity(host_arch())
+        return state["local"]
 
     def remote_locks(ref: str) -> dict:
         state["remote_asked"] += 1
@@ -1308,9 +1497,7 @@ def _fake_docker_host(monkeypatch: pytest.MonkeyPatch, machine: str) -> dict:
 
     monkeypatch.setattr(platform, "machine", lambda: machine)
     monkeypatch.setattr(calkit.docker, "ensure_ready", lambda **_: None)
-    monkeypatch.setattr(
-        calkit.docker, "inspect_image_for_lock", lambda ref: state["local"]
-    )
+    monkeypatch.setattr(calkit.docker, "inspect_image_for_lock", inspect)
     monkeypatch.setattr(calkit.docker, "pull_image_with_login", pull)
     monkeypatch.setattr(calkit.docker, "tag_image", lambda src, dst: True)
     monkeypatch.setattr(
@@ -1380,6 +1567,17 @@ def test_check_docker_env_locks_its_pinned_platform(
     with open(lock_fpath, "rb") as f:
         assert f.read() == lock_bytes
     assert os.listdir(".calkit/env-locks/main") == [f"{arch}.json"]
+    # It's the pinned platform's image that's checked against the lock, even
+    # where the name also holds this machine's
+    state["host_variant"] = True
+    state["local"] = None
+    env_docker.check("main", env)
+    assert state["pulls"][-1] == ("example/img@sha256:" + "a" * 64, platform)
+    n_pulls = len(state["pulls"])
+    env_docker.check("main", env)
+    assert len(state["pulls"]) == n_pulls
+    with open(lock_fpath, "rb") as f:
+        assert f.read() == lock_bytes
 
 
 def test_check_docker_env_keeps_locks_without_the_pinned_platform_image(
@@ -2427,6 +2625,27 @@ def test_check_stage_runs(tmp_dir):
     assert "f" in calkit.read_stage_runs()
     assert calkit.read_stage_runs()["a"] == a_run
     subprocess.check_call(check)
+    # An iterated one whose items compile to stages of their own is skipped
+    # the same way
+    for name in ["x", "y"]:
+        with open(f"f-{name}.txt", "w") as f:
+            f.write("trained elsewhere\n")
+        with open(f"f-{name}-outputs.txt", "w") as f:
+            f.write(f"f-{name}.txt\n")
+    ck_info["pipeline"]["stages"]["f"] = {
+        "kind": "shell-command",
+        "command": "echo f > f-{n}.txt",
+        "environment": "_system",
+        "iterate_over": [{"arg_name": "n", "values": ["x", "y"]}],
+        "outputs": [{"kind": "list-file", "path": "f-{n}-outputs.txt"}],
+        "frozen": True,
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    assert "f[x]" in calkit.dvc.read_lock_stages()
+    assert "f[x]" not in calkit.read_stage_runs()
+    subprocess.check_call(check)
     del ck_info["pipeline"]["stages"]["f"]
     with open("calkit.yaml", "w") as f:
         calkit.ryaml.dump(ck_info, f)
@@ -2869,6 +3088,234 @@ def test_check_references(tmp_dir):
     )
     assert result.returncode != 0
     assert "ghost" in result.stdout + result.stderr
+
+
+def test_check_document_values(tmp_dir: Path) -> None:
+    def run_json(*args: str) -> list[dict]:
+        out = subprocess.run(
+            ["calkit", "check", "document", "values", "--json", *args],
+            capture_output=True,
+            text=True,
+        )
+        return json.loads(out.stdout)
+
+    os.makedirs(".calkit/notebooks/outputs/fit.ipynb")
+    with open(".calkit/notebooks/outputs/fit.ipynb/values.json", "w") as f:
+        json.dump(
+            {
+                "slope": 0.5609,
+                "serr": 0.0543,
+                "n": 41,
+                "other_slope": 0.5609,
+            },
+            f,
+        )
+    os.makedirs("results")
+    with open("results/summary.json", "w") as f:
+        json.dump(
+            {"peak": {"rate": 1250.57, "unc": 235.85}, "mean": 868.37}, f
+        )
+    calkit.ryaml.dump(
+        {
+            "publications": [
+                {"path": "paper/main.pdf", "kind": "journal-article"}
+            ],
+            "pipeline": {
+                "stages": {
+                    "fit": {
+                        "kind": "jupyter-notebook",
+                        "notebook_path": "fit.ipynb",
+                        "cell_outputs": [
+                            {
+                                "kind": "value",
+                                "cell_id": "a",
+                                "variable_name": "slope",
+                            }
+                        ],
+                    },
+                    "summarize": {
+                        "kind": "python-script",
+                        "script_path": "summarize.py",
+                        "outputs": ["results/summary.json", "results/b.json"],
+                    },
+                    "build-paper": {
+                        "kind": "latex",
+                        "target_path": "paper/main.tex",
+                    },
+                }
+            },
+        },
+        Path("calkit.yaml"),
+    )
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "The slope is 0.56 $\\pm$ 0.05, from 41 windows.\n"
+            "Emissions peaked at 1,250 $\\pm$ 235 in 2026.\n"
+            "A permit allows 47, see Fig.~2.\n"
+            "\\input{results}\n"
+            "\\end{document}\n"
+        )
+    with open("paper/results.tex", "w") as f:
+        f.write("The mean was 868.\n")
+    # With no path, every LaTeX document is checked, and typed values fail
+    result = subprocess.run(
+        ["calkit", "check", "doc", "values"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"COLUMNS": "200"},
+    )
+    assert result.returncode == 1
+    assert "Mismatch" in result.stdout
+    assert "235.85, which rounds to 236" in result.stdout
+    assert (
+        "0 values read with \\ckvalue or \\ckrefval, 7 typed" in result.stdout
+    )
+    assert (
+        "Of 7 typed values, 4 match one pipeline value, 1 match ambiguously, "
+        "1 nearly match, and 1 match none."
+    ) in result.stdout
+    assert "\\ckvalue[.2f]{fit.ipynb}{slope}" in result.stdout
+    assert "paper/results.tex:1:14" in result.stdout
+    assert "Not built yet, so not matched against: results/b.json" in (
+        result.stdout
+    )
+    # With no check named, every document check runs
+    for name in ["doc", "document"]:
+        every = subprocess.run(
+            ["calkit", "check", name],
+            capture_output=True,
+            text=True,
+            env=os.environ | {"COLUMNS": "200"},
+        )
+        assert every.returncode == 1
+        assert every.stdout == result.stdout
+    # A publication's PDF is checked through the source it's built from
+    out = subprocess.run(
+        ["calkit", "check", "document", "values", "paper/main.pdf", "--json"],
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 1
+    (check,) = json.loads(out.stdout)
+    assert check["document"] == "paper/main.tex"
+    assert check["sources"] == ["paper/main.tex", "paper/results.tex"]
+    numbers = {n["text"]: n for n in check["numbers"]}
+    assert list(numbers) == ["0.56", "0.05", "41", "1,250", "235", "47", "868"]
+    assert numbers["0.56"]["status"] == "matches"
+    # An uncertainty beside a matched value matches from the same file
+    assert numbers["0.05"]["suggestion"] == "\\ckvalue[.2f]{fit.ipynb}{serr}"
+    assert numbers["41"]["suggestion"] == "\\ckvalue[d]{fit.ipynb}{n}"
+    assert numbers["1,250"]["suggestion"] == (
+        "\\ckvalue[round-mode=figures,round-precision=3]"
+        "{results/summary.json}{peak.rate}"
+    )
+    assert numbers["235"]["status"] == "mismatch"
+    assert numbers["235"]["shown"] == "236"
+    assert numbers["47"]["status"] == "no-source"
+    assert numbers["868"]["candidates"][0]["key"] == "mean"
+    # Checking reproducibility counts them too, without failing for them
+    result = subprocess.run(
+        ["calkit", "check", "repro", "--offline"],
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        "Values in LaTeX documents with no defined origin: 7 (worth a look) "
+        "[-c document-values]"
+    ) in result.stdout
+    result = subprocess.run(
+        ["calkit", "check", "repro", "--offline", "-c", "doc-values"],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"COLUMNS": "200"},
+    )
+    assert "235.85, which rounds to 236" in result.stdout
+    # Only clear matches are replaced: 41 could be a count by chance
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    with open("paper/main.tex", "w") as f:
+        f.write(tex.replace("235", "236"))
+    result = subprocess.run(
+        ["calkit", "fix", "doc", "values"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "Replaced with \\ckvalue (3)" in result.stdout
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    assert "\\usepackage{calkit}\n\\begin{document}" in tex
+    assert ("The slope is 0.56 $\\pm$ 0.05, from 41 windows.") in tex
+    assert "\\ckvalue[.0f]{results/summary.json}{peak.unc} in 2026" in tex
+    with open("paper/results.tex") as f:
+        assert f.read() == (
+            "The mean was \\ckvalue[.0f]{results/summary.json}{mean}.\n"
+        )
+    (check,) = run_json()
+    assert [n["text"] for n in check["numbers"]] == [
+        "0.56",
+        "0.05",
+        "41",
+        "47",
+    ]
+    with open("paper/main.tex") as f:
+        tex = f.read()
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            tex.replace(
+                "\\end{document}",
+                "A factor of 4 and denominator $12$.\n\\end{document}",
+            )
+        )
+    included = run_json()[0]
+    assert "4" in [n["text"] for n in included["numbers"]]
+    assert "12" in [n["text"] for n in included["numbers"]]
+    ignored_math = run_json(
+        "--ignore-math-integers", "--ignore-small-integers"
+    )[0]
+    assert "4" not in [n["text"] for n in ignored_math["numbers"]]
+    assert "12" not in [n["text"] for n in ignored_math["numbers"]]
+    # It passes once everything is read or ignored
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "We chose 0.05. % calkit: ignore\n"
+            "\\input{results}\n"
+            "\\end{document}\n"
+        )
+    result = subprocess.run(
+        ["calkit", "check", "document", "values"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert (
+        "1 values read with \\ckvalue or \\ckrefval, 0 typed" in result.stdout
+    )
+    # Only LaTeX can be checked, and without a path there must be a
+    # document to check
+    with open("notes.md", "w") as f:
+        f.write("0.56\n")
+    result = subprocess.run(
+        ["calkit", "check", "document", "values", "notes.md"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Can only check LaTeX documents" in result.stderr
+    calkit.ryaml.dump({}, Path("calkit.yaml"))
+    result = subprocess.run(
+        ["calkit", "check", "document", "values"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "No LaTeX documents" in result.stderr
 
 
 def test_check_storage_stage_output_dvc_file(tmp_dir):

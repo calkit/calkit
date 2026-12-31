@@ -90,7 +90,10 @@ def create_bibtex(
 
 
 def create_release_readme(
-    release_kind: str, name: str, git_rev: str, title: str | None = None
+    release_kind: str | None,
+    name: str,
+    git_rev: str,
+    title: str | None = None,
 ) -> str:
     """Describe a release and what produced it, for whoever opens it later.
 
@@ -102,6 +105,8 @@ def create_release_readme(
     # artifact separately when the release is of something more specific
     if release_kind == "project":
         what = f"This is project release {name}"
+    elif release_kind is None:
+        what = f"This is from project release {name}"
     else:
         what = f"This is the {release_kind} from project release {name}"
     return (
@@ -169,6 +174,23 @@ def _find_bibtex_entry_span(
     return None
 
 
+def remove_bibtex_entries(text: str, entry_ids: list[str]) -> str:
+    """Remove BibTeX entries by citation key, leaving the rest as written."""
+    # Last-to-first so earlier spans stay valid as we splice. De-duplicate
+    # spans in case a key matched more than once.
+    spans = set()
+    for entry_id in entry_ids:
+        span = _find_bibtex_entry_span(text, entry_id)
+        if span is not None:
+            spans.add(span)
+    for start, end in sorted(spans, reverse=True):
+        # Consume any trailing newlines so we don't leave a gap behind
+        while end < len(text) and text[end] in "\r\n":
+            end += 1
+        text = text[:start] + text[end:]
+    return text
+
+
 def add_bibtex_entry(
     existing_text: str, new_entry: str, replace_ids: list[str] | None = None
 ) -> str:
@@ -178,20 +200,7 @@ def add_bibtex_entry(
     (so a re-released version replaces its prior entry); all other existing
     content is preserved byte-for-byte. ``new_entry`` is appended at the end.
     """
-    text = existing_text
-    # Remove replaced entries from the raw text, last-to-first so earlier spans
-    # stay valid as we splice. De-duplicate spans in case a key matched more
-    # than once.
-    spans = set()
-    for entry_id in replace_ids or []:
-        span = _find_bibtex_entry_span(text, entry_id)
-        if span is not None:
-            spans.add(span)
-    for start, end in sorted(spans, reverse=True):
-        # Consume any trailing newlines so we don't leave a gap behind
-        while end < len(text) and text[end] in "\r\n":
-            end += 1
-        text = text[:start] + text[end:]
+    text = remove_bibtex_entries(existing_text, replace_ids or [])
     # Append the new entry, leaving the existing content untouched and adding
     # only the separator newlines needed for exactly one blank line between the
     # last existing entry and the new one
@@ -204,6 +213,14 @@ def add_bibtex_entry(
     else:
         separator = "\n\n"
     return text + separator + new_entry.strip() + "\n"
+
+
+def create_doi_badge(doi: str, service: str) -> str:
+    """Create the Markdown for a README's DOI badge."""
+    return (
+        f"[![DOI]({SERVICES[service]['url']}/badge/DOI/{doi}.svg)]"
+        f"(https://doi.org/{doi})"
+    )
 
 
 def add_doi_badge_to_readme(
@@ -352,7 +369,7 @@ def create_citation_cff(
     # Get DOIs from ck_info releases
     ids = []
     for rname, release in ck_info.get("releases", {}).items():
-        if release.get("kind") == "project" and "doi" in release:
+        if release.get("kind") == "project" and release.get("doi"):
             ids.append(
                 {
                     "description": f"Release {rname}",
@@ -402,6 +419,145 @@ def read_authors_from_cff(path: str = "CITATION.cff") -> list[dict]:
             author["orcid"] = re.sub(r"^https?://orcid\.org/", "", str(orcid))
         authors.append(author)
     return authors
+
+
+def remove_draft(name: str) -> list[str]:
+    """Delete a release that was never published, from its archival service
+    and from the project, returning the paths changed.
+
+    The service is asked whether the record was published, since a draft
+    can be published from its website, and a published record is kept for
+    good.
+    """
+    import shutil
+
+    from requests.exceptions import HTTPError
+
+    import calkit.invenio
+
+    def is_missing(e: HTTPError) -> bool:
+        return e.response is not None and e.response.status_code == 404
+
+    ck_info = calkit.load_calkit_info()
+    releases = ck_info.get("releases") or {}
+    if name not in releases:
+        raise ValueError(f"Release '{name}' does not exist")
+    release = releases[name]
+    publisher = release.get("publisher")
+    record_id = release.get("record_id")
+    if release.get("internal") or publisher is None or record_id is None:
+        raise ValueError(
+            f"Release '{name}' is not a draft on an archival service"
+        )
+    # Only a published record is served without /draft
+    try:
+        calkit.invenio.get(f"/records/{record_id}", service=publisher)
+        is_published = True
+    except HTTPError as e:
+        if not is_missing(e):
+            raise
+        is_published = False
+    if is_published:
+        publisher_name = SERVICES.get(publisher, {}).get("name", publisher)
+        raise ValueError(
+            f"Release '{name}' is published on {publisher_name}, "
+            "which keeps published records"
+        )
+    try:
+        calkit.invenio.delete(
+            f"/records/{record_id}/draft", service=publisher, as_json=False
+        )
+    except HTTPError as e:
+        # Already deleted, e.g., from the service's website
+        if not is_missing(e):
+            raise
+    releases.pop(name)
+    calkit.save_calkit_info(ck_info)
+    paths = ["calkit.yaml"]
+    doi = release.get("doi")
+    # The latest project release left is what the README and CITATION.cff
+    # go back to citing
+    project_releases = [
+        (n, r)
+        for n, r in releases.items()
+        if r.get("kind") == "project"
+        and r.get("doi")
+        and r.get("publisher") in SERVICES
+    ]
+    latest_name, latest = (
+        project_releases[-1] if project_releases else ("", {})
+    )
+    for collection in ck_info.get("references") or []:
+        ref_path = collection.get("path")
+        if not doi or not ref_path or not os.path.isfile(ref_path):
+            continue
+        with open(ref_path) as f:
+            text = f.read()
+        try:
+            entry_ids = [
+                e["ID"] for e in parse_bibtex(text) if e.get("doi") == doi
+            ]
+        except Exception:
+            entry_ids = []
+        if entry_ids:
+            new_text = remove_bibtex_entries(text, entry_ids)
+            # An entry at the end leaves the blank line that was before it
+            if new_text.endswith("\n\n") and not text.endswith("\n\n"):
+                new_text = new_text[:-1]
+            with open(ref_path, "w") as f:
+                f.write(new_text)
+            paths.append(ref_path)
+    if doi and os.path.isfile("README.md"):
+        with open("README.md") as f:
+            lines = f.read().split("\n")
+        badge_lines = [
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("[![DOI") and doi in line
+        ]
+        if badge_lines:
+            i = badge_lines[0]
+            if latest:
+                lines[i] = create_doi_badge(latest["doi"], latest["publisher"])
+            else:
+                lines.pop(i)
+                # One of the blank lines that surrounded the badge
+                if 0 < i < len(lines) and not (
+                    lines[i].strip() or lines[i - 1].strip()
+                ):
+                    lines.pop(i)
+            with open("README.md", "w") as f:
+                f.write("\n".join(lines))
+            paths.append("README.md")
+    if release.get("kind") == "project" and os.path.isfile("CITATION.cff"):
+        with open("CITATION.cff") as f:
+            cff = calkit.ryaml.load(f)
+        if isinstance(cff, dict):
+            ids = [
+                i
+                for i in cff.get("identifiers") or []
+                if i.get("value") != doi
+            ]
+            if ids:
+                cff["identifiers"] = ids
+            else:
+                cff.pop("identifiers", None)
+            if cff.get("version") == name:
+                cff.pop("version")
+                cff.pop("date-released", None)
+                if latest:
+                    cff["version"] = latest_name
+                if latest.get("date"):
+                    cff["date-released"] = str(latest["date"])
+            with open("CITATION.cff", "w") as f:
+                calkit.ryaml.dump(cff, f)
+            paths.append("CITATION.cff")
+    release_dir = get_release_dir(name)
+    if os.path.isdir(release_dir):
+        shutil.rmtree(release_dir)
+        # Paths in a project are written with forward slashes everywhere
+        paths.append(release_dir.replace(os.sep, "/"))
+    return paths
 
 
 def ls_files() -> list[str]:
@@ -477,6 +633,127 @@ def find_artifact(path: str, ck_info: dict) -> tuple[str | None, dict | None]:
             if os.path.normpath(artifact.get("path", "")) == target:
                 return kind, artifact
     return None, None
+
+
+def get_default_title(
+    name: str, paths: list[str], ck_info: dict
+) -> str | None:
+    """Title a release for where it's published, when none was given, with
+    the title ``calkit.yaml`` gives what's released and the release's name,
+    e.g., "My project v0.1.1".
+
+    Returns ``None`` if nothing titles what's released, e.g., several paths.
+    """
+    if paths == ["."]:
+        title = ck_info.get("title")
+    elif len(paths) == 1:
+        title = (find_artifact(paths[0], ck_info)[1] or {}).get("title")
+    else:
+        title = None
+    return f"{title} {name}" if title else None
+
+
+def fetch_missing_paths(
+    paths: list[str], stage_names: list[str] | None = None
+) -> list[str]:
+    """Fetch what the project's storage has for the current commit but this
+    machine doesn't, among the released paths and what checking the given
+    stages reads, returning the paths fetched.
+
+    With no stages given, the whole pipeline is checked, so everything
+    missing is fetched.
+
+    Only those are touched: a zipped folder that wasn't fetched is left as it
+    is, since syncing it here could take a zip nobody fetched for deleted.
+    """
+    import typer
+
+    import calkit.dvc
+    import calkit.dvc.zip
+    import calkit.pipeline
+
+    released = [Path(p).as_posix().rstrip("/") for p in paths]
+    workspace_paths = {
+        zip_path: workspace_path
+        for workspace_path, zip_path in (
+            calkit.dvc.zip.get_zip_path_map().items()
+        )
+    }
+    try:
+        repo = calkit.dvc.get_dvc_repo()
+    except Exception:
+        # E.g., a project that keeps everything in Git
+        return []
+    try:
+        missing = {
+            out_path: workspace_paths.get(out_path, out_path)
+            for out_path in (
+                str(out).replace(os.sep, "/")
+                for out in repo.index.outs
+                if out.use_cache and out.hash_info
+            )
+            # A zipped folder that's here without its zip is left alone
+            if not os.path.exists(out_path)
+            and not os.path.exists(workspace_paths.get(out_path, out_path))
+            # One in a repo shared with other projects isn't this one's
+            and not out_path.startswith("../")
+        }
+        # Checking a stage reads what it and everything before it takes
+        # in and makes
+        stage_paths: set[str] = set()
+        addresses = [s.addressing for s in repo.index.stages]
+        for name in stage_names or []:
+            dvc_names = calkit.pipeline.find_dvc_stage_names(name, addresses)
+            for dvc_name in dvc_names or [name]:
+                try:
+                    stages = repo.stage.collect(dvc_name, with_deps=True)
+                except Exception:
+                    continue
+                stage_paths.update(
+                    str(out).replace(os.sep, "/")
+                    for stage in stages
+                    for out in stage.outs
+                )
+    finally:
+        repo.close()
+    fetched = {
+        out_path: workspace_path
+        for out_path, workspace_path in missing.items()
+        if stage_names is None
+        or out_path in stage_paths
+        or any(
+            workspace_path == r
+            or workspace_path.startswith(r + "/")
+            or r.startswith(workspace_path + "/")
+            for r in released
+        )
+    }
+    if not fetched:
+        return []
+    typer.echo(
+        "Fetching files that aren't on this machine: "
+        + ", ".join(fetched.values())
+    )
+    for remote_name, url in calkit.dvc.get_remotes(
+        include_implied=False
+    ).items():
+        if calkit.dvc.detect_calkit_remote_type(remote_name, url) == "http":
+            calkit.dvc.set_remote_auth(remote_name=remote_name)
+    result = calkit.dvc.run_dvc_command(
+        ["pull", *fetched],
+        lock_timeout=calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT,
+    )
+    if result != 0:
+        raise RuntimeError(
+            "Couldn't fetch files the project records for this commit: "
+            + ", ".join(fetched.values())
+            + "\nPush them from a machine that has them, or run the "
+            "pipeline to make them again."
+        )
+    calkit.dvc.zip.sync_some(
+        [w for z, w in fetched.items() if z != w], direction="to-workspace"
+    )
+    return list(fetched.values())
 
 
 def get_storage_for_path(path: str, ck_info: dict | None = None) -> str | None:
@@ -783,16 +1060,23 @@ def prune_for_stage(
     for the project files that describe the pipeline, since those need their
     dropped stages removed rather than being copied verbatim.
     """
+    import copy
     import io
 
     import calkit.pipeline
 
+    # Only the archive's copy of the project is pruned, not the caller's
+    ck_info = copy.deepcopy(ck_info)
     required_stages = calkit.pipeline.get_upstream_stages(stage_name)
 
     def is_required(name: str) -> bool:
         # Foreach/matrix stages are keyed by base name in calkit.yaml but
-        # generated as "stage@item" in dvc.yaml and dvc.lock
-        return name in required_stages or name.split("@")[0] in required_stages
+        # generated as "stage@item" in dvc.yaml and dvc.lock, or "stage[item]"
+        # when they find paths
+        return (
+            name in required_stages
+            or calkit.pipeline.get_calkit_stage_name(name) in required_stages
+        )
 
     # Drop the stages we don't need, along with any environment that only
     # those stages used

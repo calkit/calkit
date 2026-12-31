@@ -224,6 +224,24 @@ stages:
       - training/caltech-2026/starter-analysis.zip
     desc: Automatically generated from the 'caltech-2026-starter' stage in
       calkit.yaml. Changes made here will be overwritten.
+  export-caltech-2026-slides:
+    cmd: calkit export google-slides
+      https://docs.google.com/presentation/d/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ/edit
+      -o training/caltech-2026/slides.pdf -o training/caltech-2026/slides.pptx
+      --figure docs/tutorials/img/overleaf-connection-diagram.png
+    deps:
+      - docs/tutorials/img/overleaf-connection-diagram.png
+      - .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ.json
+    outs:
+      - training/caltech-2026/slides.pdf:
+          persist: true
+      - training/caltech-2026/slides.pptx:
+          persist: true
+      - .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ-components.json:
+          cache: false
+          persist: true
+    desc: Automatically generated from the 'export-caltech-2026-slides' stage in
+      calkit.yaml. Changes made here will be overwritten.
   one-pager/pdf:
     cmd: calkit latex from-markdown docs/one-pager/main.md -o
       docs/one-pager/main.pdf -e tex --no-check --template

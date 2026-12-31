@@ -635,7 +635,7 @@ def test_build_ck_components(tmp_dir):
         "\\begin{figure}\\ckfigure[width=1cm]{figures/plot}"
         "\\ckfigure{figures/other.png}\\caption{Both}\\end{figure}\n"
         "\\cktable{tables/float}\n"
-        "\\begin{figure}\\rule{1cm}{1cm}\\caption{Other}\\end{figure}\n"
+        "\\begin{figure}\\rule{1cm}{1cm}\\caption{Other [sic]}\\end{figure}\n"
         "\\end{document}\n"
     )
     preambles = {
@@ -667,6 +667,16 @@ def test_build_ck_components(tmp_dir):
     ]
     assert urls["own"] == urls["asked"]
     assert urls["captions"] == urls["asked"]
+    # A caption with a bracket in it reads as written
+    pdf = pypdfium2.PdfDocument("paper/asked.pdf")
+    try:
+        asked_text = " ".join(
+            " ".join(page.get_textpage().get_text_range().split())
+            for page in pdf
+        )
+    finally:
+        pdf.close()
+    assert "Figure 3: Other [sic]" in asked_text
     # Numbers are as wide as typed ones in the text around them, so in its
     # font, with math's minus, unless in math or asked to be math, and two
     # PDF figures with page groups on a page aren't warned about
@@ -852,8 +862,8 @@ def test_build_ck_release(tmp_dir):
             "\\begin{document}\n"
             "Orbits decay \\cite{liu2025}.\n"
             "\\section{Data availability}\n"
-            "\\ckrelease\n\n"
-            "Archived: \\ckrelease*. First: \\ckrelease*[v0.1].\n"
+            "\\ckrelease\nRaw data: on request.\n\n"
+            "Archived: \\ckrelease* and [sic]. First: \\ckrelease*[v0.1].\n"
             "\\bibliographystyle{plain}\n"
             "\\bibliography{../references}\n"
             "\\end{document}\n"
@@ -865,7 +875,7 @@ def test_build_ck_release(tmp_dir):
     assert "Orbits decay [1]." in text
     assert (
         "All the code and data to reproduce these results is available "
-        "from ??. Archived: ??. First: ??."
+        "from ??. Raw data: on request. Archived: ?? and [sic]. First: ??."
     ) in text
     with open("paper/main.log", errors="replace") as f:
         log = " ".join(f.read().split())
@@ -880,7 +890,7 @@ def test_build_ck_release(tmp_dir):
             calkit.releases.create_bibtex(
                 authors=[{"first_name": "Jane", "last_name": "Doe"}],
                 release_date=f"2026-12-{record_id}",
-                title=f"Test project {name}",
+                title=f"Test project {name} & more at 50%",
                 doi=doi,
                 record_id=record_id,
                 service="caltechdata",
@@ -905,10 +915,10 @@ def test_build_ck_release(tmp_dir):
     assert "\\cksetrelease{v0.1}{Doe2026_11}\n" in values
     assert (
         "All the code and data to reproduce these results is available "
-        "from [2]. Archived: [2]. First: [1]."
+        "from [2]. Raw data: on request. Archived: [2] and [sic]. First: [1]."
     ) in text
     assert "Orbits decay [3]." in text
-    assert "[2] Jane Doe. Test project v0.2" in text
+    assert "[2] Jane Doe. Test project v0.2 & more at 50%" in text
 
 
 @skipif_windows_default_tex

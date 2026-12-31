@@ -580,7 +580,41 @@ def test_ck_release(tmp_dir):
             lines = [ln for ln in f.read().splitlines() if "release" in ln]
         return problems, lines
 
+    def find_key(
+        name: str,
+        releases: dict,
+        files: dict[str, str],
+        references: list | None = None,
+        bibliography_paths: list[str] | None = None,
+    ) -> tuple[str | None, str | None]:
+        return calkit.latex.find_release_citation_key(
+            name,
+            {
+                "releases": releases,
+                "references": references or [{"path": p} for p in files],
+            },
+            lambda path: files[path],
+            bibliography_paths,
+        )
+
     os.makedirs("paper")
+    # A name is read as TeX reads it: after a line end but not a blank
+    # line, and right after the star, and another command isn't this one
+    for text, names in [
+        ("\\ckreleasenotes[v0.5] \\ckrelease@x", []),
+        ("\\ckrelease\n[v0.9]", ["v0.9"]),
+        ("\\ckrelease\n\n[Note] as its own paragraph", [""]),
+        ("\\ckrelease*\n\n[Note] and \\ckrelease* [sic]", [""]),
+        ("\\ckrelease\n\n*Corresponding author", [""]),
+        ("\\ckrelease\n  *[v0.9] and \\ckrelease [v1]", ["v0.9", "v1"]),
+    ]:
+        with open("paper/names.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{calkit}\n"
+                f"\\begin{{document}}\n{text}\n\\end{{document}}\n"
+            )
+        assert calkit.latex.find_release_names("paper/names.tex") == names
+    os.remove("paper/names.tex")
     with open("paper/availability.tex", "w") as f:
         f.write("\\ckrelease\n")
     main = (
@@ -589,7 +623,7 @@ def test_ck_release(tmp_dir):
         "\\newcommand{\\archive}[1]{\\ckrelease*[#1]}\n"
         "\\begin{document}\n"
         "\\input{availability}\n"
-        "Again: \\ckrelease* and \\ckrelease* [ v0.1 ].\n"
+        "Again: \\ckrelease* and \\ckrelease*[ v0.1 ] [sic].\n"
         "% \\ckrelease[commented]\n"
         "\\ckreleasenotes\n"
         "\\bibliographystyle{plain}\n"
@@ -642,14 +676,14 @@ def test_ck_release(tmp_dir):
     bib += "\n" + make_entry(123, "10.0000/abc-123") + "\n"
     write_project({"v0.2": draft} | releases, bib)
     assert map_paper()[1][0] == "\\cksetrelease{}{Doe2026_123}"
-    # Of those made the same day, the one recorded last
+    # Of those made the same day, the one recorded last, whatever it's named
     again = draft | {"doi": "10.0000/b", "record_id": 124}
     bib += "\n" + make_entry(124, "10.0000/b") + "\n"
-    write_project({"v0.2": draft, "v0.3": again} | releases, bib)
+    write_project({"v0.2": draft, "final": again} | releases, bib)
     assert map_paper()[1][0] == "\\cksetrelease{}{Doe2026_124}"
     # An entry can be renamed, or give its DOI as a URL
     write_project(
-        {"v0.2": draft, "v0.3": again} | releases,
+        {"v0.2": draft, "final": again} | releases,
         bib.replace("Doe2026_124,", "our-data ,").replace(
             "{10.0000/b}", '"https://doi.org/10.0000/b"'
         ),
@@ -662,7 +696,7 @@ def test_ck_release(tmp_dir):
         "\\cksetrelease{}{Doe2026_124}",
         "\\cksetrelease{v0.1}{Doe2026_1}",
     ]
-    write_project({"v0.3": again} | releases, bib)
+    write_project({"final": again} | releases, bib)
     assert map_paper() == ([], cited)
     for named, n_problems in [
         ("\\bibliography{references}", 2),
@@ -681,7 +715,7 @@ def test_ck_release(tmp_dir):
     with open("paper/main.tex", "w") as f:
         f.write(main.replace("{../references}", "{references}"))
     assert map_paper()[0] == [
-        "The project's latest release, 'v0.3', has its entry in "
+        "The project's latest release, 'final', has its entry in "
         "references.bib, which the document doesn't name as a bibliography",
         "Release 'v0.1' has its entry in references.bib, which the "
         "document doesn't name as a bibliography",
@@ -689,10 +723,10 @@ def test_ck_release(tmp_dir):
     with open("paper/main.tex", "w") as f:
         f.write(main)
     # One whose entry is gone is reported, rather than an older one cited
-    write_project({"v0.3": again} | releases, other)
+    write_project({"final": again} | releases, other)
     problems, lines = map_paper()
     assert problems == [
-        "The project's latest release, 'v0.3', has no entry with its DOI, "
+        "The project's latest release, 'final', has no entry with its DOI, "
         "10.0000/b, in the project's references",
         "Release 'v0.1' has no entry with its DOI, 10.0000/a, in the "
         "project's references",
@@ -735,6 +769,64 @@ def test_ck_release(tmp_dir):
     )
     assert "cksetrelease" not in plan.values
     assert len(plan.problems) == 1
+    # Looked up directly: dates are compared as dates, and a name YAML read
+    # as a number is still the one a document gives
+    project = {"kind": "project", "date": "2026-10-01", "doi": "10.1/a"}
+    earlier = project | {"date": "2026-9-30", "doi": "10.1/b"}
+    bibs = {"a.bib": "@misc{A, doi = {10.1/a}}\n@misc{B, doi = {10.1/b}}\n"}
+    assert find_key("", {"new": project, "old": earlier}, bibs) == ("A", None)
+    assert find_key("", {1.0: project}, bibs) == ("A", None)
+    assert find_key("1.0", {1.0: project}, bibs) == ("A", None)
+    # A named release without a DOI isn't taken for an entry without one
+    assert find_key(
+        "v1", {"v1": {"kind": "project"}}, {"a.bib": "@misc{A, doi = {}}\n"}
+    ) == (None, "Release 'v1' has no DOI to cite")
+    # The key is its own entry's, however that's delimited, never one from
+    # the entry before, or of a field that only ends like a DOI's
+    others = "@article{smith2020, x-doi = {10.1/a}, note = {a@b.org}}\n"
+    assert find_key(
+        "", {"v1": project}, {"a.bib": others + "@misc(rel1, doi = {10.1/a})"}
+    ) == ("rel1", None)
+    no_entry = (
+        "The project's latest release, 'v1', has no entry with its DOI, "
+        "10.1/a, in the project's references"
+    )
+    for unkeyed in ["@misc{, doi = {10.1/a}}", "@comment{doi = {10.1/a}}"]:
+        assert find_key("", {"v1": project}, {"a.bib": others + unkeyed}) == (
+            None,
+            no_entry,
+        )
+    assert find_key("", {"v1": project}, {"a.bib": others}) == (None, no_entry)
+    assert find_key(
+        "", {"v1": project}, {"a.bib": "@misc{a&b, doi = {10.1/a}}"}
+    ) == (
+        None,
+        "The project's latest release, 'v1', has a citation key TeX can't "
+        "read",
+    )
+    # An entry in a bibliography the document names is cited before one in
+    # another collection, which may be given by its path alone
+    both = {"a.bib": bibs["a.bib"], "paper/b.bib": "@misc{P, doi={10.1/a}}"}
+    assert find_key(
+        "", {"v1": project}, both, bibliography_paths=["paper/b.bib"]
+    ) == ("P", None)
+    key, problem = find_key(
+        "", {"v1": project}, both, ["a.bib"], bibliography_paths=["x.bib"]
+    )
+    assert key == "A"
+    assert problem is not None
+    assert calkit.latex.get_problem_warning(problem).endswith(
+        "in a.bib, which the document doesn't name as a bibliography; it "
+        "will print as [?]"
+    )
+    assert calkit.latex.get_problem_warning(no_entry).endswith("print as ??")
+    # A file that can't be read as text says so
+    latin = {"a.bib": b"@misc{A, note = {caf\xe9}, doi = {10.1/a}}"}
+    assert calkit.latex.find_release_citation_key(
+        "v1",
+        {"releases": {"v1": project}, "references": [{"path": "a.bib"}]},
+        lambda path: latin[path].decode("utf-8"),
+    ) == (None, "Release 'v1' can't be looked up in a.bib, which isn't UTF-8")
 
 
 def test_include_figure(tmp_dir):
@@ -883,7 +975,7 @@ def test_expand_ck_components(tmp_dir):
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
-            "\\ckrelease\n\nAlso \\ckrelease* [v1], not \\ckrelease[v2].\n"
+            "\\ckrelease\n\nAlso \\ckrelease*[v1], not \\ckrelease[v2].\n"
         )
     # A release recorded at the revision, with its entry in the references
     with open("data/calkit.yaml", "w") as f:

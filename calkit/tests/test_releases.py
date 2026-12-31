@@ -170,6 +170,22 @@ def test_create_bibtex():
     )
     entries = parse_bibtex(entry)
     assert len(entries) == 1
+    # What TeX reads as markup in a title or a name is escaped, since a
+    # document citing the release typesets them, and a DOI is left as it is
+    entry = create_bibtex(
+        authors=[{"first_name": "A", "last_name": "Smith & Sons"}],
+        release_date="2026-03-25",
+        title="Wind & waves: fig_1 at 50% of C:\\load",
+        doi="10.1234/a_b",
+        record_id="123",
+    )
+    assert "author       = {Smith \\& Sons, A}," in entry
+    assert (
+        "title        = {Wind \\& waves: fig\\_1 at 50\\% of "
+        "C:\\textbackslash{}load},"
+    ) in entry
+    assert "doi          = {10.1234/a_b}," in entry
+    assert len(parse_bibtex(entry)) == 1
 
 
 def test_find_references_path(tmp_dir):
@@ -244,6 +260,22 @@ def test_find_references_path(tmp_dir):
     }
     assert find_references_path(legacy) == "paper/references.bib"
     assert "overleaf" in legacy["publications"][0]
+    # A file a stage writes, or kept out of Git, isn't where an entry would
+    # last, e.g., a copy of a shared file made for the paper
+    assert find_references_path(synced) == "paper/references.bib"
+    write(
+        "dvc.lock",
+        "stages:\n  copy:\n    outs:\n    - path: paper/references.bib\n",
+    )
+    assert find_references_path(synced) is None
+    os.remove("dvc.lock")
+    write("paper/references.bib.dvc", "outs:\n- path: references.bib\n")
+    assert find_references_path(synced) is None
+    os.remove("paper/references.bib.dvc")
+    subprocess.run(["git", "init", "-q"], check=True)
+    assert find_references_path(synced) == "paper/references.bib"
+    write(".gitignore", "/paper/references.bib\n")
+    assert find_references_path(synced) is None
 
 
 def test_create_release_readme():

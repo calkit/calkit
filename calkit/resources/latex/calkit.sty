@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/12/28 v0.5 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/30 v0.6 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -533,10 +533,20 @@
 % \ckrelease*[name] is the citation alone, for a sentence worded another
 % way.
 \DeclareRobustCommand\ckrelease{\@ifstar\ck@releaseonly\ck@releasetext}
-\newcommand\ck@releaseonly[1][]{\ck@release{#1}}
+% Only a bracket right after the star is a name, so a space after the
+% citation is kept, and a bracket after that is the document's own
+\newcommand\ck@releaseonly{\futurelet\ck@releasenext\ck@releaseonly@}
+\newcommand\ck@releaseonly@{%
+  \ifx\ck@releasenext[\expandafter\ck@releasenamed
+  \else\expandafter\ck@releaselatest\fi}
+\def\ck@releasenamed[#1]{\ck@release{#1}}
+\newcommand\ck@releaselatest{\ck@release{}}
+% A letter after the sentence starts the next one, with the space TeX
+% dropped after the command's name put back
 \newcommand\ck@releasetext[1][]{%
   All the code and data to reproduce these results is available
-  from~\ck@release{#1}.}
+  from~\ck@release{#1}.\futurelet\ck@releasenext\ck@releasespace}
+\newcommand\ck@releasespace{\ifcat\noexpand\ck@releasenext a\space\fi}
 \ifdefined\NewExpandableDocumentCommand
   \NewExpandableDocumentCommand\ck@plainvalue{O{}mm}{\ck@plain{#2}{#3}}
   \NewExpandableDocumentCommand\ck@plainrefval{O{}mm}%
@@ -565,7 +575,7 @@
     \ifx\ck@captionlink\@undefined\let\ck@captionurl\@empty
     \else\let\ck@captionurl\ck@captionlink\fi
     \IfBooleanTF{#1}{\ck@caption*{\ck@captiontext{#3}}}%
-      {\IfNoValueTF{#2}{\ck@caption[#3]{\ck@captiontext{#3}}}%
+      {\IfNoValueTF{#2}{\ck@caption[{#3}]{\ck@captiontext{#3}}}%
         {\ck@caption[#2]{\ck@captiontext{#3}}}}}
 \fi
 % After everything else has set \caption up, e.g., the caption package

@@ -1021,9 +1021,12 @@ _PACKAGE_RE = re.compile(
 # \ckrelease, \ckrelease*, and either with [name], which cites a release's
 # entry in the references, and takes no {...} argument, so space after it
 # is only its own before a * or [
+# As TeX reads it: spaces and one line end after the command's name are
+# skipped, so a blank line ends it, and a name comes right after the star
 _CK_RELEASE_RE = re.compile(
-    r"\\ckrelease(?![A-Za-z@])(?:\s*(?P<star>\*))?"
-    r"(?:\s*\[(?P<name>[^\]]*)\])?"
+    r"\\ckrelease(?![A-Za-z@])"
+    r"(?:[ \t]*(?:\r?\n)?[ \t]*(?P<star>\*))?"
+    r"(?:(?(star)|[ \t]*(?:\r?\n)?[ \t]*)\[(?P<name>[^\]]*)\])?"
 )
 # What \ckrelease prints before the citation, as calkit.sty words it
 RELEASE_STATEMENT = (
@@ -1031,10 +1034,14 @@ RELEASE_STATEMENT = (
 )
 # The bibliographies a document names, for BibTeX or biblatex
 _BIBLIOGRAPHY_RE = re.compile(
-    r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
+    r"\\(?:(?:no)?bibliography|add(?:bibresource|globalbib|sectionbib))"
+    r"\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
 )
-# Where a BibTeX entry starts, e.g., @misc{key,
-_BIBTEX_ENTRY_RE = re.compile(r"@\w+\s*\{\s*([^\s,{}]+)\s*,")
+# Where a BibTeX entry starts, e.g., @misc{key, and one with its key
+_BIBTEX_START_RE = re.compile(r"@\w+\s*[{(]")
+_BIBTEX_ENTRY_RE = re.compile(r"@\w+\s*[{(]\s*([^\s,{}()]+)\s*,")
+# How a problem with a release ends when it has an entry TeX won't read
+_UNNAMED_BIBLIOGRAPHY = "which the document doesn't name as a bibliography"
 _TEX_SPECIALS = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -1206,15 +1213,26 @@ def find_release_citation_key(
     checked. ``read_text`` reads a project file.
     """
     releases = ck_info.get("releases")
-    releases = releases if isinstance(releases, dict) else {}
+    # By name as a document gives it, which YAML may have read as a number
+    releases = (
+        {str(n): r for n, r in releases.items()}
+        if isinstance(releases, dict)
+        else {}
+    )
     if name:
         release = releases.get(name)
         if not isinstance(release, dict):
             return None, f"Release '{name}' is not in calkit.yaml"
-        what = f"Release '{name}'"
+        release_label = f"Release '{name}'"
     else:
+        # Dates are compared by their numbers, so one written without a
+        # leading zero is still in order
         citable = [
-            (str(r.get("date") or ""), n, str(release_name))
+            (
+                tuple(int(d) for d in re.findall(r"\d+", str(r.get("date")))),
+                n,
+                release_name,
+            )
             for n, (release_name, r) in enumerate(releases.items())
             if isinstance(r, dict)
             and r.get("kind") == "project"
@@ -1225,56 +1243,81 @@ def find_release_citation_key(
             return None, "The project has no release with a DOI to cite"
         name = max(citable)[2]
         release = releases[name]
-        what = f"The project's latest release, '{name}',"
+        release_label = f"The project's latest release, '{name}',"
     doi = str(release.get("doi") or "").strip()
     if not doi:
-        return None, f"{what} has no DOI to cite"
+        return None, f"{release_label} has no DOI to cite"
     # As a field's whole value, however it's delimited, or as a URL
     doi_re = re.compile(
-        r"\bdoi\s*=\s*[{\"]\s*(?:https?://(?:dx\.)?doi\.org/)?"
+        r"(?<![\w-])doi\s*=\s*[{\"]\s*(?:https?://(?:dx\.)?doi\.org/)?"
         + re.escape(doi)
         + r"\s*[}\"]",
         re.I,
     )
     collections = ck_info.get("references")
     # An entry in a file the documents don't name, kept in case no other
-    # file has one
-    unread: tuple[str, str] | None = None
+    # file has one, and a file that couldn't be searched
+    unnamed_entry: tuple[str, str] | None = None
+    undecoded_path = None
     for collection in collections if isinstance(collections, list) else []:
-        path = collection.get("path") if isinstance(collection, dict) else None
+        path = (
+            collection.get("path")
+            if isinstance(collection, dict)
+            else collection
+        )
         if not isinstance(path, str) or not path:
             continue
         try:
             text = read_text(path)
+        except UnicodeDecodeError:
+            undecoded_path = undecoded_path or path
+            continue
         except Exception:
             continue
         match = doi_re.search(text)
         if match is None:
             continue
-        # Its entry starts at the last @ before it that starts one
+        # Its entry starts at the last @ before it that starts one, whose
+        # key is the only one that can be its own
         at = match.start()
-        entry = None
-        while entry is None and (at := text.rfind("@", 0, at)) >= 0:
-            entry = _BIBTEX_ENTRY_RE.match(text, at)
+        while (at := text.rfind("@", 0, at)) >= 0:
+            if _BIBTEX_START_RE.match(text, at):
+                break
+        entry = _BIBTEX_ENTRY_RE.match(text, at) if at >= 0 else None
         if entry is None:
             continue
         key = entry.group(1)
         if re.search(r"[\\%#~^&$]", key):
-            return None, f"{what} has a citation key TeX can't read"
+            return None, f"{release_label} has a citation key TeX can't read"
         if (
             bibliography_paths is None
             or posixpath.normpath(path) in bibliography_paths
         ):
             return key, None
-        unread = unread or (key, path)
-    if unread is not None:
-        return unread[0], (
-            f"{what} has its entry in {unread[1]}, which the document "
-            "doesn't name as a bibliography"
+        unnamed_entry = unnamed_entry or (key, path)
+    if unnamed_entry is not None:
+        return unnamed_entry[0], (
+            f"{release_label} has its entry in {unnamed_entry[1]}, "
+            + _UNNAMED_BIBLIOGRAPHY
+        )
+    if undecoded_path is not None:
+        return None, (
+            f"{release_label} can't be looked up in {undecoded_path}, "
+            "which isn't UTF-8"
         )
     return None, (
-        f"{what} has no entry with its DOI, {doi}, in the project's references"
+        f"{release_label} has no entry with its DOI, {doi}, in the project's "
+        "references"
     )
+
+
+def get_problem_warning(problem: str) -> str:
+    """A problem mapping a document's components, with what the document
+    prints in its place.
+    """
+    # A release with an entry is cited, only from a file TeX doesn't read
+    printed = "[?]" if problem.endswith(_UNNAMED_BIBLIOGRAPHY) else "??"
+    return f"{problem}; it will print as {printed}"
 
 
 def split_options(option: str) -> list[str]:
@@ -2137,7 +2180,7 @@ def map_ck_components(
     # and without the extension TeX adds, found from the folder they build
     # in, or unknown if a name is built from a macro
     doc_dir = Path(os.path.relpath(os.path.abspath(folder or "."), root))
-    named = [
+    cited_from = [
         name
         for _, _, names, bibliography_names in usage
         if names
@@ -2145,10 +2188,10 @@ def map_ck_components(
     ]
     bibliography_paths = (
         None
-        if any("\\" in name or "#" in name for name in named)
+        if any("\\" in name or "#" in name for name in cited_from)
         else [
             posixpath.normpath((doc_dir / (name + ext)).as_posix())
-            for name in named
+            for name in cited_from
             for ext in ("", ".bib")
         ]
     )
@@ -3832,7 +3875,7 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
     ow, nw = old.split(), new.split()
     sm = difflib.SequenceMatcher(a=ow, b=nw, autojunk=False)
     src = "\n".join(ln.text for ln in block.lines)
-    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE):
+    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE, _CK_RELEASE_RE):
         src = command_re.sub(set_aside, src)
     for tag, i1, i2, j1, j2 in reversed(sm.get_opcodes()):
         if tag == "equal":

@@ -50,8 +50,10 @@ unless it configures one itself.
 To rename or move a subproject, move its folder:
 
 ```sh
-calkit mv studies/pilot studies/first
+calkit rename subproject studies/pilot studies/first
 ```
+
+`calkit mv studies/pilot studies/first` does the same.
 
 This updates the `subprojects` entry
 and paths to its files in this project and its other subprojects,
@@ -63,8 +65,8 @@ but its title and description are yours to change.
 Its own stages don't run again,
 unless they read files outside it and it's now at a different depth.
 
-Its page on the hub stays where it is, along with its comments,
-so links to it still work.
+The hub adds a page for it under its new name when it's pushed.
+The old page stays, along with its comments, until you delete it.
 
 <!-- TODO: needs human review -->
 

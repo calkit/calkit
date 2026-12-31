@@ -1664,6 +1664,30 @@ pipeline:
         "raw.csv",
         "../../refs.bib",
     ]
+    # What isn't a path is left as it's written, and a list used twice, with
+    # a YAML alias, is only changed once
+    ck_info = calkit.ryaml.load("""\
+environments:
+  py:
+    kind: venv
+    path: run/requirements.txt
+    prefix: run/.venv
+pipeline:
+  stages:
+    a:
+      wdir: run
+      args: ['^\\d+\\.csv$', s/a//g, http//x.y, ./out/../x]
+      inputs: &in [../data/raw.csv]
+    b:
+      wdir: run
+      inputs: *in
+""")
+    args = list(ck_info["pipeline"]["stages"]["a"]["args"])
+    calkit.move_path_references(ck_info, "run", "deep/run")
+    stages = ck_info["pipeline"]["stages"]
+    assert stages["a"]["args"] == args
+    assert stages["b"]["inputs"] == ["../../data/raw.csv"]
+    assert ck_info["environments"]["py"]["prefix"] == "deep/run/.venv"
     # Moving what nothing refers to changes nothing
     ck_info = calkit.ryaml.load(text)
     assert calkit.move_path_references(ck_info, "dat", "x") == []

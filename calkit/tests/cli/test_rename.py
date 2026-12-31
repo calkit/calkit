@@ -467,6 +467,330 @@ def test_rename_path_points_out_embedded_args(tmp_dir):
     assert "--mode=data-raw" not in out
 
 
+def test_rename_path_edge_cases(tmp_dir):
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True)
+
+    def write(path, text):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def read(path):
+        with open(path) as f:
+            return f.read()
+
+    def rename(*args, fails=False):
+        res = subprocess.run(
+            ["calkit", "rename", *args], capture_output=True, text=True
+        )
+        assert (res.returncode != 0) == fails, res.stdout + res.stderr
+        assert "Traceback" not in res.stderr
+        return " ".join((res.stdout + res.stderr).split())
+
+    def get_committed():
+        return git(
+            "show", "--name-only", "--no-renames", "--format=", "HEAD"
+        ).split()
+
+    git("init")
+    subprocess.check_call(["calkit", "init"])
+    ck_yaml = (
+        "title: x\npipeline:\n  stages:\n    run:\n"
+        "      kind: python-script\n      environment: _system\n"
+        "      wdir: run\n      script_path: r.py\n"
+    )
+    write("calkit.yaml", ck_yaml)
+    write("run/r.py", "print(1)\n")
+    write(".gitignore", "secret.txt\n")
+    for name in ["r1", "r2", "r[0-9]"]:
+        write(f"data/{name}.csv", name)
+    for path in ["a.txt", "stage", ".gitmodules", "data/x.txt"]:
+        write(path, "")
+    git("add", "-A")
+    git("commit", "-m", "Add files")
+    # Options can come first, and a file can be named like a subcommand
+    assert "Would move stage to s2" in rename("--dry-run", "stage", "s2")
+    rename("stage", "s2")
+    rename("s2", "stage")
+    assert "Stage 'a' doesn't exist" in rename(
+        "--dry-run", "stage", "a", "b", fails=True
+    )
+    assert "Can't rename a 'figure'" in rename("figure", "a", "b", fails=True)
+    # Only what's named is committed, not what its name would match as a
+    # pattern, or submodules' settings
+    write("data/r1.csv", "changed")
+    write(".gitmodules", "# Changed\n")
+    rename("data/r[0-9].csv", "data/all.csv")
+    assert get_committed() == ["data/all.csv", "data/r[0-9].csv"]
+    git("checkout", ".")
+    # A file ignored by its name anywhere still is under another
+    write("d/secret.txt", "")
+    rename("d/secret.txt", "d/key.txt")
+    assert read(".gitignore") == "secret.txt\n/d/key.txt\n"
+    assert git("status", "--short") == ""
+    if sys.platform != "win32":
+        # A link isn't what it points to
+        write("d/secret.txt", "precious")
+        os.symlink("secret.txt", "d/latest.txt")
+        rename("d/latest.txt", "d/secret.txt", fails=True)
+        assert read("d/secret.txt") == "precious"
+        os.remove("d/latest.txt")
+        # Nor is a folder's link part of a path Git can track
+        os.symlink("data", "link")
+        git("add", "link")
+        git("commit", "-m", "Add link")
+        rename("a.txt", "link/")
+        assert get_committed() == ["a.txt", "data/a.txt"]
+        assert git("status", "--short") == ""
+        rename("data/a.txt", "a.txt")
+    if os.path.exists("DATA"):
+        # Written another way than on disk, where case is ignored
+        rename("Data/X.txt", "data/y.txt")
+        assert get_committed() == ["data/x.txt", "data/y.txt"]
+        rename("data/y.txt", "data/x.txt")
+        # Only the case changing, which has to be in the commit too
+        rename("data/x.txt", "data/X.txt")
+        assert get_committed() == ["data/X.txt", "data/x.txt"]
+        rename("data/X.txt", "data/x.txt")
+        assert git("status", "--short") == ""
+    # What can't work changes nothing
+    commit_sha = git("rev-parse", "HEAD")
+    write(".calkit/imports.json", "<<<<<<<")
+    assert "isn't valid JSON" in rename("a.txt", "b.txt", fails=True)
+    os.remove(".calkit/imports.json")
+    write("big.bin.dvc", "outs: []\n")
+    assert "move that instead" in rename("big.bin.dvc", "b", fails=True)
+    os.remove("big.bin.dvc")
+    assert "isn't a folder" in rename("a.txt", "archive/", fails=True)
+    # A stage can't run a script outside its folder
+    assert "wouldn't be valid" in rename("run/r.py", "lib/r.py", fails=True)
+    git("checkout", "-qb", "other")
+    git("commit", "-qm", "Other", "--allow-empty")
+    git("checkout", "-q", "-")
+    git("merge", "-q", "--no-ff", "--no-commit", "other")
+    assert "Finish the merge first" in rename("a.txt", "b.txt", fails=True)
+    git("merge", "--abort")
+    assert git("rev-parse", "HEAD") == commit_sha
+    assert git("status", "--short") == ""
+    # One that can't be committed is left staged, and says so
+    if sys.platform != "win32":
+        write(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
+        os.chmod(".git/hooks/pre-commit", 0o755)
+        assert "not committed" in rename("a.txt", "b.txt", fails=True)
+        assert git("status", "--short") == "R  a.txt -> b.txt\n"
+
+
+def test_rename_stage_in_references(tmp_dir):
+    def get_stage(name, command, out, more=""):
+        return (
+            f"    {name}:\n      kind: shell-command\n"
+            f"      environment: _system\n      command: {command}\n{more}"
+            f"      outputs:\n        - path: {out}\n"
+            "          storage: git\n"
+        )
+
+    items = "      iterate_over:\n        - arg_name: n\n          values: [1, 2]\n"
+    ck_yaml = (
+        "title: x\nparameters:\n  stage: sim\nsubprojects:\n  - path: sub\n"
+        "pipeline:\n  stages:\n"
+        + get_stage("sim", "echo $((1 + {n})) > s{n}.txt", "s{n}.txt", items)
+        + get_stage(
+            "one",
+            "echo $((1 + 1)) > one.txt",
+            "one.txt",
+            "      inputs:\n        - from_stage_outputs: sim@1\n",
+        )
+        + get_stage(
+            "each",
+            "cat s{n}.txt > e{n}.txt",
+            "e{n}.txt",
+            items + '      inputs:\n        - from_stage_outputs: "sim@{n}"\n',
+        )
+        + get_stage(
+            "found",
+            "cat a.txt > b.txt",
+            "b.txt",
+            "      wdir: lib\n      detect_inputs: [x.py]\n",
+        )
+    )
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    for path, text in {
+        "calkit.yaml": ck_yaml,
+        "lib/a.txt": "1\n",
+        "lib/x.py": "print(open('a.txt').read())\n",
+        "sub/calkit.yaml": "name: sub\npipeline:\n  stages:\n"
+        + get_stage("sim", "echo $((1 + 1)) > a.txt", "a.txt"),
+    }.items():
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    # A subproject with its own DVC repo and a stage of the same name
+    subprocess.check_call(["dvc", "init", "--subdir", "-q"], cwd="sub")
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run"])
+    subprocess.check_call(["calkit", "rename", "stage", "sim", "model"])
+    subprocess.check_call(["calkit", "rename", "stage", "found", "detect"])
+    with open("calkit.yaml") as f:
+        text = f.read()
+    assert "from_stage_outputs: model@1" in text
+    assert 'from_stage_outputs: "model@{n}"' in text
+    assert "parameters:\n  stage: sim\n" in text
+    assert os.path.isfile("lib/.calkit/detected-inputs/detect.json")
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    # Only its case changing, along with the file its command is kept in
+    subprocess.check_call(["calkit", "rename", "stage", "one", "One"])
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    files = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "HEAD"], text=True
+    )
+    assert "stage-commands/One" in files
+    assert "stage-commands/one" not in files
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    # A subproject's can be renamed by the name it's shown with
+    subprocess.check_call(["calkit", "rename", "stage", "sub:sim", "go"])
+    with open("sub/calkit.yaml") as f:
+        assert "    go:\n" in f.read()
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+
+
+def test_rename_environment_in_iterations(tmp_dir):
+    def rename(*args, fails=False):
+        res = subprocess.run(
+            ["calkit", "rename", "env", *args], capture_output=True, text=True
+        )
+        assert (res.returncode != 0) == fails, res.stdout + res.stderr
+        return " ".join((res.stdout + res.stderr).split())
+
+    def write(path, text):
+        with open(path, "w") as f:
+            f.write(text)
+
+    ck_yaml = """\
+title: x
+environments:
+  py:
+    kind: uv-venv
+    path: requirements.txt
+    python: "3.12"
+  py2:
+    kind: uv-venv
+    path: requirements2.txt
+    python: "3.12"
+pipeline:
+  stages:
+    pairs:
+      kind: shell-command
+      environment: "{e}"
+      command: echo {n} > p{n}.txt
+      iterate_over:
+        - arg_name: [e, n]
+          values: [[py, 1], [py2, 2]]
+      outputs:
+        - path: p{n}.txt
+          storage: git
+    reads:
+      kind: shell-command
+      environment: _system
+      command: cat p1.txt > reads.txt
+      inputs:
+        - from_stage_outputs: pairs@py-1
+      outputs:
+        - path: reads.txt
+          storage: git
+    rows:
+      kind: shell-command
+      environment: "{row.env}"
+      command: echo {row.name} > r{row.name}.txt
+      iterate_over:
+        - arg_name: row
+          values: [{name: x, env: py}, {name: y, env: py2}]
+      outputs:
+        - path: r{row.name}.txt
+          storage: git
+    some:
+      kind: shell-command
+      environment: "{e}"
+      command: echo {n} > s{n}.txt
+      iterate_over:
+        - arg_name: e
+          values: [py, py2]
+          exclude: [{e: py, n: 1}, {e: py2, n: 2}]
+        - arg_name: n
+          values: [1, 2]
+      outputs:
+        - path: s{n}.txt
+          storage: git
+    found:
+      kind: shell-command
+      environment: "{e}"
+      command: echo {n} > f{n}.txt
+      detect_inputs: [x.py]
+      iterate_over:
+        - arg_name: [e, n]
+          values: [[py, 1], [py2, 2]]
+      outputs:
+        - path: f{n}.txt
+          storage: git
+    plain:
+      kind: shell-command
+      environment: py
+      command: echo 1 > plain.txt
+      detect_inputs: [x.py]
+      outputs:
+        - path: plain.txt
+          storage: git
+"""
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    write("calkit.yaml", ck_yaml)
+    write("x.py", "print(open('a.txt').read())\n")
+    write("a.txt", "1\n")
+    write("requirements.txt", "")
+    write("requirements2.txt", "")
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run"])
+    rename("py", "main")
+    with open("calkit.yaml") as f:
+        text = f.read()
+    assert "[[main, 1], [py2, 2]]" in text
+    assert "from_stage_outputs: pairs@main-1" in text
+    assert "{name: x, env: main}" in text
+    assert "exclude: [{e: main, n: 1}, {e: py2, n: 2}]" in text
+    assert os.path.isfile(".calkit/detected-inputs/found/main-1.json")
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out, out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    # Where one is named some other way, e.g., by a parameter, the pipeline
+    # wouldn't compile, so nothing changes
+    text = text.replace(
+        "title: x\n", "title: x\nparameters:\n  envs: [main]\n"
+    )
+    text += """\
+    params:
+      kind: shell-command
+      environment: "{e}"
+      command: echo 1 > param.txt
+      iterate_over:
+        - arg_name: e
+          values:
+            - parameter: envs
+      outputs:
+        - path: param.txt
+          storage: git
+"""
+    write("calkit.yaml", text)
+    subprocess.check_call(["git", "commit", "-qam", "Add stage"])
+    assert "wouldn't compile" in rename("main", "py", fails=True)
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+
+
 def test_rename_subproject(tmp_dir):
     def git(*args):
         return subprocess.check_output(["git", *args], text=True)
@@ -507,7 +831,12 @@ def test_rename_subproject(tmp_dir):
         ),
         "shared/in.txt": "1\n",
         "old/calkit.yaml": "name: old\ntitle: Old\n"
-        + get_stage("make", "../shared/in.txt", "fig.txt", "echo 1 > fig.txt")
+        + get_stage(
+            "make",
+            "../shared/in.txt",
+            "fig.txt",
+            "cat ../shared/in.txt > fig.txt",
+        )
         + (
             "    paper:\n      kind: latex\n      environment: _system\n"
             "      target_path: paper/main.tex\n"
@@ -527,7 +856,9 @@ def test_rename_subproject(tmp_dir):
     git("add", "-A")
     git("commit", "-m", "Run")
     # A dry run changes nothing
-    out = rename("old", "new", "--dry-run")
+    res = subprocess.run(["calkit", "mv", "subproject", "shared", "x"])
+    assert res.returncode != 0
+    out = rename("subproject", "old", "new", "--dry-run")
     assert "Would move old to new" in out
     assert "notes.md:1" in out
     assert "calkit.yaml:" not in out.split("mentioned in these")[1]
@@ -554,7 +885,11 @@ def test_rename_subproject(tmp_dir):
     )
     assert "new:make" not in status["pipeline"]["stale_stages"]
     # From inside it, somewhere deeper, where paths out of it change
-    out = rename("../new", "../studies/pilot", cwd="new")
+    if sys.platform == "win32":
+        # A folder a program is running in can't be moved there
+        out = rename("new", "studies/pilot")
+    else:
+        out = rename("../new", "../studies/pilot", cwd="new")
     assert "check the paths outside it" in out
     text = read("studies/pilot/calkit.yaml")
     assert "name: pilot\ntitle: Old\n" in text
@@ -775,7 +1110,8 @@ def test_edit_calkit_args():
             cmd,
             lambda part: ENV_FLAG_RE.sub(
                 lambda m: (
-                    m.group("flag")
+                    m.group("passed")
+                    or m.group("flag")
                     + ("main" if m.group("env") == "py" else m.group("env"))
                 ),
                 part,
@@ -800,6 +1136,9 @@ def test_edit_calkit_args():
     ) == (
         "calkit latex diff -e main --filter-env=main --filter-arg -e "
         "--filter-arg --env=py"
+    )
+    assert rename("calkit slurm batch --setup 'conda -n py' -e py") == (
+        "calkit slurm batch --setup 'conda -n py' -e main"
     )
     assert rename("grep -e py x.txt") == "grep -e py x.txt"
 

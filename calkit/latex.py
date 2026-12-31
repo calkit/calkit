@@ -1307,6 +1307,21 @@ def find_shown(document: str, wdir: str | None = None) -> list[str]:
     return list(dict.fromkeys(cited + detect_inputs(document, wdir=wdir)))
 
 
+_GRAPHICS_PATH_RE = re.compile(
+    r"\\graphicspath\s*\{(?P<dirs>(?:\s*\{[^{}]*\})+)\s*\}"
+)
+
+
+def get_graphics_dirs(text: str) -> list[str]:
+    """The folders a LaTeX source has ``\\includegraphics`` look in too, with
+    ``\\graphicspath``, as written, i.e., relative to the root document."""
+    return [
+        name.strip()
+        for match in _GRAPHICS_PATH_RE.finditer(text)
+        for name in re.findall(r"\{([^{}]*)\}", match.group("dirs"))
+    ]
+
+
 def move_references(
     text: str,
     src: str,
@@ -1316,6 +1331,7 @@ def move_references(
     also: list[tuple[str, str]] | None = None,
     unresolved: list[str] | None = None,
     project: tuple[str, str] = ("", ""),
+    graphics_dirs: list[str] | None = None,
 ) -> tuple[str, list[tuple[str, str]]]:
     """Point a LaTeX source's references to ``src``, or a path under it, at
     where they are after it moves to ``dst``, changing nothing else.
@@ -1354,6 +1370,9 @@ def move_references(
         The folder of the project the source is in, before and after, if
         paths are relative to another, e.g., its superproject, since
         calkit.sty's commands name paths relative to their own project.
+    graphics_dirs : list[str], optional
+        Folders figures are looked for in after ``dirs``, as
+        ``get_graphics_dirs`` finds in the document's sources.
 
     Returns
     -------
@@ -1387,6 +1406,14 @@ def move_references(
                 return moved
         return None
 
+    def get_new_graphics_dir(name: str) -> str:
+        """Where a folder for figures is after the move."""
+        full = posixpath.normpath(posixpath.join(dirs[0][0], name))
+        moved = get_moved(full)
+        if moved is None and exists is not None and exists(full):
+            moved = full
+        return moved or posixpath.normpath(posixpath.join(dirs[0][1], name))
+
     def move(
         name: str,
         exts: list[str],
@@ -1399,7 +1426,13 @@ def move_references(
         names = [(name, "")]
         if posixpath.splitext(name)[1].lower() not in exts:
             names += [(name + ext, ext) for ext in exts if ext]
-        for old_dir, new_dir in dirs:
+        search_dirs = list(dirs)
+        if exts is _GRAPHICS_EXTS and dirs != [project]:
+            search_dirs += [
+                (posixpath.join(dirs[0][0], d), get_new_graphics_dir(d))
+                for d in graphics_dirs or []
+            ]
+        for i, (old_dir, new_dir) in enumerate(search_dirs):
             for candidate, ext in names:
                 full = posixpath.normpath(posixpath.join(old_dir, candidate))
                 moved = get_moved(full)
@@ -1424,6 +1457,9 @@ def move_references(
                     # now
                     moved = full
                 new = posixpath.relpath(moved, new_dir) if new_dir else moved
+                # Out of a graphics folder, it's found from the document's
+                if i >= len(dirs) and new != candidate:
+                    new = posixpath.relpath(moved, dirs[0][1] or ".")
                 if ext and new.endswith(ext):
                     new = new[: -len(ext)]
                 return new
@@ -1444,7 +1480,7 @@ def move_references(
         # the spaces around it
         parts = []
         for part in arg.split(","):
-            name = part.strip()
+            name = part.strip().strip('"')
             new = move(name, exts, dirs, command)
             parts.append(part.replace(name, new, 1) if new != name else part)
         return ",".join(parts)
@@ -1456,6 +1492,18 @@ def move_references(
         spans.append(
             (match.span(2), replace(match.group(2), exts, dirs, command))
         )
+    for match in _GRAPHICS_PATH_RE.finditer(text):
+        offset = match.start("dirs")
+        for entry in re.finditer(r"\{([^{}]*)\}", match.group("dirs")):
+            name = entry.group(1)
+            if not name.strip() or "\\" in name or "#" in name:
+                continue
+            new = posixpath.relpath(
+                get_new_graphics_dir(name.strip()), dirs[0][1] or "."
+            )
+            if new != posixpath.normpath(name.strip()):
+                span = (offset + entry.start(1), offset + entry.end(1))
+                spans.append((span, new + "/"))
     for match in _CK_COMMAND_RE.finditer(text):
         first = match.group("first")
         exts = ck_exts[match.group("kind")]

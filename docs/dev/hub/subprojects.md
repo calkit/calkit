@@ -117,17 +117,6 @@ or the hub's if that's dedicated to the top-level project.
 Reads fall back to the top-level project's folder,
 which has what was pushed before there was one.
 
-## Moved folders
-
-<!-- TODO: needs human review -->
-
-A project whose folder moves in the repo,
-e.g., with `calkit mv`,
-keeps its row, so its comments and links to it aren't lost.
-Git's rename detection says where it went,
-since its declared name often changes along with its folder.
-Its name on the hub, and so its URL, stays the same.
-
 ## Later
 
 - Show what a push skipped,
@@ -165,6 +154,9 @@ Its name on the hub, and so its URL, stays the same.
   and catches `www.`, `http`, and trailing slashes too.
 - A `root_id` column,
   if walking up to the root gets slow.
+- Moves:
+  matching a folder that disappeared to a new one by declared name,
+  rather than leaving a row for a missing folder.
 - A `project_id` on `MachineWorkspace`,
   which refers to projects by owner and name,
   so a move or rename doesn't orphan a workspace.

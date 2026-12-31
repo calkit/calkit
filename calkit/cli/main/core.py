@@ -106,7 +106,10 @@ app.add_typer(delete_app, name="delete|rm", help="Delete a Calkit object.")
 app.add_typer(
     rename_app,
     name="rename|mv",
-    help="Rename things, updating what refers to them.",
+    help=(
+        "Rename or move something, updating what refers to it, e.g., "
+        "'calkit mv old.csv new.csv'."
+    ),
 )
 app.add_typer(
     notebooks_app,

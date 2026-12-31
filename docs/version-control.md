@@ -295,15 +295,13 @@ and changing the code to write it where it's moved.
 Stages that use what moved run again the next time the pipeline runs.
 
 A [subproject](subprojects.md#renaming-a-subproject) is renamed by moving
-its folder.
-`calkit mv` takes a file or folder named `path`, `stage`, `environment`,
-or `env` for a kind of thing to rename,
-so write it as, e.g., `./stage`.
+its folder, or with `calkit rename subproject`.
 
 Options:
 
 - `--dry-run`: Show what would change without changing anything.
-- `--force`, `-f`: Move it even if a stage writes it.
+- `--force`, `-f`: Move it even if a stage writes it; its code must be
+  changed by hand.
 - `--no-commit`: Don't commit the changes.
 
 Stages and environments can be renamed too,

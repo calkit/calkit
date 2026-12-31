@@ -1228,6 +1228,8 @@ def move_path_references(
     )
 
     changes: list[MovedReference] = []
+    # What's been looked at, since YAML can use one list in many places
+    seen: set[tuple[int, Any]] = set()
     stage_path_keys = {
         "path",
         "inputs",
@@ -1268,6 +1270,10 @@ def move_path_references(
             return None
         moved = full if moved is None else moved
         new = posixpath.relpath(moved, new_base) if new_base else moved
+        # Only how it's written would change, e.g., in an arg that isn't a
+        # path, or one that moved along with what it's relative to
+        if new == posixpath.normpath(raw):
+            return None
         if raw.endswith("/") and not new.endswith("/"):
             new += "/"
         if raw.startswith("./") and not new.startswith("."):
@@ -1277,6 +1283,9 @@ def move_path_references(
     def set_path(
         node: Any, key: Any, location: str, base: str, new_base: str
     ) -> None:
+        if (id(node), key) in seen:
+            return
+        seen.add((id(node), key))
         value = node[key]
         new = get_new_path(value, base, new_base)
         if new is None or new == value:
@@ -1370,7 +1379,7 @@ def move_path_references(
         walk(
             env,
             f"environments.{name}",
-            {"path", "inputs", "add_path"},
+            {"path", "inputs", "add_path", "prefix"},
             {"requirements", "wdir", "lock", "description"},
         )
     # Artifacts

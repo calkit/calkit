@@ -361,6 +361,30 @@ async function handle(
         `${projectPath(message.owner, message.project)}/contents-paths`,
       );
     }
+    case "project.figurePaths": {
+      // The hub pages at most 100 figures, and without their content sends
+      // only what calkit.yaml and the repo's tree say
+      const paths: string[] = [];
+      let total = 0;
+      do {
+        const page = await request<FiguresPage>(
+          `${projectPath(message.owner, message.project)}/figures`,
+          {
+            query: {
+              ref: message.ref,
+              q: message.searchFor,
+              limit: 100,
+              offset: paths.length,
+              include_content: false,
+            },
+            hub: hubFor(message),
+          },
+        );
+        paths.push(...page.items.map((figure) => figure.path));
+        total = page.items.length ? page.total : paths.length;
+      } while (paths.length < total);
+      return paths;
+    }
     case "project.figures": {
       // As they are on this machine, when it's here, including ones not
       // pushed yet

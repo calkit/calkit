@@ -46,6 +46,41 @@ export function getGithubPath(url: string): string | null {
   return parts.slice(4).join("/");
 }
 
+/**
+ * The file a GitHub URL shows, and the ref it's shown at.
+ *
+ * A branch's name can have slashes, which the URL alone can't tell from the
+ * path's, so the page's title, which names the ref, settles it; without
+ * one, the ref is taken to be a single segment.
+ */
+export function getGithubBlob(
+  url: string,
+  title = "",
+): { ref: string; path: string } | null {
+  const parsed = new URL(url);
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  // /owner/repo/blob/ref/path...
+  if (
+    parsed.hostname !== "github.com" ||
+    parts.length < 5 ||
+    parts[2] !== "blob"
+  ) {
+    return null;
+  }
+  let rest: string;
+  try {
+    rest = decodeURIComponent(parts.slice(3).join("/"));
+  } catch {
+    // A malformed escape, which URL accepts
+    return null;
+  }
+  // E.g., "repo/figures/drag.json at fix/units · owner/repo"
+  const named = title.match(/ at (\S+) · /)?.[1];
+  const ref =
+    named && rest.startsWith(`${named}/`) ? named : rest.split("/")[0];
+  return { ref, path: rest.slice(ref.length + 1) };
+}
+
 /** Pull the project ID out of an Overleaf URL. */
 export function getOverleafProjectId(url: string): string | null {
   const parsed = new URL(url);

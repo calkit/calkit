@@ -3,6 +3,7 @@
  * viewer overlay for its artifacts.
  */
 import {
+  getGithubBlob,
   getGithubPath,
   getGithubPullNumber,
   getGithubRepo,
@@ -11,6 +12,7 @@ import { getHubWebUrl, projectUrl } from "../core/hub-url";
 import { runContentScript } from "../core/lifecycle";
 import { send } from "../core/messages";
 import { renderFailure } from "../core/pickers";
+import { decodeFigure, mayBeFigure } from "../core/plotly";
 import { type ContentsItemBase, type ProjectPublic } from "../core/types";
 import {
   clear,
@@ -29,14 +31,21 @@ import {
   renderPullRequest,
   injectPullRequestCard,
 } from "./pr";
-import { ARTIFACT_ROW_ATTR, injectArtifactRows } from "./repo-home";
+import {
+  ARTIFACT_ROW_ATTR,
+  FIGURE_BUTTON_ATTR,
+  injectArtifactRows,
+  injectFigureButton,
+} from "./repo-home";
 
-interface Viewable {
+export interface Viewable {
   path: string;
   name: string;
   url?: string | null;
   size?: number | null;
   storage?: string | null;
+  /** Ref a file in Git is read at, through its hub, since it has no URL. */
+  ref?: string;
 }
 
 const PANEL_ID = "calkit-github-panel";
@@ -44,6 +53,8 @@ const OVERLAY_ID = "calkit-github-overlay";
 const SIDE_BY_SIDE = "Side by side";
 const TEXT_DIFF = "Text diff";
 const LATEX_DIFF = "LaTeX diff";
+// More than this is a figure remade, which the count says well enough
+const MAX_CHANGES_SHOWN = 8;
 // Marked-up documents are outputs too; they belong beside the document
 // they describe rather than in the list of things that changed
 export const LATEX_DIFF_DIR = ".calkit/latex-diffs/";
@@ -196,13 +207,29 @@ export function openArtifact(
     el("div", { class: "dim small", text: describe(item) }),
   );
   if (!item.url) {
-    body.append(
-      el("a", {
-        class: "small",
-        text: "Open in Calkit",
-        href: filesUrl(project, item.path, hubUrl),
-      }),
-    );
+    const link = el("a", {
+      class: "small",
+      text: "Open in Calkit",
+      href: filesUrl(project, item.path, hubUrl),
+    });
+    body.append(link);
+    // A listing doesn't say where its files are stored, so a file opened
+    // from one is asked for by itself, and shown again once that's known
+    if (item.storage === "dvc" && item.type !== "dir") {
+      void send({
+        type: "project.contents",
+        owner: project.owner_account_name,
+        project: project.name,
+        path: item.path,
+        hubUrl,
+      })
+        .then((found) => {
+          if (found.url && link.isConnected) {
+            openArtifact(project, { ...item, url: found.url }, hubUrl, onBack);
+          }
+        })
+        .catch(() => undefined);
+    }
     return;
   }
   body.append(
@@ -305,6 +332,41 @@ function renderConnect(
   );
 }
 
+/** The file the page shows, if it's a Plotly figure committed to Git. */
+async function readBlobFigure(
+  project: ProjectPublic,
+  hubUrl: string,
+): Promise<Viewable | null> {
+  const blob = getGithubBlob(window.location.href, document.title);
+  if (!blob || !mayBeFigure(blob.path)) {
+    return null;
+  }
+  const item = await send({
+    type: "project.contents",
+    owner: project.owner_account_name,
+    project: project.name,
+    path: blob.path,
+    ref: blob.ref,
+    hubUrl,
+  });
+  // A file too large to come inline is taken for a figure if the project
+  // declares it one
+  const isFigure =
+    item.content != null
+      ? decodeFigure(item.content) !== null
+      : item.calkit_object?.kind === "figure";
+  if (!isFigure || item.storage !== "git") {
+    return null;
+  }
+  return {
+    path: item.path,
+    name: item.name,
+    size: item.size,
+    storage: "git",
+    ref: blob.ref,
+  };
+}
+
 async function renderProject(
   body: HTMLElement,
   project: ProjectPublic,
@@ -326,6 +388,28 @@ async function renderProject(
   body.append(list);
   clear(list).append(loading("Reading DVC artifacts"));
   try {
+    // Offered here too, in case GitHub's markup left the button on the
+    // figure's page no place to go
+    const figure = await readBlobFigure(project, hubUrl).catch(() => null);
+    if (figure) {
+      clear(list).append(
+        el("div", { class: "row" }, [
+          el("div", { class: "grow" }, [
+            el("div", { class: "name", text: figure.name }),
+            el("div", { class: "dim small", text: describeOutput(figure) }),
+          ]),
+          el("button", {
+            class: "action secondary",
+            text: "View",
+            onClick: () =>
+              openOverlay(project, hubUrl, [
+                { label: figure.name, item: figure },
+              ]),
+          }),
+        ]),
+      );
+      return;
+    }
     const path = getGithubPath(window.location.href) ?? undefined;
     const contents = await send({
       type: "project.contents",
@@ -394,6 +478,8 @@ export function openOverlay(
     refs?: { base: string; head: string };
     /** The project's own marked-up version, if its pipeline built one. */
     latexDiff?: Viewable;
+    /** What changed between the versions, or null if that can't be said. */
+    readChanges?: () => Promise<string[] | null>;
   } = {},
 ): void {
   const refs = options.refs ?? null;
@@ -454,6 +540,8 @@ export function openOverlay(
       ),
     );
     download.href = current.item.url ?? "";
+    // A file in Git has no link of its own to download
+    download.style.display = current.item.url ? "" : "none";
     tab.href = overlayViewerUrl(project, current.item, hubUrl);
   };
   // A document the project marked up itself is the best answer: latexdiff
@@ -551,26 +639,60 @@ export function openOverlay(
   show(
     latexDiff ? LATEX_DIFF : versions.length > 1 ? SIDE_BY_SIDE : first.label,
   );
+  // On a line of its own under the chips, since two figures side by side
+  // don't say whether a point was added or only a color changed
+  void options
+    .readChanges?.()
+    .then((changes) => {
+      if (!changes) {
+        return;
+      }
+      const shown = changes.slice(0, MAX_CHANGES_SHOWN);
+      const nMore = changes.length - shown.length;
+      overlay.toolbar.append(
+        el("div", {
+          class: "dim small",
+          style: { flexBasis: "100%" },
+          text: changes.length
+            ? `Changes: ${shown.join(" \u00b7 ")}` +
+              (nMore ? ` \u00b7 ${nMore} more` : "")
+            : "Same data and layout",
+        }),
+      );
+    })
+    .catch(() => undefined);
 }
 
-function overlayViewerUrl(
+export function overlayViewerUrl(
   project: ProjectPublic,
   item: Viewable,
   hubUrl: string,
 ): string {
   const params = new URLSearchParams({
-    url: item.url ?? "",
     path: item.path,
     hubUrl: filesUrl(project, item.path, hubUrl),
   });
+  if (item.storage === "git") {
+    // The viewer reads it through the hub, since a link to a large
+    // file's stored copy expires
+    params.set("owner", project.owner_account_name);
+    params.set("project", project.name);
+    params.set("hub", hubUrl);
+    if (item.ref) {
+      params.set("ref", item.ref);
+    }
+  } else {
+    params.set("url", item.url ?? "");
+  }
   return `${chrome.runtime.getURL("viewer.html")}?${params.toString()}`;
 }
 
 export function describeOutput(item: Viewable): string {
-  return [
-    item.storage === "dvc-zip" ? "DVC (zipped)" : "DVC",
-    formatSize(item.size),
-  ]
+  const storages: Record<string, string> = {
+    git: "Git",
+    "dvc-zip": "DVC (zipped)",
+  };
+  return [storages[item.storage ?? ""] ?? "DVC", formatSize(item.size)]
     .filter(Boolean)
     .join(" \u00b7 ");
 }
@@ -765,6 +887,24 @@ async function refresh(repo: string): Promise<void> {
     return;
   }
   try {
+    const url = window.location.href;
+    if (mayBeFigure(getGithubBlob(url)?.path ?? "")) {
+      // GitHub shows a figure saved as JSON as a line of JSON
+      const figure = await readBlobFigure(state.project, state.hubWebUrl);
+      // GitHub may still be drawing the file's header, e.g., on the way
+      // from a listing, so the button gets a few tries at finding its place
+      for (
+        let nTries = 0;
+        figure && nTries < 10 && window.location.href === url;
+        nTries += 1
+      ) {
+        if (injectFigureButton(state.project, figure, state.hubWebUrl)) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      return;
+    }
     const path = getGithubPath(window.location.href) ?? undefined;
     const contents = await send({
       type: "project.contents",
@@ -787,8 +927,10 @@ function teardown(): void {
   document.getElementById(LAUNCHER_ID)?.remove();
   removePullRequestCard();
   document.getElementById(OVERLAY_ID)?.remove();
-  for (const row of document.querySelectorAll(`[${ARTIFACT_ROW_ATTR}]`)) {
-    row.remove();
+  for (const added of document.querySelectorAll(
+    `[${ARTIFACT_ROW_ATTR}], [${FIGURE_BUTTON_ATTR}]`,
+  )) {
+    added.remove();
   }
   panel?.remove();
   panel = null;
@@ -809,6 +951,11 @@ function sync(): void {
   // Anything read for the last page is stale now, including a pull
   // request whose branch may have been pushed to since
   removePullRequestCard();
+  // GitHub keeps a file's header as it moves between files, and the
+  // button with it
+  for (const button of document.querySelectorAll(`[${FIGURE_BUTTON_ATTR}]`)) {
+    button.remove();
+  }
   void refresh(repo);
 }
 
@@ -824,8 +971,10 @@ runContentScript({
     // of signing in, which would otherwise be served from the cache
     removePullRequestCard();
     document.getElementById(OVERLAY_ID)?.remove();
-    for (const row of document.querySelectorAll(`[${ARTIFACT_ROW_ATTR}]`)) {
-      row.remove();
+    for (const added of document.querySelectorAll(
+      `[${ARTIFACT_ROW_ATTR}], [${FIGURE_BUTTON_ATTR}]`,
+    )) {
+      added.remove();
     }
     void refresh(currentRepo);
   },

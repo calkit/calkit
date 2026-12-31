@@ -1,9 +1,20 @@
-/** Rows for DVC-tracked artifacts in a repo's file listings. */
+/**
+ * What a repo's own pages gain: rows for DVC-tracked artifacts in its file
+ * listings, and a button for viewing a Plotly figure on its file's page.
+ */
 import { type ContentsItemBase, type ProjectPublic } from "../core/types";
 import { el, fileIcon } from "../core/ui";
-import { formatSize, filesUrl, openArtifact } from "./index";
+import {
+  formatSize,
+  filesUrl,
+  openArtifact,
+  openOverlay,
+  overlayViewerUrl,
+  type Viewable,
+} from "./index";
 
 export const ARTIFACT_ROW_ATTR = "data-calkit-artifact";
+export const FIGURE_BUTTON_ATTR = "data-calkit-figure";
 
 /**
  * Add rows for DVC-tracked files to GitHub's own file listing.
@@ -118,4 +129,64 @@ export function injectArtifactRows(
     added += 1;
   }
   return added;
+}
+
+/**
+ * Add a button for viewing a Plotly figure to its file's page.
+ *
+ * GitHub shows the JSON a figure is saved as, which says nothing of how it
+ * looks. The button goes beside GitHub's own for the raw file, and opens
+ * the figure over the page.
+ */
+export function injectFigureButton(
+  project: ProjectPublic,
+  figure: Viewable,
+  hubUrl: string,
+): boolean {
+  for (const stale of document.querySelectorAll(`[${FIGURE_BUTTON_ATTR}]`)) {
+    stale.remove();
+  }
+  // GitHub's Raw button is the hook that has lasted longest. Without it
+  // the panel still offers the figure.
+  const raw = document.querySelector<HTMLElement>('[data-testid="raw-button"]');
+  const group =
+    raw?.closest('[data-component="ButtonGroup"]') ?? raw?.parentElement;
+  if (!raw || !group) {
+    return false;
+  }
+  // A copy of their button looks like the ones beside it, whatever classes
+  // those have now
+  const button = raw.cloneNode(true) as HTMLElement;
+  for (const node of [button, ...Array.from(button.querySelectorAll("*"))]) {
+    for (const name of node.getAttributeNames()) {
+      if (
+        name.startsWith("data-hovercard") ||
+        name.startsWith("data-telemetry") ||
+        name === "data-testid" ||
+        name === "aria-describedby" ||
+        name === "aria-labelledby" ||
+        name === "id"
+      ) {
+        node.removeAttribute(name);
+      }
+    }
+  }
+  const label = button.querySelector('[data-component="text"]') ?? button;
+  label.textContent = "View figure";
+  button.setAttribute(FIGURE_BUTTON_ATTR, figure.path);
+  button.title = "View with Calkit";
+  button.style.marginRight = "8px";
+  if (button instanceof HTMLAnchorElement) {
+    // A real href, so opening in a new tab shows the figure too
+    button.href = overlayViewerUrl(project, figure, hubUrl);
+  }
+  button.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) {
+      return;
+    }
+    event.preventDefault();
+    openOverlay(project, hubUrl, [{ label: figure.name, item: figure }]);
+  });
+  group.before(button);
+  return true;
 }

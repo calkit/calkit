@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import {
   getImportSource,
   detectReference,
+  getGithubBlob,
   getGithubPath,
   getGithubPullNumber,
   getGithubRepo,
@@ -48,6 +49,48 @@ describe("getGithubPath", () => {
     expect(
       getGithubPath("https://github.com/calkit/calkit/issues/12"),
     ).toBeNull();
+  });
+});
+
+describe("getGithubBlob", () => {
+  test("reads a file's ref and path, with the title settling slashes", () => {
+    const url =
+      "https://github.com/alice/wake/blob/fix/units/figures/drag.json";
+    // Without a title, the ref is the first segment
+    expect(
+      getGithubBlob(
+        "https://github.com/alice/wake/blob/main/figures/drag.json",
+      ),
+    ).toEqual({ ref: "main", path: "figures/drag.json" });
+    expect(getGithubBlob(url)).toEqual({
+      ref: "fix",
+      path: "units/figures/drag.json",
+    });
+    expect(
+      getGithubBlob(url, "wake/figures/drag.json at fix/units · alice/wake"),
+    ).toEqual({ ref: "fix/units", path: "figures/drag.json" });
+    // A title left from another page doesn't name this URL's ref
+    expect(
+      getGithubBlob(url, "wake/README.md at main · alice/wake · GitHub"),
+    ).toEqual({ ref: "fix", path: "units/figures/drag.json" });
+    // A path can have " at " and escaped characters in it too
+    expect(
+      getGithubBlob(
+        "https://github.com/alice/wake/blob/v1.0/runs%20at%20sea/drag.json",
+        "wake/runs at sea/drag.json at v1.0 · alice/wake",
+      ),
+    ).toEqual({ ref: "v1.0", path: "runs at sea/drag.json" });
+    // Only a file's page
+    for (const other of [
+      "https://github.com/alice/wake",
+      "https://github.com/alice/wake/tree/main/figures",
+      "https://github.com/alice/wake/blob/main",
+      "https://github.com/alice/wake/pull/12",
+      "https://example.com/alice/wake/blob/main/figures/drag.json",
+      "https://github.com/alice/wake/blob/main/figures/%E0%A4%A.json",
+    ]) {
+      expect(getGithubBlob(other), other).toBeNull();
+    }
   });
 });
 

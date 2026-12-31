@@ -7,7 +7,7 @@ class Model(BaseModel):
     """A model whose schema is built when it's first used, rather than when
     it's defined, since most commands use few of them.
 
-    What that saves is a question in decisions/calkit.yaml.
+    What that saves is a question in dev/calkit.yaml.
     """
 
     model_config = ConfigDict(defer_build=True)

@@ -6009,9 +6009,11 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
         (None, ["o/p~new~figs"]),
     ]:
         asked: list[str] = []
+        targets: list[list[str]] = []
 
         def post(path: str, **kw) -> None:
             asked.append(path.split("/", 2)[2].removesuffix("/events/push"))
+            targets.append(list(kw["json"]["targets"]))
             error = RuntimeError("failed")
             if status_code is not None:
                 error.response = SimpleNamespace(status_code=status_code)
@@ -6022,8 +6024,9 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
         monkeypatch.setattr(
             calkit.hub, "get_project_name", lambda: "o/p~new~figs"
         )
-        cli_core._tell_hub_we_pushed(["git"], [])
+        cli_core._tell_hub_we_pushed(["dvc", "git"], [])
         assert asked == expected
+        assert targets == [["dvc", "git"], ["git"]][: len(expected)]
 
 
 def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
@@ -6151,6 +6154,27 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     # The same name on another repo is another project, e.g., the one this
     # was forked from, and stops the push
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
+    with pytest.raises(typer.Exit):
+        cli_core._ensure_on_declared_hub()
+    # It's the same one if only its folder differs, e.g., since it was just
+    # moved, or this is a branch from before it was, unless that folder has a
+    # project here too
+    monkeypatch.setattr(
+        calkit.cli.update,
+        "get_repo_url_and_path",
+        lambda ck_info: ("https://github.com/o/p", "examples/new"),
+    )
+    subprocess.check_call(["git", "init"])
+    on_hub = {
+        "git_repo_url": "https://github.com/o/p",
+        "path": "examples/old",
+        "name": "p",
+    }
+    lookups[:] = [on_hub]
+    assert cli_core._ensure_on_declared_hub()
+    os.makedirs("examples/old")
+    Path("examples/old/calkit.yaml").write_text("name: p\n")
+    lookups[:] = [on_hub]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
     # As does failing to create it, e.g., since the name is taken

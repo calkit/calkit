@@ -538,12 +538,14 @@ def compute_stage_statuses(
         )
 
     start = time.perf_counter()
-    # With no pipeline there's nothing to save by caching, and it may only be
-    # missing because the project's folder was just moved
+    # A project can be moved, and another take its name, so its folder says
+    # which one's pipeline this is
     cache_key = _build_stage_status_cache_key(
         owner_name,
         project_name,
-        cache_token if dvc_yaml or dvc_lock else None,
+        f"{cache_token}:{tree.folder}"
+        if cache_token and tree.folder
+        else cache_token,
     )
     hit = _stage_status_cache_get(cache_key) if cache_key else None
     if hit is not None and not hit[1]:

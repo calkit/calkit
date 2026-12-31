@@ -3604,6 +3604,10 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
     # A subproject just renamed isn't on the hub by its new name until the
     # hub reads its top-level project's repo
     for name in dict.fromkeys([project, project.split("~")[0]]):
+        if name != project:
+            # Any data pushed is that project's own, so there's only its
+            # commit to look at
+            body["targets"] = ["git"]
         try:
             calkit.hub.post(
                 f"/projects/{name}/events/push",

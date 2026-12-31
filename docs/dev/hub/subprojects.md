@@ -123,38 +123,41 @@ which has what was pushed before there was one.
 
 A project keeps its row when its folder is moved,
 so its comments and links to it aren't lost.
-How the hub knows it's the same project depends on its kind:
+Only one whose folder is gone is moved,
+and how the hub knows where to depends on its kind:
 
 - A project of its own is known by its name,
   which is in its URL and unique to its owner,
-  so the folder that declares it is where it is now,
-  even if another project is in its old folder.
-  If its folder and name both change in one push, it's a new project.
+  so the folder that declares it is where it is now.
+  If its name changes too, it's a new project.
 - A subproject is known by being listed.
-  One that's no longer listed, and whose folder is gone,
-  is the newly listed one that was added with most of its files
-  by the commit that took its folder away,
-  if there's only one it could be.
-  Files the rest of the repo has too, e.g., from a template, don't count.
-  It takes its new name,
-  since the CLI knows it by that.
-  So does one whose folder stays,
-  if its `calkit.yaml` used to give it the name the hub has.
+  It's the newly listed one its files were moved to,
+  or else the one with its name,
+  which couldn't be added while the old one has that.
 
-Only its superproject's lists are compared,
-rather than searching the repo's history for where files went,
-which mixed up projects made from the same template.
-`calkit mv` doesn't record moves in `calkit.yaml` either,
-since a project that nothing lists has nowhere to put them,
-and folders can be moved without it.
+Files are followed through each commit on the default branch that took the
+project's folder away,
+to the one folder that commit added with most of them.
+Files the rest of the repo has too, e.g., from a template, don't count,
+nor do those of projects nested in the folder.
+
+A subproject is called what the CLI calls it,
+so it takes the name its `calkit.yaml` gives it, or its new folder's.
 
 A `ProjectFormerLocation` row has each address and folder a project had.
 Its old address leads to it unless another project has that address now,
 other than to delete it,
-and a commit from before it was moved is read in the folder it had then.
-So is a branch from before it was moved, which is written there too.
-If several of its folders have a project at that commit,
-it's the one with its name.
+as long as it's still in the same superproject,
+since that's whose access and storage the address is taken to be.
+The row also has the commit that moved it,
+so a commit or branch without that one is read, and written, in the old
+folder.
+What's in the folders can't say which one it was in,
+since another project may have been in either.
+
+These rows are only in the database, so rebuilding it would lose old links.
+`calkit mv` could record moves in `calkit.yaml` instead,
+but folders can be moved without it.
 
 A warm brings the projects in line with the repo before anything else,
 since the rest of it reads their folders.
@@ -162,9 +165,10 @@ since the rest of it reads their folders.
 ## Later
 
 - Following a project moved between the root of its repo and a folder.
-- Following subprojects renumbered in one push,
+- Following projects moved to each other's folders in one push,
   e.g., `exp-2` to `exp-3` and `exp-1` to `exp-2`.
-  Each page stays with its folder, which has another subproject now.
+  A page whose folder isn't gone stays with it,
+  though it has another project now.
 - Show what a push skipped,
   e.g., a name already used,
   on the lead project's page until a push no longer hits it,

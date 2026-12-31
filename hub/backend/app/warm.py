@@ -308,9 +308,9 @@ def _steps() -> list[
             app.tasks.enqueue_warm(owner, name)
         # Any warmed already were read where they aren't anymore. The rest of
         # this one's steps read it where it is now.
-        for name in result.moved:
-            if name != project.address:
-                app.tasks.enqueue_warm(owner, name, force=True)
+        for moved_owner, name in result.moved:
+            if (moved_owner, name) != (owner, project.address):
+                app.tasks.enqueue_warm(moved_owner, name, force=True)
         if result.lead_name is not None:
             # Only the lead adds projects, and a push from the CLI only
             # warms the project it was made from. The lead can belong to

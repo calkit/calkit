@@ -9,6 +9,7 @@ from sqlmodel import Session
 import app.git
 import app.github
 import app.projects
+import app.tasks
 import app.warm
 from app import users
 from app.models import Project, UserCreate
@@ -85,8 +86,41 @@ def test_warm_follows_moved_folder(
     db.add(project)
     db.commit()
     project_id = project.id
-    # It's found where it is now before anything reads its folder
-    assert app.warm._steps()[0][0] == "repo-projects"
+    # It's found where it is now before anything reads its folder, and others
+    # that moved, maybe another account's, are read again
+    label, sync = app.warm._steps()[0]
+    assert label == "repo-projects"
+    queued: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(app.git, "get_repo", lambda **kwargs: object())
+    with monkeypatch.context() as m:
+        m.setattr(
+            app.projects,
+            "sync_repo_projects",
+            lambda **kwargs: app.projects.RepoSync(
+                added=["new"],
+                skipped=[],
+                lead_name=None,
+                moved=[
+                    (project.owner_account_name, "paper"),
+                    (project.owner_account_name, "paper~figs"),
+                    ("other", "paper"),
+                ],
+            ),
+        )
+        m.setattr(
+            app.tasks,
+            "enqueue_warm",
+            lambda owner, name, force=False: queued.append(
+                (owner, name, force)
+            ),
+        )
+        sync(project, None, db)
+    name = f"moved{suffix}"
+    assert queued == [
+        (name, "new", False),
+        (name, "paper~figs", True),
+        ("other", "paper", True),
+    ]
     read: list[str | None] = []
     move_to = "new"
 
@@ -103,14 +137,12 @@ def test_warm_follows_moved_folder(
 
     steps = [("repo-projects", move), ("read", record)]
     monkeypatch.setattr(app.warm, "_steps", lambda: steps)
-    monkeypatch.setattr(app.git, "get_repo", lambda **kwargs: object())
     monkeypatch.setattr(
         app.git, "resolve_commit_sha", lambda repo, ref: "a" * 40
     )
     monkeypatch.setattr(
         app.projects, "_resolve_github_collaborator_access", lambda **kw: None
     )
-    name = f"moved{suffix}"
     assert app.warm.warm_project(name, "paper")["failed"] == []
     assert read == ["new"]
     assert "already_warm_at" in app.warm.warm_project(name, "paper")

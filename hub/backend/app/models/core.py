@@ -1379,6 +1379,9 @@ class ProjectFormerLocation(SQLModel, table=True):
     )
     subproject_name: str | None = Field(default=None, max_length=255)
     path: str = Field(max_length=512)
+    # The commit on the default branch that took it out of that folder, or
+    # None if it was only renamed, or its move was undone by a force push
+    commit_sha: str | None = Field(default=None, max_length=64)
     created: datetime = Field(default_factory=utcnow)
 
 

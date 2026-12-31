@@ -20,10 +20,11 @@ from datetime import timezone
 from functools import partial
 from typing import Any, Callable, Iterator
 
+import cachetools
 import git
 from fastapi import HTTPException
 from filelock import FileLock, Timeout
-from git.exc import GitCommandError
+from git.exc import GitCommandError, ODBError
 from ruamel.yaml import YAMLError
 from sqlmodel import Session, select
 from TexSoup import TexSoup
@@ -2330,6 +2331,10 @@ class RepoTree(ABC):
     requires subclassing here--callers need not change.
     """
 
+    # The folder of the repo it's rooted at, which with the commit says what's
+    # in it
+    folder: str | None = None
+
     @abstractmethod
     def exists(self, path: str) -> bool: ...
 
@@ -2724,43 +2729,79 @@ def iter_blobs(
             yield item.path[len(prefix) :], item
 
 
+# Whether each commit is from before a move, by both and the folders moved
+# between, which never changes
+_before_move: cachetools.LRUCache[tuple[str, str, str, str], bool] = (
+    cachetools.LRUCache(maxsize=4096)
+)
+_before_move_lock = threading.Lock()
+
+
+def _is_before_move(
+    repo: git.Repo, commit: git.Commit, move_sha: str, old: str, new: str
+) -> bool:
+    """Whether *commit* has a project in the folder *old*, i.e., doesn't have
+    the commit that moved it to *new*, or a move of its own, e.g., on the
+    branch that was squashed to make that commit.
+    """
+
+    def has_project(rev: git.Commit, folder: str) -> bool:
+        try:
+            rev.tree[f"{folder}/calkit.yaml"]
+        except KeyError:
+            return False
+        return True
+
+    key = (commit.hexsha, move_sha, old, new)
+    with _before_move_lock:
+        if key in _before_move:
+            return _before_move[key]
+    try:
+        move = repo.commit(move_sha)
+    except (ODBError, ValueError):
+        # History was rewritten since, so this clone doesn't have the move,
+        # and whether the new folder's there is all there is to go by
+        return not has_project(commit, new)
+    before = not repo.is_ancestor(move, commit)
+    if before and not has_project(commit, old) and has_project(commit, new):
+        # Only if it was in the old folder where the branch began, or the new
+        # one had another project then
+        bases = repo.merge_base(commit, move.parents[0])
+        before = not any(has_project(base, old) for base in bases)
+    with _before_move_lock:
+        _before_move[key] = before
+    return before
+
+
 def get_path_at_ref(
     project: Project, repo: git.Repo, ref: str | None
 ) -> str | None:
     """Return the folder *project* is in at *ref*, which for a commit from
-    before it was moved is one it used to be in.
+    before it was moved is the one it was in then.
 
-    If several of them have a project there, it's the one with its name,
-    since another project may have been in its folder before it.
+    That's worked out from the commits that moved it rather than from what's
+    in its folders, since another project may have been in one of them, or be
+    in one now.
     """
+    path = project.path
     if ref is None or not project.former_locations:
-        return project.path
-    former = sorted(
-        project.former_locations, key=lambda x: x.created, reverse=True
+        return path
+    moves = sorted(
+        (x for x in project.former_locations if x.commit_sha),
+        key=lambda x: x.created,
+        reverse=True,
     )
-    locations = {project.path: project.subproject_name or project.name}
-    for x in former:
-        locations.setdefault(x.path, x.subproject_name or project.name)
-    found: dict[str | None, bytes] = {}
-    for path in locations:
-        try:
-            tree = get_repo_tree_for_ref(repo, ref, path=path)
-        except HTTPException as e:
-            # Nothing's there, or a file is
-            if e.status_code in (400, 404):
-                continue
-            raise
-        if tree.is_file("calkit.yaml"):
-            found[path] = tree.read_bytes("calkit.yaml")
-    if len(found) > 1:
-        for path, content in found.items():
-            try:
-                name = (load_yaml_fast(content) or {}).get("name")
-            except Exception:
-                continue
-            if str(name or "").strip().lower() == str(locations[path]).lower():
-                return path
-    return next(iter(found), project.path)
+    if not moves:
+        return path
+    with odb_lock(repo):
+        commit = _resolve_commit(repo, ref)
+        for x in moves:
+            if not _is_before_move(
+                repo, commit, str(x.commit_sha), x.path, str(path)
+            ):
+                break
+            path = x.path
+    return path
 
 
 def get_repo_tree_for_ref(
@@ -2773,8 +2814,14 @@ def get_repo_tree_for_ref(
     value returns a ``GitTree`` that reads straight from the object database
     with no filesystem extraction.
     """
+    tree: RepoTree
     if ref is None:
-        return WorkingTree(get_project_dir(repo, path))
-    if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
+        tree = WorkingTree(get_project_dir(repo, path))
+    elif (
+        not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00")
+    ):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
-    return GitTree(repo, ref, path=path)
+    else:
+        tree = GitTree(repo, ref, path=path)
+    tree.folder = path
+    return tree

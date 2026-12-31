@@ -33,6 +33,11 @@ def upgrade():
             sqlmodel.sql.sqltypes.AutoString(length=512),
             nullable=False,
         ),
+        sa.Column(
+            "commit_sha",
+            sqlmodel.sql.sqltypes.AutoString(length=64),
+            nullable=True,
+        ),
         sa.Column("created", sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(
             ["project_id"], ["project.id"], ondelete="CASCADE"

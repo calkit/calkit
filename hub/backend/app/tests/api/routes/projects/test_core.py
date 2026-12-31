@@ -8674,6 +8674,149 @@ def test_make_comment_issue_footer() -> None:
     assert "rev:" not in footer
 
 
+def test_moved_projects_at_old_refs(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    from app.api.routes.projects.releases import _hash_share_token
+
+    root, headers = _make_owner_with_project(db, client)
+    owner_name = root.owner_account_name
+    repo_dir = tmp_path / "repo"
+    repo = git.Repo.init(repo_dir)
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    git.Repo.init(tmp_path / "origin.git", bare=True)
+    repo.create_remote("origin", str(tmp_path / "origin.git"))
+
+    def set_subprojects(*paths: str) -> None:
+        text = "name: root\ntitle: Root\nsubprojects:\n"
+        text += "".join(f"  - path: {p}\n" for p in paths)
+        (repo_dir / "calkit.yaml").write_text(text)
+
+    def write(folder: str, who: str) -> None:
+        # Named after its folder, whichever project that has
+        (repo_dir / folder).mkdir(exist_ok=True)
+        for name, text in {
+            "calkit.yaml": (
+                f"name: {folder}\ntitle: Paper {who}\npipeline:\n  stages:\n"
+                "    build:\n      kind: latex\n"
+                "      target_path: paper.tex\n      environment: tex\n"
+            ),
+            "paper.tex": f"\\documentclass{{article}}\n{who} text\n",
+            f"{who}.py": f"print('{who}')\n",
+            "dvc.yaml": f"stages:\n  stage-{who}:\n    cmd: echo {who}\n",
+        }.items():
+            (repo_dir / folder / name).write_text(text)
+
+    def push() -> str:
+        repo.git.add(["-A"])
+        repo.git.commit(["-m", "Change"])
+        repo.git.push(["origin", "HEAD"])
+        projects_module.sync_repo_projects(session=db, project=root, repo=repo)
+        db.expire_all()
+        return repo.head.commit.hexsha
+
+    def get_id(name: str) -> uuid.UUID:
+        project = projects_module.find_project(
+            db, owner_name, f"{root.address}~{name}", former=False
+        )
+        assert project is not None
+        return project.id
+
+    set_subprojects("exp-1", "exp-2")
+    write("exp-1", "ppp")
+    write("exp-2", "qqq")
+    first_sha = push()
+    repo.git.push(["origin", "HEAD:refs/heads/draft"])
+    p_id, q_id = get_id("exp-1"), get_id("exp-2")
+    release = Release(
+        project_id=p_id,
+        created_by_user_id=root.owner_account.user_id,
+        name="v1",
+        kind="publication",
+        path="paper.tex",
+        git_rev=first_sha,
+        public=False,
+    )
+    db.add(release)
+    db.flush()
+    token = uuid.uuid4().hex
+    db.add(
+        ReleaseShareToken(
+            release_id=release.id,
+            created_by_user_id=root.owner_account.user_id,
+            token_hash=_hash_share_token(token),
+            permission="view",
+        )
+    )
+    db.commit()
+    base = f"/projects/{owner_name}/{root.address}"
+    core = "app.api.routes.projects"
+
+    def get(path: str, **params: str) -> dict[str, Any]:
+        resp = client.get(f"{base}~{path}", params=params, headers=headers)
+        assert resp.status_code == 200, resp.text
+        return dict(resp.json())
+
+    def get_text(data: dict[str, Any]) -> str:
+        return base64.b64decode(data["content"]).decode()
+
+    with (
+        patch(f"{core}.core.get_repo", return_value=repo),
+        patch(f"{core}.releases.get_repo", return_value=repo),
+        patch(f"{core}.latex_comments.get_repo", return_value=repo),
+    ):
+        # Statuses and diagrams are cached by address, which changes hands
+        assert "stage-qqq" in get("exp-2/pipeline", ref=first_sha)["mermaid"]
+        # One moved out of its folder, then the other into it
+        repo.git.mv("exp-2", "exp-3")
+        set_subprojects("exp-1", "exp-3")
+        write("exp-3", "qqq")
+        push()
+        repo.git.mv("exp-1", "exp-2")
+        set_subprojects("exp-2", "exp-3")
+        write("exp-2", "ppp")
+        push()
+        assert get_id("exp-2") == p_id and get_id("exp-3") == q_id
+        for name, who in [("exp-2", "ppp"), ("exp-3", "qqq")]:
+            for ref in ("HEAD", first_sha, "origin/draft"):
+                data = get(f"{name}/contents/paper.tex", ref=ref)
+                assert f"{who} text" in get_text(data)
+                data = get(f"{name}/pipeline", ref=ref)
+                assert list(data["dvc_stages"]) == [f"stage-{who}"]
+                assert set(data["stage_statuses"]) == {f"stage-{who}"}
+                assert f"stage-{who}" in data["mermaid"]
+        # What was released of it is what's shared
+        resp = client.get(
+            f"{base}~exp-2/releases/v1/content", params={"token": token}
+        )
+        assert resp.status_code == 200, resp.text
+        assert "ppp text" in get_text(resp.json())
+        # A comment on a branch from before goes in its folder there
+        resp = client.post(
+            f"{base}~exp-2/latex-comments",
+            json={"path": "paper.pdf", "ref": "draft", "comment": "Why?"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        repo.git.fetch("origin")
+        changed = repo.git.diff(["--name-only", first_sha, "origin/draft"])
+        assert changed == "exp-1/paper.tex"
+    # One that's no longer a subproject isn't found through its old
+    # superproject, whose storage that address is taken to be
+    assert client.get(f"{base}~exp-1", headers=headers).status_code == 200
+    p = db.get_one(Project, p_id)
+    p.superproject_id = p.subproject_name = None
+    p.name = f"own-{uuid.uuid4().hex[:8]}"
+    db.add(p)
+    db.commit()
+    assert client.get(f"{base}~exp-1", headers=headers).status_code == 404
+    db.delete(release)
+    for project_id in (p_id, q_id, root.id):
+        db.delete(db.get_one(Project, project_id))
+    db.commit()
+
+
 def test_imported_files_follow_source_access(
     client: TestClient, db: Session, tmp_path: Path
 ) -> None:

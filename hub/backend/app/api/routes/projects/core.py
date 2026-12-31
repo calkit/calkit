@@ -4430,7 +4430,9 @@ def _resolve_figures(
             )
         ):
             return None
-        return cache.make_key("figthumb", str(project.id), sha, path)
+        # Its folder can be one it's not in anymore until the hub follows it
+        path_in_repo = posixpath.join(tree.folder or "", path)
+        return cache.make_key("figthumb", str(project.id), sha, path_in_repo)
 
     def _resolve(fig: dict[str, Any]) -> dict[str, Any]:
         key = _thumb_key(fig["path"]) if thumbnails else None
@@ -11241,10 +11243,14 @@ def get_project_pipeline(
     # through DVC, which is over a second on a pipeline of any size.
     commit_sha = resolve_commit_sha(repo, ref)
     # Versioned, so diagrams drawn before arrows were labeled, or with
-    # unescaped labels, go
+    # unescaped labels, go. The folder says which project's it is, since one
+    # can take another's old name.
     mermaid_key = (
         cache.make_key(
-            "mermaid-v3", f"{owner_name}/{project_name}".lower(), commit_sha
+            "mermaid-v3",
+            f"{owner_name}/{project_name}".lower(),
+            commit_sha,
+            *([tree.folder] if tree.folder else []),
         )
         if commit_sha
         else None

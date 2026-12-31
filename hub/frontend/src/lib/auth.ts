@@ -244,7 +244,7 @@ const TOKEN_AUTH_DETAILS = new Set([
  *   "User needs to authenticate with GitHub". Those must NOT log the user out.
  * So we key strictly off the session-token detail, never the status code. A
  * genuinely dead session (expired refresh token) is handled separately by the
- * token-refresh flow, which clears tokens on failure.
+ * token-refresh flow, which clears tokens when the refresh token is refused.
  */
 export const isAuthenticationError = (error: any): boolean => {
   const detail = error?.response?.data?.detail

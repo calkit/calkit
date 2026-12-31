@@ -2468,7 +2468,17 @@ class WorkingTree(RepoTree):
         # out as `..`, and a listing names what's there
         if fpath is None or (path and not self.is_safe_symlink(path)):
             raise HTTPException(404)
-        return os.listdir(fpath)
+        try:
+            return os.listdir(fpath)
+        except FileNotFoundError:
+            # A project can be on the hub before its folder is on the default
+            # branch, e.g., one added in a pull request, for its storage
+            raise HTTPException(
+                404,
+                f"Folder '{path}' not found"
+                if path
+                else "Project folder not found on default branch",
+            )
 
 
 _ODB_LOCK_ATTR = "_calkit_odb_lock"
@@ -2735,14 +2745,7 @@ def get_repo_tree_for_ref(
     with no filesystem extraction.
     """
     if ref is None:
-        project_dir = get_project_dir(repo, path)
-        # A project can be on the hub before its folder is on the default
-        # branch, e.g., one added in a pull request, for its storage
-        if not os.path.isdir(project_dir):
-            raise HTTPException(
-                404, f"Project folder '{path}' not found on default branch"
-            )
-        return WorkingTree(project_dir)
+        return WorkingTree(get_project_dir(repo, path))
     if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
     return GitTree(repo, ref, path=path)

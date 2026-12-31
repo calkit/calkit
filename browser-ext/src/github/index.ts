@@ -331,16 +331,26 @@ async function renderProject(
   );
   const list = el("div");
   body.append(list);
+  const pagePath = window.location.pathname;
+  const path = getPathInProject(project, getGithubPath(window.location.href));
+  // Its files belong in the listings of its own folder only
+  if (path === null) {
+    list.append(el("div", { class: "dim small", text: `In ${project.path}` }));
+    return;
+  }
   clear(list).append(loading("Reading DVC artifacts"));
   try {
-    const path = getPathInProject(project, getGithubPath(window.location.href));
     const contents = await send({
       type: "project.contents",
       owner: project.owner_account_name,
       project: project.name,
-      path,
+      path: path || undefined,
       hubUrl,
     });
+    // Rows read for a page that's been left would land on the next one
+    if (window.location.pathname !== pagePath) {
+      return;
+    }
     const items = (contents.dir_items ?? [contents]).filter(
       (item) => item.storage === "dvc" || item.storage === "dvc-zip",
     );
@@ -771,18 +781,27 @@ async function refresh(repo: string): Promise<void> {
     }
     return;
   }
+  const pagePath = window.location.pathname;
+  const path = getPathInProject(
+    state.project,
+    getGithubPath(window.location.href),
+  );
+  // Its files belong in the listings of its own folder only
+  if (path === null) {
+    return;
+  }
   try {
-    const path = getPathInProject(
-      state.project,
-      getGithubPath(window.location.href),
-    );
     const contents = await send({
       type: "project.contents",
       owner: state.project.owner_account_name,
       project: state.project.name,
-      path,
+      path: path || undefined,
       hubUrl: state.hubWebUrl,
     });
+    // Rows read for a page that's been left would land on the next one
+    if (window.location.pathname !== pagePath) {
+      return;
+    }
     injectArtifactRows(
       state.project,
       contents.dir_items ?? [contents],

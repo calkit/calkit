@@ -43,7 +43,12 @@ export function getGithubPath(url: string): string | null {
   if (parts.length < 5 || !["blob", "tree"].includes(parts[2])) {
     return null;
   }
-  return parts.slice(4).join("/");
+  // As the repo names it, e.g., with a space, not as the URL encodes it
+  try {
+    return parts.slice(4).map(decodeURIComponent).join("/");
+  } catch {
+    return parts.slice(4).join("/");
+  }
 }
 
 /**
@@ -69,18 +74,21 @@ export function getRepoProject<T extends { path?: string | null }>(
 
 /**
  * A path in a repo as its project names it, i.e., from the project's
- * folder, or nothing for that folder itself or a path outside it.
+ * folder: empty for that folder itself, and null for a path outside it.
  */
 export function getPathInProject(
   project: { path?: string | null },
   path: string | null,
-): string | undefined {
+): string | null {
   if (!project.path) {
-    return path ?? undefined;
+    return path ?? "";
+  }
+  if (path === project.path) {
+    return "";
   }
   return path?.startsWith(`${project.path}/`)
     ? path.slice(project.path.length + 1)
-    : undefined;
+    : null;
 }
 
 /** Pull the project ID out of an Overleaf URL. */

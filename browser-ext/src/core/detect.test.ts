@@ -50,6 +50,13 @@ describe("getGithubPath", () => {
     expect(
       getGithubPath("https://github.com/calkit/calkit/issues/12"),
     ).toBeNull();
+    // As the repo names it, whatever the URL had to encode
+    expect(
+      getGithubPath("https://github.com/o/r/tree/main/my%20project/caf%C3%A9"),
+    ).toBe("my project/café");
+    expect(getGithubPath("https://github.com/o/r/blob/main/100%.txt")).toBe(
+      "100%.txt",
+    );
   });
 });
 
@@ -80,14 +87,16 @@ describe("getRepoProject", () => {
 describe("getPathInProject", () => {
   test("gives a repo path from the project's folder", () => {
     const example = { path: "examples/a" };
-    expect(getPathInProject({}, null)).toBeUndefined();
+    expect(getPathInProject({}, null)).toBe("");
     expect(getPathInProject({ path: null }, "figures/a.png")).toBe(
       "figures/a.png",
     );
     expect(getPathInProject(example, "examples/a/figures")).toBe("figures");
-    expect(getPathInProject(example, "examples/a")).toBeUndefined();
-    expect(getPathInProject(example, "docs")).toBeUndefined();
-    expect(getPathInProject(example, null)).toBeUndefined();
+    expect(getPathInProject(example, "examples/a")).toBe("");
+    // Outside its folder, where its files don't belong
+    expect(getPathInProject(example, "docs")).toBeNull();
+    expect(getPathInProject(example, "examples/ab")).toBeNull();
+    expect(getPathInProject(example, null)).toBeNull();
   });
 });
 

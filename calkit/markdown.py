@@ -29,6 +29,7 @@ edited::
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import textwrap
 import unicodedata
@@ -2994,6 +2995,9 @@ class MarkdownValue:
     rev: str | None = None
 
 
+_REV_RE = re.compile(r"[0-9a-f]{4,64}")
+
+
 def _check_rev(rev: Any, path: str | None, line: int) -> str | None:
     """A component's ``rev``, which has to be a commit, since a ref, e.g., a
     branch or a tag, can be moved to another one.
@@ -3005,7 +3009,7 @@ def _check_rev(rev: Any, path: str | None, line: int) -> str | None:
         raise MarkdownParseError(
             f"rev '{rev}' needs quotes around it", path=path, line=line
         )
-    if not re.fullmatch(r"[0-9a-f]{4,64}", rev):
+    if not _REV_RE.fullmatch(rev):
         raise MarkdownParseError(
             f"rev '{rev}' is not a commit hash; use 'calkit freeze --ref "
             f"{rev}' to freeze at the commit it is now",
@@ -3982,12 +3986,17 @@ def prepare_for_pdf(
     return "".join(lines)
 
 
-# Freezing keeps what a document shows as it was at one commit, with each component still saying where it's from: a value's marker
-# gets a ``rev``, the commit rather than a ref that can move, and a figure is shown from a copy, below a ``ckfigure``
-# comment naming the file it's of. It's not a ``calkit`` directive, which a
-# version of Calkit that didn't know it would refuse.
-_CKFIGURE_RE = re.compile(
-    r"<!--\s*ckfigure\s+(?P<args>.*?)-->(?:[ \t>]*\r?\n)*[ \t>]*"
+# Freezing keeps what a document shows as it was at one commit, with each
+# component still saying where it's from. A value's marker gets a ``rev``, the
+# commit rather than a ref that can move. A figure goes between ``ckfigure``
+# comments naming its file and ``rev``, and is shown from a copy, whose path
+# follows from those two, so that's up to Calkit like the text of a value is.
+# They aren't ``calkit`` directives, which a version of Calkit that didn't
+# know them would refuse.
+# Where the copies are, by commit, from the project root
+FROZEN_DIR = ".calkit/frozen"
+_CKFIGURE_TOKEN_RE = re.compile(
+    r"<!--\s*(?:(?P<end>/\s*ckfigure)|ckfigure\b(?P<args>.*?))\s*-->", re.S
 )
 # What can come before a line's text, e.g., in a list or a quote
 _LINE_PREFIX_RE = re.compile(r"(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*")
@@ -3998,9 +4007,13 @@ _IMAGE_SRC_RE = re.compile(
     r"|(?P<bare>[^()\s\"'<>]+))",
     re.I,
 )
+# The rest of an image after its path, with any title and attributes
+_IMAGE_END_RE = re.compile(
+    r"\s*(?:\"[^\"]*\"|'[^']*'|\([^()]*\))?\s*\)(?:\{[^}\n]*\})?"
+)
 
 
-@dataclass
+@dataclass(frozen=True)
 class FrozenFigure:
     """A figure a document shows as it was at one commit."""
 
@@ -4017,13 +4030,35 @@ class Frozen:
     n_values: int = 0
     # Those whose text wasn't what they were at that commit
     n_changed_values: int = 0
-    # The copies to write, by path from the project root
-    figures: dict[str, bytes] = field(default_factory=dict)
+    n_figures: int = 0
+
+
+@dataclass
+class _CkFigure:
+    """A figure between ``ckfigure`` comments, and where it is in the text."""
+
+    figure: FrozenFigure
+    image: re.Match
+    # Of the comment before it, the image, and the comment after it
+    opened: tuple[int, int]
+    shown: tuple[int, int]
+    closed: tuple[int, int]
+
+
+def _get_src_group(m: re.Match) -> str:
+    groups = ("angled", "double", "single", "bare")
+    return next(g for g in groups if m[g] is not None)
 
 
 def _get_image_src(m: re.Match) -> str:
-    groups = ("angled", "double", "single", "bare")
-    return str(next(m[g] for g in groups if m[g] is not None))
+    return str(m[_get_src_group(m)])
+
+
+def _get_shown_path(src: str, markdown_path: str) -> str:
+    """The file an image's path in Markdown is of, from the project root."""
+    folder = os.path.dirname(markdown_path)
+    path = os.path.normpath(os.path.join(folder, urllib.parse.unquote(src)))
+    return Path(path).as_posix()
 
 
 def _get_code_spans(text: str) -> list[tuple[int, int]]:
@@ -4045,14 +4080,124 @@ def _get_code_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _read_ckfigure(m: re.Match) -> FrozenFigure | None:
-    args = {
-        a["key"] or "path": _unquote(a["val"] or a["pos"])
-        for a in _CKARG_RE.finditer(m["args"])
-    }
+def _find_images(text: str) -> list[tuple[re.Match, int]]:
+    """The images in Markdown text, other than in code, up to where the path
+    of each ends, and where the whole of each does.
+    """
+    code = _get_code_spans(text)
+    out = []
+    for m in _IMAGE_SRC_RE.finditer(text):
+        if any(a <= m.start() < b for a, b in code):
+            continue
+        if m["lead"].startswith("!"):
+            end = _IMAGE_END_RE.match(text, m.end())
+            at = end.end() if end is not None else 0
+        else:
+            at = text.find(">", m.end()) + 1
+        if at:
+            out.append((m, at))
+    return out
+
+
+def _find_ckfigure_tokens(text: str) -> list[re.Match]:
+    code = _get_code_spans(text)
+    return [
+        m
+        for m in _CKFIGURE_TOKEN_RE.finditer(text)
+        if not any(a <= m.start() < b for a, b in code)
+    ]
+
+
+def _read_ckfigure(args_text: str, path: str, line: int) -> FrozenFigure:
+    """Read what a ``ckfigure`` comment says, which is where Calkit writes a
+    file, so it has to be in the project.
+    """
+    args: dict[str, str] = {}
+    for a in _CKARG_RE.finditer(args_text):
+        args[a["key"] or "path"] = _unquote(a["val"] or a["pos"])
     if set(args) != {"path", "rev"}:
-        return None
-    return FrozenFigure(**args)
+        raise MarkdownParseError(
+            "'ckfigure' takes a figure's path and the rev it's frozen at, "
+            "e.g., 'ckfigure figures/plot.png rev=1a2b3c4'; to have it follow "
+            "the project instead, use 'calkit unfreeze'",
+            path=path,
+            line=line,
+        )
+    figure_path = posixpath.normpath(args["path"])
+    if not _is_local_path(figure_path) or figure_path.startswith(".."):
+        raise MarkdownParseError(
+            f"'{args['path']}' is not a path from the project root",
+            path=path,
+            line=line,
+        )
+    rev = _check_rev(args["rev"], path, line)
+    assert rev is not None
+    return FrozenFigure(figure_path, rev)
+
+
+def _find_ckfigures(text: str, markdown_path: str) -> list[_CkFigure]:
+    """The figures between ``ckfigure`` comments in Markdown text."""
+    tokens = _find_ckfigure_tokens(text)
+    images = _find_images(text) if tokens else []
+    out = []
+    opened: re.Match | None = None
+    for m in tokens:
+        line = text.count("\n", 0, (opened or m).start()) + 1
+        if (opened is None) == (m["end"] is not None):
+            raise MarkdownParseError(
+                "'/ckfigure' has no 'ckfigure' before it"
+                if opened is None
+                else "'ckfigure' is not ended; add '<!-- /ckfigure -->' after "
+                "its image",
+                path=markdown_path,
+                line=line,
+            )
+        if opened is None:
+            opened = m
+            continue
+        figure = _read_ckfigure(opened["args"], markdown_path, line)
+        inside = [i for i in images if opened.end() <= i[0].start() < m.end()]
+        if len(inside) != 1:
+            raise MarkdownParseError(
+                "'ckfigure' needs one image between it and '/ckfigure', not "
+                f"{len(inside)}",
+                path=markdown_path,
+                line=line,
+            )
+        image, end = inside[0]
+        out.append(
+            _CkFigure(
+                figure, image, opened.span(), (image.start(), end), m.span()
+            )
+        )
+        opened = None
+    if opened is not None:
+        raise MarkdownParseError(
+            "'ckfigure' is not ended; add '<!-- /ckfigure -->' after its "
+            "image",
+            path=markdown_path,
+            line=text.count("\n", 0, opened.start()) + 1,
+        )
+    return out
+
+
+def _replace_srcs(text: str, srcs: list[tuple[re.Match, str]]) -> str:
+    """Give images other paths, relative to the file they're in."""
+    for m, src in reversed(srcs):
+        group = _get_src_group(m)
+        if group == "bare":
+            src = urllib.parse.quote(src)
+        text = text[: m.start(group)] + src + text[m.end(group) :]
+    return text
+
+
+def _get_frozen_path(figure: FrozenFigure) -> str:
+    """Where the copy of a frozen figure is, from the project root.
+
+    It's under its commit, as it is in the project then, so there's only one
+    figure it can be of, and documents that show the same one share it.
+    """
+    return f"{FROZEN_DIR}/{figure.rev}/{figure.path}"
 
 
 def get_frozen_figures(
@@ -4061,26 +4206,216 @@ def get_frozen_figures(
     """The figures Markdown text shows from frozen copies, by the path of
     the copy from the project root.
     """
-    code = _get_code_spans(text)
-    folder = os.path.dirname(markdown_path)
-    out = {}
-    for m in _CKFIGURE_RE.finditer(text):
-        image = _IMAGE_SRC_RE.match(text, m.end())
-        figure = _read_ckfigure(m)
-        if (
-            image is None
-            or figure is None
-            or any(a <= m.start() < b for a, b in code)
-        ):
+    return {
+        _get_frozen_path(f.figure): f.figure
+        for f in _find_ckfigures(text, markdown_path)
+    }
+
+
+def set_figures(text: str, markdown_path: str) -> tuple[str, bool]:
+    """Point each frozen figure Markdown text shows at its copy.
+
+    Returns the new text and whether anything changed. The copies themselves
+    are written by ``write_frozen_figures``.
+    """
+    srcs = []
+    folder = os.path.dirname(markdown_path) or "."
+    for f in _find_ckfigures(text, markdown_path):
+        path = _get_frozen_path(f.figure)
+        src = Path(os.path.relpath(path, folder)).as_posix()
+        if urllib.parse.unquote(_get_image_src(f.image)) != src:
+            srcs.append((f.image, src))
+    return _replace_srcs(text, srcs), bool(srcs)
+
+
+def write_frozen_figures(text: str, markdown_path: str) -> list[str]:
+    """Write the copies of the frozen figures Markdown text shows that aren't
+    there, each from its commit, and return their paths.
+    """
+    from calkit.pipeline import read_artifact_at_ref
+
+    written = []
+    for path, figure in get_frozen_figures(text, markdown_path).items():
+        # One that's only in DVC has yet to be pulled
+        if os.path.isfile(path) or os.path.isfile(path + ".dvc"):
             continue
-        _check_rev(
-            figure.rev, markdown_path, text.count("\n", 0, m.start()) + 1
+        try:
+            content = read_artifact_at_ref(figure.path, figure.rev)
+        except Exception as e:
+            raise MarkdownParseError(
+                f"Can't read '{figure.path}' at {figure.rev}: {e}",
+                path=markdown_path,
+                line=1,
+            )
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(content)
+        written.append(path)
+    return written
+
+
+def remove_unused_figures() -> list[str]:
+    """Remove the copies of frozen figures nothing in the project shows, and
+    return their paths.
+
+    Only ones that are still what they were at their commit, so any can be
+    written again.
+    """
+    from calkit.dvc import run_dvc_command
+    from calkit.git import get_git
+    from calkit.pipeline import read_artifact_at_ref
+
+    if not os.path.isdir(FROZEN_DIR):
+        return []
+    # In any file but Calkit's own and the pipeline's, including new ones
+    status, found, _ = get_git().execute(
+        ["git", "grep", "--untracked", "-hIF", "-e", f"{FROZEN_DIR}/", "--"]
+        + [".", ":!.calkit", ":!dvc.yaml", ":!dvc.lock"],
+        with_extended_output=True,
+        with_exceptions=False,
+    )
+    # 1 is that there's nothing
+    if status not in (0, 1):
+        return []
+    shown = urllib.parse.unquote(str(found))
+    removed = []
+    for parent, _, names in os.walk(FROZEN_DIR, topdown=False):
+        for name in names:
+            path = Path(parent, name).as_posix()
+            if path in shown or path.endswith((".dvc", ".gitignore")):
+                continue
+            rev, _, source = path.removeprefix(f"{FROZEN_DIR}/").partition("/")
+            try:
+                with open(path, "rb") as f:
+                    if f.read() != read_artifact_at_ref(source, rev):
+                        continue
+            except Exception:
+                continue
+            if os.path.isfile(path + ".dvc"):
+                if run_dvc_command(["remove", "-q", path + ".dvc"]) != 0:
+                    continue
+            os.remove(path)
+            removed.append(path)
+        if not os.listdir(parent):
+            os.rmdir(parent)
+    return removed
+
+
+def _get_continued_lines(text: str) -> set[int]:
+    """The lines, from 0, that continue the paragraph the one above is in."""
+    from markdown_it import MarkdownIt
+
+    return {
+        n
+        for t in MarkdownIt("commonmark").enable("table").parse(text)
+        if t.type == "inline" and t.map
+        for n in range(t.map[0] + 1, t.map[1])
+    }
+
+
+def _wrap_images(text: str, markers: list[tuple[re.Match, int, str]]) -> str:
+    """Put ``ckfigure`` comments around images, each given with where it ends
+    and the comment that goes before it.
+
+    Text that starts with a comment isn't read as Markdown, so one before an
+    image that starts a line goes above it, or at the end of the line above
+    if they're in one paragraph.
+    """
+    if not markers:
+        return text
+    continued = _get_continued_lines(text)
+    pieces = []
+    done = 0
+    for m, end, marker in markers:
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        prefix = text[line_start : m.start()]
+        is_first = _LINE_PREFIX_RE.fullmatch(prefix) is not None
+        at = m.start()
+        gap = ""
+        if is_first and text.count("\n", 0, at) in continued:
+            above = re.search(r"\\?[ \t]*\r?\n[ \t>]*$", text[:at])
+            assert above is not None
+            at = above.start()
+            is_first = False
+        elif is_first:
+            gap = "\n" + re.sub(r"[^\s>]", " ", prefix)
+            # As formatters write it, other than in a list, where a blank
+            # line would space it out
+            if not prefix.strip():
+                gap = "\n" + gap
+        pieces += [text[done:at], marker, gap, text[at:end]]
+        line_end = text.find("\n", end)
+        rest = text[end : line_end if line_end >= 0 else len(text)]
+        is_alone = (
+            is_first
+            and not rest.strip()
+            and text.count("\n", 0, end) + 1 not in continued
         )
-        shown = os.path.join(
-            folder, urllib.parse.unquote(_get_image_src(image))
+        pieces += [gap if is_alone else "", "<!-- /ckfigure -->"]
+        done = end
+    return "".join(pieces) + text[done:]
+
+
+def _unwrap_images(text: str) -> str:
+    """Remove ``ckfigure`` comments, with the lines they were on."""
+    gap_after = re.compile(r"(?:[ \t>]*\r?\n)*[ \t>]*")
+    pieces = []
+    done = 0
+    for m in _find_ckfigure_tokens(text):
+        start, end = m.span()
+        line_start = text.rfind("\n", 0, start) + 1
+        is_first = _LINE_PREFIX_RE.fullmatch(text[line_start:start])
+        if m["end"] is not None and is_first:
+            above = re.search(r"(?:\r?\n[ \t>]*)*$", text[:start])
+            assert above is not None
+            start = above.start()
+        # After one with nothing left above it, there's nothing to keep apart
+        if is_first and (m["end"] is None or 0 < start <= done):
+            gap = gap_after.match(text, end)
+            assert gap is not None
+            end = gap.end()
+        pieces.append(text[done : max(start, done)])
+        done = max(end, done)
+    return "".join(pieces) + text[done:]
+
+
+def keep_ckfigures(text: str, before: str) -> str:
+    """Put the ``ckfigure`` comments of an edited document, e.g., one whose
+    figures were moved or deleted in Google Docs, back around their images,
+    given its text ``before`` that.
+    """
+    try:
+        markers = {
+            _get_image_src(f.image): before[slice(*f.opened)]
+            for f in _find_ckfigures(before, "")
+        }
+    except MarkdownParseError:
+        return text
+    if not markers:
+        return text
+    try:
+        found = _find_ckfigures(text, "")
+        is_kept = all(
+            text[slice(*f.opened)] == markers.get(_get_image_src(f.image))
+            and not text[f.opened[1] : f.shown[0]].strip(" \t\r\n>")
+            and not text[f.shown[1] : f.closed[0]].strip(" \t\r\n>")
+            for f in found
+        ) and len(found) == sum(
+            _get_image_src(m) in markers for m, _ in _find_images(text)
         )
-        out[Path(os.path.normpath(shown)).as_posix()] = figure
-    return out
+    except MarkdownParseError:
+        is_kept = False
+    if is_kept:
+        return text
+    text = _unwrap_images(text)
+    return _wrap_images(
+        text,
+        [
+            (m, end, markers[_get_image_src(m)])
+            for m, end in _find_images(text)
+            if _get_image_src(m) in markers
+        ],
+    )
 
 
 def freeze(
@@ -4098,7 +4433,8 @@ def freeze(
     ``read`` reads a project file at that commit, ``is_made`` says whether
     an image is made by the project, rather than edited in it, and
     ``ck_info`` is ``calkit.yaml`` as it was then, which values quoted from
-    references come from. Each figure's copy is named for the commit.
+    references come from. The figures' copies are written by
+    ``write_frozen_figures``.
     """
     from calkit.questions import parse_evidence_text
     from calkit.references.values import get_values_data
@@ -4150,66 +4486,30 @@ def freeze(
     text = "".join(lines)
     # Figures are shown from copies, so the document is right wherever it's
     # read, and stays so once the pipeline makes them again
-    code = _get_code_spans(text)
-    frozen = get_frozen_figures(text, markdown_path)
-    folder = os.path.dirname(markdown_path)
-    name = os.path.basename(markdown_path)
-    pieces = []
-    done = 0
-    for m in _IMAGE_SRC_RE.finditer(text):
+    text, _ = set_figures(text, markdown_path)
+    frozen = _find_ckfigures(text, markdown_path)
+    markers = []
+    for m, end in _find_images(text):
         src = _get_image_src(m)
-        if any(a <= m.start() < b for a, b in code) or not _is_local_path(src):
+        if not _is_local_path(src) or any(
+            f.opened[0] <= m.start() < f.closed[1] for f in frozen
+        ):
             continue
-        shown = os.path.normpath(
-            os.path.join(folder, urllib.parse.unquote(src))
-        )
-        path = Path(shown).as_posix()
-        if path in frozen or path.startswith("../") or not is_made(path):
+        path = _get_shown_path(src, markdown_path)
+        if path.startswith("../") or not is_made(path):
             continue
-        stem, ext = os.path.splitext(os.path.basename(path))
-        copy = f"img/{name}/{stem}-{rev}{ext}"
-        copy_path = Path(os.path.join(folder, copy)).as_posix()
         try:
-            content = read(path)
+            read(path)
         except Exception as e:
             raise MarkdownParseError(
                 f"Can't read '{path}' at {rev}: {e}",
                 path=markdown_path,
                 line=text.count("\n", 0, m.start()) + 1,
             )
-        # Two figures can have the same name in different folders
-        n = 2
-        while out.figures.get(copy_path, content) != content:
-            copy = f"img/{name}/{stem}-{n}-{rev}{ext}"
-            copy_path = Path(os.path.join(folder, copy)).as_posix()
-            n += 1
-        out.figures[copy_path] = content
-        marker = f"<!-- ckfigure {quote(path)} rev={rev} -->"
-        # On its own line before an image that starts one, in a list too,
-        # since text that starts with a comment isn't read as Markdown
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        prefix = text[line_start : m.start()]
-        gap = ""
-        if _LINE_PREFIX_RE.fullmatch(prefix):
-            gap = "\n" + re.sub(r"[^\s>]", " ", prefix)
-            # As formatters write it, other than in a list, where a blank
-            # line would space it out
-            if not prefix.strip():
-                gap = "\n" + gap
-        start = next(
-            m.start(g)
-            for g in ("angled", "double", "single", "bare")
-            if m[g] is not None
-        )
-        pieces += [
-            text[done : m.start()],
-            marker,
-            gap,
-            text[m.start() : start],
-            urllib.parse.quote(copy) if m["bare"] else copy,
-        ]
-        done = start + len(src)
-    out.text = "".join(pieces) + text[done:]
+        markers.append((m, end, f"<!-- ckfigure {quote(path)} rev={rev} -->"))
+    out.n_figures = len(markers)
+    text = _wrap_images(text, markers)
+    out.text, _ = set_figures(text, markdown_path)
     return out
 
 
@@ -4238,33 +4538,14 @@ def unfreeze(text: str, markdown_path: str) -> tuple[str, int, int]:
 
         lines[i] = _ANY_VALUE_RE.sub(remove_rev, lines[i])
     text = "".join(lines)
-    code = _get_code_spans(text)
     folder = os.path.dirname(markdown_path) or "."
-    pieces = []
-    done = n_figures = 0
-    for m in _CKFIGURE_RE.finditer(text):
-        image = _IMAGE_SRC_RE.match(text, m.end())
-        figure = _read_ckfigure(m)
-        if (
-            image is None
-            or figure is None
-            or any(a <= m.start() < b for a, b in code)
-        ):
-            continue
-        src = Path(os.path.relpath(figure.path, folder)).as_posix()
-        start = next(
-            image.start(g)
-            for g in ("angled", "double", "single", "bare")
-            if image[g] is not None
-        )
-        pieces += [
-            text[done : m.start()],
-            text[m.end() : start],
-            urllib.parse.quote(src) if image["bare"] else src,
-        ]
-        done = start + len(_get_image_src(image))
-        n_figures += 1
-    return "".join(pieces) + text[done:], n_values, n_figures
+    figures = _find_ckfigures(text, markdown_path)
+    srcs = [
+        (f.image, Path(os.path.relpath(f.figure.path, folder)).as_posix())
+        for f in figures
+    ]
+    text = _unwrap_images(_replace_srcs(text, srcs))
+    return text, n_values, len(figures)
 
 
 # A fragment marks text another file can include, and an include holds a
@@ -5363,10 +5644,12 @@ def fill(
     results: dict[str, str] | None = None,
 ) -> str:
     """Bring the includes in a Markdown file's text into line with the files
-    they name, and then its values into line with their results files; see
-    ``fill_includes`` and ``set_values``."""
+    they name, then its values into line with their results files, and its
+    frozen figures with their copies; see ``fill_includes``, ``set_values``,
+    and ``set_figures``."""
     text = fill_includes(text, markdown_path)
-    return set_values(text, markdown_path, results=results)[0]
+    text, _ = set_values(text, markdown_path, results=results)
+    return set_figures(text, markdown_path)[0]
 
 
 def _record_includes(

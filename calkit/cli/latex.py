@@ -372,6 +372,7 @@ def from_markdown(
         text = f.read()
     try:
         new_text = calkit.markdown.fill(text, md_path, results=results)
+        calkit.markdown.write_frozen_figures(new_text, md_path)
     except calkit.markdown.MarkdownParseError as e:
         raise_error(str(e))
     if new_text != text:

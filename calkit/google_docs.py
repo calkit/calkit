@@ -336,7 +336,9 @@ def parse(markdown: str) -> Parsed:
                 end -= 1
             text = "\n".join(lines[start:end])
             if t.type == "html_block":
-                shown = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
+                # Without what makes it part of a list or quote
+                shown = re.sub(r"<!--.*?-->", "", t.content, flags=re.S)
+                shown = shown.strip()
                 if not shown:
                     continue
                 # One on its own, e.g., to say how wide it is
@@ -708,6 +710,8 @@ def merge(
     shown, e.g., ones that say where an image comes from, and the values the
     pipeline fills in, which an edit in the document doesn't change.
     """
+    from calkit.markdown import keep_ckfigures
+
     # How the file shows an image, e.g., its alt text, isn't in the document
     remote = _write_images_like(remote, local)
     parsed_base, ours, theirs = parse(base), parse(local), parse(remote)
@@ -975,6 +979,7 @@ def merge(
         return f"{m['open']}{value}{m['close']}"
 
     out.text = _VALUE_RE.sub(restore, "\n".join(lines))
+    out.text = keep_ckfigures(out.text, "\n".join(ours.lines))
     return _place_threads(out, parsed_base, ours, theirs, comments)
 
 

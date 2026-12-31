@@ -349,7 +349,9 @@ touched reads as stale.
 Calkit handles its own generated files. When a project has an environment
 that writes a lock file, compiling the pipeline adds a managed block to
 `.gitattributes` pinning everything under `.calkit` to LF, which holds
-whatever `core.autocrlf` is set to. Nothing to do.
+whatever `core.autocrlf` is set to, other than copies of your own files,
+i.e., frozen figures and internal releases, which are kept as they are.
+Nothing to do.
 
 Files your project commits itself are a different matter, and worth
 thinking about if you collaborate across platforms---a text file that is

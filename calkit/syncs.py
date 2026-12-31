@@ -1565,6 +1565,36 @@ def track_images(paths: list[str]) -> list[str]:
     return [p for p in to_commit if os.path.isfile(p)]
 
 
+def update_frozen_figures(text: str, path: str) -> None:
+    """Write the copies of the frozen figures a Markdown file's text shows,
+    and remove any the project no longer does. The file itself should have
+    been written already.
+    """
+    from calkit.markdown import remove_unused_figures, write_frozen_figures
+    from calkit.pipeline.core import ensure_calkit_gitattributes
+
+    written = write_frozen_figures(text, path)
+    git = calkit.git.get_git()
+    # A project's rule for Calkit's files can be from before these were in it
+    if written and ": text: set" in git.check_attr("text", "--", *written):
+        ensure_calkit_gitattributes()
+    for image in written:
+        if (
+            git.execute(
+                ["git", "check-ignore", "-q", image],
+                with_extended_output=True,
+                with_exceptions=False,
+            )[0]
+            == 0
+        ):
+            raise SyncError(
+                f"{path} shows {image}, a frozen figure's copy, but Git "
+                "ignores it, so no one else would see it; change .gitignore"
+            )
+    track_images(written)
+    remove_unused_figures()
+
+
 def get_untracked_images(path: str, ck_info: dict) -> list[str]:
     """The images a file shows that have changes to commit along with it,
     other than those the pipeline makes, which are committed after a run.

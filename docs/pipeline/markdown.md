@@ -437,14 +437,25 @@ The RMS is <!-- ckvalue metrics rms .4f rev=1a2b3c4 -->0.2933<!-- /ckvalue -->.
 
 <!-- ckfigure figures/power.png rev=1a2b3c4 -->
 
-![Power](img/report.md/power-1a2b3c4.png)
+![Power](../.calkit/frozen/1a2b3c4/figures/power.png)
+
+<!-- /ckfigure -->
 ```
 
 - A frozen value is left as it is when values are updated,
   and doesn't make the document out of date.
-- A frozen figure is shown from a copy saved beside the document,
-  so it's right wherever the document is read.
-  Images the project neither makes nor imports are left alone.
+- A frozen figure is shown from a copy in `.calkit/frozen`,
+  which is like an internal release of the figure.
+  Commit it along with the document, so it's right wherever that's read,
+  e.g., on GitHub.
+  Documents that show the same figure from the same commit share a copy.
+- What's between the `ckfigure` comments is one image,
+  whose path is up to Calkit.
+  To show the figure from another commit, change `rev`,
+  and `calkit run` or `calkit update markdown` writes the copy,
+  points the image at it,
+  and removes the one it replaces if no other document shows it.
+- Images the project neither makes nor imports are left alone.
 - The text can still be edited,
   and synced with [Google Docs](../google-workspace.md#freezing-a-document).
 - What's added later isn't frozen until `calkit freeze` is run again,
@@ -452,7 +463,8 @@ The RMS is <!-- ckvalue metrics rms .4f rev=1a2b3c4 -->0.2933<!-- /ckvalue -->.
 - Text [included from other files](#including-text-from-other-files)
   can't be frozen yet.
 
-`calkit unfreeze docs/report.md` lets them follow the project again.
+`calkit unfreeze docs/report.md` lets them follow the project again,
+and removes the copies no other document shows.
 
 "Frozen" means the same everywhere in Calkit:
 kept as it is, whatever it came from does since,

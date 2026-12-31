@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import zipfile
 from types import SimpleNamespace
@@ -1721,9 +1722,16 @@ def test_sync_google_docs_frozen(hub):
     # Frozen, there's nothing to send, though the figure is another file
     # A tag is recorded as its commit, since it can be moved
     git("tag", "sent", sent)
+    # A rule from an earlier version would have Git change the copy's bytes
+    with open(".gitattributes", "w") as f:
+        f.write(
+            "# >>> calkit generated files (managed by calkit) >>>\n"
+            "/.calkit/** text eol=lf\n"
+            "# <<< calkit generated files <<<\n"
+        )
     out = run("freeze", PATH, "--ref", "sent")
     assert f"Froze 1 value(s) and 1 figure(s) in {PATH} at {sent}" in out
-    copy_path = f"docs/img/methods.md/power-{sent}.png"
+    copy_path = f".calkit/frozen/{sent}/figures/power.png"
     assert read_bytes(copy_path) == power
     assert f"<!-- ckfigure figures/power.png rev={sent} -->\n\n![Power](" in (
         read()
@@ -1734,6 +1742,9 @@ def test_sync_google_docs_frozen(hub):
     assert f"rev={sent} -->30<!-- /ckvalue -->" in read()
     assert hub.doc.revision == revision
     assert git("ls-files", copy_path) == copy_path
+    assert git("check-attr", "text", copy_path).endswith(": unset")
+    git("add", ".gitattributes")
+    git("commit", "-qm", "Update attributes")
     assert not git("status", "--porcelain")
     # Text still goes both ways
     write(read().replace("The end.", "The very end."))
@@ -1751,8 +1762,51 @@ def test_sync_google_docs_frozen(hub):
     assert "is being put back" in " ".join(run("sync").split())
     assert read_bytes(copy_path) == power
     assert [i["data"] for i in hub.doc.get_shown_images()] == [power]
+    # The copy is Calkit's, so it's written again if it's removed, and it
+    # and the path to it follow an edit to the commit it's from
+    os.remove(copy_path)
+    assert "values, included text, or frozen" in " ".join(
+        run("update", "markdown", PATH, "--check", exit_code=1).split()
+    )
+    run("update", "markdown", PATH)
+    assert read_bytes(copy_path) == power
+    frozen = read()
+    now = git("rev-parse", "--short", "HEAD~1")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    run("update", "markdown", PATH)
+    assert f"](../.calkit/frozen/{now}/figures/power.png)" in read()
+    assert not os.path.exists(copy_path)
+    copy_path = copy_path.replace(sent, now)
+    assert read_bytes(copy_path) == newer
+    # One edited by hand isn't what it says it is, so it's not removed
+    make_image(copy_path, "purple")
+    write(frozen)
+    run("update", "markdown", PATH)
+    assert os.path.isfile(copy_path)
+    os.remove(copy_path)
+    run("update", "markdown", PATH)
+    assert not os.path.exists(os.path.dirname(copy_path))
+    # Another document can show the same copy, which it then keeps
+    shutil.copy(PATH, "docs/other.md")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    run("update", "markdown", PATH)
+    assert os.path.isfile(f".calkit/frozen/{sent}/figures/power.png")
+    assert read_bytes(copy_path) == newer
+    os.remove("docs/other.md")
+    write(frozen)
+    run("update", "markdown", PATH)
+    assert not os.path.exists(copy_path)
+    # One Git ignores would be missing for everyone else
+    with open(".git/info/exclude", "a") as f:
+        f.write("power.png\n")
+    write(frozen.replace(f"power.png rev={sent}", f"power.png rev={now}"))
+    assert "Git ignores it" in " ".join(
+        run("update", "markdown", PATH, exit_code=1).split()
+    )
+    write(frozen)
     # Unfrozen, it's what the project has now
     assert "Unfroze 1 value(s) and 1 figure(s)" in run("unfreeze", PATH)
+    assert not os.path.exists(f".calkit/frozen/{sent}")
     run("update", "markdown", PATH)
     run("sync", "all", "--allow-stale", PATH)
     assert "Found 40." in hub.doc.to_markdown()

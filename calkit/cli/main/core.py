@@ -3727,7 +3727,8 @@ def _inject_markdown_stage_output(log_content: str) -> list[str]:
 
 def _inject_markdown_values() -> tuple[list[str], list[str]]:
     """Bring each Markdown file's includes into line with the files they
-    name, and then its value markers into line with its results.
+    name, then its value markers into line with its results, and its frozen
+    figures with their copies.
 
     Done after every run rather than only for stages that ran: the
     results files are tracked outputs, so whatever they hold is what the
@@ -3736,6 +3737,7 @@ def _inject_markdown_values() -> tuple[list[str], list[str]]:
     the rest from being written.
     """
     import calkit.markdown
+    import calkit.syncs
 
     ck_info = calkit.load_calkit_info()
     results = calkit.markdown.results_by_name(ck_info)
@@ -3750,12 +3752,15 @@ def _inject_markdown_values() -> tuple[list[str], list[str]]:
             text = f.read()
         try:
             new_text = calkit.markdown.fill(text, md_path, results=results)
-        except calkit.markdown.MarkdownParseError as e:
+            if new_text != text:
+                calkit.markdown.write_filled(new_text, md_path)
+                changed_paths.append(md_path)
+            calkit.syncs.update_frozen_figures(new_text, md_path)
+        except (
+            calkit.markdown.MarkdownParseError,
+            calkit.syncs.SyncError,
+        ) as e:
             error_messages.append(str(e))
-            continue
-        if new_text != text:
-            calkit.markdown.write_filled(new_text, md_path)
-            changed_paths.append(md_path)
     return changed_paths, error_messages
 
 
@@ -8039,9 +8044,9 @@ def freeze(
     e.g., once it's been sent to someone.
 
     Each still says where it came from, and at which commit. Values are left
-    alone by 'calkit run', and figures are shown from copies saved beside the
-    document. The text can still be edited and synced. Ones already frozen
-    are left as they are; undo it with 'calkit unfreeze'.
+    alone by 'calkit run', and figures are shown from copies in .calkit/frozen,
+    which are to be committed with it. The text can still be edited and synced.
+    Ones already frozen are left as they are; undo it with 'calkit unfreeze'.
     """
     import calkit.markdown
     import calkit.syncs
@@ -8090,14 +8095,13 @@ def freeze(
     if frozen.text == text:
         typer.echo(f"Nothing in {path} to freeze")
         return
-    for copy_path, content in frozen.figures.items():
-        os.makedirs(os.path.dirname(copy_path) or ".", exist_ok=True)
-        with open(copy_path, "wb") as f_copy:
-            f_copy.write(content)
     calkit.markdown.write_filled(frozen.text, path)
-    calkit.syncs.track_images(list(frozen.figures))
+    try:
+        calkit.syncs.update_frozen_figures(frozen.text, path)
+    except (calkit.markdown.MarkdownParseError, calkit.syncs.SyncError) as e:
+        raise_error(str(e))
     typer.echo(
-        f"Froze {frozen.n_values} value(s) and {len(frozen.figures)} "
+        f"Froze {frozen.n_values} value(s) and {frozen.n_figures} "
         f"figure(s) in {path} at {rev}"
     )
     if frozen.n_changed_values:
@@ -8114,21 +8118,26 @@ def unfreeze(
     """Let the values and figures in a document follow the project again,
     undoing 'calkit freeze'.
 
-    Values are updated the next time the pipeline runs, or with
-    'calkit update markdown'. The figures' copies are kept.
+    Values are updated the next time the pipeline runs, or with 'calkit update
+    markdown'. The figures' copies are removed if no other document shows them.
     """
     import calkit.markdown
+    import calkit.syncs
 
     path = Path(path).as_posix()
     if not os.path.isfile(path):
         raise_error(f"{path} does not exist")
     with open(path, encoding="utf-8") as f:
         text = f.read()
-    text, n_values, n_figures = calkit.markdown.unfreeze(text, path)
+    try:
+        text, n_values, n_figures = calkit.markdown.unfreeze(text, path)
+    except calkit.markdown.MarkdownParseError as e:
+        raise_error(str(e))
     if not n_values and not n_figures:
         typer.echo(f"Nothing in {path} is frozen")
         return
     calkit.markdown.write_filled(text, path)
+    calkit.syncs.update_frozen_figures(text, path)
     typer.echo(f"Unfroze {n_values} value(s) and {n_figures} figure(s)")
 
 

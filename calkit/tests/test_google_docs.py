@@ -793,3 +793,52 @@ def test_images():
     merged = merge(base, base, remote, clashing_images={"img/x.md/1.png"})
     assert merged.n_conflicts == 1
     assert "![](a.png)\n=======\n![](img/x.md/1.png)" in merged.text
+
+
+def test_merge_ckfigures():
+    """The comments around a frozen figure stay with it, or go when it does,
+    whatever's done to it in the document.
+    """
+    from calkit.markdown import get_frozen_figures
+
+    def freeze(name, end="\n\n<!-- /ckfigure -->"):
+        return (
+            f"<!-- ckfigure {name}.png rev=1a2b3c4 -->\n\n"
+            f"![{name}](.calkit/frozen/1a2b3c4/{name}.png){end}"
+        )
+
+    a, b = freeze("a"), freeze("b", "<!-- /ckfigure -->  \n*Figure 2.*")
+    local = f"One.\n\n{a}\n\nTwo.\n\n{b}\n\nThree.\n"
+    shown_a = "![](.calkit/frozen/1a2b3c4/a.png)"
+    shown_b = "![](.calkit/frozen/1a2b3c4/b.png)  \n*Figure 2.*"
+    base = f"One.\n\n{shown_a}\n\nTwo.\n\n{shown_b}\n\nThree.\n"
+    cases = {
+        # Nothing changed
+        base: local,
+        # Text added on either side
+        base.replace(shown_a, f"Above.\n\n{shown_a}\n\nBelow."): (
+            local.replace(a, f"Above.\n\n{a}\n\nBelow.")
+        ),
+        # A caption edited
+        base.replace("Figure 2", "Figure 2, new"): (
+            local.replace("Figure 2", "Figure 2, new")
+        ),
+        # One deleted
+        base.replace(f"{shown_a}\n\n", ""): local.replace(f"{a}\n\n", ""),
+        base.replace(f"{shown_b}\n\n", ""): local.replace(f"{b}\n\n", ""),
+        # Both, with what's between them
+        "One.\n\nThree.\n": "One.\n\nThree.\n",
+        # One moved
+        f"One.\n\nTwo.\n\n{shown_b}\n\nThree.\n\n{shown_a}\n": (
+            f"One.\n\nTwo.\n\n{b}\n\nThree.\n\n{a}\n"
+        ),
+        # One shown again
+        f"{base}\n{shown_a}\n": f"{local}\n{a}\n",
+    }
+    for remote, expected in cases.items():
+        merged = merge(base, local, remote)
+        assert not merged.n_conflicts
+        assert merged.text.strip() == expected.strip()
+        assert len(get_frozen_figures(merged.text, "x.md")) == len(
+            {n for n in "ab" if f"/{n}.png" in remote}
+        )

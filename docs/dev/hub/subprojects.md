@@ -151,9 +151,12 @@ as long as it's still in the same superproject,
 since that's whose access and storage the address is taken to be.
 The row also has the commit that moved it,
 so a commit or branch without that one is read, and written, in the old
-folder.
+folder,
+unless it made the move itself, e.g., on a branch that was squashed.
 What's in the folders can't say which one it was in,
 since another project may have been in either.
+If a force push takes that commit out of the history,
+the one that added the new folder is used instead.
 
 These rows are only in the database, so rebuilding it would lose old links.
 `calkit mv` could record moves in `calkit.yaml` instead,

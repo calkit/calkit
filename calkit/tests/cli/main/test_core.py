@@ -6180,27 +6180,48 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
-    # It's the same one if only its folder differs, e.g., since it was just
-    # moved, or this is a branch from before it was, unless that folder has a
-    # project here too
+    # It's the same one in another folder if it was just moved, or this is a
+    # branch from before it was
+    folder: list[str | None] = ["examples/new"]
     monkeypatch.setattr(
         calkit.cli.update,
         "get_repo_url_and_path",
-        lambda ck_info: ("https://github.com/o/p", "examples/new"),
+        lambda ck_info: ("https://github.com/o/p", folder[0]),
     )
     subprocess.check_call(["git", "init"])
-    on_hub = {
-        "git_repo_url": "https://github.com/o/p",
-        "path": "examples/old",
-        "name": "p",
-    }
-    lookups[:] = [on_hub]
-    assert cli_core._ensure_on_declared_hub()
+    subprocess.check_call(["git", "config", "user.name", "CI Test"])
+    subprocess.check_call(["git", "config", "user.email", "ci@example.com"])
     os.makedirs("examples/old")
     Path("examples/old/calkit.yaml").write_text("name: p\n")
-    lookups[:] = [on_hub]
-    with pytest.raises(typer.Exit):
-        cli_core._ensure_on_declared_hub()
+    subprocess.check_call(["git", "add", "examples"])
+    subprocess.check_call(["git", "commit", "-m", "Add example"])
+
+    def is_here(hub_path: str | None, *former_paths: str) -> bool:
+        lookups[:] = [
+            {
+                "git_repo_url": "https://github.com/o/p",
+                "path": hub_path,
+                "name": "p",
+                "former_paths": list(former_paths),
+            }
+        ]
+        try:
+            return cli_core._ensure_on_declared_hub()
+        except typer.Exit:
+            return False
+
+    # Both are here
+    assert not is_here("examples/old")
+    os.rename("examples/old", "examples/new")
+    assert is_here("examples/old")
+    # Never here, so it's one this branch doesn't have, unless the hub had it
+    # in this folder before
+    assert not is_here("examples/other")
+    assert is_here("examples/other", "examples/new")
+    # The hub doesn't follow one moved into or out of the repo's root
+    assert not is_here(None)
+    folder[0] = None
+    assert not is_here("examples/old")
     # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})

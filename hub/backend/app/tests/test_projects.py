@@ -803,6 +803,31 @@ def test_sync_repo_projects_follows_moved_folders(moving: _MovingRepo) -> None:
     result = moving.push()
     assert f"{long_path}: path is too long" in result.skipped
     assert moving.rows["pilot"][1] == "root~fourth"
+    # Moved on a branch that's merged with its parents the other way around
+    moving.make("side", "side")
+    moving.set_subprojects("paper", "pilot", "side")
+    moving.git.checkout(["-b", "local", "HEAD"])
+    moving.git.checkout([default])
+    moving.push()
+    side_id = moving.rows["side"][0]
+    side_sha = moving.git_repo.head.commit.hexsha
+    moving.move("side", "aside")
+    moving.set_subprojects("paper", "pilot", "aside")
+    moving.name("aside", "aside")
+    moving.commit()
+    moving.git.checkout(["local"])
+    moving.git.commit(["--allow-empty", "-m", "Local"])
+    moving.git.merge(["--no-edit", default])
+    moving.git.checkout([default])
+    moving.git.merge(["--ff-only", "local"])
+    moving.sync()
+    assert moving.rows["aside"] == (side_id, "root~aside")
+    assert (
+        app.git.get_path_at_ref(
+            moving.find("root~aside"), moving.git_repo, side_sha
+        )
+        == "side"
+    )
     # Taken back by a force push
     moving.git.reset(["--hard", first_sha])
     moving.sync()
@@ -862,6 +887,20 @@ def test_sync_repo_projects_tells_moved_projects_apart(
         assert moving.rows[folder][0] == before[folder]
     assert moving.rows["copy3"] == (before["twin3"], "root~twin3")
     assert moving.rows["copy4"] == (before["twin4"], "root~twin4")
+    # One that's known to be somewhere unlisted isn't another with its name
+    moving.set_subprojects(*subs, "copy1", "copy2", "copy3", "copy4", "same")
+    moving.make("same")
+    moving.push()
+    same_id = moving.rows["same"][0]
+    moving.move("same", "archive/same")
+    moving.set_subprojects(
+        *subs, "copy1", "copy2", "copy3", "copy4", "new/same"
+    )
+    moving.name("new/same", "same")
+    moving.write({"new/same/a.txt": "new\n"})
+    result = moving.push()
+    assert result.moved == [] and moving.rows["same"][0] == same_id
+    assert "new/same" not in moving.rows
     # One with nothing but a name isn't whatever was added with it
     subs += ["copy1", "copy2", "copy3", "copy4"]
     moving.set_subprojects(*subs, "bare")
@@ -976,6 +1015,26 @@ def test_get_path_at_ref(moving: _MovingRepo, tmp_path: Path) -> None:
         repo=moving.git_repo,
         ref=first_sha,
     ) == {"title": "Some project", "kind": "study"}
+    # Another in its old folder on that branch, or its copy in the new one,
+    # doesn't change which it is there
+    moving.git.checkout(["squashed"])
+    moving.make("exp1", "reused")
+    moving.write({"exp1/fit.py": "print('reused')\n"})
+    for name in ("plot", "run"):
+        (moving.dir / f"exp1/{name}.py").unlink()
+    reused_sha = moving.commit()
+    assert get_path(p_id, reused_sha) == "exp2"
+    moving.git.checkout(["-b", "copied", second_sha])
+    moving.write(
+        {
+            f"exp2/{path.name}": path.read_text()
+            for path in (moving.dir / "exp1").iterdir()
+        }
+    )
+    assert get_path(p_id, moving.commit()) == "exp1"
+    moving.git.checkout([default])
+    # A commit that isn't there is left for whatever reads it
+    assert get_path(p_id, "e" * 40) == "exp2"
     # Commits on a branch from before a move go in the folder it has there
     origin = git.Repo.init(tmp_path / "origin.git", bare=True)
     moving.git_repo.create_remote("origin", str(tmp_path / "origin.git"))
@@ -1011,6 +1070,28 @@ def test_get_path_at_ref(moving: _MovingRepo, tmp_path: Path) -> None:
         app.git.get_repo_tree_for_ref(
             moving.git_repo, "HEAD", path=get_path(p_id, "HEAD")
         )
+    # Moves squashed with a new project in the old folder, and force pushed,
+    # are found again, whichever files change after
+    moving.make("exp5", "five")
+    moving.set_subprojects("exp1", "exp3", "exp5")
+    moving.push()
+    before_sha = moving.git_repo.head.commit.hexsha
+    five_id = moving.rows["exp5"][0]
+    moving.move("exp5", "exp6")
+    moving.set_subprojects("exp1", "exp3", "exp6")
+    moving.push()
+    moving.make("exp5", "other")
+    moving.write({"exp5/fit.py": "print('other')\n"})
+    moving.set_subprojects("exp1", "exp3", "exp5", "exp6")
+    moving.push()
+    moving.git.reset(["--soft", before_sha])
+    moving.push()
+    assert moving.rows["exp6"][0] == five_id
+    assert get_path(five_id, "HEAD") == "exp6"
+    moving.write({f"exp6/{n}.py": "new\n" for n in ("fit", "plot", "run")})
+    moving.push()
+    assert get_path(five_id, "HEAD") == "exp6"
+    assert get_path(five_id, before_sha) == "exp5"
 
 
 def test_subprojects_follow_their_superproject(

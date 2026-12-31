@@ -10,7 +10,7 @@ import re
 import threading
 import time
 import uuid
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timedelta
@@ -64,6 +64,8 @@ from app.git import (
     get_path_at_ref,
     get_project_dir,
     get_repo_tree_for_ref,
+    have_same_files,
+    list_blobs,
 )
 from app.models import (
     Account,
@@ -1382,72 +1384,65 @@ def _commit_new_project(
     return True
 
 
-def have_same_files(
-    before: dict[str, str],
-    old: str,
-    after: dict[str, str],
-    new: str,
-    repo: git.Repo,
-) -> bool:
-    """Whether most of the files in the folder *old* at one commit are in the
-    folder *new* at another, so they hold the same project, given each file's
-    blob at both.
+def find_folder_removals(repo: git.Repo, sha: str, folder: str) -> list[str]:
+    """Return the commits up to *sha* that last took the project in *folder*
+    away, the likeliest first.
 
-    Projects nested in the folder don't count, since they can be moved apart
-    from it, nor do files the rest of the repo has too, e.g., from a
-    template, since they say nothing about which project it is.
+    That's one on the default branch, i.e., the first parents, where a merge
+    is one step however many its branch took, unless a merge has them the
+    other way around, so its own commits are elsewhere.
     """
-
-    def get_files(blobs: dict[str, str], folder: str) -> dict[str, str]:
-        # Each file in the folder, by its path there
-        prefix = folder + "/"
-        files = {
-            path[len(prefix) :]: blob
-            for path, blob in blobs.items()
-            if path.startswith(prefix)
-        }
-        nested = tuple(
-            posixpath.dirname(path) + "/"
-            for path in files
-            if path.endswith("/calkit.yaml")
-        )
-        return {p: b for p, b in files.items() if not p.startswith(nested)}
-
-    old_files = get_files(before, old)
-    new_files = get_files(after, new)
-    if "calkit.yaml" not in old_files or "calkit.yaml" not in new_files:
-        return False
-    elsewhere = {
-        blob for path, blob in before.items() if not path.startswith(old + "/")
-    }
-    own = {
-        path: blob
-        for path, blob in old_files.items()
-        if path != "calkit.yaml" and blob not in elsewhere
-    }
-    old_text, new_text = (
-        repo.git.cat_file("blob", files["calkit.yaml"])
-        for files in (old_files, new_files)
-    )
-    if not own:
-        # It takes more than a name to say it's the same one
-        try:
-            old_info, new_info = (
-                {k: v for k, v in _yaml_load(text).items() if k != "name"}
-                for text in (old_text, new_text)
+    found = []
+    for options in (
+        ["--first-parent", "-m"],
+        ["--full-history", "--no-merges"],
+    ):
+        found.append(
+            str(
+                repo.git.log(
+                    "-1",
+                    *options,
+                    "--no-renames",
+                    "--diff-filter=D",
+                    "--format=%H",
+                    sha,
+                    "--",
+                    f":(literal){folder}/calkit.yaml",
+                )
             )
-        except Exception:
-            return False
-        return bool(old_info and old_info == new_info)
-    # Moving a project changes its calkit.yaml, e.g., its name and its paths
-    # to files outside it
-    old_lines, new_lines = (
-        Counter(text.splitlines()) for text in (old_text, new_text)
+        )
+    on_default, elsewhere = found
+    if (
+        on_default
+        and elsewhere
+        and not repo.is_ancestor(
+            repo.commit(elsewhere), repo.commit(on_default)
+        )
+    ):
+        return [elsewhere, on_default]
+    return [x for x in (on_default or elsewhere,) if x]
+
+
+def find_folder_addition(repo: git.Repo, sha: str, folder: str) -> str | None:
+    """Return the commit on the default branch that last added the project in
+    *folder*, which *sha* has.
+    """
+    return (
+        str(
+            repo.git.log(
+                "-1",
+                "--first-parent",
+                "-m",
+                "--no-renames",
+                "--diff-filter=A",
+                "--format=%H",
+                sha,
+                "--",
+                f":(literal){folder}/calkit.yaml",
+            )
+        )
+        or None
     )
-    n_lines = old_lines.total() + new_lines.total()
-    n_same = sum(new_files.get(path) == blob for path, blob in own.items())
-    n_same += 4 * (old_lines & new_lines).total() >= n_lines
-    return 2 * n_same > len(own) + 1
 
 
 def trace_moved_folder(
@@ -1468,59 +1463,75 @@ def trace_moved_folder(
 
     def list_files(rev: str) -> dict[str, str]:
         if rev not in listings:
-            listings[rev] = {}
-            for line in repo.git.ls_tree("-r", "-z", rev).split("\0"):
-                if line:
-                    meta, path = line.split("\t", 1)
-                    listings[rev][path] = meta.split()[2]
+            listings[rev] = list_blobs(repo, rev)
         return listings[rev]
 
-    def find_removal(folder: str) -> str | None:
-        # A merge is one step, however many its branch took, if the branch
-        # it was merged into had the folder
-        for options in (["--first-parent", "-m"], []):
-            removed_in = repo.git.log(
-                "-1",
-                *options,
-                "--no-renames",
-                "--diff-filter=D",
-                "--format=%H",
-                sha,
-                "--",
-                f":(literal){folder}/calkit.yaml",
+    def find_next(folder: str, removed_in: str) -> str | None:
+        before = list_files(f"{removed_in}^")
+        after = list_files(removed_in)
+        same = [
+            posixpath.dirname(path)
+            for path in after
+            if path.endswith("/calkit.yaml")
+            and path not in before
+            and have_same_files(
+                repo, before, folder, after, posixpath.dirname(path)
             )
-            if removed_in:
-                return str(removed_in)
-        return None
+        ]
+        return same[0] if len(same) == 1 else None
 
     folder = old
     seen = {old}
     first: str | None = None
     try:
         while f"{folder}/calkit.yaml" not in list_files(sha):
-            removed_in = find_removal(folder)
-            if removed_in is None:
+            removals = find_folder_removals(repo, sha, folder)
+            if not removals:
                 return None, first
+            steps = [(find_next(folder, x), x) for x in removals]
+            next_folder, removed_in = next(
+                (step for step in steps if step[0] is not None), steps[0]
+            )
             first = first or removed_in
-            before = list_files(f"{removed_in}^")
-            after = list_files(removed_in)
-            same = [
-                posixpath.dirname(path)
-                for path in after
-                if path.endswith("/calkit.yaml")
-                and path not in before
-                and have_same_files(
-                    before, folder, after, posixpath.dirname(path), repo
-                )
-            ]
-            if len(same) != 1 or same[0] in seen:
+            if next_folder is None or next_folder in seen:
                 return None, first
-            folder = same[0]
+            folder = next_folder
             seen.add(folder)
     except git.GitCommandError as e:
         logger.warning(f"Can't tell where {old} was moved: {e}")
         return None, first
     return folder, first
+
+
+def update_move_commits(
+    session: Session, repo_projects: list[Project], repo: git.Repo, sha: str
+) -> None:
+    """Find the commits that moved projects again if *sha*'s history doesn't
+    have them, i.e., it was rewritten by a force push.
+    """
+    for project in repo_projects:
+        path = project.path
+        for x in sorted(
+            project.former_locations, key=lambda x: x.created, reverse=True
+        ):
+            if x.commit_sha is None:
+                continue
+            try:
+                known = repo.is_ancestor(
+                    repo.commit(x.commit_sha), repo.commit(sha)
+                )
+            except (git.exc.ODBError, ValueError):
+                known = False
+            if not known:
+                # None if it's back where it was
+                x.commit_sha = (
+                    find_folder_addition(repo, sha, path)
+                    if path is not None and path != x.path
+                    else None
+                )
+                session.add(x)
+            path = x.path
+    session.commit()
 
 
 def follow_moved_projects(
@@ -1648,7 +1659,15 @@ def follow_moved_projects(
             if name == str(project.name).lower() and is_free(folder)
         ]
         if len(named) == 1:
-            change(project, named[0], None, trace(project)[1])
+            removals = find_folder_removals(repo, sha, str(project.path))
+            change(
+                project,
+                named[0],
+                None,
+                removals[0]
+                if removals
+                else find_folder_addition(repo, sha, named[0]),
+            )
     # Subprojects, after what they're nested in, since they move with it
     repo_ids = {p.id for p in repo_projects}
     queue = [p for p in repo_projects if p.superproject_id not in repo_ids]
@@ -1678,6 +1697,7 @@ def follow_moved_projects(
         commit_shas: dict[uuid.UUID, str | None] = {}
         if gone and arrived:
             traced: dict[uuid.UUID, str] = {}
+            elsewhere: set[uuid.UUID] = set()
             for project in gone:
                 folder, commit_shas[project.id] = trace(project)
                 if commit_shas[project.id] is None:
@@ -1687,14 +1707,19 @@ def follow_moved_projects(
                     folder = back.pop() if len(back) == 1 else None
                 if folder in arrived:
                     traced[project.id] = str(folder)
+                elif folder is not None:
+                    elsewhere.add(project.id)
             new_paths = {
                 project_id: folder
                 for project_id, folder in traced.items()
                 if list(traced.values()).count(folder) == 1
             }
             # The rest can only be the one with the same name, which couldn't
-            # be added while this has it
+            # be added while this has it, unless it's known to be somewhere
+            # that isn't listed
             for project in gone:
+                if project.id in new_paths or project.id in elsewhere:
+                    continue
                 named = [
                     folder
                     for folder in arrived
@@ -1702,8 +1727,12 @@ def follow_moved_projects(
                     and get_cli_name(folder)
                     == str(project.subproject_name).lower()
                 ]
-                if project.id not in new_paths and len(named) == 1:
+                if len(named) == 1:
                     new_paths[project.id] = named[0]
+                    if commit_shas[project.id] is None:
+                        commit_shas[project.id] = find_folder_addition(
+                            repo, sha, named[0]
+                        )
             lost = [p.address for p in gone if p.id not in new_paths]
             for folder in arrived:
                 if lost and folder not in new_paths.values():
@@ -1890,6 +1919,7 @@ def sync_repo_projects(
             hub_names,
             submodule_urls,
         )
+        update_move_commits(session, repo_projects, repo, sha)
     # Titles and descriptions
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}

@@ -1743,6 +1743,9 @@ class ProjectOptionalExtended(ProjectPublic):
     repo_project: str | None = None
     # Has access for more than it being public
     current_user_is_member: bool = False
+    # Folders of the repo it was in before, so a checkout from before it was
+    # moved is known to be it
+    former_paths: list[str] = []
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1764,6 +1767,9 @@ def get_project(
     resp = ProjectOptionalExtended.model_validate(project)
     resp.current_user_is_member = app.projects.user_is_member(
         session=session, project=project, user=current_user
+    )
+    resp.former_paths = sorted(
+        {x.path for x in project.former_locations if x.path != project.path}
     )
     # Get some more information about the project, e.g., its status, what
     # attributes are defined in calkit.yaml, its README content, questions,

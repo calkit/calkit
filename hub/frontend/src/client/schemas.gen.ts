@@ -10042,6 +10042,14 @@ export const ProjectOptionalExtendedSchema = {
       title: "Current User Is Member",
       default: false,
     },
+    former_paths: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Former Paths",
+      default: [],
+    },
   },
   type: "object",
   required: [

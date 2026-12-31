@@ -9152,6 +9152,7 @@ def test_delete_subproject_storage(client: TestClient, db: Session) -> None:
     response = client.get(url, headers=headers)
     assert response.status_code == 200, response.text
     assert response.json()["name"] == f"{project.name}~new-name"
+    assert response.json()["former_paths"] == ["old-name"]
     response = client.delete(url, headers=headers)
     assert response.status_code == 404, response.text
     # Taking it off the hub without its files only takes owning the project

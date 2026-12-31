@@ -8026,14 +8026,14 @@ def install_app(
 @app.command(name="freeze")
 def freeze(
     path: Annotated[str, typer.Argument(help="Markdown file.")],
-    rev: Annotated[
-        str | None,
+    ref: Annotated[
+        str,
         typer.Option(
-            "--rev",
-            help="Commit or tag to show values and figures from. Defaults "
-            "to the current commit.",
+            "--ref",
+            help="Commit, tag, or branch to show values and figures from. "
+            "The commit it is now is what's recorded.",
         ),
-    ] = None,
+    ] = "HEAD",
 ) -> None:
     """Keep the values and figures a document shows as they were at a commit,
     e.g., once it's been sent to someone.
@@ -8057,15 +8057,11 @@ def freeze(
             f"{path} includes text from other files, which can't be frozen yet"
         )
     repo = calkit.git.get_repo()
-    full_sha = calkit.git.resolve_ref(repo, f"{rev or 'HEAD'}^{{commit}}")
+    full_sha = calkit.git.resolve_ref(repo, f"{ref}^{{commit}}")
     if full_sha is None:
-        raise_error(f"'{rev or 'HEAD'}' is not a commit or tag")
-    commit_sha = str(repo.git.rev_parse("--short", full_sha))
-    # A tag or commit is kept as given, but not what will move, e.g., a branch
-    if rev is None or not (
-        rev in {tag.name for tag in repo.tags} or full_sha.startswith(rev)
-    ):
-        rev = commit_sha
+        raise_error(f"'{ref}' is not a commit, tag, or branch")
+    # What's recorded is the commit, since a ref can be moved to another one
+    rev = str(repo.git.rev_parse("--short", full_sha))
 
     def read(source_path: str) -> bytes:
         return read_artifact_at_ref(source_path, full_sha)
@@ -8082,7 +8078,6 @@ def freeze(
             text,
             path,
             rev=rev,
-            commit_sha=commit_sha,
             read=read,
             is_made=lambda p: (
                 calkit.syncs.get_image_source(p, ck_info) is not None

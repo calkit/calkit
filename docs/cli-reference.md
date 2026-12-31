@@ -513,9 +513,9 @@ Arguments:
 
 Options:
 
-| Option  | Type | Required | Default | Description                                                                    |
-| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
-| `--rev` | str  | no       |         | Commit or tag to show values and figures from. Defaults to the current commit. |
+| Option  | Type | Required | Default | Description                                                                                      |
+| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `--ref` | str  | no       | HEAD    | Commit, tag, or branch to show values and figures from. The commit it is now is what's recorded. |
 
 <a id="top-command-unfreeze"></a>
 

@@ -105,8 +105,8 @@ The same links work in [Google Slides](google-workspace.md).
 <!-- TODO: needs human review -->
 
 To freeze a slide as it was presented,
-add `rev` to a link's settings with the commit or tag it shows,
-e.g., `calkit:figures/plot.png?kind=figure&rev=v1.0`.
+add `rev` to a link's settings with the commit it shows,
+e.g., `calkit:figures/plot.png?kind=figure&rev=1a2b3c4`.
 Updating leaves that shape alone and says so,
 and it isn't an input of the stage exporting the deck.
 

@@ -363,7 +363,7 @@ calkit freeze docs/methods.md
 
 The document isn't changed by this,
 as long as it shows what the project has at that commit;
-if it was last synced at an earlier one, give that with `--rev`.
+if it was last synced at an earlier one, give that with `--ref`.
 Edits to the text, and comments, still sync both ways.
 See [freezing what a document shows](pipeline/markdown.md#freezing-what-a-document-shows).
 

@@ -1719,7 +1719,9 @@ def test_sync_google_docs_frozen(hub):
     git("commit", "-qam", "Run again")
     assert "edited here" in run("status", "-c", "syncs")
     # Frozen, there's nothing to send, though the figure is another file
-    out = run("freeze", PATH, "--rev", sent)
+    # A tag is recorded as its commit, since it can be moved
+    git("tag", "sent", sent)
+    out = run("freeze", PATH, "--ref", "sent")
     assert f"Froze 1 value(s) and 1 figure(s) in {PATH} at {sent}" in out
     copy_path = f"docs/img/methods.md/power-{sent}.png"
     assert read_bytes(copy_path) == power
@@ -1756,7 +1758,7 @@ def test_sync_google_docs_frozen(hub):
     assert "Found 40." in hub.doc.to_markdown()
     assert [i["data"] for i in hub.doc.get_shown_images()] == [newer]
     # Only what can be frozen is
-    assert "not a commit or tag" in run(
-        "freeze", PATH, "--rev", "nope", exit_code=1
+    assert "not a commit, tag, or branch" in run(
+        "freeze", PATH, "--ref", "nope", exit_code=1
     )
     assert "Only Markdown" in run("freeze", "calkit.yaml", exit_code=1)

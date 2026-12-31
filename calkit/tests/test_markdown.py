@@ -2899,8 +2899,7 @@ def test_freeze(tmp_path, monkeypatch):
         lambda info: {"liu": {"n": 5}} if info else {},
     )
     options = dict(
-        rev="v1",
-        commit_sha="967e051",
+        rev="967e051",
         read=then.__getitem__,
         is_made=lambda p: p in then,
         ck_info=ck_info,
@@ -2917,20 +2916,20 @@ def test_freeze(tmp_path, monkeypatch):
     # is as it was
     assert frozen.text == (
         "<!-- calkit values path=r.json -->\n\n"
-        'Got <!-- calkit value key=a rev="v1" -->1<!-- /calkit value -->, '
-        "<!-- ckvalue b format=.1f rev=v1 -->2.2<!-- /ckvalue -->, and "
-        "<!-- ckvalue path=r.json key=c rev=v1 -->old<!-- /ckvalue -->.\n\n"
+        'Got <!-- calkit value key=a rev="967e051" -->1<!-- /calkit value -->, '
+        "<!-- ckvalue b format=.1f rev=967e051 -->2.2<!-- /ckvalue -->, and "
+        "<!-- ckvalue path=r.json key=c rev=967e051 -->old<!-- /ckvalue -->.\n\n"
         "<!-- /calkit values -->\n\n"
-        "By <!-- ckrefval liu n rev=v1 -->5<!-- /ckrefval -->.\n\n"
-        "<!-- ckfigure figures/x.png rev=v1 -->\n\n"
+        "By <!-- ckrefval liu n rev=967e051 -->5<!-- /ckrefval -->.\n\n"
+        "<!-- ckfigure figures/x.png rev=967e051 -->\n\n"
         "![X](img/x.md/x-967e051.png)\n\n"
-        "- <!-- ckfigure other/x.png rev=v1 -->\n"
+        "- <!-- ckfigure other/x.png rev=967e051 -->\n"
         "  ![X](img/x.md/x-2-967e051.png) and ![by hand](sketch.png)\n\n"
-        "> 1. <!-- ckfigure figures/x.png rev=v1 -->\n"
+        "> 1. <!-- ckfigure figures/x.png rev=967e051 -->\n"
         ">    ![X](img/x.md/x-967e051.png)\n\n"
-        "See <!-- ckfigure figures/x.png rev=v1 -->"
+        "See <!-- ckfigure figures/x.png rev=967e051 -->"
         "![X](img/x.md/x-967e051.png)\n\n"
-        '  <!-- ckfigure "figures/my plot.png" rev=v1 -->\n\n'
+        '  <!-- ckfigure "figures/my plot.png" rev=967e051 -->\n\n'
         '  <img src="img/x.md/my plot-967e051.png" width="40">\n\n'
         "`![X](../figures/x.png)`\n\n"
         "```md\n<!-- ckvalue r.json a -->?<!-- /ckvalue -->\n"
@@ -2949,22 +2948,22 @@ def test_freeze(tmp_path, monkeypatch):
         k: (f.path, f.rev)
         for k, f in get_frozen_figures(frozen.text, "docs/x.md").items()
     } == {
-        f"{folder}/x-967e051.png": ("figures/x.png", "v1"),
-        f"{folder}/x-2-967e051.png": ("other/x.png", "v1"),
-        f"{folder}/my plot-967e051.png": ("figures/my plot.png", "v1"),
+        f"{folder}/x-967e051.png": ("figures/x.png", "967e051"),
+        f"{folder}/x-2-967e051.png": ("other/x.png", "967e051"),
+        f"{folder}/my plot-967e051.png": ("figures/my plot.png", "967e051"),
     }
     # They no longer follow their files, so nothing updates them, and the
     # document doesn't depend on them
     assert set_values(frozen.text, "docs/x.md") == (frozen.text, False)
     assert [v.rev for v in extract_values(frozen.text, "docs/x.md")] == (
-        ["v1"] * 4
+        ["967e051"] * 4
     )
     assert "r.json" not in pdf_inputs(frozen.text, "docs/x.md")
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "x.md").write_text(frozen.text)
     assert get_shown_values("docs/x.md", "docs/x.md", {}) == []
     # Freezing again, even at another version, changes nothing
-    again = freeze(frozen.text, "docs/x.md", **{**options, "rev": "v2"})
+    again = freeze(frozen.text, "docs/x.md", **{**options, "rev": "abc1234"})
     assert (again.text, again.n_values, again.figures) == (frozen.text, 0, {})
     # Unfreezing puts it all back, other than the value that had changed
     undone, n_values, n_figures = unfreeze(frozen.text, "docs/x.md")
@@ -2972,9 +2971,21 @@ def test_freeze(tmp_path, monkeypatch):
     assert undone == text.replace(".1f -->0<", ".1f -->2.2<")
     assert unfreeze(undone, "docs/x.md") == (undone, 0, 0)
     # A commit that YAML would read as a number has to be quoted
-    bad = frozen.text.replace('rev="v1"', "rev=967e051")
-    with pytest.raises(MarkdownParseError, match="quotes around its rev"):
+    bad = frozen.text.replace('rev="967e051"', "rev=967e051")
+    with pytest.raises(MarkdownParseError, match="needs quotes"):
         extract_values(bad, "docs/x.md")
+    # A ref can move, so it isn't a rev
+    for rev in ["v1.0", "main"]:
+        with pytest.raises(MarkdownParseError, match=f"--ref {rev}'"):
+            extract_values(
+                f"<!-- ckvalue r.json a rev={rev} -->1<!-- /ckvalue -->",
+                "docs/x.md",
+            )
+        with pytest.raises(MarkdownParseError, match=f"--ref {rev}'"):
+            get_frozen_figures(
+                f"Text.\n\n<!-- ckfigure x.png rev={rev} -->\n\n![](y.png)",
+                "docs/x.md",
+            )
     # What wasn't there then can't be frozen
     options["is_made"] = lambda p: p.startswith("figures/")
     del then["figures/x.png"]

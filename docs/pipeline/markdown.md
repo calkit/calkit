@@ -425,16 +425,17 @@ its values and figures should stay as they were
 while the pipeline keeps running:
 
 ```sh
-calkit freeze docs/report.md --rev v1.0
+calkit freeze docs/report.md --ref v1.0
 ```
 
-shows each as it was at a commit or tag, by default the current commit,
+shows each as it was at a commit, tag, or branch,
+by default the current commit,
 and keeps saying where it came from:
 
 ```md
-The RMS is <!-- ckvalue metrics rms .4f rev=v1.0 -->0.2933<!-- /ckvalue -->.
+The RMS is <!-- ckvalue metrics rms .4f rev=1a2b3c4 -->0.2933<!-- /ckvalue -->.
 
-<!-- ckfigure figures/power.png rev=v1.0 -->
+<!-- ckfigure figures/power.png rev=1a2b3c4 -->
 
 ![Power](img/report.md/power-1a2b3c4.png)
 ```
@@ -456,8 +457,11 @@ The RMS is <!-- ckvalue metrics rms .4f rev=v1.0 -->0.2933<!-- /ckvalue -->.
 "Frozen" means the same everywhere in Calkit:
 kept as it is, whatever it came from does since,
 e.g., a [stage](index.md) with `frozen: true` isn't rerun.
-A `rev` says which version a component is frozen at,
-as in [PowerPoint](../powerpoint.md#including-project-components).
+A `ref` is a name for a commit, e.g., a branch or a tag, and can move,
+while a `rev` is the commit itself.
+So `calkit freeze` takes a `--ref`, and records the `rev` it was,
+the same one a link in
+[PowerPoint](../powerpoint.md#including-project-components) can have.
 A lock file is something else:
 it records the exact versions an environment resolved to.
 

@@ -2990,9 +2990,29 @@ class MarkdownValue:
     # For a value quoted from a reference with ckrefval, its citation key and
     # name, since it's read from the file of them all with the two joined
     ref: tuple[str, str] | None = None
-    # The version of the project it's frozen at, if any, so its text is left
-    # as it is
+    # The commit it's frozen at, if any, so its text is left as it is
     rev: str | None = None
+
+
+def _check_rev(rev: Any, path: str | None, line: int) -> str | None:
+    """A component's ``rev``, which has to be a commit, since a ref, e.g., a
+    branch or a tag, can be moved to another one.
+    """
+    if rev is None:
+        return None
+    # YAML reads some commits as numbers, e.g., 967e051
+    if not isinstance(rev, str):
+        raise MarkdownParseError(
+            f"rev '{rev}' needs quotes around it", path=path, line=line
+        )
+    if not re.fullmatch(r"[0-9a-f]{4,64}", rev):
+        raise MarkdownParseError(
+            f"rev '{rev}' is not a commit hash; use 'calkit freeze --ref "
+            f"{rev}' to freeze at the commit it is now",
+            path=path,
+            line=line,
+        )
+    return rev
 
 
 def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
@@ -3409,7 +3429,7 @@ def extract_values(
                         line=i + 1,
                         source=got["source"],
                         ref=(got["source"], got["key"]),
-                        rev=got.get("rev"),
+                        rev=_check_rev(got.get("rev"), path, i + 1),
                     )
                 )
                 continue
@@ -3431,7 +3451,7 @@ def extract_values(
                         format=_ck_format(got.get("format")),
                         line=i + 1,
                         source=got["source"],
-                        rev=got.get("rev"),
+                        rev=_check_rev(got.get("rev"), path, i + 1),
                     )
                 )
                 continue
@@ -3455,13 +3475,6 @@ def extract_values(
                 )
             fmt = attrs.pop("format", None)
             rev = attrs.pop("rev", None)
-            # YAML reads some commits as numbers, e.g., 967e051
-            if rev is not None and not isinstance(rev, str):
-                raise MarkdownParseError(
-                    f"Value '{key}' needs quotes around its rev",
-                    path=path,
-                    line=i + 1,
-                )
             if attrs:
                 raise MarkdownParseError(
                     f"Value '{key}' has unrecognized attribute(s): "
@@ -3476,7 +3489,7 @@ def extract_values(
                     text=m.group("ltext"),
                     format=None if fmt is None else str(fmt),
                     line=i + 1,
-                    rev=rev,
+                    rev=_check_rev(rev, path, i + 1),
                 )
             )
     if blocks:
@@ -3969,9 +3982,8 @@ def prepare_for_pdf(
     return "".join(lines)
 
 
-# Freezing keeps what a document shows as it was at one version of the
-# project, with each component still saying where it's from: a value's marker
-# gets a ``rev``, and a figure is shown from a copy, below a ``ckfigure``
+# Freezing keeps what a document shows as it was at one commit, with each component still saying where it's from: a value's marker
+# gets a ``rev``, the commit rather than a ref that can move, and a figure is shown from a copy, below a ``ckfigure``
 # comment naming the file it's of. It's not a ``calkit`` directive, which a
 # version of Calkit that didn't know it would refuse.
 _CKFIGURE_RE = re.compile(
@@ -3990,7 +4002,7 @@ _IMAGE_SRC_RE = re.compile(
 
 @dataclass
 class FrozenFigure:
-    """A figure a document shows as it was at one version of the project."""
+    """A figure a document shows as it was at one commit."""
 
     # From the project root
     path: str
@@ -4003,7 +4015,7 @@ class Frozen:
 
     text: str
     n_values: int = 0
-    # Those whose text wasn't what they were at that version
+    # Those whose text wasn't what they were at that commit
     n_changed_values: int = 0
     # The copies to write, by path from the project root
     figures: dict[str, bytes] = field(default_factory=dict)
@@ -4061,6 +4073,9 @@ def get_frozen_figures(
             or any(a <= m.start() < b for a, b in code)
         ):
             continue
+        _check_rev(
+            figure.rev, markdown_path, text.count("\n", 0, m.start()) + 1
+        )
         shown = os.path.join(
             folder, urllib.parse.unquote(_get_image_src(image))
         )
@@ -4072,19 +4087,18 @@ def freeze(
     text: str,
     markdown_path: str,
     rev: str,
-    commit_sha: str,
     read: Callable[[str], bytes],
     is_made: Callable[[str], bool],
     results: dict[str, str] | None = None,
     ck_info: dict | None = None,
 ) -> Frozen:
     """Freeze the values and figures Markdown text shows that aren't
-    already, as they were at one version of the project.
+    already, as they were at a commit, ``rev``.
 
-    ``read`` reads a project file at that version, ``is_made`` says whether
+    ``read`` reads a project file at that commit, ``is_made`` says whether
     an image is made by the project, rather than edited in it, and
     ``ck_info`` is ``calkit.yaml`` as it was then, which values quoted from
-    references come from. Each figure's copy is named for ``commit_sha``.
+    references come from. Each figure's copy is named for the commit.
     """
     from calkit.questions import parse_evidence_text
     from calkit.references.values import get_values_data
@@ -4128,7 +4142,7 @@ def freeze(
             group = "args" if m["ctext"] is not None else "attrs"
             end = m.end(group) - m.start()
             # Always quoted in the longer form, whose arguments are YAML
-            shown = quote(rev) if group == "args" else f'"{rev}"'
+            shown = rev if group == "args" else f'"{rev}"'
             whole = str(m[0])
             return f"{whole[:end].rstrip()} rev={shown} {whole[end:]}"
 
@@ -4153,7 +4167,7 @@ def freeze(
         if path in frozen or path.startswith("../") or not is_made(path):
             continue
         stem, ext = os.path.splitext(os.path.basename(path))
-        copy = f"img/{name}/{stem}-{commit_sha}{ext}"
+        copy = f"img/{name}/{stem}-{rev}{ext}"
         copy_path = Path(os.path.join(folder, copy)).as_posix()
         try:
             content = read(path)
@@ -4166,11 +4180,11 @@ def freeze(
         # Two figures can have the same name in different folders
         n = 2
         while out.figures.get(copy_path, content) != content:
-            copy = f"img/{name}/{stem}-{n}-{commit_sha}{ext}"
+            copy = f"img/{name}/{stem}-{n}-{rev}{ext}"
             copy_path = Path(os.path.join(folder, copy)).as_posix()
             n += 1
         out.figures[copy_path] = content
-        marker = f"<!-- ckfigure {quote(path)} rev={quote(rev)} -->"
+        marker = f"<!-- ckfigure {quote(path)} rev={rev} -->"
         # On its own line before an image that starts one, in a list too,
         # since text that starts with a comment isn't read as Markdown
         line_start = text.rfind("\n", 0, m.start()) + 1

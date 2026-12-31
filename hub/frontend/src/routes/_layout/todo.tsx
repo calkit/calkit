@@ -19,6 +19,7 @@ import { z } from "zod"
 import { ProjectsService } from "../../client"
 import Todos from "../../components/Projects/Todos"
 import { isLoggedIn } from "../../hooks/useAuth"
+import { setPostLoginRedirect } from "../../lib/auth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 
 // Whatever else is there is kept, since what's opened over the to-dos,
@@ -41,8 +42,11 @@ const searchSchema = z
 export const Route = createFileRoute("/_layout/todo")({
   component: UserTodos,
   validateSearch: (search) => searchSchema.parse(search),
-  beforeLoad: () => {
-    if (!isLoggedIn()) throw redirect({ to: "/login" })
+  beforeLoad: ({ location }) => {
+    if (!isLoggedIn()) {
+      setPostLoginRedirect(location.href)
+      throw redirect({ to: "/login" })
+    }
   },
 })
 

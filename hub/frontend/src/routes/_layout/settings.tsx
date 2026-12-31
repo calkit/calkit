@@ -24,6 +24,7 @@ import Subscription from "../../components/UserSettings/Subscription"
 import UserInformation from "../../components/UserSettings/UserInformation"
 import UserTokens from "../../components/UserSettings/UserTokens"
 import { isLoggedIn } from "../../hooks/useAuth"
+import { setPostLoginRedirect } from "../../lib/auth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 
 const tabsConfig = [
@@ -67,8 +68,11 @@ const tabSearchSchema = z.object({
 export const Route = createFileRoute("/_layout/settings")({
   component: UserSettings,
   validateSearch: (search) => tabSearchSchema.parse(search),
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     if (!isLoggedIn()) {
+      // Back here after signing in, e.g., to a link the CLI opened to
+      // connect an account or select a Google file
+      setPostLoginRedirect(location.href)
       throw redirect({
         to: "/login",
       })

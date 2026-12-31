@@ -83,6 +83,19 @@ class OptionalValueCommand(TyperCommand):
         return super().parse_args(ctx, new_args)
 
 
+def complete_environment_names(incomplete: str) -> list[str]:
+    """Return environment names for shell tab-completion."""
+    try:
+        import ruamel.yaml
+
+        with open("calkit.yaml", encoding="utf-8") as f:
+            info = ruamel.yaml.YAML().load(f) or {}
+        names = list(info.get("environments") or {})
+    except Exception:
+        return []
+    return [n for n in names if n.startswith(incomplete)]
+
+
 def complete_stage_names(incomplete: str) -> list[str]:
     """Return pipeline stage names for shell tab-completion."""
     if not os.path.isfile("calkit.yaml"):

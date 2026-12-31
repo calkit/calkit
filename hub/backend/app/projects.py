@@ -1363,6 +1363,63 @@ class RepoSync(NamedTuple):
     lead_owner: str | None = None
 
 
+def find_moved_folder(
+    repo: git.Repo, sha: str, folder: str, project_folders: set[str | None]
+) -> str | None:
+    """Return which of *project_folders* the project that was in *folder* is
+    in at *sha*, if Git says most of its files were moved there together,
+    perhaps in a few steps.
+    """
+    seen: set[str] = set()
+    while folder not in project_folders:
+        if folder in seen:
+            return None
+        seen.add(folder)
+        # The commit that took it away, and where its files went in that
+        commit = repo.git.log(
+            "-1",
+            "--no-renames",
+            "--diff-filter=D",
+            "--format=%H",
+            sha,
+            "--",
+            f":(literal){folder}/calkit.yaml",
+        )
+        if not commit:
+            return None
+        fields = iter(
+            repo.git.show(
+                "-M",
+                "--diff-filter=DR",
+                "--name-status",
+                "-z",
+                "--format=",
+                commit,
+            ).split("\0")
+        )
+        n_files = 0
+        n_moved: dict[str, int] = {}
+        for status in fields:
+            if not status:
+                continue
+            old_path = next(fields)
+            new_path = next(fields) if status.startswith("R") else None
+            if not old_path.startswith(folder + "/"):
+                continue
+            n_files += 1
+            within = old_path[len(folder) :]
+            if new_path is not None and new_path.endswith(within):
+                new_folder = new_path[: -len(within)]
+                n_moved[new_folder] = n_moved.get(new_folder, 0) + 1
+        if not n_moved:
+            return None
+        new_folder = max(n_moved, key=lambda f: n_moved[f])
+        if not new_folder or n_moved[new_folder] * 2 <= n_files:
+            return None
+        folder = new_folder
+    return folder
+
+
 def sync_repo_projects(
     session: Session, project: Project, repo: git.Repo
 ) -> RepoSync:
@@ -1387,6 +1444,9 @@ def sync_repo_projects(
     its own, read from that repo. One no longer listed becomes a project of its own if its
     folder would be added as one. A name already used is skipped. What
     isn't done is logged and returned.
+
+    A project whose folder was moved in the repo moves with it, rather than
+    being added again.
     """
     import calkit.config
     import calkit.hub
@@ -1446,6 +1506,36 @@ def sync_repo_projects(
         else get_repo_projects(session, project.git_repo_url)
     )
     skipped: list[str] = []
+    lead = min(
+        repo_projects,
+        key=lambda p: (
+            p.path is not None,
+            (p.path or "").count("/"),
+            p.path or "",
+            str(p.id),
+        ),
+    )
+    # A folder that moved, e.g., with 'calkit mv', is still the same project,
+    # so it keeps its row, with its comments and links to it. The lead does
+    # this, for the same reason it adds projects.
+    if not is_nested_submodule and lead.id == project.id:
+        for other in repo_projects:
+            if other.path is None or other.path in ck_infos:
+                continue
+            moved_to = find_moved_folder(repo, sha, other.path, set(ck_infos))
+            if moved_to is None or any(
+                p.path == moved_to for p in repo_projects
+            ):
+                continue
+            logger.info(f"{other.address} moved to {moved_to}")
+            other.path = moved_to
+            session.add(other)
+            # Another warm of the same push may have added it first
+            try:
+                session.commit()
+            except IntegrityError:
+                session.rollback()
+                skipped.append(f"{moved_to}: was just added")
     # Titles and descriptions
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}
@@ -1485,15 +1575,6 @@ def sync_repo_projects(
                 session.add(other)
     session.commit()
     # New projects in folders
-    lead = min(
-        repo_projects,
-        key=lambda p: (
-            p.path is not None,
-            (p.path or "").count("/"),
-            p.path or "",
-            str(p.id),
-        ),
-    )
     added: list[str] = []
     if lead.id == project.id:
         occupied = {p.path for p in repo_projects}

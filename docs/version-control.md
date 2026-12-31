@@ -265,7 +265,7 @@ Options:
 
 ### `rename path`
 
-`calkit rename path`, or `calkit mv path` for short,
+`calkit rename path`, or `calkit mv` for short,
 moves or renames a file or folder,
 along with everything in the project that refers to it.
 It's moved with Git or DVC if either tracks it,
@@ -277,7 +277,7 @@ e.g., in `\ckfigure`, `\ckvalue`, `\includegraphics`, and `\input`.
 For example, to rename a paper:
 
 ```sh
-calkit mv path paper/paper.tex paper/main.tex
+calkit mv paper/paper.tex paper/main.tex
 ```
 
 This also moves `paper/paper.pdf` to `paper/main.pdf`,
@@ -286,12 +286,19 @@ The changes are committed, unless `--no-commit` is passed.
 
 Code that refers to it isn't changed,
 e.g., a script that reads it, or a stage's command,
-so Calkit says where it found the path, to check by hand.
+so Calkit says where it found the path, to check by hand,
+as it does for other files that mention it, e.g., docs.
 A stage's own outputs are written by its code,
 so moving one takes `--force`,
 and changing the code to write it where it's moved.
 
 Stages that use what moved run again the next time the pipeline runs.
+
+A [subproject](subprojects.md#renaming-a-subproject) is renamed by moving
+its folder.
+`calkit mv` takes a file or folder named `path`, `stage`, `environment`,
+or `env` for a kind of thing to rename,
+so write it as, e.g., `./stage`.
 
 Options:
 

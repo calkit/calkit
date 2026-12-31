@@ -45,6 +45,29 @@ unless it configures one itself.
 
 <!-- TODO: needs human review -->
 
+## Renaming a subproject
+
+To rename or move a subproject, move its folder:
+
+```sh
+calkit mv studies/pilot studies/first
+```
+
+This updates the `subprojects` entry
+and paths to its files in this project and its other subprojects,
+e.g., a stage's inputs,
+along with the subproject's own paths to files outside it.
+Its name changes too if it was the folder's,
+unless it sets its own `hub` or `owner`,
+but its title and description are yours to change.
+Its own stages don't run again,
+unless they read files outside it and it's now at a different depth.
+
+Its page on the hub stays where it is, along with its comments,
+so links to it still work.
+
+<!-- TODO: needs human review -->
+
 ## Projects that share a repo
 
 A project can also sit in a folder of a repo without being a subproject,

@@ -2420,6 +2420,8 @@ Move or rename a file or folder, updating what refers to it.
 
 It's moved with Git or DVC if either tracks it, and its paths are updated in calkit.yaml, e.g., stages' scripts, inputs, and outputs, figures, publications, and the showcase, and in the LaTeX documents stages build, e.g., in `\ckfigure` and `\includegraphics`. Moving a document's source also moves the PDF it's built into.
 
+`path` can be left out, e.g., `calkit mv old.csv new.csv`. A subproject is renamed by moving its folder, which also changes its name if it's named after the folder. What a project and its subprojects refer to is updated in all of them.
+
 A stage's code writes its outputs, so moving one takes `--force`, and changing the code to write it where it's moved.
 
 Usage:

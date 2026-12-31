@@ -467,6 +467,210 @@ def test_rename_path_points_out_embedded_args(tmp_dir):
     assert "--mode=data-raw" not in out
 
 
+def test_rename_subproject(tmp_dir):
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True)
+
+    def write(files):
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+    def read(path):
+        with open(path) as f:
+            return f.read()
+
+    def rename(*args, cwd="."):
+        return subprocess.check_output(
+            ["calkit", "mv", *args],
+            stderr=subprocess.STDOUT,
+            text=True,
+            cwd=cwd,
+        )
+
+    def get_stage(name, inp, out, command):
+        return (
+            f"pipeline:\n  stages:\n    {name}:\n"
+            "      kind: shell-command\n      environment: _system\n"
+            f"      command: {command}\n      inputs:\n        - {inp}\n"
+            f"      outputs:\n        - path: {out}\n"
+            "          storage: git\n"
+        )
+
+    git("init")
+    subprocess.check_call(["calkit", "init"])
+    files = {
+        "calkit.yaml": (
+            "name: parent\nsubprojects:\n  - path: old\n  - path: other\n"
+            "figures:\n  - path: old/fig.txt\n    title: From old\n"
+        ),
+        "shared/in.txt": "1\n",
+        "old/calkit.yaml": "name: old\ntitle: Old\n"
+        + get_stage("make", "../shared/in.txt", "fig.txt", "echo 1 > fig.txt")
+        + (
+            "    paper:\n      kind: latex\n      environment: _system\n"
+            "      target_path: paper/main.tex\n"
+        ),
+        "old/paper/main.tex": (
+            "\\ckfigure{fig.txt}\n\\input{../../shared/a.tex}\n"
+        ),
+        "shared/a.tex": "Text\n",
+        "old/.calkit/imports.json": json.dumps({"data.csv": {"md5": "a"}}),
+        "old/data.csv": "1\n",
+        "other/calkit.yaml": "name: other\n"
+        + get_stage("copy", "../old/fig.txt", "b.txt", "echo 1 > b.txt"),
+        "notes.md": "See old/calkit.yaml, an old idea, and gold/x.\n",
+    }
+    write(files)
+    subprocess.check_call(["calkit", "run", "old:make", "other"])
+    git("add", "-A")
+    git("commit", "-m", "Run")
+    # A dry run changes nothing
+    out = rename("old", "new", "--dry-run")
+    assert "Would move old to new" in out
+    assert "notes.md:1" in out
+    assert "calkit.yaml:" not in out.split("mentioned in these")[1]
+    assert git("status", "--short") == ""
+    # Everything that refers to it is updated, in every project, including
+    # its name, and committed
+    out = rename("old", "new")
+    assert "- notes.md:1" in out
+    assert "Update" in out and "name: old -> new" in out
+    assert git("status", "--short") == ""
+    assert not os.path.exists("old")
+    assert read("calkit.yaml") == files["calkit.yaml"].replace(
+        "path: old", "path: new"
+    )
+    assert read("new/calkit.yaml") == files["old/calkit.yaml"].replace(
+        "name: old", "name: new"
+    )
+    assert "../new/fig.txt" in read("other/calkit.yaml")
+    assert "../new/fig.txt" in read("other/dvc.yaml")
+    assert read("new/paper/main.tex") == files["old/paper/main.tex"]
+    # What it doesn't use still doesn't rerun
+    status = json.loads(
+        subprocess.check_output(["calkit", "status", "--json"], text=True)
+    )
+    assert "new:make" not in status["pipeline"]["stale_stages"]
+    # From inside it, somewhere deeper, where paths out of it change
+    out = rename("../new", "../studies/pilot", cwd="new")
+    assert "check the paths outside it" in out
+    text = read("studies/pilot/calkit.yaml")
+    assert "name: pilot\ntitle: Old\n" in text
+    assert "- ../../shared/in.txt" in text and "- path: fig.txt" in text
+    assert "\\input{../../../shared/a.tex}" in read(
+        "studies/pilot/paper/main.tex"
+    )
+    assert "\\ckfigure{fig.txt}" in read("studies/pilot/paper/main.tex")
+    assert git("status", "--short") == ""
+    # A file in it is updated in its own project and the others, along with
+    # where Calkit recorded it came from, wherever it's moved from
+    rename("data.csv", "raw.csv", cwd="studies/pilot")
+    assert json.loads(read("studies/pilot/.calkit/imports.json")) == {
+        "raw.csv": {"md5": "a"}
+    }
+    rename("shared/in.txt", "shared/input.txt")
+    assert "- ../../shared/input.txt" in read("studies/pilot/calkit.yaml")
+    rename("studies/pilot/fig.txt", "studies/pilot/plot.txt", "--force")
+    assert "path: studies/pilot/plot.txt" in read("calkit.yaml")
+    assert "- path: plot.txt" in read("studies/pilot/calkit.yaml")
+    assert "../studies/pilot/plot.txt" in read("other/calkit.yaml")
+    assert "\\ckfigure{plot.txt}" in read("studies/pilot/paper/main.tex")
+    assert git("status", "--short") == ""
+    # A name that isn't its folder's is kept, and so is one a hub has it by
+    text = read("other/calkit.yaml")
+    for start in ["name: x\n", "name: other\nhub: https://calkit.io\n"]:
+        write({"other/calkit.yaml": text.replace("name: other\n", start)})
+        rename("other", "another", "--no-commit")
+        assert read("another/calkit.yaml").startswith(start)
+        if "hub" not in start:
+            rename("another", "other", "--no-commit")
+    git("add", "-A")
+    git("commit", "-m", "Rename")
+    # What's Calkit's can't be moved in a subproject either, and one that's
+    # a repo of its own has to be changed from there
+    for args in [
+        ["another/calkit.yaml", "another/x.yaml"],
+        ["another/.calkit", "another/x"],
+    ]:
+        res = subprocess.run(["calkit", "mv", *args], capture_output=True)
+        assert res.returncode != 0
+    write({"lib/a.txt": "1\n"})
+    subprocess.check_call(["git", "init"], cwd="lib")
+    res = subprocess.run(
+        ["calkit", "mv", "lib/a.txt", "lib/b.txt"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "lib is a Git repo of its own" in res.stderr + res.stdout
+    # One with its own DVC repo moves its files with that
+    subprocess.check_call(["dvc", "init", "--subdir", "-q"], cwd="another")
+    write({"another/big.csv": "1\n"})
+    subprocess.check_call(["dvc", "add", "-q", "big.csv"], cwd="another")
+    git("add", "another")
+    git("commit", "-m", "Add data")
+    rename("another/big.csv", "another/large.csv")
+    assert os.path.isfile("another/large.csv.dvc")
+    assert os.path.isfile("another/large.csv")
+    rename("another", "isolated")
+    assert os.path.isfile("isolated/large.csv")
+    assert "path: isolated" in read("calkit.yaml")
+    assert git("status", "--short", "--", ":!lib") == ""
+
+
+def test_rename_stage_with_detected_inputs(tmp_dir):
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("src")
+    for path, text in {
+        "a.txt": "1\n",
+        "src/x.py": "print(open('a.txt').read())\n",
+        "calkit.yaml": """\
+pipeline:
+  stages:
+    old:
+      kind: shell-command
+      environment: _system
+      command: echo {n} > out-{n}.txt
+      detect_inputs: [src/x.py]
+      iterate_over:
+        - arg_name: n
+          values: [1, 2]
+      outputs:
+        - path: out-{n}.txt
+          storage: git
+    one:
+      kind: shell-command
+      environment: _system
+      command: echo 1 > one.txt
+      detect_inputs: [src/x.py]
+      outputs:
+        - path: one.txt
+          storage: git
+""",
+    }.items():
+        with open(path, "w") as f:
+            f.write(text)
+    subprocess.check_call(["calkit", "run"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-m", "Run"])
+    # What was detected for it is kept, so it isn't detected or run again
+    subprocess.check_call(["calkit", "mv", "stage", "old", "new"])
+    subprocess.check_call(["calkit", "mv", "stage", "one", "uno"])
+    assert os.path.isfile(".calkit/detected-inputs/uno.json")
+    assert not os.path.exists(".calkit/detected-inputs/one.json")
+    assert not os.path.exists(".calkit/detected-inputs/old")
+    out = subprocess.check_output(["calkit", "status"], text=True)
+    assert "Pipeline is up to date." in out
+    assert subprocess.check_output(["git", "status", "--short"]) == b""
+    # The files to detect from move too
+    subprocess.check_call(["calkit", "mv", "src/x.py", "src/y.py"])
+    with open("calkit.yaml") as f:
+        assert f.read().count("detect_inputs: [src/y.py]") == 2
+
+
 def test_rename_markdown_stage(tmp_dir, monkeypatch):
     if sys.platform == "win32":
         return

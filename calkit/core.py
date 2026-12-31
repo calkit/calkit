@@ -1127,7 +1127,9 @@ def in_project(wdir: str) -> Iterator[None]:
         dotenv.load_dotenv(dotenv_path=".env")
         yield
     finally:
-        os.chdir(prev_wdir)
+        # Gone if it was moved, e.g., by renaming the subproject it was in
+        with contextlib.suppress(FileNotFoundError):
+            os.chdir(prev_wdir)
 
 
 def save_calkit_info(
@@ -1180,7 +1182,10 @@ class MovedReference:
 
 
 def move_path_references(
-    ck_info: dict, src: str, dst: str
+    ck_info: dict,
+    src: str,
+    dst: str,
+    project: tuple[str, str] = ("", ""),
 ) -> list[MovedReference]:
     """Point the paths in a project's ``calkit.yaml`` info that are ``src``,
     or under it, to where they are after it moves to ``dst``, in place.
@@ -1207,6 +1212,10 @@ def move_path_references(
         The path being moved, as a POSIX path relative to the project.
     dst : str
         Where it's moved to, in the same frame.
+    project : tuple[str, str]
+        The folder of the project the info is of, before and after the move,
+        in the same frame, e.g., a subproject's, whose own paths are relative
+        to it.
 
     Returns
     -------
@@ -1228,6 +1237,7 @@ def move_path_references(
         "dest",
         "output_dir",
         "aux_dir",
+        "detect_inputs",
     }
     stage_skip_keys = {
         "wdir",
@@ -1285,8 +1295,8 @@ def move_path_references(
         location: str,
         path_keys: set[str],
         skip_keys: set[str],
-        base: str = "",
-        new_base: str = "",
+        base: str = project[0],
+        new_base: str = project[1],
         path_suffixes: tuple[str, ...] = (),
     ) -> None:
         args = (path_keys, skip_keys, base, new_base, path_suffixes)
@@ -1330,19 +1340,21 @@ def move_path_references(
                     else:
                         walk(item, item_loc, *args)
 
+    def join_folders(base: str, folder: str) -> str:
+        joined = posixpath.normpath(posixpath.join(base, folder))
+        return "" if joined == "." else joined
+
     # Stages, whose paths are relative to their working directories
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
     for name, stage in stages.items():
         if not isinstance(stage, dict):
             continue
         loc = f"pipeline.stages.{name}"
-        wdir = stage.get("wdir")
-        base = posixpath.normpath(wdir) if isinstance(wdir, str) else ""
-        base = "" if base == "." else base
-        new_base = base
-        if base:
-            set_path(stage, "wdir", f"{loc}.wdir", "", "")
-            new_base = posixpath.normpath(str(stage["wdir"]))
+        base, new_base = project
+        if isinstance(stage.get("wdir"), str):
+            base = join_folders(base, stage["wdir"])
+            set_path(stage, "wdir", f"{loc}.wdir", *project)
+            new_base = join_folders(new_base, str(stage["wdir"]))
         walk(
             stage,
             loc,
@@ -1366,6 +1378,7 @@ def move_path_references(
         "datasets",
         "figures",
         "results",
+        "documents",
         "publications",
         "presentations",
         "tables",
@@ -1374,13 +1387,14 @@ def move_path_references(
         "software",
         "notebooks",
         "subprojects",
+        "syncs",
     ]:
         items = ck_info.get(key)
         if not isinstance(items, list):
             continue
         for i, item in enumerate(items):
             if isinstance(item, str):
-                set_path(items, i, f"{key}[{i}]", "", "")
+                set_path(items, i, f"{key}[{i}]", *project)
             else:
                 walk(
                     item,
@@ -1415,9 +1429,9 @@ def move_path_references(
     if isinstance(overleaf_sync, dict):
         for i, synced_dir in enumerate(list(overleaf_sync)):
             info = overleaf_sync[synced_dir]
-            base = posixpath.normpath(str(synced_dir))
-            new_dir = get_new_path(synced_dir, "", "")
-            new_base = posixpath.normpath(new_dir) if new_dir else base
+            base = join_folders(project[0], str(synced_dir))
+            new_dir = get_new_path(synced_dir, *project)
+            new_base = join_folders(project[1], new_dir or str(synced_dir))
             walk(
                 info,
                 f"overleaf_sync.{synced_dir}",

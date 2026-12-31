@@ -1315,6 +1315,7 @@ def move_references(
     exists: Callable[[str], bool] | None = None,
     also: list[tuple[str, str]] | None = None,
     unresolved: list[str] | None = None,
+    project: tuple[str, str] = ("", ""),
 ) -> tuple[str, list[tuple[str, str]]]:
     """Point a LaTeX source's references to ``src``, or a path under it, at
     where they are after it moves to ``dst``, changing nothing else.
@@ -1349,6 +1350,10 @@ def move_references(
         Collects the names of includes that may no longer be found, since
         the first folder TeX looks in moved, and they're of no file in the
         project, e.g., a figure that isn't made yet.
+    project : tuple[str, str]
+        The folder of the project the source is in, before and after, if
+        paths are relative to another, e.g., its superproject, since
+        calkit.sty's commands name paths relative to their own project.
 
     Returns
     -------
@@ -1454,7 +1459,7 @@ def move_references(
     for match in _CK_COMMAND_RE.finditer(text):
         first = match.group("first")
         exts = ck_exts[match.group("kind")]
-        new = move(first.strip(), exts, [("", "")])
+        new = move(first.strip(), exts, [project])
         if new != first.strip():
             spans.append(
                 (match.span("first"), first.replace(first.strip(), new))

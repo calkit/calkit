@@ -21,12 +21,34 @@ if TYPE_CHECKING:
 
     import git
 
-rename_app = typer.Typer(cls=AliasGroup, no_args_is_help=True)
+
+class RenameGroup(AliasGroup):
+    """Takes two paths without a subcommand, e.g., ``calkit mv a.txt b.txt``,
+    as ``calkit mv path a.txt b.txt``.
+
+    A path named like a subcommand has to be written another way, e.g.,
+    ``./stage``.
+    """
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        named = any(self.get_command(ctx, a) for a in args[:1] if a[:1] != "-")
+        if args and not named and args[0] not in ctx.help_option_names:
+            args = ["path", *args]
+        rest: list[str] = super().parse_args(ctx, args)
+        return rest
+
+
+rename_app = typer.Typer(cls=RenameGroup, no_args_is_help=True)
 
 # The job name in the command Calkit compiles for a stage a scheduler runs,
 # e.g., 'calkit scheduler batch --name plot@1 ...'
 SCHEDULER_NAME_RE = re.compile(
     r"^(?P<start>calkit [\w-]+ batch --name )(?P<name>[^\s'\"]+)"
+)
+
+# The stage's name in the command Calkit compiles to detect its inputs
+DETECT_INPUTS_NAME_RE = re.compile(
+    r"^(?P<start>calkit detect stage-inputs )(?P<name>[^\s'\"]+)"
 )
 
 # Where a Calkit command names an environment, e.g., 'calkit xenv -n py',
@@ -305,22 +327,30 @@ def rename_path(
     stages build, e.g., in `\\ckfigure` and `\\includegraphics`.
     Moving a document's source also moves the PDF it's built into.
 
+    `path` can be left out, e.g., `calkit mv old.csv new.csv`.
+    A subproject is renamed by moving its folder, which also changes its name
+    if it's named after the folder. What a project and its subprojects refer
+    to is updated in all of them.
+
     A stage's code writes its outputs, so moving one takes `--force`, and
     changing the code to write it where it's moved.
     """
+    import git as gitpython
+
     import calkit.dvc
     import calkit.dvc.zip
     import calkit.git
     import calkit.latex
+    import calkit.overleaf
+    import calkit.provenance
     from calkit.models.pipeline import (
         LatexStage,
         WordToPdfStage,
         compile_output_template,
     )
 
-    def get_built_path(stage: Any) -> str | None:
-        """Where Calkit builds a stage's document into a PDF, if it does,
-        relative to the project."""
+    def get_built_path(stage: Any, project_folder: str) -> str | None:
+        """Where Calkit builds a stage's document into a PDF, if it does."""
         if not isinstance(stage, dict):
             return None
         try:
@@ -332,8 +362,9 @@ def rename_path(
                 return None
         except Exception:
             return None
-        wdir = stage.get("wdir") or ""
-        return posixpath.normpath(posixpath.join(wdir, path))
+        return posixpath.normpath(
+            posixpath.join(project_folder, stage.get("wdir") or "", path)
+        )
 
     def get_tracker(path: str) -> str | None:
         """What tracks a path: DVC with its own .dvc file, or Git."""
@@ -410,9 +441,48 @@ def rename_path(
             changed.append(".gitignore")
         return list(dict.fromkeys(changed))
 
-    # Paths relative to the project, as calkit.yaml has them, resolving only
-    # the folder they're in, since a link is moved as itself
+    def find_mentions(is_folder: bool) -> list[str]:
+        """Where files Git tracks mention what moved, as 'path:line', other
+        than what's written by Calkit, updated, or pointed out already."""
+        # A folder at the top is often just a word, e.g., 'data', so has to
+        # look like a path
+        end = r"(?![\w-]|\.\w)"
+        if "/" not in src_path and is_folder:
+            end = r"(?=/)"
+        pattern = re.compile(rf"(?<![\w.-]){re.escape(src_path)}{end}")
+        try:
+            lines = repo.git.grep(
+                "-nIzF", "-e", src_path, "--", ".", *mention_excludes
+            ).split("\n")
+        except gitpython.GitCommandError:
+            # Exits with an error when there are none
+            return []
+        found = []
+        for line in lines:
+            path, _, rest = line.partition("\0")
+            number, _, text = rest.partition("\0")
+            if path in pointed_out or not pattern.search(text):
+                continue
+            # A dry run finds what would be updated too
+            if dry_run and any(old in text for old in updated.get(path, [])):
+                continue
+            found.append(f"{path}:{number}")
+        return found
+
+    # What Calkit writes, which is updated when it's next written
+    mention_excludes = [
+        ":(exclude,glob)**/dvc.yaml",
+        ":(exclude,glob)**/dvc.lock",
+        ":(exclude,glob)**/.calkit/**",
+    ]
+    # Paths relative to the top project, resolving only the folder they're
+    # in, since a link is moved as itself. Its subprojects can refer to each
+    # other's files, and it to theirs, so all of them are updated.
     project_dir = calkit.find_project_dir()
+    while (superproject_dir := calkit.get_superproject_dir(project_dir)) and (
+        superproject_dir != project_dir
+    ):
+        project_dir = superproject_dir
     src_path, dst_path = [
         Path(
             os.path.relpath(
@@ -430,15 +500,33 @@ def rename_path(
         for path in (src_path, dst_path):
             if path == "." or path.startswith("../"):
                 raise_error(f"{path} isn't in the project")
-        if src_path.split("/")[0] in (
-            "calkit.yaml",
-            "dvc.yaml",
-            "dvc.lock",
-            ".calkit",
-            ".dvc",
-            ".git",
-        ):
-            raise_error(f"{src_path} is Calkit's and can't be moved")
+        # Each project by its folder, before the move, leaving out those that
+        # are repos of their own, e.g., Git submodules
+        old_infos = {
+            "" if wdir == "." else Path(wdir).as_posix(): info
+            for wdir, info in calkit.iter_projects()
+            if wdir == "." or not os.path.exists(os.path.join(wdir, ".git"))
+        }
+        for folder in old_infos:
+            path = posixpath.relpath(src_path, folder or ".")
+            if path.split("/")[0] in (
+                "calkit.yaml",
+                "dvc.yaml",
+                "dvc.lock",
+                ".calkit",
+                ".dvc",
+                ".git",
+            ):
+                raise_error(f"{src_path} is Calkit's and can't be moved")
+        for path in (src_path, dst_path):
+            folder = posixpath.dirname(path)
+            while folder:
+                if os.path.exists(posixpath.join(folder, ".git")):
+                    raise_error(
+                        f"{folder} is a Git repo of its own, so {path} has "
+                        "to be moved from there"
+                    )
+                folder = posixpath.dirname(folder)
         # Only the case of the name changing, on a file system that ignores
         # it, is the same file under both names
         same_file = (
@@ -457,20 +545,46 @@ def rename_path(
             dst_path + ".dvc"
         ):
             raise_error(f"{dst_path} already exists")
-        for zip_path in calkit.dvc.zip.get_zip_path_map():
-            if calkit.get_moved_path(
-                zip_path, src_path, dst_path
-            ) is not None or src_path.startswith(zip_path + "/"):
-                raise_error(
-                    f"{zip_path} is stored as a zip with DVC, which can't be "
-                    "moved yet"
-                )
-        ck_info = calkit.load_calkit_info()
-        old_info = calkit.load_calkit_info(read_only=True)
+        for folder in old_infos:
+            # One in a project that moves is still where it was in it
+            if calkit.get_moved_path(folder, src_path, dst_path) is not None:
+                continue
+            for zip_path in calkit.dvc.zip.get_zip_path_map(folder or None):
+                zip_path = posixpath.join(folder, zip_path)
+                if calkit.get_moved_path(
+                    zip_path, src_path, dst_path
+                ) is not None or src_path.startswith(zip_path + "/"):
+                    raise_error(
+                        f"{zip_path} is stored as a zip with DVC, which "
+                        "can't be moved yet"
+                    )
+        ck_infos = {
+            folder: calkit.load_calkit_info(wdir=folder or None)
+            for folder in old_infos
+        }
         moves = [(src_path, dst_path)]
-        references = calkit.move_path_references(ck_info, src_path, dst_path)
+        new_folders = {folder: get_new_path(folder) for folder in old_infos}
+        references = {
+            folder: calkit.move_path_references(
+                info, src_path, dst_path, project=(folder, new_folders[folder])
+            )
+            for folder, info in ck_infos.items()
+        }
+        # A subproject named after its folder still is, unless it's a project
+        # of its own on a hub too, where its name is in its URL
+        old_name, new_name = [posixpath.basename(p) for p in moves[0]]
+        if (
+            src_path in ck_infos
+            and old_name != new_name
+            and ck_infos[src_path].get("name") == old_name
+            and not {"hub", "owner"} & set(ck_infos[src_path])
+        ):
+            ck_infos[src_path]["name"] = new_name
+            references[src_path].append(
+                calkit.MovedReference("name", old_name, new_name)
+            )
         if not os.path.lexists(src_path) and get_tracker(src_path) is None:
-            if not references:
+            if not any(references.values()):
                 raise_error(f"{src_path} doesn't exist")
         # What stages write has to move in their code too, except what Calkit
         # writes itself, e.g., an exported figure or a built PDF, which moves
@@ -485,14 +599,31 @@ def rename_path(
             "google-docs-export",
             "google-sheets-export",
         }
-        old_stages = (old_info.get("pipeline") or {}).get("stages") or {}
-        new_stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+        # Every project's stages, as its folder, how to name each in a
+        # message, and the stage, before and after
+        all_stages: list[tuple[str, str, dict, dict]] = []
+        for folder, old_info in old_infos.items():
+            old_stages = (old_info.get("pipeline") or {}).get("stages") or {}
+            new_stages = (ck_infos[folder].get("pipeline") or {}).get(
+                "stages"
+            ) or {}
+            all_stages += [
+                (
+                    folder,
+                    calkit.qualify_with_project(folder, name),
+                    stage,
+                    new_stages.get(name) or {},
+                )
+                for name, stage in old_stages.items()
+                if isinstance(stage, dict)
+            ]
         written = []
-        for name, stage in old_stages.items():
-            if not isinstance(stage, dict):
+        for folder, name, stage, new_stage in all_stages:
+            # A project that moves as a whole still writes the same files
+            if calkit.get_moved_path(folder, src_path, dst_path) is not None:
                 continue
-            built = get_built_path(stage)
-            new_built = get_built_path(new_stages.get(name))
+            built = get_built_path(stage, folder)
+            new_built = get_built_path(new_stage, new_folders[folder])
             if built is not None and new_built is not None:
                 moved_built = calkit.get_moved_path(built, src_path, dst_path)
                 if moved_built is None and new_built != built:
@@ -507,7 +638,7 @@ def rename_path(
                     )
             if stage.get("kind") in export_kinds:
                 continue
-            wdir = stage.get("wdir") or ""
+            wdir = posixpath.join(folder, stage.get("wdir") or "")
             for out in stage.get("outputs") or []:
                 out_path = out.get("path") if isinstance(out, dict) else out
                 if not isinstance(out_path, str):
@@ -535,24 +666,32 @@ def rename_path(
             )
         # A built PDF is referred to by its own path, e.g., a publication's
         for move_src, move_dst in moves[1:]:
-            references += calkit.move_path_references(
-                ck_info, move_src, move_dst
-            )
+            for folder, info in ck_infos.items():
+                references[folder] += calkit.move_path_references(
+                    info,
+                    move_src,
+                    move_dst,
+                    project=(new_folders[folder], new_folders[folder]),
+                )
         # Paths in the LaTeX documents stages build, which are found from
         # where they are now, and saved where they're moved
         doc_edits: dict[str, tuple[str, list[tuple[str, str]]]] = {}
         hints = []
-        for name, stage in old_stages.items():
-            if not isinstance(stage, dict) or stage.get("kind") != "latex":
+        for folder, name, stage, _ in all_stages:
+            if stage.get("kind") != "latex":
                 continue
-            wdir = stage.get("wdir") or ""
-            target = posixpath.normpath(
-                posixpath.join(wdir, str(stage.get("target_path")))
+            target_path = posixpath.normpath(
+                posixpath.join(
+                    stage.get("wdir") or "", str(stage.get("target_path"))
+                )
             )
+            target = posixpath.join(folder, target_path)
             new_target = get_new_path(target)
             sources = [target] + [
-                p
-                for p in calkit.latex.detect_inputs(target)
+                posixpath.normpath(posixpath.join(folder, p))
+                for p in calkit.latex.detect_inputs(
+                    target_path, wdir=folder or None
+                )
                 if p.endswith(".tex")
             ]
             for source in sources:
@@ -590,6 +729,7 @@ def rename_path(
                     ),
                     also=moves[1:],
                     unresolved=unresolved,
+                    project=(folder, new_folders[folder]),
                 )
                 if changes:
                     doc_edits[source] = (text, changes)
@@ -602,36 +742,45 @@ def rename_path(
                     )
         # What can't be updated safely is pointed out instead, e.g., a
         # script reading the path
-        for name, stage in old_stages.items():
-            if not isinstance(stage, dict):
-                continue
-            wdir = stage.get("wdir") or ""
+        pointed_out: set[str] = set()
+        for folder, name, stage, new_stage in all_stages:
+            wdir = posixpath.normpath(
+                posixpath.join(folder, stage.get("wdir") or "")
+            )
+            new_wdir = posixpath.normpath(
+                posixpath.join(
+                    new_folders[folder], new_stage.get("wdir") or ""
+                )
+            )
+            # What moves along with where it runs is where it was from there
             names = [src_path]
-            if wdir:
+            moves_along = (
+                calkit.get_moved_path(wdir, src_path, dst_path) is not None
+            )
+            if not moves_along:
                 names.append(posixpath.relpath(src_path, wdir))
+            names = list(dict.fromkeys(names))
             command = stage.get("command")
-            if isinstance(command, str) and any(n in command for n in names):
+            if isinstance(command, str) and text_mentions(command, names):
                 hints.append(
                     f"Stage '{name}' has {src_path} in its command; change "
                     "it if it refers to what moved"
                 )
             # Its paths in calkit.yaml are rebased, but not those its
             # command and code use
-            new_wdir = (new_stages.get(name) or {}).get("wdir") or ""
-            if wdir and posixpath.dirname(
-                posixpath.normpath(str(new_wdir))
-            ) != posixpath.dirname(posixpath.normpath(wdir)):
+            if posixpath.dirname(new_wdir) != posixpath.dirname(wdir):
                 hints.append(
                     f"Stage '{name}' runs in {new_wdir} now, so check the "
                     "paths outside it that its command and code use"
                 )
-            new_args = (new_stages.get(name) or {}).get("args") or []
+            new_args = new_stage.get("args") or []
             for arg, new_arg in zip(stage.get("args") or [], new_args):
                 if arg == new_arg and isinstance(arg, str):
                     arg_path = posixpath.normpath(posixpath.join(wdir, arg))
                     # Whole, or as part of it, e.g., --input=data/raw.csv
-                    if calkit.get_moved_path(
-                        arg_path, src_path, dst_path
+                    if (
+                        not moves_along
+                        and calkit.get_moved_path(arg_path, src_path, dst_path)
                     ) or text_mentions(arg, names):
                         hints.append(
                             f"Stage '{name}' has {arg} in its args; change "
@@ -645,13 +794,16 @@ def rename_path(
                 ):
                     continue
                 file_path = posixpath.normpath(posixpath.join(wdir, file_path))
-                folder = posixpath.dirname(file_path) or "."
-                file_names = names + [posixpath.relpath(src_path, folder)]
+                file_dir = posixpath.dirname(file_path) or "."
+                file_names = list(names)
+                if calkit.get_moved_path(file_dir, src_path, dst_path) is None:
+                    file_names.append(posixpath.relpath(src_path, file_dir))
                 if mentions(file_path, file_names):
                     hints.append(
-                        f"{file_path} mentions {src_path}; change it if it "
-                        "refers to what moved"
+                        f"{get_new_path(file_path)} mentions {src_path}; "
+                        "change it if it refers to what moved"
                     )
+                    pointed_out |= {file_path, get_new_path(file_path)}
         for name, out_path in written:
             hints.append(
                 f"Change stage '{name}' to write {get_new_path(out_path)}"
@@ -666,10 +818,13 @@ def rename_path(
             typer.echo(f"{verb} {move_src} to {move_dst}{how}")
             if move_src != src_path and os.path.lexists(move_dst):
                 hints.append(f"{move_dst} already exists, so wasn't replaced")
-        if references:
+        for folder, refs in references.items():
+            if not refs:
+                continue
             verb = "Would update" if dry_run else "Updated"
-            typer.echo(f"{verb} calkit.yaml:")
-            for ref in references:
+            path = posixpath.join(new_folders[folder], "calkit.yaml")
+            typer.echo(f"{verb} {path}:")
+            for ref in refs:
                 typer.echo(f"  {ref.location}: {ref.old} -> {ref.new}")
         for source, (_, changes) in doc_edits.items():
             verb = "Would update" if dry_run else "Updated"
@@ -691,7 +846,10 @@ def rename_path(
                 if posixpath.dirname(move_dst):
                     os.makedirs(posixpath.dirname(move_dst), exist_ok=True)
                 if tracker == "DVC":
-                    calkit.dvc.get_dvc_repo().move(move_src, move_dst)
+                    # A subproject can have a DVC repo of its own
+                    calkit.dvc.get_dvc_repo(
+                        posixpath.dirname(move_src) or None
+                    ).move(move_src, move_dst)
                     # DVC changes the .gitignore files beside them too
                     for path in (move_src, move_dst):
                         new_paths.append(
@@ -737,26 +895,59 @@ def rename_path(
                                 f"run 'calkit add {folder}' to save it"
                             )
                         folder = posixpath.dirname(folder)
-            if references:
-                calkit.save_calkit_info(ck_info)
-                changed_paths.append("calkit.yaml")
+            # A submodule's folder is in there too
+            if os.path.isfile(".gitmodules"):
+                changed_paths.append(".gitmodules")
+            for folder, refs in references.items():
+                new_folder = new_folders[folder]
+                if refs:
+                    calkit.save_calkit_info(
+                        ck_infos[folder], wdir=new_folder or None
+                    )
+                    changed_paths.append(
+                        posixpath.join(new_folder, "calkit.yaml")
+                    )
+                # What Calkit records by path, e.g., where a file was
+                # imported from
+                for record_path in (
+                    calkit.overleaf.get_sync_info_fpath(new_folder),
+                    os.path.join(
+                        new_folder, calkit.provenance.IMPORT_LOCK_FPATH
+                    ),
+                ):
+                    if not os.path.isfile(record_path):
+                        continue
+                    with open(record_path, encoding="utf-8") as f:
+                        records = json.load(f)
+                    if not isinstance(records, dict):
+                        continue
+                    new_records = {
+                        posixpath.relpath(
+                            get_new_path(posixpath.join(folder, k)),
+                            new_folder or ".",
+                        ): v
+                        for k, v in records.items()
+                    }
+                    if list(new_records) == list(records):
+                        continue
+                    with open(record_path, "w", encoding="utf-8") as f:
+                        json.dump(new_records, f, indent=2)
+                    changed_paths.append(record_path)
             for source, (text, _) in doc_edits.items():
                 calkit.write_text(get_new_path(source), text)
                 changed_paths.append(get_new_path(source))
-            # Overleaf sync's own record is keyed by the synced folder too
-            if any(ref.location == "overleaf_sync" for ref in references):
-                import calkit.overleaf
-
-                sync_info_path = calkit.overleaf.get_sync_info_fpath()
-                if os.path.isfile(sync_info_path):
-                    with open(sync_info_path, encoding="utf-8") as f:
-                        sync_info = json.load(f)
-                    sync_info = {
-                        get_new_path(k): v for k, v in sync_info.items()
-                    }
-                    with open(sync_info_path, "w", encoding="utf-8") as f:
-                        json.dump(sync_info, f, indent=2)
-                    changed_paths.append(sync_info_path)
+            if any(
+                ref.location.startswith(("pipeline.", "subprojects"))
+                for refs in references.values()
+                for ref in refs
+            ):
+                # Only those compiled before, so none is left to commit
+                for folder in new_folders.values():
+                    dvc_yaml_path = posixpath.join(folder, "dvc.yaml")
+                    if os.path.isfile(dvc_yaml_path):
+                        with calkit.in_project(folder or "."):
+                            _compile_pipeline(calkit.load_calkit_info())
+                        changed_paths.append(dvc_yaml_path)
             if not no_commit:
                 _commit_paths(
                     repo,
@@ -766,8 +957,32 @@ def rename_path(
                 )
         for hint in dict.fromkeys(hints):
             warn(hint)
+        # Mentions elsewhere, e.g., in docs and code comments
+        updated = {
+            posixpath.join(folder, "calkit.yaml"): [ref.old for ref in refs]
+            for folder, refs in references.items()
+        } | {
+            source: [old for old, _ in changes]
+            for source, (_, changes) in doc_edits.items()
+        }
+        mentioned = find_mentions(
+            os.path.isdir(src_path if dry_run else dst_path)
+        )
+        if mentioned:
+            n_shown = 20
+            shown = mentioned[:n_shown]
+            if len(mentioned) > n_shown:
+                shown.append(f"and {len(mentioned) - n_shown} more")
+            warn(
+                f"{src_path} is mentioned in these too; change them if they "
+                "refer to what moved:\n" + "\n".join(f"- {m}" for m in shown)
+            )
         if (
-            any(ref.location.startswith("pipeline.") for ref in references)
+            any(
+                ref.location.startswith("pipeline.")
+                for refs in references.values()
+                for ref in refs
+            )
             and not dry_run
         ):
             typer.echo(
@@ -820,7 +1035,9 @@ def rename_stage(
         stage generated from it, e.g., a document's diff."""
         if name == old:
             return new
-        for sep in ("@", "/"):
+        # An item is named like 'old@1', or 'old[1]' if its inputs are
+        # detected
+        for sep in ("@", "/", "["):
             if name.startswith(old + sep):
                 return new + name[len(old) :]
         if name.startswith(old + "-diff-") and name not in stages:
@@ -831,6 +1048,9 @@ def rename_stage(
         # A scheduler's job is named after it, where Calkit's command names
         # it, not where a command of the user's own has a --name
         cmd = SCHEDULER_NAME_RE.sub(
+            lambda m: m.group("start") + get_new_name(m.group("name")), cmd
+        )
+        cmd = DETECT_INPUTS_NAME_RE.sub(
             lambda m: m.group("start") + get_new_name(m.group("name")), cmd
         )
         for src, dst in path_moves:
@@ -903,7 +1123,7 @@ def rename_stage(
         }
         # The files Calkit keeps for each, by its name, its own first, so a
         # folder of them, e.g., its date ranges, moves as a whole
-        path_moves = []
+        path_moves: list[tuple[str, str]] = []
         for name, new_name in renamed.items():
             old_stem, new_stem = get_file_stem(name), get_file_stem(new_name)
             path_moves += [
@@ -923,6 +1143,8 @@ def rename_stage(
                     f".calkit/{folder}/{new_name}{ext}",
                 )
                 for folder, ext in [
+                    ("detected-inputs", ""),
+                    ("detected-inputs", ".json"),
                     ("date-ranges", ""),
                     ("local/date-ranges", ""),
                     ("local/date-range-checks", ".json"),
@@ -1316,7 +1538,9 @@ def rename_environment(
                 set_env(notebook, "environment", f"notebooks[{i}].environment")
         # Its lock, which stages depend on, wherever it's kept for its kind
         lock_dir = ".calkit/env-locks"
-        path_moves = [(f"{lock_dir}/{old}", f"{lock_dir}/{new}")] + [
+        path_moves: list[tuple[str, str]] = [
+            (f"{lock_dir}/{old}", f"{lock_dir}/{new}")
+        ] + [
             (f"{lock_dir}/{old}{ext}", f"{lock_dir}/{new}{ext}")
             for ext in (".json", ".txt", ".yml", ".yaml")
         ]

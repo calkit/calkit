@@ -146,6 +146,7 @@ def from_json(
         # Evaluate fields separately so dots in expressions aren't parsed as
         # attribute access by str.format.
         format_parts = []
+        tokens_with_none_values = []
         for i, (literal, field, format_spec, conversion) in enumerate(
             string.Formatter().parse(fmt_string)
         ):
@@ -154,9 +155,10 @@ def from_json(
                 continue
             token = field.strip()
             try:
-                data_for_formatting[f"_calkit_format_{i}"] = (
-                    arithmetic_eval.evaluate(token, data)
-                )
+                value = arithmetic_eval.evaluate(token, data)
+                data_for_formatting[f"_calkit_format_{i}"] = value
+                if value is None:
+                    tokens_with_none_values.append(token)
             except Exception:
                 raise_error(
                     f"Error evaluating expression '{token}' for formatting"
@@ -167,9 +169,24 @@ def from_json(
             if format_spec:
                 field_string += f":{format_spec}"
             format_parts.append(f"{{{field_string}}}")
-        formatted[tex_var_name] = "".join(format_parts).format(
-            **data_for_formatting
-        )
+        try:
+            formatted[tex_var_name] = "".join(format_parts).format(
+                **data_for_formatting
+            )
+        except TypeError as e:
+            none_msg = (
+                "unsupported format string passed to NoneType.__format__"
+            )
+            if none_msg in str(e):
+                if tokens_with_none_values:
+                    raise_error(
+                        f"Expression(s) '{tokens_with_none_values}' for formatting is None."
+                        " Check for a null value in the input json file."
+                    )
+                else:
+                    raise e
+            else:
+                raise e
     for out_path in output_fpaths:
         # If no command is provided, use the output file name without extension
         if command_name is None:

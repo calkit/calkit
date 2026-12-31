@@ -2708,6 +2708,10 @@ def hub_project_is_here(
 ) -> bool:
     """Whether a project on the hub is this one, i.e., the same repo and
     folder, rather than another that has the same owner and name.
+
+    The folder can differ if the project was moved, and either the hub hasn't
+    seen that yet, so its folder is one that had a project here before, or
+    this is an older branch, so this folder is one the hub had it in before.
     """
 
     import re
@@ -2719,10 +2723,23 @@ def hub_project_is_here(
         url = calkit.normalize_git_url(url)
         return url.lower().rstrip("/").removesuffix(".git")
 
-    return (
-        normalize(info.get("git_repo_url")) == normalize(git_repo_url)
-        and (info.get("path") or None) == project_path
-    )
+    if normalize(info.get("git_repo_url")) != normalize(git_repo_url):
+        return False
+    hub_path = info.get("path") or None
+    if hub_path == project_path:
+        return True
+    if hub_path is None or project_path is None:
+        return False
+    if project_path in (info.get("former_paths") or []):
+        return True
+    try:
+        repo = calkit.git.get_repo()
+        fpath = f"{hub_path}/calkit.yaml"
+        return not os.path.isfile(
+            os.path.join(repo.working_dir, fpath)
+        ) and bool(repo.git.log("-1", "--format=%H", "HEAD", "--", fpath))
+    except Exception:
+        return False
 
 
 def find_hub_project(

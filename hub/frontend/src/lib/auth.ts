@@ -65,8 +65,9 @@ let refreshPromise: Promise<string | null> | null = null
 
 /**
  * Returns a valid access token, silently refreshing if it is expired or
- * expiring within 30 seconds. Returns null if refresh fails (caller should
- * treat the session as logged out).
+ * expiring within 30 seconds. Returns null if the refresh token is rejected
+ * (caller should treat the session as logged out), and throws if the refresh
+ * couldn't be made, e.g., offline, which leaves the session as it was.
  */
 export const getValidAccessToken = async (
   requestUrl?: string,
@@ -90,7 +91,7 @@ export const getValidAccessToken = async (
         }).then((response) => response.data)
         storeTokens(response.access_token, response.refresh_token)
         return response.access_token
-      } catch {
+      } catch (e: any) {
         // Refresh tokens are single-use (rotated server-side). A failure is
         // often a race: another tab (or an earlier reload) already redeemed
         // this refresh token and stored a fresh access token. Before treating
@@ -104,8 +105,16 @@ export const getValidAccessToken = async (
         ) {
           return current
         }
-        clearTokens()
-        return null
+        // Only a definitive rejection of the refresh token ends the session.
+        // When the hub couldn't be reached, e.g., offline or on waking from
+        // sleep, the request fails as the refresh did, and the tokens are
+        // kept for the next one.
+        const status = e?.status ?? e?.response?.status
+        if (status === 400 || status === 401 || status === 403) {
+          clearTokens()
+          return null
+        }
+        throw e
       } finally {
         refreshPromise = null
       }
@@ -235,7 +244,7 @@ const TOKEN_AUTH_DETAILS = new Set([
  *   "User needs to authenticate with GitHub". Those must NOT log the user out.
  * So we key strictly off the session-token detail, never the status code. A
  * genuinely dead session (expired refresh token) is handled separately by the
- * token-refresh flow, which clears tokens on failure.
+ * token-refresh flow, which clears tokens when the refresh token is refused.
  */
 export const isAuthenticationError = (error: any): boolean => {
   const detail = error?.response?.data?.detail

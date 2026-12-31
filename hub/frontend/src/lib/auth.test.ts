@@ -111,6 +111,36 @@ describe("getValidAccessToken", () => {
     expect(refreshAccessTokenMock).toHaveBeenCalledTimes(1)
     expect(getAccessToken()).toBe("new-access")
   })
+
+  it("keeps the session when the refresh can't be made", async () => {
+    const expiredAccessToken = createJwt(Math.floor(Date.now() / 1000) - 3600)
+    const refreshAccessTokenMock = vi.mocked(LoginService.refreshAccessToken)
+    // Offline, or the hub answering with an error of its own, e.g., on
+    // waking from sleep or during a deploy
+    for (const error of [
+      new Error("Network Error"),
+      { response: { status: 502 } },
+    ]) {
+      storeTokens(expiredAccessToken, "refresh-token")
+      refreshAccessTokenMock.mockRejectedValueOnce(error)
+      await expect(getValidAccessToken("/projects")).rejects.toBe(error)
+      expect(getAccessToken()).toBe(expiredAccessToken)
+      expect(localStorage.getItem("refresh_token")).toBe("refresh-token")
+    }
+    // The next request refreshes as usual
+    refreshAccessTokenMock.mockResolvedValueOnce({
+      data: { access_token: "new-access", refresh_token: "new-refresh" },
+    } as any)
+    expect(await getValidAccessToken("/projects")).toBe("new-access")
+    // Only the hub refusing the refresh token ends the session
+    for (const status of [400, 401, 403]) {
+      storeTokens(expiredAccessToken, "refresh-token")
+      refreshAccessTokenMock.mockRejectedValueOnce({ response: { status } })
+      expect(await getValidAccessToken("/projects")).toBeNull()
+      expect(getAccessToken()).toBeNull()
+      expect(localStorage.getItem("refresh_token")).toBeNull()
+    }
+  })
 })
 
 describe("isAuthenticationError", () => {

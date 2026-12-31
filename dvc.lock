@@ -343,8 +343,8 @@ stages:
       size: 1955
     - path: calkit/latex.py
       hash: md5
-      md5: 4e4f6bfb5b43a06bdf5c8acb00180d48
-      size: 173624
+      md5: d5b7c983c495a324201f1bab08c4d014
+      size: 182302
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -364,16 +364,16 @@ stages:
     deps:
     - path: calkit/cli/latex.py
       hash: md5
-      md5: db2a1a873fe38f1f5868cec3837284e1
-      size: 202828
+      md5: 8a2c207942c052528a31a19b7bf2c103
+      size: 203509
     - path: calkit/docx.py
       hash: md5
       md5: a85f21573b30a39c1261ae1589152a52
       size: 100418
     - path: calkit/latex.py
       hash: md5
-      md5: 4e4f6bfb5b43a06bdf5c8acb00180d48
-      size: 173624
+      md5: d5b7c983c495a324201f1bab08c4d014
+      size: 182302
     - path: examples/latex-word/calkit.yaml
       hash: md5
       md5: 5418b6db6baa797bf324104ac1103b3a
@@ -441,7 +441,7 @@ stages:
     outs:
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: a8e4ee583a1048ef54ec80ae128e0c70
+      md5: 0ba30f03033533076a7fda8d0532714e
       size: 125007
   latex-word-round-trip-figure:
     cmd: uv run --locked --script scripts/plot-latex-word-round-trip.py
@@ -456,7 +456,7 @@ stages:
       size: 173665
     - path: results/latex-word-round-trip/review.pdf
       hash: md5
-      md5: a8e4ee583a1048ef54ec80ae128e0c70
+      md5: 0ba30f03033533076a7fda8d0532714e
       size: 125007
     - path: scripts/.python-version
       hash: md5

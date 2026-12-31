@@ -43,7 +43,52 @@ export function getGithubPath(url: string): string | null {
   if (parts.length < 5 || !["blob", "tree"].includes(parts[2])) {
     return null;
   }
-  return parts.slice(4).join("/");
+  // As the repo names it, e.g., with a space, not as the URL encodes it
+  try {
+    return parts.slice(4).map(decodeURIComponent).join("/");
+  } catch {
+    return parts.slice(4).join("/");
+  }
+}
+
+/**
+ * The project a path in a repo belongs to, of the projects in the repo: the
+ * one in the deepest folder holding the path, or else the shallowest, e.g.,
+ * the repo's own project on its home page.
+ */
+export function getRepoProject<T extends { path?: string | null }>(
+  projects: T[],
+  path: string | null,
+): T | null {
+  const depth = (p: T) => (p.path ? p.path.split("/").length : 0);
+  const holding = projects.filter(
+    (p) => !p.path || path === p.path || path?.startsWith(`${p.path}/`),
+  );
+  if (holding.length) {
+    return holding.reduce((a, b) => (depth(b) > depth(a) ? b : a));
+  }
+  return projects.length
+    ? projects.reduce((a, b) => (depth(b) < depth(a) ? b : a))
+    : null;
+}
+
+/**
+ * A path in a repo as its project names it, i.e., from the project's
+ * folder: empty for that folder itself, and null for a path outside it.
+ */
+export function getPathInProject(
+  project: { path?: string | null },
+  path: string | null,
+): string | null {
+  if (!project.path) {
+    return path ?? "";
+  }
+  if (path === project.path) {
+    return "";
+  }
+  return path?.startsWith(`${project.path}/`)
+    ? path.slice(project.path.length + 1)
+    : null;
 }
 
 /** Pull the project ID out of an Overleaf URL. */

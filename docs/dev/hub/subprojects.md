@@ -117,8 +117,61 @@ or the hub's if that's dedicated to the top-level project.
 Reads fall back to the top-level project's folder,
 which has what was pushed before there was one.
 
+<!-- TODO: needs human review -->
+
+## Moved folders
+
+A project keeps its row when its folder is moved,
+so its comments and links to it aren't lost.
+Only one whose folder is gone is moved,
+and how the hub knows where to depends on its kind:
+
+- A project of its own is known by its name,
+  which is in its URL and unique to its owner,
+  so the folder that declares it is where it is now.
+  If its name changes too, it's a new project.
+- A subproject is known by being listed.
+  It's the newly listed one its files were moved to,
+  or else the one with its name,
+  which couldn't be added while the old one has that.
+
+Files are followed through each commit on the default branch that took the
+project's folder away,
+to the one folder that commit added with most of them.
+Files the rest of the repo has too, e.g., from a template, don't count,
+nor do those of projects nested in the folder.
+
+A subproject is called what the CLI calls it,
+so it takes the name its `calkit.yaml` gives it, or its new folder's.
+
+A `ProjectFormerLocation` row has each address and folder a project had.
+Its old address leads to it unless another project has that address now,
+other than to delete it,
+as long as it's still in the same superproject,
+since that's whose access and storage the address is taken to be.
+The row also has the commit that moved it,
+so a commit or branch without that one is read, and written, in the old
+folder,
+unless it made the move itself, e.g., on a branch that was squashed.
+What's in the folders can't say which one it was in,
+since another project may have been in either.
+If a force push takes that commit out of the history,
+the one that added the new folder is used instead.
+
+These rows are only in the database, so rebuilding it would lose old links.
+`calkit mv` could record moves in `calkit.yaml` instead,
+but folders can be moved without it.
+
+A warm brings the projects in line with the repo before anything else,
+since the rest of it reads their folders.
+
 ## Later
 
+- Following a project moved between the root of its repo and a folder.
+- Following projects moved to each other's folders in one push,
+  e.g., `exp-2` to `exp-3` and `exp-1` to `exp-2`.
+  A page whose folder isn't gone stays with it,
+  though it has another project now.
 - Show what a push skipped,
   e.g., a name already used,
   on the lead project's page until a push no longer hits it,
@@ -154,9 +207,8 @@ which has what was pushed before there was one.
   and catches `www.`, `http`, and trailing slashes too.
 - A `root_id` column,
   if walking up to the root gets slow.
-- Moves:
-  matching a folder that disappeared to a new one by declared name,
-  rather than leaving a row for a missing folder.
+- Following a subproject moved to another superproject,
+  which for now is added again there.
 - A `project_id` on `MachineWorkspace`,
   which refers to projects by owner and name,
   so a move or rename doesn't orphan a workspace.

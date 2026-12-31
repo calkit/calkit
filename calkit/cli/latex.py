@@ -146,6 +146,7 @@ def from_json(
         # Evaluate fields separately so dots in expressions aren't parsed as
         # attribute access by str.format.
         format_parts = []
+        tokens_with_none_values = []
         for i, (literal, field, format_spec, conversion) in enumerate(
             string.Formatter().parse(fmt_string)
         ):
@@ -154,9 +155,10 @@ def from_json(
                 continue
             token = field.strip()
             try:
-                data_for_formatting[f"_calkit_format_{i}"] = (
-                    arithmetic_eval.evaluate(token, data)
-                )
+                value = arithmetic_eval.evaluate(token, data)
+                data_for_formatting[f"_calkit_format_{i}"] = value
+                if value is None:
+                    tokens_with_none_values.append(token)
             except Exception:
                 raise_error(
                     f"Error evaluating expression '{token}' for formatting"
@@ -176,11 +178,6 @@ def from_json(
                 "unsupported format string passed to NoneType.__format__"
             )
             if none_msg in str(e):
-                tokens_with_none_values = [
-                    key
-                    for key, value in data_for_formatting.items()
-                    if value is None
-                ]
                 if tokens_with_none_values:
                     raise_error(
                         f"Expression(s) '{tokens_with_none_values}' for formatting is None."

@@ -181,7 +181,7 @@ def test_from_json(tmp_dir):
         assert out.returncode != 0
         assert "not valid base64" in out.stderr
     with open("null.json", "w") as f:
-        json.dump({"value": None}, f)
+        json.dump({"value": None, "unused": None}, f)
     subprocess.run(
         [
             "calkit",

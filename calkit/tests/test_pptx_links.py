@@ -19,6 +19,8 @@ from calkit.presentations import (
     Component,
     get_figure_tag,
     is_tag,
+    parse_tag,
+    read_backup_name,
 )
 
 FIXTURE = os.path.join(
@@ -58,6 +60,13 @@ def strip_links(deck: Path) -> None:
             for attr in ("descr", "title"):
                 if is_tag((props.get(attr) or "").split("\n")[0]):
                     props.attrib.pop(attr)
+            # Named as it was before it was linked
+            tag = read_backup_name(props.get("name", ""))
+            if tag is not None:
+                kind = {"figure": "Picture", "table": "Table"}.get(
+                    parse_tag(tag).kind, "TextBox"
+                )
+                props.set("name", f"{kind} {int(props.get('id', '')) - 1}")
         for para in root.iter(_tag(A, "p")):
             for el in para:
                 if el.tag == _tag(A, "fld") and is_tag(el.get("type")):

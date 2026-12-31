@@ -3,6 +3,7 @@
   "image": "ghcr.io/calkit/libreoffice:0.1.0",
   "links_before": 5,
   "links_after": 0,
+  "links_after_with_backup": 4,
   "project_kept": true,
   "kept": {
     "picture": {

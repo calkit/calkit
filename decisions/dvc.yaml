@@ -143,6 +143,7 @@ stages:
       - scripts/check-pptx-round-trip.py
       - ../calkit/pptx.py
       - ../calkit/pptx_links.py
+      - ../calkit/presentations.py
       - ../examples/powerpoint/presentations/talk.pptx
       - ../uv.lock
       - ../.python-version

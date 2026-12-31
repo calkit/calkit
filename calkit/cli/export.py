@@ -323,10 +323,10 @@ def export_slides(
         raise ValueError(f"'{source}' doesn't exist")
     # Which slides each shows
     pres = Presentation(source)
-    if not pres.fill(project_dir=project_dir):
-        lost_text = get_lost_links_text(source)
-        if lost_text is not None:
-            warn(lost_text)
+    pres.fill(project_dir=project_dir)
+    lost_text = get_lost_links_text(source)
+    if lost_text is not None:
+        warn(lost_text)
     every = list(range(1, len(pres.slides) + 1))
     shown: list[tuple[list[int], str]] = []
     trims = []

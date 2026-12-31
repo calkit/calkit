@@ -47,7 +47,7 @@ import {
   updateGroups,
   type ProjectGroup,
   type StaleGroup,
-} from "../core/sync";
+} from "../core/update";
 import { isContentPath } from "../core/paths";
 import {
   getExtension,
@@ -1451,7 +1451,10 @@ function renderSuggestions(
     () =>
       act("Connecting", async () => {
         let n = 0;
-        for (const { s, check, pick } of rows) {
+        // Connecting a shape can rename it, so the last of those with one
+        // name goes first, leaving the others' places among them as found
+        const lastFirst = [...rows].sort((a, b) => b.s.index - a.s.index);
+        for (const { s, check, pick } of lastFirst) {
           if (!check.checked || pick?.value === "") {
             continue;
           }

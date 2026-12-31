@@ -1,7 +1,8 @@
 /**
- * Calkit links: what links a shape in a presentation to a project's figure,
- * table, value, values, or result, the same in every app, as
- * `calkit/presentations.py` reads and writes them, in a shape's hidden tag.
+ * Calkit links, which say what a shape in a presentation includes from a
+ * project, i.e., a figure, table, value, values, or result, the same in
+ * every app, as `calkit/presentations.py` reads and writes them, in a
+ * shape's hidden tag.
  *
  * A result is what the project declares as one, a single value or a set,
  * and a key picks what's nested in it.
@@ -10,7 +11,8 @@
  * by its path from the project or by its name, never both, and settings,
  * starting with its kind, e.g.,
  * `calkit://calkit.io/alice/wake/figures/rates.png?kind=figure` on a
- * picture, `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=n`
+ * picture, `calkit://calkit.io/alice/wake/results/runs.csv?kind=table` on a
+ * table, `calkit://calkit.io/alice/wake/results/wake.json?kind=value&key=n`
  * on a text box, or a named result, e.g.,
  * `calkit://calkit.io/alice/wake?kind=result&name=wake` on a table.
  * Names are unique within a kind, so a value and a result can share one.
@@ -360,6 +362,41 @@ export function resolveComponent(
  */
 export function readTag(title: string | null | undefined): string | null {
   return isTag(title) ? title!.trim() : null;
+}
+
+// Names PowerPoint and Google Slides give shapes, so ones nobody chose, and
+// a name with its shape's link in it, both as calkit/presentations.py has them
+const DEFAULT_NAME =
+  /^(?:(?:Picture|Graphic|Image|TextBox|Text Box|Table|Rectangle|Oval|Title|Subtitle|Rectangle: Rounded Corners|(?:Content |Picture |Text |Table )?Placeholder) \d+|Google Shape;\d+;\S+)$/;
+const BACKUP_NAME = /^(.*?) \((calkit:.+)\)$/;
+
+/**
+ * A linked shape's name with its link in it, or its name as it is, if
+ * someone chose it, since LibreOffice keeps a shape's name when it saves a
+ * deck, but not its hidden tags.
+ */
+export function getBackupName(name: string, tag: string): string {
+  if (readBackupName(name) === null && !DEFAULT_NAME.test(name)) {
+    return name;
+  }
+  let component: Component;
+  try {
+    component = getComponent(tag);
+  } catch {
+    return name;
+  }
+  const key = component.key ? `, ${component.key}` : "";
+  return `${getLabel(component)}${key} (${tag.trim()})`;
+}
+
+/** The link in a shape's name, if there's one. */
+export function readBackupName(name: string): string | null {
+  return BACKUP_NAME.exec(name)?.[2] ?? null;
+}
+
+/** A shape's name without its link, for messages. */
+export function getShownName(name: string): string {
+  return BACKUP_NAME.exec(name)?.[1] ?? name;
 }
 
 /** The text typed in a sentence to show a value there, filled by Calkit. */

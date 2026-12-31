@@ -99,14 +99,15 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pres = Presentation("deck.pptx")
     pres.link(
         1,
-        pres.get_shape(1, "Picture 1"),
+        pres.get_shapes(1)[0],
         "calkit:figures/plot.png?kind=figure&rev=v1",
     )
     pres.save("locked.pptx")
     Image.new("RGB", (600, 200), "blue").save("figures/plot.png")
     result = update("locked.pptx")
-    assert "Left figures/plot.png on slide 1's 'Picture 1': locked to v1" in (
-        result.output
+    assert (
+        "Left figures/plot.png on slide 1's 'figures/plot.png': locked to v1"
+        in (result.output)
     )
     assert "0 of 3" in result.output and "and 1 locked" in result.output
     # A deck with no links says how to make one
@@ -123,6 +124,34 @@ def test_update_pptx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert "lost.pptx was used with alice/wake" in result.output
         assert "connect-pptx lost.pptx" in result.output
         assert "link a shape" not in result.output
+    # Shapes' names have their links too, and LibreOffice keeps those, so
+    # links come back with a warning about the ones in sentences
+    pres = Presentation("deck.pptx")
+    links = [(s.inline, s.component.tag) for s in pres.get_linked_shapes()]
+    for shape in pres.get_shapes(1) + pres.get_shapes(2):
+        for parent in shape.iter():
+            for el in parent.findall("./{*}custDataLst"):
+                parent.remove(el)
+            for el in parent.findall("./{*}fld"):
+                el.tag = el.tag.replace("}fld", "}r")
+                el.attrib.clear()
+    pres.record_components = lambda: False  # type: ignore[method-assign]
+    pres.save("restored.pptx")
+    n_shapes = sum(not inline for inline, _ in links)
+    assert 0 < n_shapes < len(links)
+    result = CliRunner().invoke(app, ["office", "check-pptx", "restored.pptx"])
+    assert f"{n_shapes} restored from shapes' names" in result.output
+    assert "Slide 1, figures/plot.png: figures/plot.png from" in result.output
+    result = update("restored.pptx")
+    assert result.exit_code == 0, result.output
+    assert f"{n_shapes} restored from shapes' names" in result.output
+    assert [
+        s.component.tag
+        for s in Presentation("restored.pptx").get_linked_shapes()
+    ] == [tag for inline, tag in links if not inline]
+    assert "restored" not in update("restored.pptx").output.replace(
+        "restored.pptx", ""
+    )
     # One open in PowerPoint is left alone, and errors say where
     Path("~$deck.pptx").write_text("")
     result = update("deck.pptx")
@@ -455,7 +484,7 @@ def test_update_pptx_outside_project(
     pres = Presentation("deck.pptx")
     pres.link(
         1,
-        pres.get_shape(1, "Picture 1"),
+        pres.get_shapes(1)[0],
         "calkit://calkit.io/me/other/figures/plot.png?kind=figure",
     )
     pres.save("both.pptx")

@@ -334,13 +334,20 @@ run the pipeline, and save, as the browser extension does for Overleaf.
 
 PowerPoint keeps links, including values in sentences,
 when it saves a deck.
-LibreOffice drops all of them when it saves,
+LibreOffice drops them when it saves,
+though the slides look the same afterwards,
 so edit linked decks in PowerPoint.
-The slides look the same afterwards,
-but their figures, values, and tables no longer update,
-which Calkit warns about when it updates, checks, or exports the deck.
 
-If that happens, go back to a version of the deck from before,
+In case one is saved in LibreOffice anyway,
+Calkit also puts each shape's link in its name,
+which LibreOffice keeps and PowerPoint's selection pane lists,
+e.g., "figures/cp-curve.png (calkit://...)" rather than "Picture 2".
+A name you've given a shape is left alone,
+so its link isn't backed up.
+Those links come back the next time Calkit updates the deck,
+but values in sentences don't,
+and Calkit warns when it updates, checks, or exports a deck that lost links.
+To get the rest back, go back to a version of the deck from before,
 or [connect what it shows](#connecting-what-a-deck-already-shows) again:
 
 ```sh

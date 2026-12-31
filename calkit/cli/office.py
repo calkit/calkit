@@ -165,6 +165,8 @@ def update_pptx(
     _check_not_open(source if output is None else output)
     unmatched: list = []
     try:
+        # Before updating restores those it can
+        lost_text = get_lost_links_text(source)
         done = update_components(
             source,
             output=output,
@@ -181,16 +183,15 @@ def update_pptx(
             f"{where} no longer shows '{value.text}' where {value.tag} was, "
             "so it's not linked; insert it again"
         )
-    if not done:
-        lost_text = get_lost_links_text(source)
-        if lost_text is not None:
-            warn(lost_text)
-            return
+    if lost_text is not None:
+        warn(lost_text)
+    elif not done:
         typer.echo(
             f"Nothing in {source} is linked to a project; link a shape by "
             "setting its alt text title to, e.g., "
             "'calkit:figures/plot.png?kind=figure'"
         )
+    if not done:
         return
     here = calkit.core.find_project_dir(project_dir or ".")
     for origin in dict.fromkeys(
@@ -258,7 +259,7 @@ def check_pptx(
     """
     from calkit.cli import echo_json
     from calkit.pptx import check_components, get_lost_links_text
-    from calkit.presentations import parse_project_uri
+    from calkit.presentations import get_shown_name, parse_project_uri
 
     try:
         found = check_components(source, project_dir=project_dir)
@@ -267,13 +268,11 @@ def check_pptx(
     if as_json:
         echo_json(found)
         return
-    if not found:
-        lost_text = get_lost_links_text(source)
-        if lost_text is not None:
-            warn(lost_text)
-        else:
-            typer.echo(f"Nothing in {source} is linked to a project")
-        return
+    lost_text = get_lost_links_text(source)
+    if lost_text is not None:
+        warn(lost_text)
+    elif not found:
+        typer.echo(f"Nothing in {source} is linked to a project")
     for item in found:
         shown = (item["path"] or item["name"]) + (
             f" ({item['key']})" if item["key"] else ""
@@ -310,7 +309,7 @@ def check_pptx(
                 + ", ".join(item["stale_stages"])
             )
         calkit.echo(
-            f"Slide {item['slide']}, {item['shape']}: {shown} from {where}, "
+            f"Slide {item['slide']}, {get_shown_name(item['shape'])}: {shown} from {where}, "
             + ", ".join([version] + notes)
         )
 

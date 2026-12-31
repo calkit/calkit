@@ -1,7 +1,9 @@
 /**
- * Bringing a presentation's linked shapes up to date, each with its own
- * project, saying which are out of date there first, and putting new ones
- * in, whichever app the presentation is in.
+ * Updating the components a presentation includes, i.e., the figures,
+ * values, and tables its shapes are linked to, each from its own project,
+ * saying which are out of date there first, and including new ones,
+ * whichever app the presentation is in. It's one-way: a component is edited
+ * at its source, never in the presentation.
  */
 import { load as loadYaml } from "js-yaml";
 
@@ -14,6 +16,7 @@ import { getTableRows, padRows } from "./tables";
 import {
   getLabel,
   getProjectUri,
+  getShownName,
   getTag,
   getUpdatedSource,
   resolveComponent,
@@ -158,7 +161,7 @@ export interface StaleGroup {
   stages: string[];
 }
 
-export interface SyncReport {
+export interface UpdateReport {
   /** How many follow their files, so not those locked to a version. */
   nLinked: number;
   nUpdated: number;
@@ -168,7 +171,7 @@ export interface SyncReport {
 }
 
 function where(shape: { slideNumber: number; name: string }): string {
-  return `slide ${shape.slideNumber}'s '${shape.name}'`;
+  return `slide ${shape.slideNumber}'s '${getShownName(shape.name)}'`;
 }
 
 function getMessage(e: unknown): string {
@@ -338,8 +341,8 @@ export async function updateGroups(
   host: PresentationHost,
   groups: ProjectGroup[],
   bad: BadLink[] = [],
-): Promise<SyncReport> {
-  const report: SyncReport = {
+): Promise<UpdateReport> {
+  const report: UpdateReport = {
     nLinked: groups.reduce((n, g) => n + g.shapes.length, 0),
     nUpdated: 0,
     errors: bad.map((b) => `${where(b)}: ${b.error}`),

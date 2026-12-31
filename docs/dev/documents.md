@@ -365,8 +365,18 @@ No alt text field would do better on every kind of shape:
 LibreOffice keeps the title only on text boxes,
 and the description on all but tables.
 It keeps the shape's name on all of them,
-i.e., what PowerPoint's selection pane lists, e.g., "Picture 2".
+i.e., what PowerPoint's selection pane lists, e.g., "Picture 2",
+so the link is backed up there, after a label people can read,
+and read when a shape has no tag.
 A question in `decisions/calkit.yaml` has the evidence.
+
+The name isn't where the link is kept, though:
+people see and edit it, and it can matter,
+e.g., Morph pairs shapes whose names start with `!!`,
+so only a name PowerPoint or Google Slides gave is replaced.
+Nor can it hold the values in a text box's sentences.
+The cost is that code finding a linked shape by its default name,
+e.g., with python-pptx, no longer does.
 
 ### Values inside sentences
 

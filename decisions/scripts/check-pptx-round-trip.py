@@ -9,7 +9,8 @@ A copy has each linked shape's link put everywhere else it could go too:
 its alt text title and description, and its name, as the selection pane
 shows it. Another copy is saved as it is, and 'calkit office connect-pptx'
 is asked what its shapes show, first with the project as it was when the
-deck was last updated, then with every file the deck shows changed.
+deck was last updated, then with every file the deck shows changed. A third
+is saved by Calkit first, which backs links up in shapes' names.
 
 LibreOffice is Calkit's image, so its version is the same anywhere.
 """
@@ -115,12 +116,17 @@ with tempfile.TemporaryDirectory() as tmp:
             props.set(attr, tag)
     pres.record_components = lambda: False  # type: ignore[method-assign]
     pres.save(marked)
+    backed_up = os.path.join(tmp, "backed-up.pptx")
+    Presentation(plain).save(backed_up)
+    assert {tag for *_, tag in get_links(backed_up)} == {
+        tag for *_, tag in links
+    }
     # Every place has it before, so one that's gone after was dropped
     os.makedirs(os.path.join(tmp, "out"))
     run_soffice(
         tmp,
         *["--headless", "--convert-to", "pptx", "--outdir", "out"],
-        *["plain.pptx", "marked.pptx"],
+        *["plain.pptx", "marked.pptx", "backed-up.pptx"],
     )
 
     def get_kept(path: str) -> dict[str, dict[str, bool]]:
@@ -151,6 +157,11 @@ with tempfile.TemporaryDirectory() as tmp:
             after[kind].pop("field")
     saved = os.path.join(tmp, "out", "plain.pptx")
     n_links_after = len(get_links(saved))
+    from_names = {
+        tag
+        for *_, tag in get_links(os.path.join(tmp, "out", "backed-up.pptx"))
+    }
+    assert from_names <= {tag for *_, tag in links}
     project_kept = (
         Presentation(saved).get_project() == Presentation(plain).get_project()
     )
@@ -179,6 +190,7 @@ result = {
     "image": args.image,
     "links_before": len(links),
     "links_after": n_links_after,
+    "links_after_with_backup": len(from_names),
     "project_kept": project_kept,
     "kept": after,
     "kept_on_all": {

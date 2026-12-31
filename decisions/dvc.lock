@@ -246,12 +246,16 @@ stages:
       size: 5
     - path: ../calkit/pptx.py
       hash: md5
-      md5: 4057528bcfea15c82d0a167f8b562982
-      size: 64697
+      md5: 6a7e0882a1f5a3054d04e7c322778307
+      size: 66322
     - path: ../calkit/pptx_links.py
       hash: md5
       md5: a4938a5a9478fde8f7ac405a7c30ea12
       size: 15774
+    - path: ../calkit/presentations.py
+      hash: md5
+      md5: ec42e055873b6f2d57dd7965c13290b6
+      size: 37717
     - path: ../examples/powerpoint/presentations/talk.pptx
       hash: md5
       md5: 8e296e762bac421343550d544d5e7c4f
@@ -262,10 +266,10 @@ stages:
       size: 1733115
     - path: scripts/check-pptx-round-trip.py
       hash: md5
-      md5: 27a2d1f5e1462bca02d260f79daabe45
-      size: 7151
+      md5: b9dbebfce4d8fed160890d6a465c8a1f
+      size: 7645
     outs:
     - path: results/pptx-round-trip.json
       hash: md5
-      md5: a76317abe76e678d5359f012b23dda6a
-      size: 1050
+      md5: fa31185d290e727200f5c58998c42010
+      size: 1082

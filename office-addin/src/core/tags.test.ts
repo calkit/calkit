@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  getBackupName,
   getComponent,
+  getShownName,
   getSourceKey,
   getUpdatedSource,
+  readBackupName,
   readSources,
   resolveComponent,
   locateInlineValue,
@@ -239,5 +242,39 @@ describe("tags", () => {
         (v) => v.start,
       ),
     ).toEqual([12, 2]);
+  });
+
+  it("are backed up in names nobody chose, as Python does", () => {
+    const base = "calkit://calkit.io/alice/wake";
+    const cases = [
+      [
+        "Picture 2",
+        `${base}/figures/a%20(1).png?kind=figure`,
+        "figures/a (1).png",
+      ],
+      ["Google Shape;55;p13", "calkit:r.csv?kind=table", "r.csv"],
+      ["Content Placeholder 5", `${base}?kind=result&name=fit`, "fit"],
+      ["TextBox 3", "calkit:r.json?kind=value&key=n", "r.json, n"],
+      [
+        "old.png (calkit:old.png?kind=figure)",
+        "calkit:r.csv?kind=table",
+        "r.csv",
+      ],
+    ];
+    for (const [name, link, label] of cases) {
+      const backup = getBackupName(name, link);
+      expect(backup).toBe(`${label} (${link})`);
+      expect(readBackupName(backup)).toBe(link);
+      expect(getShownName(backup)).toBe(label);
+      expect(getBackupName(backup, link)).toBe(backup);
+    }
+    for (const name of ["!!curve", "Power curve", "Picture 2 (final)"]) {
+      expect(getBackupName(name, "calkit:r.csv?kind=table")).toBe(name);
+      expect(readBackupName(name)).toBeNull();
+      expect(getShownName(name)).toBe(name);
+    }
+    expect(getBackupName("Picture 2", "calkit:r.csv?kind=nope")).toBe(
+      "Picture 2",
+    );
   });
 });

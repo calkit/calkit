@@ -88,8 +88,8 @@ def _target_part(part: str, target: str) -> str:
 
 @dataclasses.dataclass
 class LinkedShape:
-    """A shape whose alt text links it to a project's figure, value, or
-    table.
+    """A shape that includes a project's figure, value, or table, by a link
+    to it.
     """
 
     slide: int
@@ -112,7 +112,9 @@ class LinkedShape:
 
     @property
     def where(self) -> str:
-        return f"slide {self.slide}'s '{self.name}'"
+        from calkit.presentations import get_shown_name
+
+        return f"slide {self.slide}'s '{get_shown_name(self.name)}'"
 
 
 @dataclasses.dataclass
@@ -253,6 +255,7 @@ class Presentation:
         """
         from calkit.presentations import (
             COMPONENT_TAG,
+            get_shown_name,
             is_tag,
             locate_inline_value,
         )
@@ -280,7 +283,8 @@ class Presentation:
             or not _shape_span_to_field(tx_body, at, at + len(value.text), tag)
         ):
             raise ValueError(
-                f"Slide {number}'s '{_get_name(shape)}' doesn't show "
+                f"Slide {number}'s '{get_shown_name(_get_name(shape))}' "
+                f"doesn't show "
                 f"'{value.text}' outside a field"
             )
 
@@ -307,11 +311,15 @@ class Presentation:
     def get_component_tag(self, number: int, shape: ET.Element) -> str | None:
         """The link to the component a shape shows: one in its alt text
         title, as an agent or Google Slides writes it, or else its hidden
-        tag's, or None.
+        tag's, or else the one backed up in its name, or None.
 
         Calkit moves a title's into the tag on saving, so one there is newer.
         """
-        from calkit.presentations import COMPONENT_TAG, is_tag
+        from calkit.presentations import (
+            COMPONENT_TAG,
+            is_tag,
+            read_backup_name,
+        )
 
         props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
         title = None if props is None else props.get("title")
@@ -319,7 +327,11 @@ class Presentation:
             return title.strip()
         tag_el = self._get_shape_tag(number, shape, COMPONENT_TAG)
         value = None if tag_el is None else tag_el.get("val")
-        return value.strip() if is_tag(value) else None
+        return (
+            value.strip()
+            if is_tag(value)
+            else read_backup_name(_get_name(shape))
+        )
 
     def _convert_inline_values(self, number: int) -> None:
         """Turn the values in sentences recorded in shapes' tags, as the
@@ -328,6 +340,7 @@ class Presentation:
         """
         from calkit.presentations import (
             INLINE_VALUES_TAG,
+            get_shown_name,
             locate_inline_value,
             read_inline_values,
         )
@@ -340,7 +353,7 @@ class Presentation:
             values = _get_unfielded(
                 read_inline_values(tag_el.get("val")), _get_fields(tx_body)
             )
-            where = f"slide {number}'s '{_get_name(shape)}'"
+            where = f"slide {number}'s '{get_shown_name(_get_name(shape))}'"
             for value in values:
                 text = _get_shape_text(tx_body, mask_fields=True)[0]
                 at = locate_inline_value(text, value)
@@ -352,8 +365,8 @@ class Presentation:
                     self.unmatched.append((where, value))
 
     def record_components(self) -> bool:
-        """Keep each shape's links in its hidden tags, out of sight, and
-        say whether any changed.
+        """Keep each shape's links in its hidden tags, out of sight, with a
+        backup in its name, and say whether any changed.
 
         A link in a shape's alt text title moves to its component tag, since
         PowerPoint on a Mac shows the title as the alt text people read. The
@@ -364,6 +377,7 @@ class Presentation:
             COMPONENT_TAG,
             INLINE_VALUES_TAG,
             SOURCES_TAG,
+            get_backup_name,
             is_tag,
             parse_tag,
             read_inline_values,
@@ -382,14 +396,22 @@ class Presentation:
         for number in range(1, len(self.slides) + 1):
             for shape in self.get_shapes(number):
                 props = shape.find(f"./*/{_tag(P, 'cNvPr')}")
-                if props is not None and is_tag(props.get("title")):
-                    self._set_shape_tag(
-                        number,
-                        shape,
-                        COMPONENT_TAG,
-                        props.attrib.pop("title").strip(),
-                    )
-                    changed = True
+                component_tag = self.get_component_tag(number, shape)
+                if props is not None and component_tag is not None:
+                    if is_tag(props.get("title")):
+                        props.attrib.pop("title")
+                        changed = True
+                    tag_el = self._get_shape_tag(number, shape, COMPONENT_TAG)
+                    if tag_el is None or tag_el.get("val") != component_tag:
+                        self._set_shape_tag(
+                            number, shape, COMPONENT_TAG, component_tag
+                        )
+                        changed = True
+                    name = _get_name(shape)
+                    backup_name = get_backup_name(name, component_tag)
+                    if backup_name != name:
+                        props.set("name", backup_name)
+                        changed = True
                 tx_body = shape.find(_tag(P, "txBody"))
                 values = []
                 if tx_body is not None:
@@ -414,7 +436,6 @@ class Presentation:
                 # What it no longer shows needs no source
                 sources = self.get_sources(number, shape)
                 links = {get_link(v.tag) for v in values}
-                component_tag = self.get_component_tag(number, shape)
                 if component_tag is not None:
                     links.add(get_link(component_tag))
                 kept = {k: v for k, v in sources.items() if k in links}
@@ -1536,19 +1557,38 @@ def update_components(
 
 
 def get_lost_links_text(path: str) -> str | None:
-    """Why a deck nothing is linked in may have had links, if it names the
-    project it was updated in, which LibreOffice keeps when it saves a
-    deck, though it drops the links.
+    """What a deck says about links it lost, e.g., because LibreOffice saved
+    it, which keeps shapes' names and which project the deck names, but not
+    links anywhere else.
     """
-    from calkit.presentations import parse_project_uri
+    from calkit.presentations import parse_project_uri, read_backup_name
 
-    project = parse_project_uri(Presentation(path).get_project())
-    if project is None:
+    pres = Presentation(path)
+    connect = f"'calkit office connect-pptx {path}'"
+    n_restored = 0
+    for number in range(1, len(pres.slides) + 1):
+        for shape in pres.get_shapes(number):
+            n_restored += (
+                read_backup_name(_get_name(shape)) is not None
+                and pres.get_shape_tags(number, shape) is None
+            )
+    if n_restored:
+        return (
+            f"{path} lost its links, e.g., because LibreOffice saved it; "
+            f"{n_restored} restored from shapes' names, but none in "
+            f"sentences, which {connect} may find"
+        )
+    project = parse_project_uri(pres.get_project())
+    if project is None or any(
+        b"calkit:" in data
+        for name, data in pres.parts.items()
+        if name.startswith(("ppt/slides/slide", "ppt/tags/"))
+    ):
         return None
     return (
         f"{path} was used with {project.owner}/{project.name}, but nothing "
         "in it is linked, e.g., because LibreOffice saved it; if it had "
-        f"links, run 'calkit office connect-pptx {path}'"
+        f"links, run {connect}"
     )
 
 

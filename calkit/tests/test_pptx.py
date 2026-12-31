@@ -623,7 +623,7 @@ def test_inline_values_and_link(tmp_path: Path) -> None:
     pres.link(1, note, tag, start=8, text="1.33")
     with pytest.raises(ValueError, match="doesn't show '1.33'"):
         pres.link(1, note, tag, start=8, text="1.33")
-    pic = pres.get_shape(1, "Picture 1")
+    pic = pres.get_shapes(1)[0]
     other = get_figure_tag("figures/other.png")
     pres.link(1, pic, other)
     assert pres.get_component_tag(1, pic) == other
@@ -664,7 +664,7 @@ def test_record_components(tmp_path: Path) -> None:
     update_components(str(deck), project_dir=str(tmp_path))
     assert get_values() == [("+1.50", 6)]
     pres = Presentation(str(deck))
-    pic = pres.get_shape(1, "Picture 1")
+    pic = pres.get_shapes(1)[0]
     props = pic.find(f"{{{P}}}nvPicPr/{{{P}}}cNvPr")
     assert "title" not in props.attrib
     tag_el = pres._get_shape_tag(1, pic, COMPONENT_TAG)
@@ -805,7 +805,7 @@ def test_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # depends on
     bobs = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure"
     pres = Presentation(str(deck))
-    pres.link(1, pres.get_shape(1, "Picture 1"), bobs)
+    pres.link(1, pres.get_shapes(1)[0], bobs)
     pres.save()
     local_paths = ["results/stats.json", "results/cases.csv"]
     assert [
@@ -855,7 +855,7 @@ def test_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     # What a shape no longer shows is no longer recorded
     pres = Presentation(str(deck))
-    pic = pres.get_shape(1, "Picture 1")
+    pic = pres.get_shapes(1)[0]
     assert list(pres.get_sources(1, pic)) == [bobs]
     pres.link(1, pic, "calkit:figures/plot.png?kind=figure")
     pres.record_components()
@@ -864,7 +864,7 @@ def test_projects(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # project it's to, and isn't something the deck depends on
     locked = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure&rev=v1"
     pres = Presentation(str(filled_deck))
-    pres.link(1, pres.get_shape(1, "Picture 1"), locked)
+    pres.link(1, pres.get_shapes(1)[0], locked)
     pres.save(str(deck))
     Image.new("RGB", (600, 200), "blue").save(tmp_path / "figures/plot.png")
     (tmp_path / "results/stats.json").write_text('{"gain": 1.5}')

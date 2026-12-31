@@ -12,7 +12,7 @@ import {
   insertInlineValue,
   ProjectFiles,
   updateGroups,
-} from "./sync";
+} from "./update";
 import {
   getComponent,
   getSourceKey,

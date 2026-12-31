@@ -24,6 +24,7 @@ import type {
   ShapeRef,
 } from "../core/host";
 import {
+  getBackupName,
   getComponent,
   getProjectUri,
   parseProjectUri,
@@ -37,6 +38,7 @@ import {
   readSources,
   SOURCES_TAG,
   type FileSource,
+  readBackupName,
   readTag,
   shiftInlineValues,
   writeInlineValues,
@@ -327,23 +329,28 @@ async function setLink(
   shape: PowerPoint.Shape,
   tag: string,
 ): Promise<void> {
-  shape.load("altTextTitle");
+  shape.load("altTextTitle,name");
   await context.sync();
   if (readTag(shape.altTextTitle) !== null) {
     shape.altTextTitle = "";
   }
   shape.tags.add(COMPONENT_TAG, tag);
+  shape.name = getBackupName(shape.name, tag);
   await context.sync();
 }
 
-/** A shape's link, from its alt text title, else its tag, once synced. */
+/**
+ * A shape's link, from its alt text title, else its tag, else its name,
+ * once synced.
+ */
 function readShapeTag(
   shape: PowerPoint.Shape,
   item: PowerPoint.Tag,
 ): string | null {
   return (
     readTag(shape.altTextTitle) ??
-    (item.isNullObject ? null : readTag(item.value))
+    (item.isNullObject ? null : readTag(item.value)) ??
+    readBackupName(shape.name)
   );
 }
 
@@ -642,14 +649,15 @@ export class PowerPointHost implements PresentationHost {
       const shape = context.presentation.slides
         .getItem(slideId)
         .shapes.getItem(id);
-      shape.load("altTextTitle");
+      shape.load("altTextTitle,name");
       const link = shape.tags.getItemOrNullObject(COMPONENT_TAG);
       const recorded = shape.tags.getItemOrNullObject(SOURCES_TAG);
       link.load("value");
       recorded.load("value");
       const values = await readShapeValues(context, shape);
       // What it no longer shows needs no source
-      const shown = [readShapeTag(shape, link), ...values.map((v) => v.tag)];
+      const shapeTag = readShapeTag(shape, link);
+      const shown = [shapeTag, ...values.map((v) => v.tag)];
       const keys = shown.flatMap((t) => (t === null ? [] : [getSourceKey(t)]));
       const sources = Object.fromEntries(
         Object.entries(readShapeSources(recorded)).filter(([key]) =>
@@ -658,6 +666,12 @@ export class PowerPointHost implements PresentationHost {
       );
       sources[getSourceKey(tag)] = source;
       shape.tags.add(SOURCES_TAG, JSON.stringify(sources));
+      // The tag may be gone, e.g., since LibreOffice saved the deck, or the
+      // name not have the link yet
+      if (shapeTag !== null) {
+        shape.tags.add(COMPONENT_TAG, shapeTag);
+        shape.name = getBackupName(shape.name, shapeTag);
+      }
       await context.sync();
     });
   }
@@ -699,7 +713,7 @@ export class PowerPointHost implements PresentationHost {
     await PowerPoint.run(async (context) => {
       const shapes = context.presentation.slides.getItem(linked.slideId).shapes;
       const shape = shapes.getItem(id);
-      shape.name = old.name;
+      shape.name = getBackupName(old.name, linked.tag);
       shape.tags.add(COMPONENT_TAG, linked.tag);
       if (old.title && readTag(old.title) === null) {
         shape.altTextTitle = old.title;

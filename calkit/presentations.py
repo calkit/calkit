@@ -41,6 +41,7 @@ import dataclasses
 import json
 import os
 import posixpath
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, TypeGuard, cast, get_args
 
@@ -49,6 +50,16 @@ TABLE_EXTENSIONS = (".csv", ".tsv")
 # The hidden shape tags naming the component a shape shows and listing the
 # values in its sentences, as PowerPoint keeps tag names, in capitals
 COMPONENT_TAG = "CALKIT_COMPONENT"
+# Names PowerPoint and Google Slides give shapes, so ones nobody chose. A
+# chosen one can matter, e.g., Morph pairs shapes whose names start with '!!'
+DEFAULT_NAME = re.compile(
+    r"(Picture|Graphic|Image|TextBox|Text Box|Table|Rectangle|Oval|Title|"
+    r"Subtitle|Rectangle: Rounded Corners|"
+    r"(Content |Picture |Text |Table )?Placeholder) \d+|"
+    r"Google Shape;\d+;\S+"
+)
+# A name with its shape's link in it, as get_backup_name writes it
+BACKUP_NAME = re.compile(r"(.*?) \((calkit:.+)\)")
 INLINE_VALUES_TAG = "CALKIT_VALUES"
 # And the one recording what each file it shows was when it was put there, by
 # its link, so a slide copied to another deck still says where it's from
@@ -181,6 +192,38 @@ def parse_project_uri(uri: str | None) -> ProjectRef | None:
 def is_tag(text: str | None) -> TypeGuard[str]:
     """Whether text is a Calkit tag, e.g., a field's type."""
     return text is not None and text.strip().startswith(TAG_PREFIX)
+
+
+def get_backup_name(name: str, tag: str) -> str:
+    """A linked shape's name with its link in it, e.g.,
+    'figures/rates.png (calkit://calkit.io/alice/wake/figures/rates.png?
+    kind=figure)', or its name as it is, if someone chose it.
+
+    LibreOffice keeps a shape's name when it saves a deck, but not its
+    hidden tags, as a question in decisions/calkit.yaml shows.
+    """
+    if read_backup_name(name) is None and not DEFAULT_NAME.fullmatch(name):
+        return name
+    try:
+        component = parse_tag(tag)
+    except ValueError:
+        return name
+    label = component.path or component.name or ""
+    if component.key:
+        label += f", {component.key}"
+    return f"{label} ({tag.strip()})"
+
+
+def read_backup_name(name: str) -> str | None:
+    """The link in a shape's name, if there's one."""
+    match = BACKUP_NAME.fullmatch(name)
+    return None if match is None else match.group(2)
+
+
+def get_shown_name(name: str) -> str:
+    """A shape's name without its link, for messages."""
+    match = BACKUP_NAME.fullmatch(name)
+    return name if match is None else match.group(1)
 
 
 def get_marker(tag: str) -> str:

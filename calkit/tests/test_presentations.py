@@ -374,6 +374,46 @@ def test_file_sources(tmp_path):
     assert get("a.png")["git_repo_url"] == "https://example.com/x"
 
 
+def test_backup_names():
+    from calkit.presentations import (
+        get_backup_name,
+        get_shown_name,
+        read_backup_name,
+    )
+
+    # As office-addin/src/core/tags.test.ts has them
+    base = "calkit://calkit.io/alice/wake"
+    for name, link, label in [
+        (
+            "Picture 2",
+            f"{base}/figures/a%20(1).png?kind=figure",
+            "figures/a (1).png",
+        ),
+        ("Google Shape;55;p13", "calkit:r.csv?kind=table", "r.csv"),
+        ("Content Placeholder 5", f"{base}?kind=result&name=fit", "fit"),
+        ("TextBox 3", "calkit:r.json?kind=value&key=n", "r.json, n"),
+        # Linked to something else since
+        (
+            "old.png (calkit:old.png?kind=figure)",
+            "calkit:r.csv?kind=table",
+            "r.csv",
+        ),
+    ]:
+        backup = get_backup_name(name, link)
+        assert backup == f"{label} ({link})"
+        assert read_backup_name(backup) == link
+        assert get_shown_name(backup) == label
+        assert get_backup_name(backup, link) == backup
+    # A name someone chose is left alone, as is one with a bad link
+    for name in ["!!curve", "Power curve", "Picture 2 (final)"]:
+        assert get_backup_name(name, "calkit:r.csv?kind=table") == name
+        assert read_backup_name(name) is None
+        assert get_shown_name(name) == name
+    assert (
+        get_backup_name("Picture 2", "calkit:r.csv?kind=nope") == "Picture 2"
+    )
+
+
 def test_get_updated_source():
     committed = {"sha256": "1", "commit": "abc", "dirty": False}
     dirty = {"sha256": "1", "commit": "abc", "dirty": True}

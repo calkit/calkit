@@ -5421,6 +5421,7 @@ def post_project_comment(
                 git_rev,
                 page=page if isinstance(page, int) else None,
                 comment_id=str(comment.id),
+                repo=repo,
             ),
         ]
         issue_url = _try_create_github_issue(
@@ -5791,6 +5792,7 @@ def make_comment_issue_footer(
     line: int | None = None,
     page: int | None = None,
     comment_id: str | None = None,
+    repo: git.Repo | None = None,
 ) -> str:
     """The end of an issue made from a comment, saying where the comment is,
     as a link to the file at the commit it was made on and as fields in an
@@ -5802,10 +5804,12 @@ def make_comment_issue_footer(
     from urllib.parse import urlsplit
 
     target = source_path or path
-    # Paths are the project's, which may be in a folder of its repo
-    repo_target = (
-        posixpath.join(project.path, target) if project.path else target
+    # Paths are the project's, which may be in a folder of its repo, and may
+    # have been in another at that commit
+    folder = (
+        project.path if repo is None else get_path_at_ref(project, repo, rev)
     )
+    repo_target = posixpath.join(folder, target) if folder else target
     lines = []
     if project.github_repo and rev:
         url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"

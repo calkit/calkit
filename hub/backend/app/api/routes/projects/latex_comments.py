@@ -680,6 +680,7 @@ def post_project_latex_comment(
             source_path=where["path"],
             line=tc.lineno,
             comment_id=tc.id,
+            repo=doc.repo,
         )
         _try_edit_github_issue_body(
             session, current_user, tc.issue, f"{body}\n\n{footer}"

@@ -84,6 +84,10 @@ def warm_project(
         # case rather than the unusual one.
         from app.git import get_repo, resolve_commit_sha
 
+        def get_mark(sha: str, folder: str | None) -> str:
+            # What was warmed, i.e., the commit, and the folder it was read in
+            return f"{sha}:{folder}" if folder else sha
+
         slug = f"{owner_name}/{project_name}".lower()
         warmed_key = cache.make_key("warmed", slug)
         # The clone below reads with the project's credentials, so whoever
@@ -116,13 +120,22 @@ def warm_project(
                 f"Could not read {slug} to warm it: {type(e).__name__}: {e}"
             )
             return {"project": slug, "failed": ["clone"]}
-        if not force and sha and cache.get_json(warmed_key) == sha:
+        # A project can move without its commit changing, once the hub reads
+        # where it is now
+        folder = project.path
+        if (
+            not force
+            and sha
+            and cache.get_json(warmed_key) == get_mark(sha, folder)
+        ):
             logger.info(f"{slug} is already warm at {sha[:7]}")
             return {"project": slug, "already_warm_at": sha}
         for label, step in _steps():
             try:
                 step(project, user, session)
                 done.append(label)
+                if label == "repo-projects":
+                    folder = project.path
             except Exception as e:
                 # One unreadable artifact shouldn't stop the rest.
                 logger.warning(
@@ -130,10 +143,12 @@ def warm_project(
                     f"failed: {type(e).__name__}: {e}"
                 )
                 failed.append(label)
+                # So the next step can use the session
+                session.rollback()
     if sha and not failed:
         # Only when everything worked: a partial warm should be retried, not
         # remembered as done.
-        cache.set_json(warmed_key, sha)
+        cache.set_json(warmed_key, get_mark(sha, folder))
     duration_ms = round((time.perf_counter() - started) * 1000, 2)
     logger.info(
         f"Warmed {owner_name}/{project_name}",
@@ -291,9 +306,11 @@ def _steps() -> list[
         owner = project.owner_account_name
         for name in result.added:
             app.tasks.enqueue_warm(owner, name)
-        # At the same commit, but read where they aren't anymore
+        # Any warmed already were read where they aren't anymore. The rest of
+        # this one's steps read it where it is now.
         for name in result.moved:
-            app.tasks.enqueue_warm(owner, name, force=True)
+            if name != project.address:
+                app.tasks.enqueue_warm(owner, name, force=True)
         if result.lead_name is not None:
             # Only the lead adds projects, and a push from the CLI only
             # warms the project it was made from. The lead can belong to
@@ -326,6 +343,8 @@ def _steps() -> list[
         )
 
     return [
+        # First, since the rest read the project's folder, which it may move
+        ("repo-projects", repo_projects),
         ("pipeline", pipeline),
         ("figures", figures),
         ("references", references),
@@ -334,5 +353,4 @@ def _steps() -> list[
         ("index", index),
         ("overleaf-links", overleaf_links),
         ("datasets", datasets),
-        ("repo-projects", repo_projects),
     ]

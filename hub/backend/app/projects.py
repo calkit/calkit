@@ -22,7 +22,7 @@ import requests
 import sqlalchemy
 import yaml
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlmodel import Session, and_, col, or_, select
 
 import app.github
@@ -1364,7 +1364,8 @@ def _commit_new_project(
     session: Session, project: Project, skipped: list[str], folder: str
 ) -> bool:
     """Commit a project a push adds, recording why it wasn't added if
-    another request added one with its name or folder first.
+    another request added one with its name or folder first, or its path
+    is too long.
     """
     try:
         session.commit()
@@ -1372,27 +1373,89 @@ def _commit_new_project(
         session.rollback()
         skipped.append(f"{folder}: added by another request meanwhile")
         return False
+    except DataError:
+        session.rollback()
+        skipped.append(f"{folder}: path is too long")
+        return False
     session.refresh(project)
     return True
 
 
-def was_folder_moved(repo: git.Repo, sha: str, old: str, new: str) -> bool:
-    """Whether most of the files that were in the folder *old* when it was
-    taken away are in the folder *new*, given the commit *sha*, which has
-    only the new one.
+def have_same_files(
+    repo: git.Repo, old_rev: str, old: str, new_rev: str, new: str
+) -> bool:
+    """Whether most of the files in the folder *old* at one commit are in the
+    folder *new* at another, so they hold the same project.
+
+    Files the rest of the repo has too, e.g., from a template, say nothing
+    about which project it is, so they don't count.
     """
 
-    def get_blobs(rev: str, folder: str) -> dict[str, str]:
-        # Each file in the folder, by its path there
+    def get_blobs(rev: str) -> dict[str, str]:
         blobs = {}
-        for line in repo.git.ls_tree("-r", "-z", f"{rev}:{folder}").split(
-            "\0"
-        ):
+        for line in repo.git.ls_tree("-r", "-z", rev).split("\0"):
             if line:
                 meta, path = line.split("\t", 1)
                 blobs[path] = meta.split()[2]
         return blobs
 
+    def get_files(blobs: dict[str, str], folder: str) -> dict[str, str]:
+        # Each file in the folder, by its path there
+        prefix = folder + "/"
+        return {
+            path[len(prefix) :]: blob
+            for path, blob in blobs.items()
+            if path.startswith(prefix)
+        }
+
+    all_before = get_blobs(old_rev)
+    before = get_files(all_before, old)
+    after = get_files(get_blobs(new_rev), new)
+    if "calkit.yaml" not in before or "calkit.yaml" not in after:
+        return False
+    elsewhere = {
+        blob
+        for path, blob in all_before.items()
+        if not path.startswith(old + "/")
+    }
+    own = {
+        path: blob
+        for path, blob in before.items()
+        if path != "calkit.yaml" and blob not in elsewhere
+    }
+    old_text, new_text = (
+        repo.git.cat_file("blob", blobs["calkit.yaml"])
+        for blobs in (before, after)
+    )
+    if not own:
+        try:
+            old_info, new_info = (
+                {k: v for k, v in _yaml_load(text).items() if k != "name"}
+                for text in (old_text, new_text)
+            )
+        except Exception:
+            return False
+        return bool(old_info == new_info)
+    # Moving a project changes its calkit.yaml, e.g., its name and its paths
+    # to files outside it
+    ratio = difflib.SequenceMatcher(
+        None, old_text.splitlines(), new_text.splitlines(), autojunk=False
+    ).ratio()
+    n_same = sum(after.get(path) == blob for path, blob in own.items())
+    n_same += ratio >= 0.5
+    return 2 * n_same > len(own) + 1
+
+
+def was_folder_moved(
+    repo: git.Repo, sha: str, old: str, new: str, former: set[str]
+) -> bool:
+    """Whether the project that was in the folder *old* is in *new* at the
+    commit *sha*, which has only the new one.
+
+    It is if the commit that took the old folder away added the new one with
+    most of its files. If no commit did, the move was undone by a force push,
+    so it's back in one of its *former* folders.
+    """
     try:
         removed_in = repo.git.log(
             "-1",
@@ -1404,31 +1467,48 @@ def was_folder_moved(repo: git.Repo, sha: str, old: str, new: str) -> bool:
             f":(literal){old}/calkit.yaml",
         )
         if not removed_in:
+            return new in former
+        if repo.git.ls_tree(f"{removed_in}^", "--", f"{new}/calkit.yaml"):
             return False
-        before = get_blobs(f"{removed_in}^", old)
-        # As they were moved, before later changes
-        try:
-            after = get_blobs(removed_in, new)
-        except git.GitCommandError:
-            after = {}
-        if "calkit.yaml" not in after:
-            after = get_blobs(sha, new)
-        n_same = sum(after.get(path) == blob for path, blob in before.items())
-        # Moving a project changes its calkit.yaml, e.g., its name and its
-        # paths to files outside it
-        if after["calkit.yaml"] != before["calkit.yaml"]:
-            old_lines, new_lines = (
-                repo.git.cat_file("blob", blobs["calkit.yaml"]).splitlines()
-                for blobs in (before, after)
-            )
-            ratio = difflib.SequenceMatcher(
-                None, old_lines, new_lines, autojunk=False
-            ).ratio()
-            n_same += ratio >= 0.5
+        return have_same_files(repo, f"{removed_in}^", old, removed_in, new)
     except git.GitCommandError as e:
         logger.warning(f"Can't tell if {old} was moved to {new}: {e}")
         return False
-    return 2 * n_same > len(before)
+
+
+def was_project_renamed(
+    repo: git.Repo, sha: str, folder: str, name: str
+) -> bool:
+    """Whether *folder* has the project its calkit.yaml used to name *name*,
+    under another name, rather than one that took its place, or one the hub
+    has only ever had under a different name than its calkit.yaml.
+    """
+    path = f"{folder}/calkit.yaml"
+    try:
+        commits = repo.git.log(
+            "-20",
+            "--no-renames",
+            "--format=%H",
+            sha,
+            "--",
+            f":(literal){path}",
+        ).split()
+        for commit in commits:
+            if not repo.git.ls_tree(f"{commit}^", "--", path):
+                return False
+            ck_info = _yaml_load(repo.git.show(f"{commit}^:{path}"))
+            declared = (
+                ck_info.get("name") if isinstance(ck_info, dict) else None
+            )
+            if not isinstance(declared, str) or not declared.strip():
+                declared = posixpath.basename(folder)
+            if declared.strip().lower() == name.lower():
+                return have_same_files(
+                    repo, f"{commit}^", folder, commit, folder
+                )
+    except Exception as e:
+        logger.warning(f"Can't tell if {folder} was named {name}: {e}")
+    return False
 
 
 def follow_moved_projects(
@@ -1438,21 +1518,22 @@ def follow_moved_projects(
     repo: git.Repo,
     sha: str,
     folders: set[str],
-    ck_infos: dict[str | None, dict],
+    ck_infos: dict[str | None, dict[str, Any]],
     hub_names: dict[str, str],
     submodule_urls: dict[str, str],
 ) -> tuple[list[Project], list[str]]:
     """Move the hub's projects to the folders they were moved to in the repo,
     so each keeps its row, with its comments and links to it.
 
-    One is only moved if its folder has no calkit.yaml anymore, i.e., isn't
-    in *folders*, whether or not it can be read, i.e., is in *ck_infos*.
+    A folder is gone if it has no calkit.yaml anymore, i.e., isn't in
+    *folders*, whether or not it can be read, i.e., is in *ck_infos*.
 
     A project of its own is known by its name, in *hub_names* by folder,
-    which is in its URL, so it keeps it. A subproject is known by being
-    listed: one no longer listed is the one newly listed that has most of
-    its files, if that's clear, and it takes its new name. One whose folder
-    stays takes a new name its calkit.yaml gives it too.
+    which is in its URL, so it keeps it, and is wherever that's declared,
+    even if its folder has another project now. A subproject is known by
+    being listed: one whose folder is gone is the one newly listed that has
+    most of its files, if that's clear, and it takes its new name. One whose
+    folder stays takes a new name its calkit.yaml gives it too.
 
     Returns the projects moved or renamed, and why others weren't.
     """
@@ -1467,17 +1548,29 @@ def follow_moved_projects(
         return all(p.path != folder for p in repo_projects)
 
     def change(project: Project, path: str, name: str | None) -> None:
-        # Those in its folder go with it
+        # Those in its folder go with it, except projects of their own that
+        # are known by name
         changes = [(project, path, name)]
         old_path = str(project.path)
-        for other in repo_projects:
-            if not is_gone(other) or other.id == project.id:
+        ids = {project.id}
+        for other in sorted(
+            repo_projects, key=lambda p: (p.path or "").count("/")
+        ):
+            if other.id == project.id or not str(other.path).startswith(
+                old_path + "/"
+            ):
                 continue
-            other_path = str(other.path)
-            if other_path.startswith(old_path + "/"):
-                new_path = path + other_path[len(old_path) :]
-                if new_path in ck_infos and is_free(new_path):
-                    changes.append((other, new_path, other.subproject_name))
+            if other.superproject_id not in ids and not is_gone(other):
+                continue
+            if (
+                other.superproject_id is None
+                and str(other.name).lower() in hub_names.values()
+            ):
+                continue
+            new_path = path + str(other.path)[len(old_path) :]
+            if new_path in ck_infos and is_free(new_path):
+                changes.append((other, new_path, other.subproject_name))
+                ids.add(other.id)
         address = project.address
         for other, new_path, new_name in changes:
             session.add(
@@ -1491,31 +1584,44 @@ def follow_moved_projects(
             other.path = new_path
             other.subproject_name = new_name
             session.add(other)
-        # Another request may have added a project there meanwhile
         try:
             session.commit()
         except IntegrityError:
             session.rollback()
             skipped.append(f"{path}: added by another request meanwhile")
             return
+        except DataError:
+            session.rollback()
+            skipped.append(f"{path}: path is too long")
+            return
         moved.update({p.id: p for p, _, _ in changes})
         logger.info(f"{address} is now {project.address}, in {path}")
 
-    # Projects of their own
-    for project in repo_projects:
-        if (
-            project.superproject_id is not None
-            or project.owner_account_id != lead.owner_account_id
-            or not is_gone(project)
-        ):
-            continue
-        named = [
-            folder
-            for folder, name in hub_names.items()
-            if name == str(project.name).lower() and is_free(folder)
-        ]
-        if len(named) == 1:
-            change(project, named[0], None)
+    # Projects of their own, until none can move, since one may be moving to
+    # the folder of another that's moving too
+    n_moved = -1
+    while len(moved) != n_moved:
+        n_moved = len(moved)
+        for project in repo_projects:
+            if (
+                project.superproject_id is not None
+                or project.owner_account_id != lead.owner_account_id
+                or project.path is None
+            ):
+                continue
+            own_name = str(project.name).lower()
+            if (
+                not is_gone(project)
+                and hub_names.get(project.path, own_name) == own_name
+            ):
+                continue
+            named = [
+                folder
+                for folder, name in hub_names.items()
+                if name == own_name and is_free(folder)
+            ]
+            if len(named) == 1:
+                change(project, named[0], None)
     # Subprojects, after what they're nested in, since they move with it
     repo_ids = {p.id for p in repo_projects}
     queue = [p for p in repo_projects if p.superproject_id not in repo_ids]
@@ -1542,7 +1648,13 @@ def follow_moved_projects(
             (project, folder)
             for project in gone
             for folder in arrived
-            if was_folder_moved(repo, sha, str(project.path), folder)
+            if was_folder_moved(
+                repo,
+                sha,
+                str(project.path),
+                folder,
+                former={x.path for x in project.former_locations},
+            )
         ]
         new_paths: dict[uuid.UUID, str] = {}
         for project, folder in matches:
@@ -1587,6 +1699,10 @@ def follow_moved_projects(
                         f"'{project.subproject_name}'"
                     )
                     name = str(project.subproject_name)
+                elif path == project.path and not was_project_renamed(
+                    repo, sha, path, str(project.subproject_name)
+                ):
+                    name = str(project.subproject_name)
             if (path, name) != (project.path, project.subproject_name):
                 change(project, path, name)
     return list(moved.values()), skipped
@@ -1624,8 +1740,8 @@ def sync_repo_projects(
     subproject's is, since its old address still leads to it.
 
     Only the repo's lead project, the one at the root or else the
-    shallowest folder, adds projects, or moves those whose folder was moved, so two warms of the same push can't
-    both add one. It adds one for each folder whose calkit.yaml has a
+    shallowest folder, adds projects, or moves those whose folder was moved,
+    so two warms of the same push can't both add one. It adds one for each folder whose calkit.yaml has a
     ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
     unless another project lists the folder as a subproject. Each folder a
     project on the hub lists is added nested under it instead, with a name

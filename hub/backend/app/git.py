@@ -1095,8 +1095,8 @@ def commit_to_branch(
 
     refuse_if_shared(repo)
     # Paths in *files* are relative to the project, which may be a folder of
-    # the repo
-    prefix = (project.path or "").strip("/")
+    # the repo, and another one on a branch from before it was moved
+    prefix = (get_path_at_ref(project, repo, base) or "").strip("/")
     in_repo: dict[str, str] = {}
     for path, content in files.items():
         rel = posixpath.normpath(path)
@@ -2729,23 +2729,38 @@ def get_path_at_ref(
 ) -> str | None:
     """Return the folder *project* is in at *ref*, which for a commit from
     before it was moved is one it used to be in.
+
+    If several of them have a project there, it's the one with its name,
+    since another project may have been in its folder before it.
     """
     if ref is None or not project.former_locations:
         return project.path
     former = sorted(
         project.former_locations, key=lambda x: x.created, reverse=True
     )
-    for path in [project.path, *(x.path for x in former)]:
+    locations = {project.path: project.subproject_name or project.name}
+    for x in former:
+        locations.setdefault(x.path, x.subproject_name or project.name)
+    found: dict[str | None, bytes] = {}
+    for path in locations:
         try:
             tree = get_repo_tree_for_ref(repo, ref, path=path)
         except HTTPException as e:
-            # The folder isn't there
-            if e.status_code == 404:
+            # Nothing's there, or a file is
+            if e.status_code in (400, 404):
                 continue
             raise
         if tree.is_file("calkit.yaml"):
-            return path
-    return project.path
+            found[path] = tree.read_bytes("calkit.yaml")
+    if len(found) > 1:
+        for path, content in found.items():
+            try:
+                name = (load_yaml_fast(content) or {}).get("name")
+            except Exception:
+                continue
+            if str(name or "").strip().lower() == str(locations[path]).lower():
+                return path
+    return next(iter(found), project.path)
 
 
 def get_repo_tree_for_ref(

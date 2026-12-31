@@ -127,14 +127,19 @@ How the hub knows it's the same project depends on its kind:
 
 - A project of its own is known by its name,
   which is in its URL and unique to its owner,
-  so the folder that declares it is where it is now.
+  so the folder that declares it is where it is now,
+  even if another project is in its old folder.
   If its folder and name both change in one push, it's a new project.
 - A subproject is known by being listed.
   One that's no longer listed, and whose folder is gone,
-  is the newly listed one that has most of its files,
+  is the newly listed one that was added with most of its files
+  by the commit that took its folder away,
   if there's only one it could be.
+  Files the rest of the repo has too, e.g., from a template, don't count.
   It takes its new name,
   since the CLI knows it by that.
+  So does one whose folder stays,
+  if its `calkit.yaml` used to give it the name the hub has.
 
 Only its superproject's lists are compared,
 rather than searching the repo's history for where files went,
@@ -147,12 +152,19 @@ A `ProjectFormerLocation` row has each address and folder a project had.
 Its old address leads to it unless another project has that address now,
 other than to delete it,
 and a commit from before it was moved is read in the folder it had then.
-That folder is the first of its latest ones the commit has,
-so if another project was in one of them at that commit,
-its files are shown instead.
+So is a branch from before it was moved, which is written there too.
+If several of its folders have a project at that commit,
+it's the one with its name.
+
+A warm brings the projects in line with the repo before anything else,
+since the rest of it reads their folders.
 
 ## Later
 
+- Following a project moved between the root of its repo and a folder.
+- Following subprojects renumbered in one push,
+  e.g., `exp-2` to `exp-3` and `exp-1` to `exp-2`.
+  Each page stays with its folder, which has another subproject now.
 - Show what a push skipped,
   e.g., a name already used,
   on the lead project's page until a push no longer hits it,

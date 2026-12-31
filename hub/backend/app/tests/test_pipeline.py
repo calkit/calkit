@@ -786,6 +786,18 @@ def test_cache_token_short_circuits_recompute(tmp_path):
         cache_token="tok-other",
     )
     assert fresh["run"].status == "stale"
+    # Finding no pipeline isn't remembered, since the hub may only have looked
+    # in a folder the project was just moved out of
+    for inputs in ({}, {}), _simple_pipeline(script):
+        found = compute_stage_statuses(
+            *inputs,
+            tree,
+            "o",
+            "p",
+            _make_storage_locations(FakeFS()),
+            cache_token="tok-moved",
+        )
+        assert set(found) == ({"run"} if inputs[0] else set())
 
 
 def test_unobservable_dep_does_not_make_stage_stale(tmp_path):

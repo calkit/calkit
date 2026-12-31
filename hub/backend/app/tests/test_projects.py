@@ -811,6 +811,140 @@ def test_sync_repo_projects_follows_moved_folders(
     # Through both of its old names
     assert find("~study~figs").id == before["study/figs"]
     assert get_path_at_ref(find("~final"), repo, first_sha) == "study"
+    # Something new made from the same template, in the push that took the
+    # old one away or a later one, isn't the old one
+    template = {f"lib{n}.py": f"print({n})\n" for n in range(5)}
+
+    def make(folder: str, name: str, text: str) -> dict[str, str]:
+        info = f"name: {name}\ntitle: {name.title()}\nkind: study\n"
+        return {
+            f"{folder}/{path}": content
+            for path, content in {
+                **template,
+                "calkit.yaml": info,
+                "data.csv": text,
+            }.items()
+        }
+
+    subs = ["experiments/first", "final", "copy1", "copy2", "other"]
+    write(
+        {
+            "calkit.yaml": list_subprojects(*subs, "made1", "made2", "made3"),
+            **make("made1", "made1", "1\n"),
+            **make("made2", "made2", "2\n"),
+            **make("made3", "made3", "3\n"),
+        }
+    )
+    push()
+    ids = get_ids()
+    repo.git.rm(["-r", "made1", "made2"])
+    write(
+        {
+            "calkit.yaml": list_subprojects(*subs, "made3", "made4"),
+            **make("made4", "made4", "4\n"),
+        }
+    )
+    assert push().added == [f"root-{suffix}~made4"]
+    write(
+        {
+            "calkit.yaml": list_subprojects(*subs, "made3", "made4", "made5"),
+            **make("made5", "made5", "5\n"),
+        }
+    )
+    result = push()
+    assert result.moved == [] and result.added == [f"root-{suffix}~made5"]
+    assert get_ids()["made1"] == ids["made1"]
+    assert get_ids()["made2"] == ids["made2"]
+    # One replaced by another keeps its name, and one the hub always had under
+    # another name than its calkit.yaml isn't renamed
+    subs += ["made3", "made5", "nested"]
+    made4 = find("~made4")
+    db.add(
+        Project(
+            subproject_name="hub-name",
+            title="Nested",
+            git_repo_url=url,
+            path="nested",
+            owner_account_id=account.id,
+            superproject_id=root.id,
+        )
+    )
+    db.commit()
+    repo.git.rm(["-r", "made4"])
+    write(
+        {
+            "calkit.yaml": list_subprojects(*subs, "made4"),
+            "nested/calkit.yaml": "name: repo-name\ntitle: Nested\n",
+            "made4/calkit.yaml": "name: gamma\ntitle: Gamma\n",
+            "made4/other.py": "print('gamma')\n",
+        }
+    )
+    assert push().moved == []
+    assert find("~hub-name").path == "nested"
+    assert find("~made4").id == made4.id
+    # Projects of their own each moved to the next one's folder
+    write(
+        {
+            f"exp{n}/calkit.yaml": f"name: {name}-{suffix}\nhub: {hub}\n"
+            for n, name in [(1, "alpha"), (2, "beta")]
+        }
+    )
+    push()
+    ids = get_ids()
+    numbered_sha = repo.head.commit.hexsha
+    move("exp2", "exp3")
+    move("exp1", "exp2")
+    assert set(push().moved) == {f"alpha-{suffix}", f"beta-{suffix}"}
+    assert get_ids()["exp2"] == ids["exp1"]
+    assert get_ids()["exp3"] == ids["exp2"]
+    alpha = next(
+        p for p in app.projects.get_repo_projects(db, url) if p.path == "exp2"
+    )
+    # Its folder had another project in it then
+    assert get_path_at_ref(alpha, repo, numbered_sha) == "exp1"
+    # Commits on a branch from before a move go in the folder it has there
+    origin = git.Repo.init(tmp_path / "origin.git", bare=True)
+    repo.create_remote("origin", str(tmp_path / "origin.git"))
+    commit_sha = app.git.commit_to_branch(
+        project=find("~first"),
+        repo=repo,
+        base=first_sha,
+        files={"fit.py": "print('new')\n"},
+        message="Edit",
+        author=("CI Test", "ci-test@example.com"),
+        branch="old",
+    )
+    changed = origin.git.diff(["--name-only", first_sha, commit_sha])
+    assert changed == "pilot/fit.py"
+    # Too long a path for the hub doesn't stop the rest
+    long_path = "/".join(["a" * 200] * 3)
+    move("other", long_path)
+    write(
+        {
+            "calkit.yaml": list_subprojects(
+                *(long_path if p == "other" else p for p in subs), "made4"
+            ),
+            "made3/calkit.yaml": "title: Retitled\nname: made3\n",
+        }
+    )
+    result = push()
+    assert f"{long_path}: path is too long" in result.skipped
+    assert find("~made3").title == "Retitled"
+    # Taken back to before it was moved
+    repo.git.reset(["--hard", first_sha])
+    result = app.projects.sync_repo_projects(
+        session=db, project=root, repo=repo
+    )
+    db.expire_all()
+    assert get_ids()["pilot"] != before["pilot"]
+    assert get_ids()["study"] == before["study"]
+    assert get_ids()["study/figs"] == before["study/figs"]
+    # A file where its folder is now isn't it
+    move("study", "analysis")
+    write({"study": "text"})
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Put a file there"])
+    assert get_path_at_ref(find("~study"), repo, "HEAD") == "analysis"
     # Deleting it takes its old addresses too
     db.delete(root)
     db.commit()

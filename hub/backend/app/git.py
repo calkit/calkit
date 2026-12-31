@@ -2724,6 +2724,30 @@ def iter_blobs(
             yield item.path[len(prefix) :], item
 
 
+def get_path_at_ref(
+    project: Project, repo: git.Repo, ref: str | None
+) -> str | None:
+    """Return the folder *project* is in at *ref*, which for a commit from
+    before it was moved is one it used to be in.
+    """
+    if ref is None or not project.former_locations:
+        return project.path
+    former = sorted(
+        project.former_locations, key=lambda x: x.created, reverse=True
+    )
+    for path in [project.path, *(x.path for x in former)]:
+        try:
+            tree = get_repo_tree_for_ref(repo, ref, path=path)
+        except HTTPException as e:
+            # The folder isn't there
+            if e.status_code == 404:
+                continue
+            raise
+        if tree.is_file("calkit.yaml"):
+            return path
+    return project.path
+
+
 def get_repo_tree_for_ref(
     repo: git.Repo, ref: str | None, path: str | None = None
 ) -> RepoTree:

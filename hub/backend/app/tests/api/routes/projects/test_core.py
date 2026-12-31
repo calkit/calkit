@@ -45,6 +45,7 @@ from app.models.core import (
     Account,
     ContentsItem,
     ProjectAccessLink,
+    ProjectFormerLocation,
     ProjectPartAccess,
     UserProjectAccess,
 )
@@ -386,6 +387,7 @@ def _make_fake_blob(path: str) -> SimpleNamespace:
 
 def test_get_project_figures_paginates(client: TestClient) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -471,6 +473,7 @@ def test_get_project_figures_search_content_and_single(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -576,6 +579,7 @@ def test_get_project_figures_autodetects_deeply_nested(
 ) -> None:
     """Figures inside a 'figures' dir at any depth must be auto-detected."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -673,6 +677,7 @@ def test_get_project_figures_autodetects_dvc_stored(
 ) -> None:
     """Figures stored with DVC (in dvc_lock_outs) must be auto-detected."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -759,6 +764,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
 ) -> None:
     """A figure tracked in both git tree and DVC lock outs must appear once."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -834,6 +840,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
     checked and added as a figure if it passes the extension/directory filter.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -926,6 +933,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
     corresponding .dvc blob in the git tree must not produce a duplicate.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -999,7 +1007,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     the working tree would silently return the default branch's pipeline.
     The endpoint must therefore read through get_repo_tree_for_ref.
     """
-    fake_project = SimpleNamespace(path=None)
+    fake_project = SimpleNamespace(path=None, former_locations=[])
     fake_repo = SimpleNamespace()
 
     files = {
@@ -1146,6 +1154,7 @@ def _get_declared_at_ref(
     with their ``contents``.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -2236,6 +2245,7 @@ def test_get_project_results_autodetects_and_reads_ref(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
@@ -4762,6 +4772,7 @@ def test_get_project_notebooks_finds_marimo_notebook(
         patch(
             "app.api.routes.projects.core.app.projects.get_project",
             return_value=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="test-owner",
                 address="test-project",
@@ -4820,6 +4831,7 @@ def test_get_project_notebooks_respects_ref(
             patch(
                 "app.api.routes.projects.core.app.projects.get_project",
                 return_value=SimpleNamespace(
+                    former_locations=[],
                     path=None,
                     owner_account_name="test-owner",
                     address="test-project",
@@ -4851,6 +4863,7 @@ def test_get_project_tables_declares_detects_and_resolves(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000003",
         owner_account_name="test-owner",
@@ -5707,6 +5720,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
         tables = _build_tables(
             session=MagicMock(),
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="someone",
                 address="proj",
@@ -5836,6 +5850,7 @@ def test_figures_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -5903,6 +5918,7 @@ def test_figures_listing_includes_images_with_origins(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -5946,6 +5962,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
         tables = _build_tables(
             session=MagicMock(),
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -7440,7 +7457,12 @@ def test_get_project_environments_stays_inside_repo(
         "climb": {"kind": "uv", "path": "../secret.txt"},
     }
     fake_project = SimpleNamespace(
-        path=None, owner_account_name="o", address="p", name="p", file_locks=[]
+        former_locations=[],
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        file_locks=[],
     )
     fake_repo = SimpleNamespace(working_dir=str(repo_dir))
     with (
@@ -8602,6 +8624,7 @@ def test_project_storage_follows_project(
 def test_make_comment_issue_footer() -> None:
     project = SimpleNamespace(
         github_repo="someone/repo",
+        former_locations=[],
         path="paper-project",
         owner_account_name="someone",
         name="paper",
@@ -8971,6 +8994,23 @@ def test_delete_subproject_storage(client: TestClient, db: Session) -> None:
             assert delete_objects.called == deleted
             db.expire_all()
             assert (db.get(Project, nested_id) is None) == (status_code == 200)
+    # One renamed is read at its old address, but not deleted there
+    renamed = add_nested("new-name", "new-name")
+    db.add(
+        ProjectFormerLocation(
+            project_id=renamed.id,
+            superproject_id=project.id,
+            subproject_name="old-name",
+            path="old-name",
+        )
+    )
+    db.commit()
+    url = f"/projects/{owner_name}/{project.name}~old-name"
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == f"{project.name}~new-name"
+    response = client.delete(url, headers=headers)
+    assert response.status_code == 404, response.text
     # Taking it off the hub without its files only takes owning the project
     nested_id = add_nested("solver", None).id
     response = client.delete(f"/projects/{nested_id}", headers=headers)

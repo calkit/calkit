@@ -47,6 +47,7 @@ from app.core import ryaml
 from app.git import (
     commit_to_branch,
     get_default_branch,
+    get_path_at_ref,
     get_repo,
     get_repo_tree_for_ref,
     resolve_commit_sha,
@@ -131,7 +132,9 @@ class _Document:
     branch: str | None
 
     def reader(self, rev: str) -> Read:
-        tree = get_repo_tree_for_ref(self.repo, rev, path=self.project.path)
+        tree = get_repo_tree_for_ref(
+            self.repo, rev, path=get_path_at_ref(self.project, self.repo, rev)
+        )
 
         def read(p: str) -> str | None:
             p = posixpath.normpath(p)
@@ -183,7 +186,9 @@ def _open_document(
     if rev is None:
         raise HTTPException(404, f"Git ref '{ref}' was not found")
     # The document a latex stage builds this PDF from
-    tree = get_repo_tree_for_ref(repo, rev, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, rev, path=get_path_at_ref(project, repo, rev)
+    )
     ck_info = (
         ryaml.load(bytes(tree.read_bytes("calkit.yaml")).decode("utf-8"))
         if tree.is_file("calkit.yaml")
@@ -224,7 +229,11 @@ def _read_layout(
         return pdftext.PdfLayout(
             app.projects.read_project_file(
                 doc.project,
-                get_repo_tree_for_ref(doc.repo, rev, path=doc.project.path),
+                get_repo_tree_for_ref(
+                    doc.repo,
+                    rev,
+                    path=get_path_at_ref(doc.project, doc.repo, rev),
+                ),
                 doc.path,
                 pdftext.MAX_PDF_BYTES,
                 session=session,

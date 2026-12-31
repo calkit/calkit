@@ -37,6 +37,7 @@ def test_get_project_dataset_csv(client: TestClient, tmp_path) -> None:
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -163,6 +164,7 @@ def test_get_project_dataset_hdf5(client: TestClient, tmp_path) -> None:
     repo.git.add(all=True)
     repo.git.commit("-m", "Data")
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -252,6 +254,7 @@ def test_imported_dataset_reads_from_source_project(
     repo.git.add(all=True)
     repo.git.commit("-m", "Pointer")
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -334,6 +337,7 @@ def test_post_project_dataset_fetches_imports(
 ) -> None:
     repo, origin = _repo(tmp_path)
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",

@@ -291,6 +291,9 @@ def _steps() -> list[
         owner = project.owner_account_name
         for name in result.added:
             app.tasks.enqueue_warm(owner, name)
+        # At the same commit, but read where they aren't anymore
+        for name in result.moved:
+            app.tasks.enqueue_warm(owner, name, force=True)
         if result.lead_name is not None:
             # Only the lead adds projects, and a push from the CLI only
             # warms the project it was made from. The lead can belong to

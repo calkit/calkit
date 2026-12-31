@@ -117,6 +117,40 @@ or the hub's if that's dedicated to the top-level project.
 Reads fall back to the top-level project's folder,
 which has what was pushed before there was one.
 
+<!-- TODO: needs human review -->
+
+## Moved folders
+
+A project keeps its row when its folder is moved,
+so its comments and links to it aren't lost.
+How the hub knows it's the same project depends on its kind:
+
+- A project of its own is known by its name,
+  which is in its URL and unique to its owner,
+  so the folder that declares it is where it is now.
+  If its folder and name both change in one push, it's a new project.
+- A subproject is known by being listed.
+  One that's no longer listed, and whose folder is gone,
+  is the newly listed one that has most of its files,
+  if there's only one it could be.
+  It takes its new name,
+  since the CLI knows it by that.
+
+Only its superproject's lists are compared,
+rather than searching the repo's history for where files went,
+which mixed up projects made from the same template.
+`calkit mv` doesn't record moves in `calkit.yaml` either,
+since a project that nothing lists has nowhere to put them,
+and folders can be moved without it.
+
+A `ProjectFormerLocation` row has each address and folder a project had.
+Its old address leads to it unless another project has that address now,
+other than to delete it,
+and a commit from before it was moved is read in the folder it had then.
+That folder is the first of its latest ones the commit has,
+so if another project was in one of them at that commit,
+its files are shown instead.
+
 ## Later
 
 - Show what a push skipped,
@@ -154,9 +188,8 @@ which has what was pushed before there was one.
   and catches `www.`, `http`, and trailing slashes too.
 - A `root_id` column,
   if walking up to the root gets slow.
-- Moves:
-  matching a folder that disappeared to a new one by declared name,
-  rather than leaving a row for a missing folder.
+- Following a subproject moved to another superproject,
+  which for now is added again there.
 - A `project_id` on `MachineWorkspace`,
   which refers to projects by owner and name,
   so a move or rename doesn't orphan a workspace.

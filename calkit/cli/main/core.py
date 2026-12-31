@@ -3601,22 +3601,28 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
             body["remote"] = "origin"
     except Exception:
         body.setdefault("remote", "origin")
-    try:
-        calkit.hub.post(
-            f"/projects/{project}/events/push",
-            json=body,
-            # The push has already succeeded, so this is worth doing but not
-            # worth waiting on: no backoff, and no stopping to ask someone
-            # who isn't logged in to log in.
-            max_retries=0,
-            allow_login=False,
-            timeout=5,
-        )
-    except Exception:
-        # Not connected to a hub, not logged in, offline, or a hub that
-        # doesn't know this project: none of them are the user's problem
-        # right now.
-        pass
+    # A subproject just renamed isn't on the hub by its new name until the
+    # hub reads its top-level project's repo
+    for name in dict.fromkeys([project, project.split("~")[0]]):
+        try:
+            calkit.hub.post(
+                f"/projects/{name}/events/push",
+                json=body,
+                # The push has already succeeded, so this is worth doing but
+                # not worth waiting on: no backoff, and no stopping to ask
+                # someone who isn't logged in to log in.
+                max_retries=0,
+                allow_login=False,
+                timeout=5,
+            )
+        except Exception as e:
+            # Not connected to a hub, not logged in, offline, or a hub that
+            # doesn't know this project: none of them are the user's problem
+            # right now.
+            response = getattr(e, "response", None)
+            if getattr(response, "status_code", None) == 404:
+                continue
+        return
 
 
 @app.command(name="ignore")

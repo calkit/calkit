@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from pprint import pprint
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -5999,6 +6000,30 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc"]
     cli_core._tell_hub_we_pushed(["dvc", "docker", "git"], [])
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
+    # A subproject the hub doesn't have, e.g., since it was just renamed, is
+    # reported to its top-level project, but not one it couldn't be asked
+    # about
+    for status_code, expected in [
+        (404, ["o/p~new~figs", "o/p"]),
+        (401, ["o/p~new~figs"]),
+        (None, ["o/p~new~figs"]),
+    ]:
+        asked: list[str] = []
+
+        def post(path: str, **kw) -> None:
+            asked.append(path.split("/", 2)[2].removesuffix("/events/push"))
+            error = RuntimeError("failed")
+            if status_code is not None:
+                error.response = SimpleNamespace(status_code=status_code)
+            if "~" in path:
+                raise error
+
+        monkeypatch.setattr(calkit.hub, "post", post)
+        monkeypatch.setattr(
+            calkit.hub, "get_project_name", lambda: "o/p~new~figs"
+        )
+        cli_core._tell_hub_we_pushed(["git"], [])
+        assert asked == expected
 
 
 def test_ensure_on_declared_hub(monkeypatch, tmp_dir):

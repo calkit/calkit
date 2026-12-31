@@ -141,7 +141,7 @@ def _only_invoked(
     of Calkit's takes a few tenths of a second, so this leaves out the ones
     that won't run. Anything else, e.g., ``--help`` or a misspelled command,
     keeps them all, so help and suggestions list everything.
-    decisions/calkit.yaml has a question on how much that saves.
+    dev/calkit.yaml has a question on how much that saves.
 
     The names of the group and command found are added to ``found``, as
     Calkit has them, whichever alias was used.

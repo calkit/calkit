@@ -508,9 +508,10 @@ references:
   - path: references.bib
 
 subprojects:
-  - path: decisions
+  - path: dev
     description: >-
-      Evidence behind decisions made in developing Calkit, frozen once run.
+      Evidence behind findings and decisions made in developing Calkit,
+      frozen once run.
 releases:
   one-pager-2026-v1:
     kind: publication

@@ -1645,7 +1645,7 @@ class Client:
         version, fetched by Slides from ``image_url``, keeping each one's
         place and size, or, if none is, add it to the first slide, tagged
         with a link naming ``project``, for someone to move into place.
-        Images locked to a version are left as they are.
+        Images frozen at a version are left as they are.
 
         Returns how many images were replaced, whether one was added, and
         when the presentation was then last edited.
@@ -2673,7 +2673,7 @@ def export_file(
             warn(f"Left {where} as it is: {e}")
             continue
         if component.rev is not None:
-            typer.echo(f"Left {where} as it is: locked to {component.rev}")
+            typer.echo(f"Left {where} as it is: frozen at {component.rev}")
             continue
         components.append(dict(c, path=component.path, key=component.key))
         if c["kind"] == "figure" or c["tag"] in (

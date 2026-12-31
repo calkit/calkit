@@ -2847,3 +2847,136 @@ def test_fill_keeps_edited_includes(tmp_path, monkeypatch):
     readme.write_text(text.replace("if x", "<<<<<<< ours"))
     (tmp_path / ".git/MERGE_HEAD").write_text("0" * 40 + "\n")
     assert "Six." in update()
+
+
+def test_freeze(tmp_path, monkeypatch):
+    from calkit.google_docs import get_images
+    from calkit.markdown import (
+        MarkdownParseError,
+        extract_values,
+        freeze,
+        get_frozen_figures,
+        get_shown_values,
+        pdf_inputs,
+        set_values,
+        unfreeze,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "r.json").write_text('{"a": 9, "b": 8.25, "c": "new"}')
+    then = {
+        "r.json": b'{"a": 1, "b": 2.25, "c": "old"}',
+        "figures/x.png": b"x then",
+        "other/x.png": b"other x then",
+        "figures/my plot.png": b"plot then",
+    }
+    text = (
+        "<!-- calkit values path=r.json -->\n\n"
+        "Got <!-- calkit value key=a -->1<!-- /calkit value -->, "
+        "<!-- ckvalue b format=.1f -->0<!-- /ckvalue -->, and "
+        "<!-- ckvalue path=r.json key=c -->old<!-- /ckvalue -->.\n\n"
+        "<!-- /calkit values -->\n\n"
+        "By <!-- ckrefval liu n -->5<!-- /ckrefval -->.\n\n"
+        "![X](../figures/x.png)\n\n"
+        "- ![X](../other/x.png) and ![by hand](sketch.png)\n\n"
+        "> 1. ![X](../figures/x.png)\n\n"
+        "See ![X](../figures/x.png)\n\n"
+        '  <img src="../figures/my plot.png" width="40">\n\n'
+        "`![X](../figures/x.png)`\n\n"
+        "```md\n<!-- ckvalue r.json a -->?<!-- /ckvalue -->\n"
+        "![X](../figures/x.png)\n```\n"
+    )
+    ck_info = {
+        "references": [
+            {
+                "path": "r.bib",
+                "values": {"liu": {"n": 5}},
+            }
+        ]
+    }
+    monkeypatch.setattr(
+        "calkit.references.values.get_values_by_key",
+        lambda info: {"liu": {"n": 5}} if info else {},
+    )
+    options = dict(
+        rev="v1",
+        commit_sha="967e051",
+        read=then.__getitem__,
+        is_made=lambda p: p in then,
+        ck_info=ck_info,
+    )
+    frozen = freeze(text, "docs/x.md", **options)
+    assert (frozen.n_values, frozen.n_changed_values) == (4, 1)
+    folder = "docs/img/x.md"
+    assert frozen.figures == {
+        f"{folder}/x-967e051.png": b"x then",
+        f"{folder}/x-2-967e051.png": b"other x then",
+        f"{folder}/my plot-967e051.png": b"plot then",
+    }
+    # What each was is still there, and what's in code or was made by hand
+    # is as it was
+    assert frozen.text == (
+        "<!-- calkit values path=r.json -->\n\n"
+        'Got <!-- calkit value key=a rev="v1" -->1<!-- /calkit value -->, '
+        "<!-- ckvalue b format=.1f rev=v1 -->2.2<!-- /ckvalue -->, and "
+        "<!-- ckvalue path=r.json key=c rev=v1 -->old<!-- /ckvalue -->.\n\n"
+        "<!-- /calkit values -->\n\n"
+        "By <!-- ckrefval liu n rev=v1 -->5<!-- /ckrefval -->.\n\n"
+        "<!-- ckfigure figures/x.png rev=v1 -->\n\n"
+        "![X](img/x.md/x-967e051.png)\n\n"
+        "- <!-- ckfigure other/x.png rev=v1 -->\n"
+        "  ![X](img/x.md/x-2-967e051.png) and ![by hand](sketch.png)\n\n"
+        "> 1. <!-- ckfigure figures/x.png rev=v1 -->\n"
+        ">    ![X](img/x.md/x-967e051.png)\n\n"
+        "See <!-- ckfigure figures/x.png rev=v1 -->"
+        "![X](img/x.md/x-967e051.png)\n\n"
+        '  <!-- ckfigure "figures/my plot.png" rev=v1 -->\n\n'
+        '  <img src="img/x.md/my plot-967e051.png" width="40">\n\n'
+        "`![X](../figures/x.png)`\n\n"
+        "```md\n<!-- ckvalue r.json a -->?<!-- /ckvalue -->\n"
+        "![X](../figures/x.png)\n```\n"
+    )
+    # The images are still read as images
+    assert get_images(frozen.text) == [
+        "img/x.md/x-967e051.png",
+        "img/x.md/x-2-967e051.png",
+        "sketch.png",
+        "img/x.md/x-967e051.png",
+        "img/x.md/x-967e051.png",
+        "img/x.md/my plot-967e051.png",
+    ]
+    assert {
+        k: (f.path, f.rev)
+        for k, f in get_frozen_figures(frozen.text, "docs/x.md").items()
+    } == {
+        f"{folder}/x-967e051.png": ("figures/x.png", "v1"),
+        f"{folder}/x-2-967e051.png": ("other/x.png", "v1"),
+        f"{folder}/my plot-967e051.png": ("figures/my plot.png", "v1"),
+    }
+    # They no longer follow their files, so nothing updates them, and the
+    # document doesn't depend on them
+    assert set_values(frozen.text, "docs/x.md") == (frozen.text, False)
+    assert [v.rev for v in extract_values(frozen.text, "docs/x.md")] == (
+        ["v1"] * 4
+    )
+    assert "r.json" not in pdf_inputs(frozen.text, "docs/x.md")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "x.md").write_text(frozen.text)
+    assert get_shown_values("docs/x.md", "docs/x.md", {}) == []
+    # Freezing again, even at another version, changes nothing
+    again = freeze(frozen.text, "docs/x.md", **{**options, "rev": "v2"})
+    assert (again.text, again.n_values, again.figures) == (frozen.text, 0, {})
+    # Unfreezing puts it all back, other than the value that had changed
+    undone, n_values, n_figures = unfreeze(frozen.text, "docs/x.md")
+    assert (n_values, n_figures) == (4, 5)
+    assert undone == text.replace(".1f -->0<", ".1f -->2.2<")
+    assert unfreeze(undone, "docs/x.md") == (undone, 0, 0)
+    # A commit that YAML would read as a number has to be quoted
+    bad = frozen.text.replace('rev="v1"', "rev=967e051")
+    with pytest.raises(MarkdownParseError, match="quotes around its rev"):
+        extract_values(bad, "docs/x.md")
+    # What wasn't there then can't be frozen
+    options["is_made"] = lambda p: p.startswith("figures/")
+    del then["figures/x.png"]
+    with pytest.raises(MarkdownParseError, match="Can't read 'figures/x.png'"):
+        freeze(text, "docs/x.md", **options)

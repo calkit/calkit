@@ -104,7 +104,7 @@ The same links work in [Google Slides](google-workspace.md).
 
 <!-- TODO: needs human review -->
 
-To keep a slide as it was presented,
+To freeze a slide as it was presented,
 add `rev` to a link's settings with the commit or tag it shows,
 e.g., `calkit:figures/plot.png?kind=figure&rev=v1.0`.
 Updating leaves that shape alone and says so,

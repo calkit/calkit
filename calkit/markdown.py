@@ -2944,6 +2944,7 @@ _CKVALUE_KEYWORDS = {
     "path": "source",
     "key": "key",
     "format": "format",
+    "rev": "rev",
 }
 # Both forms in one pattern, because three functions walk the markers of a
 # line and pair them positionally with what extract_values returned. Two
@@ -2989,6 +2990,9 @@ class MarkdownValue:
     # For a value quoted from a reference with ckrefval, its citation key and
     # name, since it's read from the file of them all with the two joined
     ref: tuple[str, str] | None = None
+    # The version of the project it's frozen at, if any, so its text is left
+    # as it is
+    rev: str | None = None
 
 
 def _value_attrs(attrs_text: str, path: str | None, line: int) -> dict:
@@ -3042,6 +3046,7 @@ def get_shown_values(
 ) -> list[tuple[str, str | None]]:
     """Return each value the Markdown file at *fpath* shows, as the file
     it's from and, for one quoted from a reference, its citation key.
+    Frozen ones are left out, since they don't follow their files.
 
     Read again only when the file's size or time changes, or the results
     its compact markers name do.
@@ -3054,7 +3059,8 @@ def get_shown_values(
     results = results_by_name(ck_info)
     try:
         stat = os.stat(fpath)
-        signature = [stat.st_size, stat.st_mtime_ns, results]
+        # The number is raised when what's found in the same file changes
+        signature = [2, stat.st_size, stat.st_mtime_ns, results]
     except OSError:
         return []
     try:
@@ -3073,7 +3079,11 @@ def get_shown_values(
     except Exception:
         # The build says what's wrong
         found = []
-    values = [(v.path, v.ref[0] if v.ref is not None else None) for v in found]
+    values = [
+        (v.path, v.ref[0] if v.ref is not None else None)
+        for v in found
+        if v.rev is None
+    ]
     if not isinstance(cache, dict):
         cache = {}
     cache[markdown_path] = {"signature": signature, "values": values}
@@ -3196,7 +3206,7 @@ def _ckvalue_args(
             if slot is None:
                 raise MarkdownParseError(
                     f"'ckvalue' got an unexpected argument '{name}'; it "
-                    "takes name or path, key, and format",
+                    "takes name or path, key, format, and rev",
                     path=path,
                     line=line,
                 )
@@ -3399,6 +3409,7 @@ def extract_values(
                         line=i + 1,
                         source=got["source"],
                         ref=(got["source"], got["key"]),
+                        rev=got.get("rev"),
                     )
                 )
                 continue
@@ -3420,6 +3431,7 @@ def extract_values(
                         format=_ck_format(got.get("format")),
                         line=i + 1,
                         source=got["source"],
+                        rev=got.get("rev"),
                     )
                 )
                 continue
@@ -3442,6 +3454,14 @@ def extract_values(
                     line=i + 1,
                 )
             fmt = attrs.pop("format", None)
+            rev = attrs.pop("rev", None)
+            # YAML reads some commits as numbers, e.g., 967e051
+            if rev is not None and not isinstance(rev, str):
+                raise MarkdownParseError(
+                    f"Value '{key}' needs quotes around its rev",
+                    path=path,
+                    line=i + 1,
+                )
             if attrs:
                 raise MarkdownParseError(
                     f"Value '{key}' has unrecognized attribute(s): "
@@ -3456,6 +3476,7 @@ def extract_values(
                     text=m.group("ltext"),
                     format=None if fmt is None else str(fmt),
                     line=i + 1,
+                    rev=rev,
                 )
             )
     if blocks:
@@ -3588,8 +3609,8 @@ def set_values(
     than the other way round. Results files are read as YAML or TOML by
     extension, and as JSON otherwise. A bracketed format is moved first;
     see ``heal_markers``. Returns the new text and whether anything
-    changed. A missing file or key raises
-    ``MarkdownParseError`` naming the line.
+    changed. A frozen value, i.e., one with a ``rev``, is left as it is. A
+    missing file or key raises ``MarkdownParseError`` naming the line.
     """
     import json
 
@@ -3605,7 +3626,7 @@ def set_values(
     # calkit.yaml rather than the file Calkit writes them to
     data_by_path: dict[str, Any] = dict(data or {})
     for value in values:
-        if value.path in data_by_path:
+        if value.rev is not None or value.path in data_by_path:
             continue
         fpath = os.path.join(wdir, value.path) if wdir else value.path
         if not os.path.isfile(fpath):
@@ -3636,6 +3657,9 @@ def set_values(
             )
     rendered = []
     for value in values:
+        if value.rev is not None:
+            rendered.append(value.text)
+            continue
         try:
             raw = resolve_key(data_by_path[value.path], value.key)
         except KeyError:
@@ -3785,7 +3809,9 @@ def pdf_inputs(
     )
     text, _ = heal_markers(text)
     paths = [
-        v.path for v in extract_values(text, markdown_path, results=results)
+        v.path
+        for v in extract_values(text, markdown_path, results=results)
+        if v.rev is None
     ]
     paths += get_image_paths(text, markdown_path)
     paths += included
@@ -3941,6 +3967,290 @@ def prepare_for_pdf(
         n += len(matches)
         lines[i] = bare + line[len(line.rstrip("\r\n")) :]
     return "".join(lines)
+
+
+# Freezing keeps what a document shows as it was at one version of the
+# project, with each component still saying where it's from: a value's marker
+# gets a ``rev``, and a figure is shown from a copy, below a ``ckfigure``
+# comment naming the file it's of. It's not a ``calkit`` directive, which a
+# version of Calkit that didn't know it would refuse.
+_CKFIGURE_RE = re.compile(
+    r"<!--\s*ckfigure\s+(?P<args>.*?)-->(?:[ \t>]*\r?\n)*[ \t>]*"
+)
+# What can come before a line's text, e.g., in a list or a quote
+_LINE_PREFIX_RE = re.compile(r"(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*")
+# Up to where an image's path is, inline or as HTML, and the path
+_IMAGE_SRC_RE = re.compile(
+    r"(?P<lead>!\[(?:\\.|[^\]\\])*\]\(|<img\b[^>]*?\bsrc\s*=\s*)"
+    r"(?:<(?P<angled>[^>\n]+)>|\"(?P<double>[^\"]+)\"|'(?P<single>[^']+)'"
+    r"|(?P<bare>[^()\s\"'<>]+))",
+    re.I,
+)
+
+
+@dataclass
+class FrozenFigure:
+    """A figure a document shows as it was at one version of the project."""
+
+    # From the project root
+    path: str
+    rev: str
+
+
+@dataclass
+class Frozen:
+    """A document with what it shows frozen."""
+
+    text: str
+    n_values: int = 0
+    # Those whose text wasn't what they were at that version
+    n_changed_values: int = 0
+    # The copies to write, by path from the project root
+    figures: dict[str, bytes] = field(default_factory=dict)
+
+
+def _get_image_src(m: re.Match) -> str:
+    groups = ("angled", "double", "single", "bare")
+    return str(next(m[g] for g in groups if m[g] is not None))
+
+
+def _get_code_spans(text: str) -> list[tuple[int, int]]:
+    """Where code is in Markdown text, both fenced and inline."""
+    spans = []
+    start = 0
+    lines = text.splitlines(keepends=True)
+    for line, is_fenced in zip(lines, _get_fenced(lines)):
+        if is_fenced:
+            spans.append((start, start + len(line)))
+        else:
+            # With markers masked, so backticks in one don't count
+            masked = _ANY_VALUE_RE.sub(lambda m: "x" * len(m[0]), line)
+            spans += [
+                (start + m.start(), start + m.end())
+                for m in _CODE_SPAN_RE.finditer(masked)
+            ]
+        start += len(line)
+    return spans
+
+
+def _read_ckfigure(m: re.Match) -> FrozenFigure | None:
+    args = {
+        a["key"] or "path": _unquote(a["val"] or a["pos"])
+        for a in _CKARG_RE.finditer(m["args"])
+    }
+    if set(args) != {"path", "rev"}:
+        return None
+    return FrozenFigure(**args)
+
+
+def get_frozen_figures(
+    text: str, markdown_path: str
+) -> dict[str, FrozenFigure]:
+    """The figures Markdown text shows from frozen copies, by the path of
+    the copy from the project root.
+    """
+    code = _get_code_spans(text)
+    folder = os.path.dirname(markdown_path)
+    out = {}
+    for m in _CKFIGURE_RE.finditer(text):
+        image = _IMAGE_SRC_RE.match(text, m.end())
+        figure = _read_ckfigure(m)
+        if (
+            image is None
+            or figure is None
+            or any(a <= m.start() < b for a, b in code)
+        ):
+            continue
+        shown = os.path.join(
+            folder, urllib.parse.unquote(_get_image_src(image))
+        )
+        out[Path(os.path.normpath(shown)).as_posix()] = figure
+    return out
+
+
+def freeze(
+    text: str,
+    markdown_path: str,
+    rev: str,
+    commit_sha: str,
+    read: Callable[[str], bytes],
+    is_made: Callable[[str], bool],
+    results: dict[str, str] | None = None,
+    ck_info: dict | None = None,
+) -> Frozen:
+    """Freeze the values and figures Markdown text shows that aren't
+    already, as they were at one version of the project.
+
+    ``read`` reads a project file at that version, ``is_made`` says whether
+    an image is made by the project, rather than edited in it, and
+    ``ck_info`` is ``calkit.yaml`` as it was then, which values quoted from
+    references come from. Each figure's copy is named for ``commit_sha``.
+    """
+    from calkit.questions import parse_evidence_text
+    from calkit.references.values import get_values_data
+
+    def quote(arg: str) -> str:
+        if not re.search(r"[\s\"'=]", arg):
+            return arg
+        return f"'{arg}'" if '"' in arg else f'"{arg}"'
+
+    text, _ = heal_markers(text)
+    before = extract_values(text, markdown_path, results=results)
+    data: dict[str, Any] = dict(get_values_data(ck_info or {}))
+    for value in before:
+        if value.rev is not None or value.ref or value.path in data:
+            continue
+        try:
+            data[value.path] = parse_evidence_text(
+                read(value.path).decode("utf-8"), value.path
+            )
+        except Exception as e:
+            raise MarkdownParseError(
+                f"Can't read '{value.path}' at {rev}: {e}",
+                path=markdown_path,
+                line=value.line,
+            )
+    text, _ = set_values(text, markdown_path, results=results, data=data)
+    after = extract_values(text, markdown_path, results=results)
+    out = Frozen(text)
+    out.n_values = sum(v.rev is None for v in before)
+    out.n_changed_values = sum(a.text != b.text for a, b in zip(before, after))
+    # The same markers, in the same order
+    left = iter(after)
+    lines = text.splitlines(keepends=True)
+    for i, is_fenced in enumerate(_get_fenced(lines)):
+        if is_fenced:
+            continue
+
+        def add_rev(m: re.Match) -> str:
+            if next(left).rev is not None:
+                return str(m[0])
+            group = "args" if m["ctext"] is not None else "attrs"
+            end = m.end(group) - m.start()
+            # Always quoted in the longer form, whose arguments are YAML
+            shown = quote(rev) if group == "args" else f'"{rev}"'
+            whole = str(m[0])
+            return f"{whole[:end].rstrip()} rev={shown} {whole[end:]}"
+
+        lines[i] = _ANY_VALUE_RE.sub(add_rev, lines[i])
+    text = "".join(lines)
+    # Figures are shown from copies, so the document is right wherever it's
+    # read, and stays so once the pipeline makes them again
+    code = _get_code_spans(text)
+    frozen = get_frozen_figures(text, markdown_path)
+    folder = os.path.dirname(markdown_path)
+    name = os.path.basename(markdown_path)
+    pieces = []
+    done = 0
+    for m in _IMAGE_SRC_RE.finditer(text):
+        src = _get_image_src(m)
+        if any(a <= m.start() < b for a, b in code) or not _is_local_path(src):
+            continue
+        shown = os.path.normpath(
+            os.path.join(folder, urllib.parse.unquote(src))
+        )
+        path = Path(shown).as_posix()
+        if path in frozen or path.startswith("../") or not is_made(path):
+            continue
+        stem, ext = os.path.splitext(os.path.basename(path))
+        copy = f"img/{name}/{stem}-{commit_sha}{ext}"
+        copy_path = Path(os.path.join(folder, copy)).as_posix()
+        try:
+            content = read(path)
+        except Exception as e:
+            raise MarkdownParseError(
+                f"Can't read '{path}' at {rev}: {e}",
+                path=markdown_path,
+                line=text.count("\n", 0, m.start()) + 1,
+            )
+        # Two figures can have the same name in different folders
+        n = 2
+        while out.figures.get(copy_path, content) != content:
+            copy = f"img/{name}/{stem}-{n}-{commit_sha}{ext}"
+            copy_path = Path(os.path.join(folder, copy)).as_posix()
+            n += 1
+        out.figures[copy_path] = content
+        marker = f"<!-- ckfigure {quote(path)} rev={quote(rev)} -->"
+        # On its own line before an image that starts one, in a list too,
+        # since text that starts with a comment isn't read as Markdown
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        prefix = text[line_start : m.start()]
+        gap = ""
+        if _LINE_PREFIX_RE.fullmatch(prefix):
+            gap = "\n" + re.sub(r"[^\s>]", " ", prefix)
+            # As formatters write it, other than in a list, where a blank
+            # line would space it out
+            if not prefix.strip():
+                gap = "\n" + gap
+        start = next(
+            m.start(g)
+            for g in ("angled", "double", "single", "bare")
+            if m[g] is not None
+        )
+        pieces += [
+            text[done : m.start()],
+            marker,
+            gap,
+            text[m.start() : start],
+            urllib.parse.quote(copy) if m["bare"] else copy,
+        ]
+        done = start + len(src)
+    out.text = "".join(pieces) + text[done:]
+    return out
+
+
+def unfreeze(text: str, markdown_path: str) -> tuple[str, int, int]:
+    """Undo ``freeze``, so values and figures follow the project again.
+
+    Returns the new text, and how many of each there were. The values still
+    say what they did until they're next updated.
+    """
+    n_values = 0
+    lines = text.splitlines(keepends=True)
+    for i, is_fenced in enumerate(_get_fenced(lines)):
+        if is_fenced:
+            continue
+
+        def remove_rev(m: re.Match) -> str:
+            nonlocal n_values
+            group = "args" if m["ctext"] is not None else "attrs"
+            args = list(_CKARG_RE.finditer(m[group]))
+            if not any(a["key"] == "rev" for a in args):
+                return str(m[0])
+            n_values += 1
+            kept = " ".join(a[0] for a in args if a["key"] != "rev")
+            start, end = (at - m.start() for at in m.span(group))
+            return f"{m[0][:start]} {kept} {m[0][end:]}"
+
+        lines[i] = _ANY_VALUE_RE.sub(remove_rev, lines[i])
+    text = "".join(lines)
+    code = _get_code_spans(text)
+    folder = os.path.dirname(markdown_path) or "."
+    pieces = []
+    done = n_figures = 0
+    for m in _CKFIGURE_RE.finditer(text):
+        image = _IMAGE_SRC_RE.match(text, m.end())
+        figure = _read_ckfigure(m)
+        if (
+            image is None
+            or figure is None
+            or any(a <= m.start() < b for a, b in code)
+        ):
+            continue
+        src = Path(os.path.relpath(figure.path, folder)).as_posix()
+        start = next(
+            image.start(g)
+            for g in ("angled", "double", "single", "bare")
+            if image[g] is not None
+        )
+        pieces += [
+            text[done : m.start()],
+            text[m.end() : start],
+            urllib.parse.quote(src) if image["bare"] else src,
+        ]
+        done = start + len(_get_image_src(image))
+        n_figures += 1
+    return "".join(pieces) + text[done:], n_values, n_figures
 
 
 # A fragment marks text another file can include, and an include holds a

@@ -24,6 +24,8 @@
 | [`xenv\|runenv`](#top-command-xenv-runenv)       | Execute a command in an environment.                                                                         |
 | [`shell`](#top-command-shell)                    | Open a shell with an environment activated.                                                                  |
 | [`install`](#top-command-install)                | Install a registered native dependency (e.g., pixi, uv) via its upstream installer for the current platform. |
+| [`freeze`](#top-command-freeze)                  | Keep the values and figures a document shows as they were at a commit, e.g., once it's been sent to someone. |
+| [`unfreeze`](#top-command-unfreeze)              | Let the values and figures in a document follow the project again, undoing 'calkit freeze'.                  |
 | [`xproc\|runproc`](#top-command-xproc-runproc)   | Execute a procedure.                                                                                         |
 | [`calc`](#top-command-calc)                      | Run a project's calculation.                                                                                 |
 | [`set-env-var`](#top-command-set-env-var)        | Set an environmental variable for the project in its '.env' file.                                            |
@@ -488,6 +490,52 @@ Options:
 | Option        | Type    | Required | Default | Description                                           |
 | ------------- | ------- | -------- | ------- | ----------------------------------------------------- |
 | `--yes`, `-y` | boolean | no       | False   | Skip the confirmation prompt and install immediately. |
+
+<a id="top-command-freeze"></a>
+
+### `calkit freeze`
+
+Keep the values and figures a document shows as they were at a commit, e.g., once it's been sent to someone.
+
+Each still says where it came from, and at which commit. Values are left alone by 'calkit run', and figures are shown from copies saved beside the document. The text can still be edited and synced. Ones already frozen are left as they are; undo it with 'calkit unfreeze'.
+
+Usage:
+
+```text
+calkit freeze [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description    |
+| -------- | ---- | -------- | ------- | -------------- |
+| `path`   | str  | yes      |         | Markdown file. |
+
+Options:
+
+| Option  | Type | Required | Default | Description                                                                    |
+| ------- | ---- | -------- | ------- | ------------------------------------------------------------------------------ |
+| `--rev` | str  | no       |         | Commit or tag to show values and figures from. Defaults to the current commit. |
+
+<a id="top-command-unfreeze"></a>
+
+### `calkit unfreeze`
+
+Let the values and figures in a document follow the project again, undoing 'calkit freeze'.
+
+Values are updated the next time the pipeline runs, or with 'calkit update markdown'. The figures' copies are kept.
+
+Usage:
+
+```text
+calkit unfreeze PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description    |
+| -------- | ---- | -------- | ------- | -------------- |
+| `path`   | str  | yes      |         | Markdown file. |
 
 <a id="top-command-xproc-runproc"></a>
 

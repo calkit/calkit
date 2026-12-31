@@ -416,6 +416,51 @@ A marker written with its format in brackets, as LaTeX's `\ckvalue[.4f]`
 takes one, e.g., `<!-- ckvalue[.4f] metrics rms -->`, has the format moved
 after the key whenever its value is updated.
 
+## Freezing what a document shows
+
+<!-- TODO: needs human review -->
+
+Once a document has been sent to someone, e.g., as a report,
+its values and figures should stay as they were
+while the pipeline keeps running:
+
+```sh
+calkit freeze docs/report.md --rev v1.0
+```
+
+shows each as it was at a commit or tag, by default the current commit,
+and keeps saying where it came from:
+
+```md
+The RMS is <!-- ckvalue metrics rms .4f rev=v1.0 -->0.2933<!-- /ckvalue -->.
+
+<!-- ckfigure figures/power.png rev=v1.0 -->
+
+![Power](img/report.md/power-1a2b3c4.png)
+```
+
+- A frozen value is left as it is when values are updated,
+  and doesn't make the document out of date.
+- A frozen figure is shown from a copy saved beside the document,
+  so it's right wherever the document is read.
+  Images the project neither makes nor imports are left alone.
+- The text can still be edited,
+  and synced with [Google Docs](../google-workspace.md#freezing-a-document).
+- What's added later isn't frozen until `calkit freeze` is run again,
+  which leaves what's already frozen as it is.
+- Text [included from other files](#including-text-from-other-files)
+  can't be frozen yet.
+
+`calkit unfreeze docs/report.md` lets them follow the project again.
+
+"Frozen" means the same everywhere in Calkit:
+kept as it is, whatever it came from does since,
+e.g., a [stage](index.md) with `frozen: true` isn't rerun.
+A `rev` says which version a component is frozen at,
+as in [PowerPoint](../powerpoint.md#including-project-components).
+A lock file is something else:
+it records the exact versions an environment resolved to.
+
 ## Including text from other files
 
 <!-- TODO: needs human review -->

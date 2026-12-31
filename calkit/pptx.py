@@ -912,7 +912,7 @@ def update_components(
     project has an owner and name, links to it are rewritten to name it as
     it is now, e.g., in a fork, with its hub, so they still lead to it from
     a copy kept elsewhere, and it's recorded as the project the deck was
-    updated in. Shapes locked to a version are left as they are. Raises
+    updated in. Shapes frozen at a version are left as they are. Raises
     ``ValueError`` before writing anything if a shape can't be filled, or if
     the deck is from another project, whose files can have the same paths,
     unless it's to ``relink`` it.
@@ -998,7 +998,7 @@ def get_linked_components(
 ) -> list[Component]:
     """The figures, values, and tables a deck's shapes are linked to, in
     the order they're shown, each once, or none if it can't be read, leaving
-    out ones locked to a version, which don't follow their files.
+    out ones frozen at a version, which don't follow their files.
 
     Read again only when the deck's size or time changes, since the
     pipeline asks before every run and status check.

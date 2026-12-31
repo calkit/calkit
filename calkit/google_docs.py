@@ -1340,6 +1340,26 @@ def _write_images_like(markdown: str, other: str) -> str:
     )
 
 
+def rename_images(markdown: str, names: Mapping[str, str]) -> str:
+    """Give images other paths, by the ones they have, relative to the
+    file.
+    """
+
+    def rename(m: re.Match) -> str:
+        group = "quoted" if m.groupdict().get("quoted") else "src"
+        name = names.get(_get_image_name(m[group]))
+        if name is None:
+            return str(m[0])
+        start, end = (at - m.start() for at in m.span(group))
+        if group == "src" and re.search(r"[\s()]", name):
+            name = f"<{name}>"
+        return f"{m[0][:start]}{name}{m[0][end:]}"
+
+    for regex in (_IMAGE_RE, _HTML_IMAGE_RE):
+        markdown = regex.sub(rename, markdown)
+    return markdown
+
+
 def name_images(markdown: str, names: Sequence[str]) -> str:
     """Name each of an export's images, in order, once its data is taken
     out.

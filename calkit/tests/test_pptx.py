@@ -617,13 +617,13 @@ def test_projects(tmp_path: Path) -> None:
     pres.save()
     with pytest.raises(ValueError, match="another project"):
         update_components(str(deck), project_dir=str(tmp_path))
-    # One locked to a version is left as it is, link included, whichever
+    # One frozen at a version is left as it is, link included, whichever
     # project it's to, and isn't something the deck depends on
-    locked = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure&rev=v1"
+    frozen = "calkit://calkit.io/bob/other/figures/plot.png?kind=figure&rev=v1"
     pres = Presentation(str(filled_deck))
     pres.get_linked_shapes(local=pres.get_local_projects(str(tmp_path)))[
         0
-    ].set_tag(locked)
+    ].set_tag(frozen)
     pres.save(str(deck))
     Image.new("RGB", (600, 200), "blue").save(tmp_path / "figures/plot.png")
     before = Presentation(str(deck)).parts
@@ -634,7 +634,7 @@ def test_projects(tmp_path: Path) -> None:
     )
     pres = Presentation(str(deck))
     assert pres.parts == before
-    assert read_links(deck)[0] == locked
+    assert read_links(deck)[0] == frozen
     assert [
         c.path for c in get_linked_components("deck.pptx", str(tmp_path))
     ] == ["results/stats.json", "results/cases.csv"]

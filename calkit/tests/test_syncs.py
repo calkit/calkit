@@ -1675,3 +1675,88 @@ def test_status_overleaf(tmp_path, monkeypatch):
     config.overleaf_session = None
     set_checked_long_ago()
     assert "calkit overleaf login" in get_status()[2]
+
+
+def test_sync_google_docs_frozen(hub):
+    """What's frozen isn't sent again once the pipeline makes it again, but
+    text still syncs.
+    """
+
+    def read_bytes(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    with open("calkit.yaml", "a") as f:
+        f.write(
+            "environments:\n  _: {kind: system}\n"
+            "pipeline:\n  stages:\n    plot:\n      kind: command\n"
+            "      environment: _system\n"
+            "      command: echo\n      outputs:\n"
+            "        - {path: figures/power.png, storage: git}\n"
+            "        - {path: results.json, storage: git}\n"
+        )
+    power = make_image("figures/power.png")
+    with open("results.json", "w") as f:
+        f.write('{"n": 30}')
+    subprocess.run(["dvc", "init", "-q"], check=True)
+    git("add", ".")
+    git("commit", "-qm", "Add results")
+    run("new", "google-docs-sync", URL, PATH)
+    write(
+        read()
+        + "\nFound <!-- ckvalue results.json n -->30<!-- /ckvalue -->.\n\n"
+        "![Power](../figures/power.png)\n"
+    )
+    run("sync", "all", "--allow-stale", PATH)
+    assert "Found 30." in hub.doc.to_markdown()
+    sent = git("rev-parse", "--short", "HEAD")
+    revision = hub.doc.revision
+    # The pipeline runs again
+    newer = make_image("figures/power.png", "yellow")
+    assert newer != power
+    with open("results.json", "w") as f:
+        f.write('{"n": 40}')
+    git("commit", "-qam", "Run again")
+    assert "edited here" in run("status", "-c", "syncs")
+    # Frozen, there's nothing to send, though the figure is another file
+    out = run("freeze", PATH, "--rev", sent)
+    assert f"Froze 1 value(s) and 1 figure(s) in {PATH} at {sent}" in out
+    copy_path = f"docs/img/methods.md/power-{sent}.png"
+    assert read_bytes(copy_path) == power
+    assert f"<!-- ckfigure figures/power.png rev={sent} -->\n\n![Power](" in (
+        read()
+    )
+    assert "edited here" not in run("status", "-c", "syncs")
+    run("sync")
+    run("update", "markdown", PATH)
+    assert f"rev={sent} -->30<!-- /ckvalue -->" in read()
+    assert hub.doc.revision == revision
+    assert git("ls-files", copy_path) == copy_path
+    assert not git("status", "--porcelain")
+    # Text still goes both ways
+    write(read().replace("The end.", "The very end."))
+    hub.doc.blocks[1].chars += [(c, {}) for c in " More."]
+    hub.doc.revision += 1
+    run("sync")
+    assert "One two three. More." in read()
+    assert "The very end." in hub.doc.to_markdown()
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [power]
+    # Replacing the figure there doesn't change the copy, which would no
+    # longer be what it says it is
+    hub.doc.get_shown_images()[0]["data"] = make_image("x.png", "green")
+    os.remove("x.png")
+    hub.doc.revision += 1
+    assert "is being put back" in " ".join(run("sync").split())
+    assert read_bytes(copy_path) == power
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [power]
+    # Unfrozen, it's what the project has now
+    assert "Unfroze 1 value(s) and 1 figure(s)" in run("unfreeze", PATH)
+    run("update", "markdown", PATH)
+    run("sync", "all", "--allow-stale", PATH)
+    assert "Found 40." in hub.doc.to_markdown()
+    assert [i["data"] for i in hub.doc.get_shown_images()] == [newer]
+    # Only what can be frozen is
+    assert "not a commit or tag" in run(
+        "freeze", PATH, "--rev", "nope", exit_code=1
+    )
+    assert "Only Markdown" in run("freeze", "calkit.yaml", exit_code=1)

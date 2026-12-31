@@ -80,6 +80,7 @@ from app.git import (
     GIT_FETCH_TIMEOUT,
     expire_shared_read_clone,
     get_default_branch,
+    get_path_at_ref,
     get_repo,
 )
 from app.models import Project, Todo, TodoReply, User
@@ -807,9 +808,11 @@ def post_project_suggestion_file(
         session.refresh(todo)
     where = str(todo.repo)
     in_fork = where != upstream
-    repo_path = posixpath.join((project.path or "").strip("/"), path).lstrip(
-        "/"
+    # Where the project is on its branch, which may be from before it moved
+    folder = get_path_at_ref(
+        project, repo, state.head_sha if state.exists else req.base
     )
+    repo_path = posixpath.join((folder or "").strip("/"), path).lstrip("/")
     url_path = quote_path(repo_path)
     existing = github.call_api(
         "GET",

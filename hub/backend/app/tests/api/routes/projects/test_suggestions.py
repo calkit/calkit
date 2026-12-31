@@ -240,6 +240,13 @@ def test_suggestions(
     fake.installed[gh] = "all"
     repo = MagicMock()
     repo.git.ls_remote.return_value = "m1\trefs/heads/main"
+    # The commits its folder was looked up at
+    looked_up: list[str] = []
+
+    def get_path_at_ref(project: Project, repo: Any, ref: str) -> str:
+        looked_up.append(ref)
+        return str(project.path)
+
     todos = f"/projects/{owner.account.name}/{project.name}/todos"
     base = f"{todos}/suggestions"
     m = "app.api.routes.projects.suggestions"
@@ -252,6 +259,7 @@ def test_suggestions(
         patch("app.api.routes.projects.todos.settings", settings),
         patch(f"{m}.get_repo", return_value=repo),
         patch(f"{m}.get_default_branch", return_value="main"),
+        patch(f"{m}.get_path_at_ref", get_path_at_ref),
         patch("app.github.get_app_write_token", return_value="app-token"),
         patch("app.github.create_app_token", return_value="app-jwt"),
         patch(f"{m}.users.get_github_token", return_value=f"{gh}-token"),
@@ -325,6 +333,7 @@ def test_suggestions(
         assert state["exists"] and state["head_sha"] == "c1"
         assert state["fork"] is None and state["pr_number"] is None
         assert fake.files[(upstream, branch, "sub/paper/a.qmd")] == "Hi\n"
+        assert looked_up == ["m1"]
         assert fake.commits[0]["message"] == "Edit paper/a.qmd"
         # Credited by their GitHub no-reply address, not the email they
         # signed in with, which may be private there

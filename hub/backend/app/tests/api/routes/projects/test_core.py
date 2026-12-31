@@ -45,6 +45,7 @@ from app.models.core import (
     Account,
     ContentsItem,
     ProjectAccessLink,
+    ProjectFormerLocation,
     ProjectPartAccess,
     UserProjectAccess,
 )
@@ -386,6 +387,7 @@ def _make_fake_blob(path: str) -> SimpleNamespace:
 
 def test_get_project_figures_paginates(client: TestClient) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -471,6 +473,7 @@ def test_get_project_figures_search_content_and_single(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -576,6 +579,7 @@ def test_get_project_figures_autodetects_deeply_nested(
 ) -> None:
     """Figures inside a 'figures' dir at any depth must be auto-detected."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -673,6 +677,7 @@ def test_get_project_figures_autodetects_dvc_stored(
 ) -> None:
     """Figures stored with DVC (in dvc_lock_outs) must be auto-detected."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -759,6 +764,7 @@ def test_get_project_figures_dvc_no_duplicates_with_git(
 ) -> None:
     """A figure tracked in both git tree and DVC lock outs must appear once."""
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -834,6 +840,7 @@ def test_get_project_figures_autodetects_dvc_pointer_files(
     checked and added as a figure if it passes the extension/directory filter.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -926,6 +933,7 @@ def test_get_project_figures_dvc_pointer_no_duplicates_with_dvc_lock(
     corresponding .dvc blob in the git tree must not produce a duplicate.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000001",
         owner_account_name="test-owner",
@@ -999,7 +1007,7 @@ def test_get_project_pipeline_reads_at_ref(client: TestClient) -> None:
     the working tree would silently return the default branch's pipeline.
     The endpoint must therefore read through get_repo_tree_for_ref.
     """
-    fake_project = SimpleNamespace(path=None)
+    fake_project = SimpleNamespace(path=None, former_locations=[])
     fake_repo = SimpleNamespace()
 
     files = {
@@ -1146,6 +1154,7 @@ def _get_declared_at_ref(
     with their ``contents``.
     """
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -2236,6 +2245,7 @@ def test_get_project_results_autodetects_and_reads_ref(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000002",
         owner_account_name="test-owner",
@@ -4762,6 +4772,7 @@ def test_get_project_notebooks_finds_marimo_notebook(
         patch(
             "app.api.routes.projects.core.app.projects.get_project",
             return_value=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="test-owner",
                 address="test-project",
@@ -4820,6 +4831,7 @@ def test_get_project_notebooks_respects_ref(
             patch(
                 "app.api.routes.projects.core.app.projects.get_project",
                 return_value=SimpleNamespace(
+                    former_locations=[],
                     path=None,
                     owner_account_name="test-owner",
                     address="test-project",
@@ -4851,6 +4863,7 @@ def test_get_project_tables_declares_detects_and_resolves(
     client: TestClient,
 ) -> None:
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id="00000000-0000-0000-0000-000000000003",
         owner_account_name="test-owner",
@@ -5707,6 +5720,7 @@ def test_tables_listing_skips_evidence_at_another_ref() -> None:
         tables = _build_tables(
             session=MagicMock(),
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="someone",
                 address="proj",
@@ -5836,6 +5850,7 @@ def test_figures_listing_skips_map_paths_copies(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -5903,6 +5918,7 @@ def test_figures_listing_includes_images_with_origins(tmp_path) -> None:
     ):
         ctx = _discover_figures(
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -5946,6 +5962,7 @@ def test_tables_listing_skips_map_paths_copies(tmp_path) -> None:
         tables = _build_tables(
             session=MagicMock(),
             project=SimpleNamespace(
+                former_locations=[],
                 path=None,
                 owner_account_name="o",
                 address="p",
@@ -7440,7 +7457,12 @@ def test_get_project_environments_stays_inside_repo(
         "climb": {"kind": "uv", "path": "../secret.txt"},
     }
     fake_project = SimpleNamespace(
-        path=None, owner_account_name="o", address="p", name="p", file_locks=[]
+        former_locations=[],
+        path=None,
+        owner_account_name="o",
+        address="p",
+        name="p",
+        file_locks=[],
     )
     fake_repo = SimpleNamespace(working_dir=str(repo_dir))
     with (
@@ -8602,6 +8624,7 @@ def test_project_storage_follows_project(
 def test_make_comment_issue_footer() -> None:
     project = SimpleNamespace(
         github_repo="someone/repo",
+        former_locations=[],
         path="paper-project",
         owner_account_name="someone",
         name="paper",
@@ -8649,6 +8672,149 @@ def test_make_comment_issue_footer() -> None:
     )
     assert footer.startswith("<!-- calkit-comment\n")
     assert "rev:" not in footer
+
+
+def test_moved_projects_at_old_refs(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    from app.api.routes.projects.releases import _hash_share_token
+
+    root, headers = _make_owner_with_project(db, client)
+    owner_name = root.owner_account_name
+    repo_dir = tmp_path / "repo"
+    repo = git.Repo.init(repo_dir)
+    repo.git.config(["user.name", "CI Test"])
+    repo.git.config(["user.email", "ci-test@example.com"])
+    git.Repo.init(tmp_path / "origin.git", bare=True)
+    repo.create_remote("origin", str(tmp_path / "origin.git"))
+
+    def set_subprojects(*paths: str) -> None:
+        text = "name: root\ntitle: Root\nsubprojects:\n"
+        text += "".join(f"  - path: {p}\n" for p in paths)
+        (repo_dir / "calkit.yaml").write_text(text)
+
+    def write(folder: str, who: str) -> None:
+        # Named after its folder, whichever project that has
+        (repo_dir / folder).mkdir(exist_ok=True)
+        for name, text in {
+            "calkit.yaml": (
+                f"name: {folder}\ntitle: Paper {who}\npipeline:\n  stages:\n"
+                "    build:\n      kind: latex\n"
+                "      target_path: paper.tex\n      environment: tex\n"
+            ),
+            "paper.tex": f"\\documentclass{{article}}\n{who} text\n",
+            f"{who}.py": f"print('{who}')\n",
+            "dvc.yaml": f"stages:\n  stage-{who}:\n    cmd: echo {who}\n",
+        }.items():
+            (repo_dir / folder / name).write_text(text)
+
+    def push() -> str:
+        repo.git.add(["-A"])
+        repo.git.commit(["-m", "Change"])
+        repo.git.push(["origin", "HEAD"])
+        projects_module.sync_repo_projects(session=db, project=root, repo=repo)
+        db.expire_all()
+        return repo.head.commit.hexsha
+
+    def get_id(name: str) -> uuid.UUID:
+        project = projects_module.find_project(
+            db, owner_name, f"{root.address}~{name}", former=False
+        )
+        assert project is not None
+        return project.id
+
+    set_subprojects("exp-1", "exp-2")
+    write("exp-1", "ppp")
+    write("exp-2", "qqq")
+    first_sha = push()
+    repo.git.push(["origin", "HEAD:refs/heads/draft"])
+    p_id, q_id = get_id("exp-1"), get_id("exp-2")
+    release = Release(
+        project_id=p_id,
+        created_by_user_id=root.owner_account.user_id,
+        name="v1",
+        kind="publication",
+        path="paper.tex",
+        git_rev=first_sha,
+        public=False,
+    )
+    db.add(release)
+    db.flush()
+    token = uuid.uuid4().hex
+    db.add(
+        ReleaseShareToken(
+            release_id=release.id,
+            created_by_user_id=root.owner_account.user_id,
+            token_hash=_hash_share_token(token),
+            permission="view",
+        )
+    )
+    db.commit()
+    base = f"/projects/{owner_name}/{root.address}"
+    core = "app.api.routes.projects"
+
+    def get(path: str, **params: str) -> dict[str, Any]:
+        resp = client.get(f"{base}~{path}", params=params, headers=headers)
+        assert resp.status_code == 200, resp.text
+        return dict(resp.json())
+
+    def get_text(data: dict[str, Any]) -> str:
+        return base64.b64decode(data["content"]).decode()
+
+    with (
+        patch(f"{core}.core.get_repo", return_value=repo),
+        patch(f"{core}.releases.get_repo", return_value=repo),
+        patch(f"{core}.latex_comments.get_repo", return_value=repo),
+    ):
+        # Statuses and diagrams are cached by address, which changes hands
+        assert "stage-qqq" in get("exp-2/pipeline", ref=first_sha)["mermaid"]
+        # One moved out of its folder, then the other into it
+        repo.git.mv("exp-2", "exp-3")
+        set_subprojects("exp-1", "exp-3")
+        write("exp-3", "qqq")
+        push()
+        repo.git.mv("exp-1", "exp-2")
+        set_subprojects("exp-2", "exp-3")
+        write("exp-2", "ppp")
+        push()
+        assert get_id("exp-2") == p_id and get_id("exp-3") == q_id
+        for name, who in [("exp-2", "ppp"), ("exp-3", "qqq")]:
+            for ref in ("HEAD", first_sha, "origin/draft"):
+                data = get(f"{name}/contents/paper.tex", ref=ref)
+                assert f"{who} text" in get_text(data)
+                data = get(f"{name}/pipeline", ref=ref)
+                assert list(data["dvc_stages"]) == [f"stage-{who}"]
+                assert set(data["stage_statuses"]) == {f"stage-{who}"}
+                assert f"stage-{who}" in data["mermaid"]
+        # What was released of it is what's shared
+        resp = client.get(
+            f"{base}~exp-2/releases/v1/content", params={"token": token}
+        )
+        assert resp.status_code == 200, resp.text
+        assert "ppp text" in get_text(resp.json())
+        # A comment on a branch from before goes in its folder there
+        resp = client.post(
+            f"{base}~exp-2/latex-comments",
+            json={"path": "paper.pdf", "ref": "draft", "comment": "Why?"},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        repo.git.fetch("origin")
+        changed = repo.git.diff(["--name-only", first_sha, "origin/draft"])
+        assert changed == "exp-1/paper.tex"
+    # One that's no longer a subproject isn't found through its old
+    # superproject, whose storage that address is taken to be
+    assert client.get(f"{base}~exp-1", headers=headers).status_code == 200
+    p = db.get_one(Project, p_id)
+    p.superproject_id = p.subproject_name = None
+    p.name = f"own-{uuid.uuid4().hex[:8]}"
+    db.add(p)
+    db.commit()
+    assert client.get(f"{base}~exp-1", headers=headers).status_code == 404
+    db.delete(release)
+    for project_id in (p_id, q_id, root.id):
+        db.delete(db.get_one(Project, project_id))
+    db.commit()
 
 
 def test_imported_files_follow_source_access(
@@ -8971,6 +9137,24 @@ def test_delete_subproject_storage(client: TestClient, db: Session) -> None:
             assert delete_objects.called == deleted
             db.expire_all()
             assert (db.get(Project, nested_id) is None) == (status_code == 200)
+    # One renamed is read at its old address, but not deleted there
+    renamed = add_nested("new-name", "new-name")
+    db.add(
+        ProjectFormerLocation(
+            project_id=renamed.id,
+            superproject_id=project.id,
+            subproject_name="old-name",
+            path="old-name",
+        )
+    )
+    db.commit()
+    url = f"/projects/{owner_name}/{project.name}~old-name"
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == f"{project.name}~new-name"
+    assert response.json()["former_paths"] == ["old-name"]
+    response = client.delete(url, headers=headers)
+    assert response.status_code == 404, response.text
     # Taking it off the hub without its files only takes owning the project
     nested_id = add_nested("solver", None).id
     response = client.delete(f"/projects/{nested_id}", headers=headers)

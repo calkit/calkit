@@ -460,6 +460,7 @@ class _StubProject:
         self.is_public = True
         self.id = None
         self.path: str | None = None
+        self.former_locations: list[object] = []
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):
@@ -1776,6 +1777,7 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_github_name="o",
         address="p",

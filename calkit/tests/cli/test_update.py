@@ -902,7 +902,9 @@ def test_update_hub_creates_repo(tmp_dir, tmp_path_factory, monkeypatch):
     login_allowed: list[bool] = []
     # The API each lookup of the user would have gone to
     apis_asked: list[str] = []
-    monkeypatch.delenv("CALKIT_HUB", raising=False)
+    # Naming a hub sets it for the process, so it's set here, to nothing,
+    # for it to be put back afterwards
+    monkeypatch.setenv("CALKIT_HUB", "")
 
     def get(path, params=None, allow_login=True, **kwargs):
         if path == "/user":
@@ -1781,6 +1783,9 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     def git(*args, cwd="."):
         return subprocess.check_output(["git", *args], cwd=cwd, text=True)
 
+    # Naming a hub sets it for the process, so it's set here, to nothing,
+    # for it to be put back afterwards
+    monkeypatch.setenv("CALKIT_HUB", "")
     posted: list[dict] = []
     on_hub: list[dict] = []
     taken: set[str] = set()

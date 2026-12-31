@@ -4,6 +4,8 @@ import {
   getImportSource,
   detectReference,
   getGithubPath,
+  getPathInProject,
+  getRepoProject,
   getGithubPullNumber,
   getGithubRepo,
   getOverleafProjectId,
@@ -48,6 +50,53 @@ describe("getGithubPath", () => {
     expect(
       getGithubPath("https://github.com/calkit/calkit/issues/12"),
     ).toBeNull();
+    // As the repo names it, whatever the URL had to encode
+    expect(
+      getGithubPath("https://github.com/o/r/tree/main/my%20project/caf%C3%A9"),
+    ).toBe("my project/café");
+    expect(getGithubPath("https://github.com/o/r/blob/main/100%.txt")).toBe(
+      "100%.txt",
+    );
+  });
+});
+
+describe("getRepoProject", () => {
+  test("selects the project whose folder holds the path", () => {
+    const root: { name: string; path?: string } = { name: "lab" };
+    const example = { name: "example", path: "examples/a" };
+    const nested = { name: "nested", path: "examples/a/sub" };
+    const other = { name: "other", path: "examples/ab" };
+    // Whatever order the hub lists them in, e.g., newest first
+    const projects = [other, nested, example, root];
+    expect(getRepoProject(projects, null)).toBe(root);
+    expect(getRepoProject(projects, "docs/index.md")).toBe(root);
+    expect(getRepoProject(projects, "examples")).toBe(root);
+    expect(getRepoProject(projects, "examples/a")).toBe(example);
+    expect(getRepoProject(projects, "examples/a/fig.png")).toBe(example);
+    expect(getRepoProject(projects, "examples/a/sub/x.csv")).toBe(nested);
+    expect(getRepoProject(projects, "examples/ab/x.csv")).toBe(other);
+    // With none at the root, the shallowest stands in outside every folder
+    expect(getRepoProject([nested, example], null)).toBe(example);
+    expect(getRepoProject([nested, example], "docs")).toBe(example);
+    expect(getRepoProject([], "docs")).toBeNull();
+    // A hub that doesn't say where projects are lists one per repo
+    expect(getRepoProject([root], "figures")).toBe(root);
+  });
+});
+
+describe("getPathInProject", () => {
+  test("gives a repo path from the project's folder", () => {
+    const example = { path: "examples/a" };
+    expect(getPathInProject({}, null)).toBe("");
+    expect(getPathInProject({ path: null }, "figures/a.png")).toBe(
+      "figures/a.png",
+    );
+    expect(getPathInProject(example, "examples/a/figures")).toBe("figures");
+    expect(getPathInProject(example, "examples/a")).toBe("");
+    // Outside its folder, where its files don't belong
+    expect(getPathInProject(example, "docs")).toBeNull();
+    expect(getPathInProject(example, "examples/ab")).toBeNull();
+    expect(getPathInProject(example, null)).toBeNull();
   });
 });
 

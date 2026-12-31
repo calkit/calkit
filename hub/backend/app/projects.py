@@ -766,7 +766,8 @@ def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
         try:
             names = tree.listdir(dirname or None)
         except HTTPException:
-            # A symlink out of the project, which the tree won't list
+            # A symlink out of the project, which the tree won't list, or a
+            # project whose folder isn't on the default branch yet
             return found
         for name in names:
             path = os.path.join(dirname, name) if dirname else name

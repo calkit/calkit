@@ -2468,7 +2468,17 @@ class WorkingTree(RepoTree):
         # out as `..`, and a listing names what's there
         if fpath is None or (path and not self.is_safe_symlink(path)):
             raise HTTPException(404)
-        return os.listdir(fpath)
+        try:
+            return os.listdir(fpath)
+        except FileNotFoundError:
+            # A project can be on the hub before its folder is on the default
+            # branch, e.g., one added in a pull request, for its storage
+            raise HTTPException(
+                404,
+                f"Folder '{path}' not found"
+                if path
+                else "Project folder not found on default branch",
+            )
 
 
 _ODB_LOCK_ATTR = "_calkit_odb_lock"

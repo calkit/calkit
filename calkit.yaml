@@ -68,8 +68,7 @@ questions:
       Can Calkit convert LaTeX to docx and back again without losing
       information, e.g., in math, or comments?
     answer:
-      if same and pdf_same and eq_docx == eq_src and inline_docx == inline_src and threads_docx == threads_src:
-        >-
+      if same and pdf_same and eq_docx == eq_src and inline_docx == inline_src and threads_docx == threads_src: >-
         Yes, for the LaTeX/Word example: exported to Word and merged back
         with no edits, its source comes back byte for byte and builds the
         same PDF, and all {eq_src} display equation rows, {inline_src}
@@ -408,6 +407,15 @@ pipeline:
         - training/caltech-2026/starter-paper.zip
         - training/caltech-2026/starter-analysis.zip
 
+    export-caltech-2026-slides:
+      kind: google-slides-export
+      inputs:
+        - docs/tutorials/img/overleaf-connection-diagram.png
+      outputs:
+        - training/caltech-2026/slides.pdf
+        - training/caltech-2026/slides.pptx
+      url:
+        https://docs.google.com/presentation/d/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ/edit
 figures:
   - path: docs/img/latex-word-round-trip.png
     title: LaTeX to Word and back
@@ -537,3 +545,7 @@ releases:
     date: "2026-10-21"
     internal: true
     stored_path: .calkit/releases/one-pager-2026-v1/calkit-main-one-pager-2026-v1.pdf
+presentations:
+  - path: training/caltech-2026/slides.pdf
+    title: 2027-01 Caltech Calkit Overleaf
+    kind: slides

@@ -104,6 +104,85 @@ export function getOverleafProjectId(url: string): string | null {
   return parts[1];
 }
 
+export type GoogleFileKind =
+  | "document"
+  | "presentation"
+  | "spreadsheet"
+  | "drawing";
+
+export interface GoogleFileRef {
+  id: string;
+  kind: GoogleFileKind;
+  /** The slide a presentation's URL names, i.e., the one on screen. */
+  slideId: string | null;
+}
+
+// Each kind of file by the part of its URL naming its app
+const GOOGLE_FILE_KINDS: Record<string, GoogleFileKind> = {
+  document: "document",
+  presentation: "presentation",
+  spreadsheets: "spreadsheet",
+  drawings: "drawing",
+};
+
+/**
+ * The Google Workspace file a docs.google.com URL opens in its editor, if
+ * it's one Calkit can export.
+ */
+export function getGoogleFileRef(url: string): GoogleFileRef | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname !== "docs.google.com") {
+    return null;
+  }
+  // Which signed-in account it's opened with can sit before the ID, e.g.,
+  // /u/1/, and a published copy's ID follows /d/e/, which the length rules
+  // out. Other views of it, e.g., /present and /preview, aren't its editor.
+  const match = parsed.pathname.match(
+    /^\/(document|presentation|spreadsheets|drawings)(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]{20,})(?:\/(?:edit|view)?)?$/,
+  );
+  if (!match) {
+    return null;
+  }
+  const slide = parsed.hash.match(/slide=id\.([A-Za-z0-9_-]+)/);
+  return {
+    id: match[2],
+    kind: GOOGLE_FILE_KINDS[match[1]],
+    slideId: slide ? slide[1] : null,
+  };
+}
+
+/**
+ * Where a Google Workspace file is exported to in a project unless someone
+ * says otherwise, from its title, e.g., 'figures/setup-diagram.png' for a
+ * drawing.
+ */
+export function suggestGoogleExportPath(
+  kind: GoogleFileKind,
+  title: string,
+): string {
+  const defaults: Record<GoogleFileKind, [string, string]> = {
+    presentation: ["slides", ".pdf"],
+    drawing: ["figures", ".png"],
+    document: ["docs", ".pdf"],
+    spreadsheet: ["data", ".csv"],
+  };
+  const slug = title
+    // The tab's title ends with its app, e.g., ' - Google Slides'
+    .replace(/ - Google (Docs|Slides|Sheets|Drawings)$/, "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const [folder, extension] = defaults[kind];
+  return `${folder}/${slug || kind}${extension}`;
+}
+
 export interface DetectedReference {
   doi: string | null;
   arxivId: string | null;

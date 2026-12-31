@@ -39,6 +39,7 @@
   },
   "permissions": ["storage", "tabs", "scripting", "activeTab", "cookies"],
   "optional_permissions": ["nativeMessaging"],
+  "optional_host_permissions": ["https://docs.google.com/*"],
   "host_permissions": [
     "https://api.calkit.io/*",
     "https://api.staging.calkit.io/*",

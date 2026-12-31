@@ -10,6 +10,7 @@ const entry = process.env.CONTENT_ENTRY;
 // Where each one's source is, by the name it's built to
 const sources: Record<string, string> = {
   github: "src/github/index.ts",
+  google: "src/google/index.ts",
   overleaf: "src/overleaf/index.ts",
   "overleaf-editor": "src/overleaf/editor.ts",
   references: "src/references/index.ts",

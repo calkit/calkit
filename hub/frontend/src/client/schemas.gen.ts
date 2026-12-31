@@ -5639,6 +5639,120 @@ export const GoogleFileSchema = {
   title: "GoogleFile",
 } as const
 
+export const GoogleFileExportStageSchema = {
+  properties: {
+    name: {
+      type: "string",
+      title: "Name",
+    },
+    kind: {
+      type: "string",
+      title: "Kind",
+    },
+    outputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Outputs",
+    },
+    frozen: {
+      type: "boolean",
+      title: "Frozen",
+      default: false,
+    },
+  },
+  type: "object",
+  required: ["name", "kind", "outputs"],
+  title: "GoogleFileExportStage",
+} as const
+
+export const GoogleFileProjectSchema = {
+  properties: {
+    owner_name: {
+      type: "string",
+      title: "Owner Name",
+    },
+    project_name: {
+      type: "string",
+      title: "Project Name",
+    },
+    title: {
+      type: "string",
+      title: "Title",
+    },
+    stages: {
+      items: {
+        $ref: "#/components/schemas/GoogleFileExportStage",
+      },
+      type: "array",
+      title: "Stages",
+    },
+    recorded_modified_time: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Recorded Modified Time",
+    },
+    components: {
+      items: {
+        $ref: "#/components/schemas/ArtifactComponent",
+      },
+      type: "array",
+      title: "Components",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["owner_name", "project_name", "title", "stages"],
+  title: "GoogleFileProject",
+  description:
+    "A project a Google Workspace file is linked to, with the stages\nexporting it, when it was last edited as the project recorded it, and\nthe project components its last export found in it.",
+} as const
+
+export const GoogleFileStagePostSchema = {
+  properties: {
+    outputs: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Outputs",
+    },
+    stage_name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Stage Name",
+    },
+    presentation_kind: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["slides", "poster"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Presentation Kind",
+    },
+  },
+  type: "object",
+  required: ["outputs"],
+  title: "GoogleFileStagePost",
+} as const
+
 export const GooglePickerSchema = {
   properties: {
     access_token: {

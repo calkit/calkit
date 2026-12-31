@@ -40,6 +40,9 @@ import type {
   TextDiff,
   FiguresPage,
   GithubRepo,
+  GoogleFile,
+  GoogleFileExportStage,
+  GoogleFileProject,
   ExportStage,
   ImportUpdate,
   PipelineRun,
@@ -858,6 +861,21 @@ async function handle(
           body: { path: message.path, notes: message.notes },
         },
       );
+    case "google.fileProjects":
+      return request<GoogleFileProject[]>(
+        `/user/google/files/${encodeURIComponent(message.fileId)}/projects`,
+      );
+    case "google.projectFile":
+      return request<GoogleFile>(
+        `${projectPath(message.owner, message.project)}/google/files/` +
+          encodeURIComponent(message.fileId),
+      );
+    case "google.addFile":
+      return request<GoogleFileExportStage>(
+        `${projectPath(message.owner, message.project)}/google/files/` +
+          `${encodeURIComponent(message.fileId)}/stages`,
+        { method: "POST", body: { outputs: message.outputs } },
+      );
     case "local.status":
       return getLocalStatus();
     case "local.openProject":
@@ -1056,6 +1074,63 @@ chrome.runtime.onInstalled.addListener((details) => {
   })();
 });
 
+/**
+ * Put the Google Workspace script in docs.google.com once someone allows
+ * the extension there from its options, and take it out when they stop.
+ *
+ * It's registered here rather than listed in the manifest, since a new
+ * site there turns the extension off for everyone who has it until they
+ * accept it. Chrome forgets registered scripts when the extension
+ * updates, so this also runs each time the worker starts.
+ */
+async function syncGoogleScript(): Promise<void> {
+  const permitted = await chrome.permissions.contains({
+    origins: GOOGLE_ORIGINS,
+  });
+  const registered = (
+    await chrome.scripting.getRegisteredContentScripts({
+      ids: [GOOGLE_SCRIPT_ID],
+    })
+  ).length;
+  if (permitted && !registered) {
+    await chrome.scripting.registerContentScripts([
+      {
+        id: GOOGLE_SCRIPT_ID,
+        matches: GOOGLE_MATCHES,
+        js: ["content/google.js"],
+        runAt: "document_idle",
+      },
+    ]);
+    // Tabs already open get it too, rather than needing a refresh
+    for (const tab of await chrome.tabs.query({ url: GOOGLE_MATCHES })) {
+      if (tab.id !== undefined) {
+        await chrome.scripting
+          .executeScript({
+            target: { tabId: tab.id },
+            files: ["content/google.js"],
+          })
+          .catch(() => undefined);
+      }
+    }
+  } else if (!permitted && registered) {
+    await chrome.scripting.unregisterContentScripts({
+      ids: [GOOGLE_SCRIPT_ID],
+    });
+  }
+}
+
+const GOOGLE_SCRIPT_ID = "google";
+const GOOGLE_ORIGINS = ["https://docs.google.com/*"];
+const GOOGLE_MATCHES = [
+  "https://docs.google.com/document/*",
+  "https://docs.google.com/presentation/*",
+  "https://docs.google.com/spreadsheets/*",
+  "https://docs.google.com/drawings/*",
+];
+chrome.permissions.onAdded.addListener(() => void syncGoogleScript());
+chrome.permissions.onRemoved.addListener(() => void syncGoogleScript());
+void syncGoogleScript().catch(() => undefined);
+
 // Back from the reload the options page asks for once the extension may
 // reach Calkit on this machine, to the same page it was, e.g., the one
 // for connecting
@@ -1123,7 +1198,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // any page the extension touches.
 // Only the two single-page apps need this; everywhere else a URL change
 // comes with a document load that starts the content script afresh.
-const SPA_HOSTS = ["github.com", "www.overleaf.com", "overleaf.com"];
+const SPA_HOSTS = [
+  "github.com",
+  "www.overleaf.com",
+  "overleaf.com",
+  "docs.google.com",
+];
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (!changeInfo.url) {

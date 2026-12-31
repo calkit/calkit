@@ -54,6 +54,24 @@ files to GitHub's own file listing**, badged as DVC, since GitHub can only show
 the `.dvc` pointer files. Clicking one opens it: image preview or download,
 straight from the project's DVC storage.
 
+### Google Docs, Slides, Sheets, and Drawings
+
+<!-- TODO: needs human review -->
+
+Off until turned on under **Google Workspace** in the extension's options,
+since it needs access to docs.google.com.
+Once on, a button in the corner of a file names the project it's in.
+Its panel lists the files it's exported to there, the stage that exports
+it, the project's figures, values, and tables it shows,
+and whether it's been edited since the project last recorded it.
+
+A file that isn't in the active project can be added to it,
+which adds the stage that exports it,
+so the pipeline exports it on its next run.
+The hub can only open a file made with Calkit or selected for it in
+Calkit's Google file picker, so the panel links to the picker for one the
+hub can't open.
+
 ### References
 
 On a journal, publisher, or preprint page, the extension reads the page's
@@ -179,6 +197,8 @@ src/overleaf/          Content script for Overleaf, one module per part of
                        behind a figure or value beside it
 src/github/            Content script for GitHub (pr, repo-home), and
                        viewer/, the page for a DVC-tracked artifact or diff
+src/google/            Content script for Google Docs, Slides, Sheets, and
+                       Drawings
 src/references/        Content script for publisher and preprint pages
 src/core/              Shared by all of them: hub config, storage, API
                        client, page detection, UI
@@ -224,3 +244,7 @@ this extension:
   would do without doing it.
 - `GET /projects?github_repo=owner/repo` looks a project up by its GitHub repo.
 - `GET /user/references/search` finds a reference across named projects.
+- `GET /user/google/files/{file_id}/projects` lists the projects a Google
+  Workspace file is linked to, with what each exports it to.
+- `POST /projects/{owner}/{project}/google/files/{file_id}/stages` adds a
+  Google Workspace file to a project, with the stage that exports it.

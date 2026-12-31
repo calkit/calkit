@@ -705,6 +705,9 @@ export function textInput(options: {
 const CORNER_OFFSETS: Record<string, { right: string; bottom: string }> = {
   // Cambridge Core's feedback tab occupies the corner
   "www.cambridge.org": { right: "16px", bottom: "96px" },
+  // Google's side panel and its toggle are down the right edge, and Sheets
+  // has its tabs along the bottom
+  "docs.google.com": { right: "72px", bottom: "52px" },
 };
 
 export function launcherPosition(): { right: string; bottom: string } {
@@ -714,4 +717,52 @@ export function launcherPosition(): { right: string; bottom: string } {
       bottom: "16px",
     }
   );
+}
+
+export interface Launcher {
+  setLabel: (label: string, tone: "neutral" | "match" | "none") => void;
+}
+
+/**
+ * Mount the button in a page's corner that opens a panel, which says what
+ * Calkit knows about the page before it's clicked.
+ */
+export function mountLauncher(id: string, onClick: () => void): Launcher {
+  document.getElementById(id)?.remove();
+  const host = el("div", { attrs: { id } });
+  Object.assign(host.style, {
+    position: "fixed",
+    ...launcherPosition(),
+    zIndex: "2147482999",
+  });
+  const root = host.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = `
+    button {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica,
+        Arial, sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+      background: #718096;
+      border: 0;
+      border-radius: 999px;
+      padding: 8px 14px;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    }
+    button.match { background: #009688; }
+    button.none { background: #718096; }
+    button:hover { filter: brightness(1.1); }
+  `;
+  const button = el("button", { text: "Calkit" });
+  button.addEventListener("click", onClick);
+  root.append(style, button);
+  document.body.append(host);
+  return {
+    setLabel: (label, tone) => {
+      button.textContent = label;
+      button.className = tone === "neutral" ? "" : tone;
+    },
+  };
 }

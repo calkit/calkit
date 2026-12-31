@@ -1496,6 +1496,13 @@ def test_cli_files(tmp_dir, monkeypatch):
     # Only the stages asked about are checked, e.g., those a run can reach
     decks[other]["modified_time"] = "t4"
     assert record_edit_times(ck_info, stage_names={"export-poster"}) == []
+    # Nor is a frozen stage's file, which an edit doesn't rerun
+    stages = ck_info["pipeline"]["stages"]
+    frozen = {"export-talk": stages["export-talk"] | {"frozen": True}}
+    assert (
+        record_edit_times(ck_info | {"pipeline": {"stages": stages | frozen}})
+        == []
+    )
     # A quick check, e.g., in calkit status, skips files checked recently
     decks[other]["modified_time"] = "t5"
     assert record_edit_times(ck_info, quick=True) == []
@@ -1925,11 +1932,16 @@ def test_cli_files(tmp_dir, monkeypatch):
         with pytest.raises(RuntimeError, match="may also block Calkit"):
             get_file_response("get", pid)
     assert len([e for e in echoed if "may also block Calkit" in e]) == 1
-    # Without anyone here to select it, the 404 is raised
+    # Without anyone here to select it, the 404 is raised, saying where to
     opened.clear()
     monkeypatch.setattr("calkit.core.is_tty", lambda: False)
-    with pytest.raises(requests.HTTPError):
+    with pytest.raises(requests.HTTPError) as e:
         get_file_response("get", pid)
+    assert str(e.value) == (
+        "404: Not Found; select the file for Calkit at "
+        f"http://hub/settings?tab=connected-accounts&select_google={pid}"
+    )
+    assert e.value.response.status_code == 404
     assert not opened
 
     # Checking for edits before running connects Google for someone at a
@@ -2658,6 +2670,38 @@ def test_import_docs(tmp_dir, monkeypatch):
     repo = calkit.git.get_repo()
     assert repo.head.commit.message.strip() == "Export docs/m.md"
     assert set(repo.head.commit.stats.files) == {"docs/m.md", "dvc.lock"}
+    # A presentation's record of what it shows is committed with its export
+    pid = "1PrEsEnTaTiOnIdDdDdDdD"
+    deck_url = f"https://docs.google.com/presentation/d/{pid}/edit"
+    deck = {
+        "id": pid,
+        "title": "Talk",
+        "kind": "presentation",
+        "url": deck_url,
+    }
+    components_path = gs.get_components_path(pid)
+
+    def run_deck_stage(targets, single_item):
+        with open("talk.pdf", "wb") as f:
+            f.write(b"%PDF")
+        gs.write_components(components_path, [])
+        with open("dvc.lock", "a") as f:
+            f.write("# Ran deck\n")
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            calkit.hub,
+            "get",
+            lambda path, **kw: deck | {"modified_time": "t1"},
+        )
+        m.setattr("calkit.cli.main.core.run", run_deck_stage)
+        res = runner.invoke(
+            import_app, ["google-slides", deck_url, "-o", "talk.pdf"]
+        )
+    assert res.exit_code == 0, res.output
+    assert repo.head.commit.message.strip() == "Export talk.pdf"
+    assert components_path in repo.head.commit.stats.files
+    assert not repo.git.status("--porcelain")
     # Someone's uncommitted changes to the pipeline's files are left alone
     with open("dvc.lock", "a") as f:
         f.write("# Mine\n")

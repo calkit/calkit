@@ -44,15 +44,19 @@ import { SiJupyter } from "react-icons/si"
 import { TiFlowMerge } from "react-icons/ti"
 import { MachinesService, ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
-import { isRunGoing, useProjectPipelineRuns } from "../../hooks/useProject"
+import useProject, {
+  isRunGoing,
+  useProjectPipelineRuns,
+} from "../../hooks/useProject"
 import Tooltip from "./Tooltip"
 
 export interface ProjectNavItem {
   icon: IconType
   title: string
   path: string
-  // Hidden from the sidebar and command palette when logged out.
-  requiresLogin?: boolean
+  // Hidden from the sidebar and command palette for those who only have
+  // access because the project is public
+  requiresMembership?: boolean
   // Under More in the sidebar, since few people look at it
   more?: boolean
   // Indented under the item above, being a view of it, e.g., Publications
@@ -91,7 +95,8 @@ export const projectNavItems: ProjectNavItem[] = [
     icon: FiUsers,
     title: "Collaborators",
     path: "/collaborators",
-    requiresLogin: true,
+    requiresMembership: true,
+    more: true,
   },
   { icon: FiTag, title: "Releases", path: "/releases", more: true },
   { icon: FiHardDrive, title: "Software", path: "/software", more: true },
@@ -100,14 +105,14 @@ export const projectNavItems: ProjectNavItem[] = [
     icon: FiServer,
     title: "Workspaces",
     path: "/workspaces",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
   {
     icon: FiSettings,
     title: "Settings",
     path: "/settings",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
 ]
@@ -130,6 +135,8 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
     strict: false,
   }) as any
   const currentRef: string | undefined = layoutSearch?.ref
+  const { projectRequest } = useProject(accountName, projectName)
+  const isMember = Boolean(projectRequest.data?.current_user_is_member)
   // Colors the Workspaces icon green when one of the user's machines is
   // online with a workspace for this project, and says when the pipeline is
   // running on one. Same key as the Workspaces and pipeline pages, so they
@@ -193,11 +200,11 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   }, [onMorePage])
   const lineColor = useColorModeValue("gray.300", "gray.600")
   const renderItem = (
-    { icon, title, path, requiresLogin, nested }: ProjectNavItem,
+    { icon, title, path, requiresMembership, nested }: ProjectNavItem,
     index: number,
     items: ProjectNavItem[],
   ) => {
-    if (requiresLogin && !user) {
+    if (requiresMembership && !isMember) {
       return null
     }
 

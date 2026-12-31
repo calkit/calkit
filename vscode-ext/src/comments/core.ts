@@ -171,7 +171,7 @@ export function getThreadRange(
       endChar: lineEnd(last),
     };
   }
-  if (thread.highlight) {
+  if (thread.highlight && !thread.highlight.detached) {
     const { text, occ } = thread.highlight;
     const found =
       findHighlight(lines, anchor.line, anchor.end_line, text, occ) ??

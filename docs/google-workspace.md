@@ -304,9 +304,10 @@ with buttons to open it in Google Docs and to sync it.
   as `<!-- COMMENT ... -->` blocks above what they're about,
   unless `--no-comments` is used.
   Comments and replies written in the file aren't sent to Google Docs yet.
-  Google Docs stops showing a comment once the text it's on is gone.
-  If an edit made in the file did that,
-  the sync says so and the comment stays in the file.
+  A comment whose text is gone from the document, whichever side removed it,
+  goes to the top of the file, with any replies,
+  until it's resolved in Google Docs.
+  Its `highlight` says what it was on, with `detached: true`.
 - If a sync would change text in the document that wasn't changed in the
   file, it stops with an error instead.
 - [Values](pipeline/markdown.md#values) the pipeline fills in are sent as

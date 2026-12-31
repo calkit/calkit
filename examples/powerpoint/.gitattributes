@@ -1,3 +1,6 @@
 # >>> calkit generated files (managed by calkit) >>>
 /.calkit/** text eol=lf
+# Copies of the project's own files, e.g., PDFs, are kept as is
+/.calkit/frozen/** -text
+/.calkit/releases/** -text
 # <<< calkit generated files <<<

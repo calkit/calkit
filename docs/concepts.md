@@ -137,12 +137,13 @@ e.g., `calkit run paper`.
 ### Includes
 
 An include should always show the latest version of its source,
+unless it's locked to one,
 and an edit to it in the document is lost the next time it's refreshed.
 That happens along with the document it's in,
 so there's nothing to run for each one.
 `calkit run` refreshes documents in the project,
 and `calkit sync` refreshes copies kept elsewhere,
-except in Google Slides:
+except in PowerPoint and Google Slides:
 
 - **Images in Markdown** point to their files,
   so they're current as soon as the stage that makes them has run.
@@ -161,6 +162,12 @@ except in Google Slides:
   In Google Docs, that includes figures from the pipeline.
 - **Figures, values, and tables in Google Slides** are replaced by the stage
   that exports the presentation, so by `calkit run`.
+- **Figures, values, and tables in [PowerPoint](powerpoint.md)** are current
+  in the PDF `calkit run` exports.
+  The deck itself is updated with `calkit office update-pptx`,
+  while it's closed in PowerPoint.
+  One can be locked to a commit or tag,
+  e.g., to keep a slide as it was presented.
 
 ### Syncs
 

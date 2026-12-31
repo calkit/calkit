@@ -35,7 +35,7 @@ we can focus on three rules:
    However, it's usually a good idea to exclude notebook output from
    Git commits.
    This can be done by installing `nbstripout` and running
-   `nbstripout --install` in the project directory.
+   `nbstripout --install --keep-id` in the project directory.
    Note that the notebooks Calkit generates as pipeline outputs (those under
    `.calkit/notebooks`) are exempted from stripping automatically when the
    pipeline is compiled, since their outputs are the pipeline's results and
@@ -258,7 +258,7 @@ A value is saved right after its cell runs,
 so if a later cell changes the variable,
 you still get the value from that cell.
 Values go in a JSON file for the notebook, e.g.,
-`.calkit/notebooks/outputs/fit.ipynb/values.json`.
+`.calkit/notebooks/outputs/fit-rates.ipynb/values.json`.
 Figures and tables go wherever their paths say.
 They're all outputs of the stage,
 so the pipeline knows when they're out of date.

@@ -23,7 +23,7 @@ questions:
         key: r_squared_quadratic
         name: r2
       - kind: publication
-        path: paper/paper.pdf
+        path: paper/main.pdf
         section: "3.2"
         label: sec:scaling
 ```

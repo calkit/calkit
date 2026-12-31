@@ -1,11 +1,5 @@
 # Converting an existing project to a Calkit project
 
-!!! note
-
-    This tutorial requires Calkit version 0.19.0 or above.
-    If the output of `calkit --version` shows a lower version,
-    run `pip install --upgrade calkit` or `calkit upgrade` to upgrade.
-
 In this tutorial we're going to convert an existing project
 into a Calkit project,
 assuming we've never done anything like this before.
@@ -20,7 +14,7 @@ as possible with reasonable defaults.
 Before we get started,
 make sure that Calkit is installed,
 you have an account on [calkit.io](https://calkit.io),
-and have [set a token in your local config](../hub/index.md).
+and have logged in with [`calkit hub login`](../hub/index.md).
 
 The basic steps we'll take here are:
 
@@ -117,6 +111,7 @@ You can work on materials in other tools,
 but if so,
 the files should always be downloaded back to the main project folder.
 
+<!-- prettier-ignore -->
 !!! tip
 
     Don't be afraid to repeat yourself a few times in code.
@@ -229,17 +224,20 @@ We could add these with either `git add` or `dvc add`,
 or we can let Calkit decide which makes the most sense depending
 on the file type and size.
 
+<!-- TODO: needs human review -->
+
 If you're a Mac user, you'll notice the `.DS_Store` file,
 which is not something we want to keep in version control.
-We can ignore that file with `calkit ignore .DS_Store`.
-When you run `calkit status` again, you'll notice that file is no longer
-in the list of untracked files, which is exactly what we want.
+We don't need to do anything about it:
+`calkit add` and `calkit save` automatically ignore files like this,
+e.g., `.DS_Store`, `.env`, and `.pyc` files,
+rather than adding them.
 You can use `calkit ignore` with any other files or folders you want to keep
 out of version control, but keep in mind that when something is not in
 version control,
 it's not available to collaborators,
 and won't be present
-in another copy of the project repo elsewhere, e.g., on a different computer.
+in another copy of the project repo elsewhere, e.g., on a different machine.
 
 Now let's go through our untracked folders one by one and start adding them
 to the repo.
@@ -289,6 +287,14 @@ Adding pubs/2025-aps-dfd-slides/slides.pdf to DVC per its extension
  create mode 100644 pubs/2025-aps-dfd-slides/.gitignore
  create mode 100644 pubs/2025-aps-dfd-slides/slides.pdf.dvc
 ```
+
+<!-- TODO: needs human review -->
+
+Once you're comfortable with where things go,
+there's a quicker way to add everything at once:
+`calkit save -a --dry-run` shows what would be added where,
+and what would be ignored,
+and `calkit save -a` adds, commits, and pushes it all in one step.
 
 If you want to manually control whether a target is tracked with Git or DVC,
 you can use the `--to=git` or `--to=dvc` option.
@@ -340,23 +346,29 @@ and used automatically by Calkit.
 
 ### Create computational environments
 
+<!-- TODO: needs human review -->
+
 This project uses Python scripts,
 so we'll first want to define an environment in which these will run.
-If we want to use Conda (and it's installed), we can call:
+A [uv](https://docs.astral.sh/uv/) environment is a good default choice,
+so we can call:
 
 ```sh
-calkit new conda-env --name py pandas matplotlib
+calkit new uv-env --name py pandas matplotlib
 ```
+
+<!-- TODO: needs human review -->
 
 In the command above we're specifying two packages to exist in the environment,
 `pandas` and `matplotlib`.
 However, you may have many more than this.
 You can add them to the command or add them to the resulting
 environment definition file
-(`environment.yml` by default for Conda environments) later.
-If you prefer Python's built-in `venv` module to manage your environment,
-you can replace `conda-env` with `venv`,
-and similarly, if you prefer `uv`, you can replace it with `uv-venv`.
+(`pyproject.toml` for a uv environment) later.
+If you prefer Conda, you can replace `uv-env` with `conda-env`,
+which defines the environment in an `environment.yml` file,
+and if you'd rather keep a `requirements.txt` file,
+you can replace it with `uv-venv` or `venv`.
 
 After an environment is created,
 it will be stored in the `environments` section of the `calkit.yaml` file.
@@ -373,23 +385,24 @@ you can create other types of environments.
 The main goal is to ensure that all processes are run in one if possible.
 See the [environments documentation](../environments.md) for more information.
 
+<!-- TODO: needs human review -->
+
 The project also compiles some LaTeX documents.
-We can create a Docker environment called `tex` for these with:
+We can create a [TeX Live environment](../environments.md#tex-live)
+called `tex` for these with:
 
 ```sh
-calkit new docker-env --name tex --image ghcr.io/calkit/latex:0.1.8
+calkit new texlive-env
 ```
 
-This environment uses Calkit's LaTeX Docker image,
-which requires [Docker](https://docker.com) to be installed,
-but will not require a separate LaTeX distribution to be installed.
-The image includes the packages most documents use,
-and any others will be installed into the project automatically
-the first time the document is built
+<!-- TODO: needs human review -->
+
+This environment doesn't require Docker
+or a LaTeX distribution installed on your machine.
+Calkit downloads the TeX Live packages it needs,
+and when a document uses a package the environment doesn't have yet,
+Calkit adds it automatically the first time the document is built
 (see [Packages](../latex.md#packages)).
-You can also use any other TeX Live image, e.g., one from
-[this list](https://hub.docker.com/r/texlive/texlive/tags),
-though missing packages won't be installed automatically.
 
 ### Add pipeline stages
 
@@ -438,7 +451,7 @@ Next, create a stage for plotting:
 calkit new python-script-stage \
     --name plot \
     --environment py \
-    --script scripts/plot.py \
+    --script-path scripts/plot.py \
     --input data/processed \
     --input data/raw \
     --output figures
@@ -461,6 +474,23 @@ calkit new latex-stage \
     --target pubs/2025-article-1/paper.tex \
     --input figures
 ```
+
+<!-- TODO: needs human review -->
+
+<!-- prettier-ignore -->
+!!! tip
+
+    Instead of writing out each stage by hand,
+    you can run a script or document with
+    [`calkit xr`](../pipeline/index.md#automatic-stage-and-environment-detection),
+    e.g., `calkit xr scripts/process.py`.
+    It detects the kind of stage, which environment to use
+    (creating one if necessary),
+    and the inputs and outputs,
+    and if it runs successfully, adds the stage to the pipeline.
+    Check the result in `calkit.yaml`,
+    since inputs and outputs built up at run time, e.g., in a loop,
+    may need to be added by hand.
 
 If you have other kinds of stages, e.g., MATLAB, R, or shell scripts to run,
 see the output of `calkit new --help` for information on how to
@@ -498,7 +528,7 @@ to learn more about why this is important.
 Note that when they are ready for public consumption,
 we can create a "release" that will archive these materials
 to a service like
-Figshare, Zenodo, or OSF, and give them a
+Zenodo or CaltechDATA, and give them a
 digital object identifier (DOI) for citation and traceability.
 It's a good idea to create a release of the project before submitting
 a journal article and to cite it therein,
@@ -550,10 +580,6 @@ publications:
     kind: journal-article
     title: This is the title of the paper
     stage: build-article-1
-  - path: pubs/thesis/thesis.pdf
-    kind: phd-thesis
-    title: This is the title of the thesis
-    stage: build-thesis
 
 presentations:
   - path: pubs/2025-aps-dfd-slides/slides.pdf

@@ -1,5 +1,12 @@
 # Calculations
 
+<!-- TODO: needs human review -->
+
+<!-- prettier-ignore -->
+!!! warning "Experimental"
+    Calculations are experimental,
+    so how they're defined may change in a future release.
+
 One of the primary purposes doing research is to create knowledge that
 makes it possible to calculate predictions in order to make decisions.
 Calkit makes it possible to define such calculations for a project.

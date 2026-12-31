@@ -173,18 +173,40 @@ Note that we could also go back and add `--out-type=dataset` to the
 which will similarly add that dataset to our project metadata
 for searchability and reuse.
 
+<!-- TODO: needs human review -->
+
+Once the notebook is part of the project pipeline,
+there's also a way to save a figure from a cell without
+writing any code to save it;
+see [saving cell outputs](#saving-cell-outputs-without-extra-code) below.
+
 ## Running the pipeline outside the notebook
 
-To incorporate the notebook into the project pipeline in `calkit.yaml`,
-e.g., if it's called `notebook.ipynb`, it can be added like:
+<!-- TODO: needs human review -->
+
+To incorporate the notebook into the project pipeline,
+e.g., if it's called `notebook.ipynb`,
+the quickest way is to call:
+
+```sh
+calkit xr notebook.ipynb
+```
+
+<!-- TODO: needs human review -->
+
+This runs the notebook and, if it succeeds, adds a stage for it to
+`calkit.yaml`,
+detecting the packages it imports and creating an environment if necessary.
+To use an existing environment, e.g., `main`,
+add `-e main`, or use `calkit new jupyter-notebook-stage`.
+Either way, the result in `calkit.yaml` looks something like:
 
 ```yaml
 # In calkit.yaml
 environments:
   main:
-    kind: venv # Use python's built in venv module
-    path: requirements.txt
-    prefix: .venv
+    kind: uv
+    path: pyproject.toml
 pipeline:
   stages:
     run-notebook:
@@ -199,6 +221,51 @@ and any cached cell stages will not be rerun,
 but their outputs will make there way back into the notebook.
 Lastly, an HTML version of the notebook will be exported and versioned
 with DVC (though the storage location is configurable).
+
+<!-- TODO: needs human review -->
+
+## Saving cell outputs without extra code
+
+Now that the notebook runs as a pipeline stage,
+Calkit can save a figure, table, or value a cell makes
+each time the stage runs,
+so the cell doesn't need any code to write it to a file.
+In VS Code or JupyterLab,
+click **Save as Calkit Output** in the cell's toolbar,
+or from the command line, call `calkit nb add-output`
+with the cell's ID, e.g.:
+
+```sh
+calkit nb add-output notebook.ipynb figure --cell-id 8b77d0aa \
+    --variable-name fig --output-path figures/plot.png
+```
+
+<!-- TODO: needs human review -->
+
+This adds the output to the stage's `cell_outputs` in `calkit.yaml`:
+
+```yaml
+pipeline:
+  stages:
+    run-notebook:
+      kind: jupyter-notebook
+      notebook_path: notebook.ipynb
+      environment: main
+      html_storage: dvc
+      cell_outputs:
+        - kind: figure
+          cell_id: 8b77d0aa
+          variable_name: fig
+          output_path: figures/plot.png
+```
+
+<!-- TODO: needs human review -->
+
+The next `calkit run` saves `figures/plot.png` from that cell.
+Saving a Plotly figure as an image still requires `kaleido`
+to be installed.
+See [notebooks](../notebooks.md) for more on the kinds of outputs
+that can be saved and how to use them in documents.
 
 ## Further exploration
 

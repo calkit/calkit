@@ -674,20 +674,23 @@ non-zero.
 Installing is always opt-in: nothing runs without a yes at the prompt
 or `--yes` on the command line.
 
-<!-- TODO: needs human review: gh, make, and Office rows -->
+<!-- TODO: needs human review: gh, make, Office, rig, typst, bun,
+LibreOffice, and Pandoc rows -->
 
 Apps currently in the registry:
 
 | Name                          | Installer                                                                                                                           |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `pixi`                        | `curl -fsSL https://pixi.sh/install.sh \| sh` on Unix, `winget` on Windows                                                          |
-| `uv`                          | `curl -LsSf https://astral.sh/uv/install.sh \| sh`                                                                                  |
+| `uv`                          | `curl -LsSf https://astral.sh/uv/install.sh \| sh` on Unix, upstream PowerShell script on Windows                                   |
+| `rig`                         | upstream script on Unix, upstream PowerShell script on Windows                                                                      |
 | `rustup`, `cargo`             | upstream `rustup` script on Unix, `winget` on Windows                                                                               |
 | `juliaup`, `julia`            | upstream `juliaup` script on Unix, `winget` on Windows                                                                              |
 | `nix`                         | [Determinate Systems installer](https://install.determinate.systems) on Unix; WSL2-only on Windows                                  |
 | `conda`, `mamba`              | [Miniforge](https://conda-forge.org/miniforge/) in batch mode, into `~/miniforge3`                                                  |
-| `git`                         | Homebrew on macOS, `winget` on Windows                                                                                              |
+| `git`                         | `xcode-select --install` on macOS, `winget` on Windows                                                                              |
 | `gh`                          | Homebrew on macOS, `pixi global install gh` on Linux, `winget` on Windows                                                           |
+| `typst`                       | Homebrew on macOS, `pixi global install typst` on Linux, `winget` on Windows                                                        |
 | `bk`                          | Buildkite's tap on macOS, the release binary into `~/.local/bin` on Linux, `winget` on Windows; also `calkit install buildkite-cli` |
 | `make`                        | `winget` on Windows; comes with the developer tools elsewhere                                                                       |
 | `docker`                      | Homebrew cask on macOS, `get.docker.com` on Linux, `winget` on Windows, enabling Virtual Machine Platform first if needed           |
@@ -695,7 +698,10 @@ Apps currently in the registry:
 | `code`                        | VS Code's own download on macOS, `winget` on Windows; also `calkit install vscode`                                                  |
 | `R`, `Rscript`                | Homebrew cask on macOS, `winget` on Windows                                                                                         |
 | `word`, `excel`, `powerpoint` | Homebrew cask on macOS; Microsoft 365 Apps, with all three, from `winget` on Windows                                                |
+| `pandoc`                      | Homebrew on macOS, `winget` on Windows                                                                                              |
 | `node`, `npm`, `npx`          | Homebrew on macOS, [nvm](https://github.com/nvm-sh/nvm) on Linux, `winget` on Windows; also `calkit install nodejs`                 |
+| `bun`                         | upstream script on Unix, upstream PowerShell script on Windows                                                                      |
+| `libreoffice`, `soffice`      | Homebrew cask on macOS, Writer and Math from `apt-get` or `dnf` on Linux, `winget` on Windows                                       |
 | `claude`                      | upstream script; then adds Calkit's plugin                                                                                          |
 | `codex`                       | upstream script; then adds Calkit's plugin                                                                                          |
 | `opencode`                    | upstream script on Unix; then adds Calkit's plugin                                                                                  |
@@ -703,7 +709,7 @@ Apps currently in the registry:
 | `choco`                       | the upstream Chocolatey script in an elevated shell, Windows only                                                                   |
 
 Run `calkit list installers` for the live list.
-On Linux, Git, VS Code, and R come from the system package manager,
+On Linux, Git, VS Code, R, and Pandoc come from the system package manager,
 so those entries print what to run rather than guessing which one.
 
 <!-- TODO: needs human review -->
@@ -722,7 +728,7 @@ doesn't have it.
 The install enables Virtual Machine Platform if it isn't already,
 from an elevated shell, after which Windows needs a restart.
 
-Some entries depend on another, e.g., Git on macOS is installed with
+Some entries depend on another, e.g., R on macOS is installed with
 Homebrew.
 Those prerequisites are prompted for first, one at a time,
 so saying yes to one thing never silently installs another.
@@ -918,8 +924,10 @@ and is only asked for on a terminal.
 ## Ordering and the requirement flow
 
 Within a single `calkit run` or `calkit check reqs`, Calkit processes
-requirements in five phases regardless of the order they appear in
+requirements in this order regardless of the order they appear in
 `calkit.yaml`:
+
+<!-- TODO: needs human review: matlab and aws-credentials items -->
 
 1. **machine properties**: First, because a machine too small to run
    the project at all should say so before anything is installed on it.
@@ -929,9 +937,13 @@ requirements in five phases regardless of the order they appear in
    any setup step that runs inside one of those environments. Missing
    apps with a `setup_command` or a registered installer trigger the
    auto-install prompt here.
-4. **`font`**: Installed for the user from the project's files.
-5. **`setup`**: Last, since `check_command` typically wraps
+4. **`matlab`**: The MATLAB on `PATH`, with the release and products
+   the requirement names.
+5. **`font`**: Installed for the user from the project's files.
+6. **`setup`**: After those, since `check_command` typically wraps
    `calkit xenv` and depends on both apps and env vars.
+7. **`aws-credentials`**: Last, since they need the AWS CLI and may be
+   set up by a `setup` step.
 
 This ordering means a single fresh-clone `calkit run` can prompt for
 secrets, install `pixi`, build the environment, and authenticate the

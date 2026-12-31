@@ -180,6 +180,8 @@ reference as usual, wherever the citation belongs:
 | -------------- | ------------------------------------------------------------- |
 | LaTeX          | `\ckrefval[.2f]{liu2025}{noise-sigma}`                        |
 | Quarto         | `{{< ckrefval liu2025 noise-sigma .2f >}}`                    |
+| MyST           | `` {ckrefval}`liu2025 noise-sigma .2f` ``                     |
+| Typst          | `#ckrefval("liu2025", "noise-sigma", format: ".2f")`          |
 | Markdown stage | `<!-- ckrefval liu2025 noise-sigma .2f --><!-- /ckrefval -->` |
 
 The format is optional, and works as it does for
@@ -214,8 +216,8 @@ See the problems with `calkit check repro -c refvals`, and the numbers with
 
 ### Where the PDFs come from
 
-PDFs are never stored in the project, since most papers can't be
-redistributed.
+Downloaded PDFs are never committed to the project, since most papers can't
+be redistributed.
 Calkit looks for each reference's PDF in this order:
 
 1. The file the collection's `files` names for the key, a map of citation

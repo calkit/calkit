@@ -50,3 +50,218 @@ product, it should have a pointer back to its project of origin.
 This allows it to have proper attribution, to be checked for staleness,
 brought back up to date, and so it can be put back into context
 to be fully understood.
+
+<!-- TODO: needs human review -->
+
+## Using things in multiple places
+
+The same figure, value, or text is often needed in more than one place,
+e.g., a paper, a talk, and a document shared with collaborators.
+What brings a file up to date depends on where it comes from
+and how it's connected to others.
+To tell which of these something is, ask where it can be edited.
+
+A file comes from one of three places:
+
+|             | Where to edit it                  | Examples                                                                  | Bring up to date with                                          |
+| ----------- | --------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Written** | The file itself                   | A script, a paper's text                                                  | Nothing                                                        |
+| **Stage**   | What it's made from               | A script's figure, a paper's PDF                                          | `calkit run`                                                   |
+| **Import**  | The original, outside the project | A script from another repo, a dataset, a Google Drawing exported to a PNG | `calkit sync import <path>`, or `calkit run` for a Google file |
+
+Wherever it comes from, it can be connected to others in two ways:
+
+|             | Where to edit it             | What it does                                  | Examples                                                        | Bring up to date with                               |
+| ----------- | ---------------------------- | --------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------- |
+| **Include** | Its source, not the document | Shows a figure, table, or value in a document | `\ckfigure` in LaTeX, an image in Markdown, a value on a slide  | Whatever updates the document, usually `calkit run` |
+| **Sync**    | Either copy                  | Keeps two copies of a file the same           | A paper on Overleaf, a Markdown file and a Google Docs document | `calkit sync`                                       |
+
+In short, `calkit run` updates what's in the project,
+`calkit sync` updates copies of its files kept elsewhere,
+and most imports only change when you ask.
+
+To choose for something that's also kept elsewhere,
+ask if people edit both copies.
+If so, it's a sync.
+If not, it's an import, which is only edited at its original.
+
+For example, a drawing in Google Drawings that's shown in a Markdown file
+is only edited in Google Drawings, so it's an import.
+A stage exports it to a PNG, which is how it's kept up to date,
+and an include shows the PNG in the Markdown file.
+
+<!-- TODO: needs human review -->
+
+### Example: one figure in three documents
+
+Say a script makes `figures/power.png`,
+which is shown in a paper on Overleaf, a talk in Google Slides,
+and a report in Google Docs.
+The figure is made once, by a stage, and each document includes it:
+
+|            | How the document is connected                                             | How it includes the figure                                          | Bring up to date with            |
+| ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------- |
+| **Paper**  | `paper` is synced with Overleaf, and a stage builds `paper/main.pdf`      | `\ckfigure{figures/power.png}` in `paper/main.tex`                  | `calkit run`, then `calkit sync` |
+| **Talk**   | It's imported from Google Slides, by a stage that exports `talk/talk.pdf` | An image on a slide, with the figure listed in the stage's `inputs` | `calkit run`                     |
+| **Report** | `docs/report.md` is synced with a Google Docs document                    | `![Power](../figures/power.png)` in `docs/report.md`                | `calkit run`, then `calkit sync` |
+
+After editing the script, two commands update all of them:
+
+```sh
+# Remake the figure, build the paper, and update and export the talk
+calkit run
+# Send the new figure to Overleaf and Google Docs
+calkit sync
+```
+
+Collaborators can edit the text in any of the three.
+`calkit sync` brings in edits to the paper and the report,
+and `calkit run` exports the talk again if its slides were edited.
+The figure can't be edited in any of them, only by changing the script,
+since a copy replaced in a document is put back the next time it's
+refreshed.
+
+If the figure were a drawing in Google Drawings instead,
+it would be imported by a stage that exports it to `figures/power.png`,
+and edited there rather than in a script.
+Nothing about the three documents would change.
+
+### Stages
+
+A stage's outputs are never edited by hand, since the next run replaces them.
+`calkit status` lists stages that are out of date,
+and `calkit run` runs those and what they depend on.
+To only bring one up to date, along with what it depends on, name it,
+e.g., `calkit run paper`.
+
+### Includes
+
+An include should always show the latest version of its source,
+unless it's locked to one,
+and an edit to it in the document is lost the next time it's refreshed.
+That happens along with the document it's in,
+so there's nothing to run for each one.
+`calkit run` refreshes documents in the project,
+and `calkit sync` refreshes copies kept elsewhere,
+except in PowerPoint and Google Slides:
+
+- **Images in Markdown** point to their files,
+  so they're current as soon as the stage that makes them has run.
+- **LaTeX, Typst, Quarto, and MyST documents** read figures, tables, and values
+  when they're built.
+  They're inputs of the stage that builds the document,
+  so when one changes, the document is out of date and `calkit run`
+  builds it again.
+- **Values in Markdown text** are a copy,
+  between markers that say where each comes from.
+  For a file with a [Markdown stage](pipeline/markdown.md),
+  `calkit run` rewrites them after every run,
+  as does `calkit update markdown` without running anything.
+- **Documents synced with Overleaf or Google Docs** get the latest from
+  `calkit sync`, once `calkit run` has updated them in the project.
+  In Google Docs, that includes figures from the pipeline.
+- **Figures, values, and tables in Google Slides** are replaced by the stage
+  that exports the presentation, so by `calkit run`.
+- **Figures, values, and tables in [PowerPoint](powerpoint.md)** are current
+  in the PDF `calkit run` exports.
+  The deck itself is updated with `calkit office update-pptx`,
+  while it's closed in PowerPoint.
+  One can be locked to a commit or tag,
+  e.g., to keep a slide as it was presented.
+
+### Syncs
+
+A sync is a way to edit a project's files somewhere else.
+It doesn't make anything,
+so a paper on Overleaf still has a stage that builds its PDF.
+`calkit sync` merges edits made on both sides,
+and says if they changed the same thing, for you to choose.
+It doesn't update results,
+and won't send a document that shows out-of-date ones,
+so run `calkit run` first.
+The only stages it runs are ones that build a paper changed on Overleaf
+or in the project, so its PDF matches.
+Files under `push_paths` for [Overleaf](overleaf.md), usually figures,
+are only sent there, so edit those in the project.
+Git and DVC are synced the same way, by pulling and then pushing.
+
+Everything that's synced should normally match,
+so `calkit status` says when something doesn't,
+and `calkit status -c syncs` checks each system for new edits first.
+
+A sync can be started from wherever you're working:
+
+|                 | Command line  | VS Code | Hub | On the site itself                                 |
+| --------------- | ------------- | ------- | --- | -------------------------------------------------- |
+| **Overleaf**    | `calkit sync` | Yes     | Yes | With the [browser extension](browser-ext/index.md) |
+| **Google Docs** | `calkit sync` | No      | Yes | No                                                 |
+
+Starting one takes write access to the project, since it changes both copies.
+For Overleaf, your own account also needs to be connected to Calkit.
+A Google Docs document is reached through the account of whoever linked it
+to the project, so collaborators don't need to connect theirs.
+
+- For a Google Docs document,
+  `calkit new google-docs-sync <url> <path>` sets one up with a Markdown
+  file.
+  An image added there is saved in the project,
+  and can be edited in either place.
+- For Overleaf, `calkit overleaf import <url> <folder>` does,
+  which despite its name makes a sync, not an import,
+  or `calkit overleaf link` for a paper already in the project.
+
+### Imports
+
+An import is a copy of something whose original is outside the project,
+whether it's yours or someone else's.
+It's brought in as it is or in another format, e.g., a drawing as a PNG,
+rather than made into something new.
+
+A Google file is imported with a stage that exports it, e.g., with
+`calkit import google-drawings <url> -o <path>`,
+so `calkit run` brings in edits made to it.
+Other imports are recorded with where they came from, as `imported_from`,
+and stay at the version that was brought in,
+since a new one can change results:
+
+- **To see if there's a newer version**,
+  run `calkit status -c imports`.
+  `calkit pull` says so too.
+- **To bring one in**, run `calkit sync import <path>`,
+  or `calkit sync import --all`.
+  Stages that use it are then out of date.
+  `calkit sync` on its own leaves imports as they are.
+  A dataset stored with DVC is imported again instead,
+  with `calkit import dataset`.
+- **If you've edited your copy**, it isn't overwritten without `--force`.
+  To keep your edits, remove `imported_from`, which makes the file yours.
+
+## How it works
+
+Calkit is not a literate programming tool like
+Jupyter Notebook, Quarto, or MyST,
+which integrate calculations and prose into the same files.
+Instead, Calkit takes a more modular approach.
+Figures, tables, and results can be generated in their
+own scripts or notebooks,
+while easily being included in documents of many formats
+(including those that enable literate programming).
+This enables the analysis and writing stages of a project
+to be worked on with greater focus,
+while keeping it easy to jump back and forth as needed.
+
+The processes that create documents' components, such as figures,
+tables, and results, are added as stages in a reproducible pipeline
+to form a directed acyclic graph (DAG) based on their inputs and outputs.
+Adapters for each document format enable including these
+components such that Calkit knows when they have changed
+and which stages need to be rerun to bring everything up to date.
+Stages are cached so expensive computations are not rerun unnecessarily,
+and all outputs can be backed up and shared with collaborators.
+
+Stages can be created in forward mode,
+where the scripts and notebooks are built first,
+and their outputs are included in documents,
+or in reverse mode,
+where components already included can be linked back to the
+processes that created them.

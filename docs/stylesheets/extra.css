@@ -1,0 +1,32 @@
+/* Match the hub's dark theme: Chakra's blue-grays and One Dark code */
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #1a202c;
+  --md-default-bg-color--light: rgba(26, 32, 44, 0.54);
+  --md-default-bg-color--lighter: rgba(26, 32, 44, 0.26);
+  --md-default-bg-color--lightest: rgba(26, 32, 44, 0.07);
+  --md-default-fg-color: rgba(255, 255, 255, 0.92);
+  --md-default-fg-color--light: #a0aec0;
+  --md-footer-bg-color: #252d3d;
+  --md-footer-bg-color--dark: #1a202c;
+  --md-admonition-bg-color: #252d3d;
+  --md-typeset-kbd-border-color: #252d3d;
+  --color-background: 26 32 44;
+  --color-background-subtle: 37 45 61;
+  --color-backdrop: 17 21 29;
+  --md-code-bg-color: #282c34;
+  --md-code-bg-color--light: rgba(40, 44, 52, 0.9);
+  --md-code-bg-color--lighter: rgba(40, 44, 52, 0.54);
+  --md-code-fg-color: #abb2bf;
+  --md-code-hl-number-color: #d19a66;
+  --md-code-hl-special-color: #56b6c2;
+  --md-code-hl-function-color: #61afef;
+  --md-code-hl-constant-color: #e5c07b;
+  --md-code-hl-keyword-color: #c678dd;
+  --md-code-hl-string-color: #98c379;
+  --md-code-hl-name-color: #e06c75;
+  --md-code-hl-operator-color: #56b6c2;
+  --md-code-hl-punctuation-color: #abb2bf;
+  --md-code-hl-comment-color: #5c6370;
+  --md-code-hl-generic-color: #abb2bf;
+  --md-code-hl-variable-color: #e06c75;
+}

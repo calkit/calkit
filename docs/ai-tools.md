@@ -120,6 +120,10 @@ This gives you these action skills:
   <!-- TODO: needs human review -->
 - **`/calkit:check-questions`**: reviews whether the project's answers still
   follow from their evidence
+  <!-- TODO: needs human review -->
+- **`/calkit:check-reproducibility`**: checks whether the project is fully
+  traceable and fixes what isn't, including numbers typed into a manuscript
+  that no pipeline output accounts for
 - **`/calkit:review-paper`**: helps peer review a manuscript, checking its
   references, trying to reproduce its results, and filing your comments,
   while leaving the judgment to you. See
@@ -132,10 +136,12 @@ Calkit conventions are loaded automatically whenever you work in a Calkit
 project.
 
 To enable auto-update, open `/plugin`, go to the Marketplaces tab, select
-the calkit marketplace, and toggle auto-update on. Or update manually:
+the calkit marketplace, and toggle auto-update on.
+Or update manually from a terminal:
 
-```
-/plugin marketplace update
+```bash
+claude plugin marketplace update calkit
+claude plugin update calkit@calkit
 ```
 
 <!-- TODO: needs human review -->
@@ -161,6 +167,7 @@ To update by hand, run:
 
 ```bash
 codex plugin marketplace upgrade calkit
+codex plugin add calkit@calkit
 ```
 
 <!-- TODO: needs human review -->

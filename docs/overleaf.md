@@ -48,21 +48,41 @@ calkit config set overleaf_token {paste your token here}
 
 ### Without Overleaf Premium
 
-Sign in to [overleaf.com](https://www.overleaf.com) in your browser,
-then copy the value of its `overleaf_session2` cookie:
-open the browser's developer tools,
-go to Application > Cookies (Chrome, Edge) or Storage > Cookies (Firefox),
-select `https://www.overleaf.com`,
-and copy the value in the `overleaf_session2` row.
-Then run:
+<!-- TODO: needs human review -->
+
+With the Calkit [browser extension](browser-ext/index.md) installed, run:
 
 ```sh
 calkit overleaf login
 ```
 
-and paste it when prompted.
+This opens Overleaf in your browser.
+Sign in there if you aren't already,
+then click **Connect** when the extension asks
+"Connect Calkit on this machine to Overleaf?"
+The extension hands your Overleaf login session to Calkit,
+so there's nothing to copy.
 Calkit checks the session with Overleaf before storing it in your Calkit
 config.
+[`calkit overleaf link --new`](#linking-a-document-to-overleaf)
+does the same if you haven't signed in yet.
+
+<!-- TODO: needs human review -->
+
+Without the extension,
+copy the value of Overleaf's `overleaf_session2` cookie instead:
+sign in to [overleaf.com](https://www.overleaf.com),
+open the browser's developer tools,
+go to Application > Cookies (Chrome, Edge) or Storage > Cookies (Firefox),
+select `https://www.overleaf.com`,
+and copy the value in the `overleaf_session2` row.
+Paste it when `calkit overleaf login` asks for it
+(press Ctrl+C to stop waiting for the extension),
+or pass it directly:
+
+```sh
+calkit overleaf login --session {paste your cookie here}
+```
 
 <!-- prettier-ignore -->
 !!! warning "A session gives full access to your Overleaf account"
@@ -83,14 +103,15 @@ calkit overleaf login --hub
 
 Once your account has one,
 `calkit overleaf sync` uses it on any machine signed in to Calkit,
-so there's no cookie to copy there.
+so there's no need to sign in again there.
 
 A session keeps working until you sign out of Overleaf in that browser or it
 expires.
 When Overleaf rejects it, Calkit first checks your Calkit account for a
 newer one, e.g., after you've connected again from the extension,
 and otherwise asks for a new one,
-so copy the cookie again after signing back in.
+so sign back in to Overleaf and run `calkit overleaf login` again,
+or paste a fresh cookie when asked.
 
 <!-- TODO: needs human review -->
 
@@ -131,10 +152,35 @@ create a TeX Live [environment](environments.md#tex-live)
 and a build stage in the [pipeline](pipeline/index.md),
 which will build and cache the PDF upon calling `calkit run`.
 
-If the document already exists in your project and the Overleaf project is
-empty, add `--push-only` so the local files are pushed up to Overleaf
-instead of the other way around.
-This also works with `calkit overleaf sync`.
+<!-- TODO: needs human review -->
+
+## Linking a document to Overleaf
+
+If the document starts in your project instead,
+use `calkit overleaf link` to push its folder up to Overleaf.
+To create a new Overleaf project for it:
+
+```sh
+calkit overleaf link paper --new --push-path figures
+```
+
+The Overleaf project is named after the publication's title or the folder,
+or pass `--name`.
+Creating a project needs a
+[browser session](#without-overleaf-premium), even with a Git token.
+To link an Overleaf project that already exists, e.g., an empty one you
+created there, pass its URL instead of `--new`:
+
+```sh
+calkit overleaf link paper \
+    https://www.overleaf.com/project/68000059d42b134573cb2e35
+```
+
+Either way, the local files are pushed up to Overleaf
+rather than the other way around,
+and a TeX Live environment and build stage are created if necessary,
+just like with `import`.
+After that, the folder syncs like any other.
 
 ## Syncing an Overleaf project
 
@@ -467,7 +513,7 @@ the text will need to be merged together manually.
 [VS Code](https://code.visualstudio.com/) has a built-in merge conflict
 resolution tool, but there are many to choose from.
 
-In the file, e.g., `paper.tex`, you'll see something like:
+In the file, e.g., `main.tex`, you'll see something like:
 
 ```tex
 <<<<<<< HEAD

@@ -142,7 +142,8 @@ if our procedure has never been executed, it will begin right then.
 After completion, our `plot-data` stage will run.
 
 If the procedure has been run once,
-but we want to run it again, we can use the `-f` flag to force
+but we want to run it again, we can use
+`calkit run -f collect-data` to force
 it to be called, even though we already have data present in
 `.calkit/procedure-runs/my-important-procedure`.
 After that, our `plot-data` stage will run since the procedure log folder

@@ -82,7 +82,7 @@ When this is called, Calkit will:
   then upload it to an archival service like Zenodo,
   which will produce a DOI,
   ensuring the release can be accessed even if the repo is relocated.
-- Create a Git tag. This can be used to create a release on GitHub if desired.
+- Create a Git tag, which the GitHub release below is made from.
 - Save the MD5 checksums of files kept in DVC in
   `.calkit/releases/{release_name}/dvc-md5s.yaml`.
   These can be used to populate the DVC cache from Zenodo later on.
@@ -315,7 +315,7 @@ e.g., a draft of a paper going out for internal review,
 release it to the project's GitHub repo with `--to github`:
 
 ```sh
-calkit new release --name paper-v1 --to github --kit paper/paper.pdf
+calkit new release --name paper-v1 --to github --kit paper/main.pdf
 ```
 
 This creates a GitHub release named for its tag,
@@ -333,7 +333,7 @@ for a challenge to train a better model on the data:
 calkit new release \
     --name challenge-v1 \
     --to github \
-    paper/paper.pdf data/train.parquet
+    paper/main.pdf data/train.parquet
 ```
 
 On GitHub the release is titled with its name,

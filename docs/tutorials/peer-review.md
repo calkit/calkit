@@ -45,7 +45,7 @@ calkit new project reviews/smith-2026 --title "Review of Smith et al."
 cd reviews/smith-2026
 ```
 
-The project is private unless you create it with `--public`.
+The project is private unless you create it with `--hub --public`.
 Save the manuscript PDF you were sent at `paper/manuscript.pdf`.
 
 ## Checking the references
@@ -96,7 +96,8 @@ in the paper, writing the comparison to a file like
 `results/reproduction.json`.
 `calkit run` runs it all,
 and running it again after a revision shows what changed.
-See [Creating your first project](first-project.md)
+See [pipeline](../pipeline/index.md) and
+[environments](../environments.md)
 for how stages and environments work.
 
 If they don't provide code or data,

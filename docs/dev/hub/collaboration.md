@@ -76,7 +76,7 @@ sending a todo grants what doing it needs.
   all optional and not checked against the project,
   since what a todo is about may not exist yet, e.g.,
   "write the conclusion" targets section `conclusion` of
-  `paper/paper.tex`, "fix the fit" targets stage `fit`,
+  `paper/main.tex`, "fix the fit" targets stage `fit`,
   and a plain project todo has no target.
 - `kind`, saying what it carries, if anything:
   - None: just the ask, e.g., "review the intro" or "try another fit".

@@ -5787,7 +5787,7 @@ Options:
 
 Build a PDF of a LaTeX document with latexmk.
 
-A document a pipeline stage builds is built as that stage does, i.e., in its environment, with its options, and from its working directory, unless an environment, latexmkrc, or output or aux directory is given. Otherwise, if no environment is given, latexmk runs with TeX installed on this machine if available, or else in a TeX Live Docker container.
+A document a pipeline stage builds is built as that stage does, i.e., in its environment, with its options, and from its working directory, unless an environment, latexmkrc, or output or aux directory is given. Otherwise, if no environment is given, latexmk runs with TeX installed on this machine if available, or else in Calkit's default TeX Live environment.
 
 Usage:
 
@@ -6037,9 +6037,9 @@ calkit overleaf|ol sync [OPTIONS] [PATHS...]
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                      |
-| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/paper.pdf'. If not provided, all Overleaf publications will be synced. |
+| Argument | Type      | Required | Default | Description                                                                                                     |
+| -------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/main.pdf'. If not provided, all Overleaf publications will be synced. |
 
 Options:
 
@@ -6728,9 +6728,9 @@ calkit sync overleaf [OPTIONS] [PATHS...]
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                      |
-| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
-| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/paper.pdf'. If not provided, all Overleaf publications will be synced. |
+| Argument | Type      | Required | Default | Description                                                                                                     |
+| -------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Paths to sync with Overleaf, e.g., 'paper/main.pdf'. If not provided, all Overleaf publications will be synced. |
 
 Options:
 

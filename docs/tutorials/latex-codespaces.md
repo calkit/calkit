@@ -47,15 +47,16 @@ which we can spin up our GitHub Codespace and start working.
 
 ## Add a new publication to the project
 
-Click the quick action link on the project homepage
-to "create a new publication from a template."
+On the project homepage,
+open the project menu (the "..." button beside the project's name)
+and select "New publication from template."
 In the dialog,
 select the `latex/article` template,
 and fill in the rest of the required information.
 This will add a LaTeX article to our repo and a build stage to our
-DVC pipeline,
+pipeline,
 which will automatically create
-a TeX Live Docker environment to build the document.
+a TeX Live environment to build the document.
 Here we'll create the document in a new folder called `paper`:
 
 ![Creating the publication.](img/latex-codespaces/new-pub-2.png)
@@ -68,8 +69,8 @@ drop a note in a
 
 ## Create the Codespace
 
-From the project homepage,
-click "Open in GitHub Codespaces."
+From the same project menu,
+select "Open in GitHub Codespace."
 Alternatively, if you haven't created your own project,
 you can
 [create your own Codespace in mine](https://github.com/codespaces/new/petebachant/calkit-latex-codespaces?quickstart=1).
@@ -101,42 +102,38 @@ we can open up `paper/paper.tex` and start writing.
 
 ![Editing the source.](img/latex-codespaces/paper.tex.png)
 
-If you look in the upper right hand corner of the editor panel,
-you'll see a play button icon added by the
+<!-- TODO: needs human review -->
+
+The Codespace comes with the Calkit VS Code extension and the
 [LaTeX Workshop](https://github.com/James-Yu/LaTeX-Workshop)
-extension.
-Clicking that will rebuild the document.
-Just to the right of that button is one that will open the PDF in
-split window,
+extension installed.
+To have LaTeX Workshop build the document the way its pipeline stage does,
+in the stage's TeX Live environment,
+run this once in the terminal:
+
+```sh
+calkit update vscode-config
+```
+
+This writes the project's VS Code settings to `.vscode/settings.json`
+and commits them,
+so collaborators get the same setup once it's pushed.
+After that, the document rebuilds each time you save.
+If you look in the upper right hand corner of the editor panel,
+you'll see a "Preview PDF" button added by the Calkit extension,
+which builds the document and opens the PDF in a split window,
 which will refresh on each build.
+See [previewing in VS Code](../latex.md#previewing-in-vs-code) for more.
 
 ![The editor with buttons.](img/latex-codespaces/editor-split.png)
 
-Note that the play button will run build just the paper stage.
-It is also possible to have the play button run the entire pipeline
-(like calling `calkit run` from a terminal)
-by editing the `.devcontainer/devcontainer.json`:
+<!-- TODO: needs human review -->
 
-```json
-{
-  "image": "ghcr.io/calkit/devcontainer:latest",
-  "customizations": {
-    "vscode": {
-      "settings": {
-        ...
-        # Add these lines
-        "latex-workshop.latex.external.build.command": "calkit",
-        "latex-workshop.latex.external.build.args": [
-            "run"
-        ],
-        # Comment-out or remove these lines
-        # "latex-workshop.docker.image.latex": "texlive/texlive:latest-full",
-        # "latex-workshop.docker.enabled": true,
-      }
-    }
-  },
-}
-```
+Note that "Preview PDF" builds just the paper,
+with figures and other inputs as they are.
+To bring everything the document depends on up to date
+(like calling `calkit run` from a terminal),
+click "Run Pipeline" at the top of the Calkit view in the left sidebar.
 
 This way, we can add more stages later, e.g., for creating figures,
 or even another LaTeX document,
@@ -148,10 +145,10 @@ So for example,
 there's no need to worry about if you forgot to rerun the paper build
 after tweaking a figure---it's all one pipeline.
 See
-[this project](https://calkit.io/calkit/example-basic/workflow)
+[this project](https://calkit.io/calkit/example-basic/pipeline)
 for an example,
 and check out the
-[DVC stage documentation](https://dvc.org/doc/user-guide/pipelines/defining-pipelines#stages)
+[pipeline documentation](../pipeline/index.md)
 for more details on how to
 build and manage a pipeline.
 
@@ -288,43 +285,62 @@ it will be easier to have all collaborators simply commit
 to the main branch and continue to clean things up as you go.
 If commits are kept small with descriptive messages,
 this will be even easier.
-Also, be sure to run `git pull` often,
-either from the UI or from the terminal,
+Also, be sure to run `calkit pull` from the terminal often,
+which brings in others' commits along with files like the latest PDF,
 so you don't miss out on others' changes.
 
-## Manage the project with GitHub issues
+## Review and discuss the document
 
 Another important aspect of collaborative writing is reviewing
 and discussing the work.
-I recommend using
-[GitHub issues](https://docs.github.com/en/issues)
-as a place to create to-do items or tasks
-and discuss them,
-which is particularly helpful for team members who are mostly
-reviewing rather thant writing.
 
-One approach to creating issues is to
-Download the latest PDF of the document, add comments, and attach
-the marked up PDF to a new GitHub issue.
-A variant of this is printing it out and scanning the version with red pen
-all over it.
+<!-- TODO: needs human review -->
 
-Another approach is to create issues from within VS Code.
-In the `.tex` file, you can highlight some text and create a GitHub
-issue from it with the "Create Issue From Selection" command.
-Open up the command palette with `ctrl/cmd+shift+p` and
-start typing "issue from selection".
-The command should show up at the top of the list.
+Calkit keeps review comments in the `.tex` source itself,
+as comment threads just above the paragraph they're about,
+so they stay with the document and show up wherever it's opened.
+See [comments](../latex.md#comments) for the format.
 
-![Creating issue from VS Code](img/latex-codespaces/issue-from-selection.png)
+<!-- TODO: needs human review -->
 
-After you create a new issue,
-click the GitHub icon in the left pane and look through the recent issues.
-You can right click on an issue and select "Go to Linked Code" to do just
-that.
+In the Codespace, open the compiled PDF, e.g., `paper/paper.pdf`,
+and the Calkit extension shows it in its PDF Review viewer,
+with the document's threads as highlights and in a side panel.
+Select text in the PDF to comment on it,
+which writes a new thread into the source above that paragraph,
+and reply to, resolve, or reopen threads from the side panel.
+This is particularly helpful for team members who are mostly
+reviewing rather than writing.
 
-![Go to linked code.](img/latex-codespaces/go-to-linked-code.png)
+<!-- TODO: needs human review -->
 
+From the terminal, list the open threads with:
+
+```sh
+calkit list comments paper/paper.tex --unresolved
+```
+
+and start a new one above the paragraph at a given line with:
+
+```sh
+calkit new comment paper/paper.tex --line 12 -m "Cite the original study."
+```
+
+Like any other edit, new threads and replies need to be committed and pushed
+before collaborators can see them.
+
+<!-- TODO: needs human review -->
+
+Reviewers who'd rather not use a Codespace can comment on the publication
+on the Calkit hub, which saves their comments to the same source.
+A thread started there can optionally also be posted as a
+[GitHub issue](https://docs.github.com/en/issues),
+which stays in step with it as people reply and resolve it.
+
+<!-- TODO: needs human review -->
+
+GitHub issues also still work for to-do items or tasks
+that aren't about a particular passage.
 If you make a commit that addresses a given issue,
 you can include "fixes #5" or "resolves #5" in the commit message,
 referencing the issue number,

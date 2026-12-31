@@ -96,7 +96,7 @@ so their saves go straight into the project,
 e.g., for a co-author writing a section.
 
 A to-do can be about something that doesn't exist yet,
-e.g., "Write the conclusion" for a section of `paper/paper.tex`,
+e.g., "Write the conclusion" for a section of `paper/main.tex`,
 in which case it gives access to the document it'll be in.
 
 ## Ask someone to change the analysis

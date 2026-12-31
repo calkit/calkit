@@ -98,29 +98,31 @@ calkit run
 ```
 Running stage 'collect-data':
 Running stage 'analyze':
-Running stage 'figs-to-paper':
-Running stage 'results-to-tex':
 Running stage 'build-paper':
 Pipeline completed successfully ✅
 ```
 
-The pipeline has five stages:
+<!-- TODO: needs human review -->
+
+The pipeline has three stages:
 collect the data,
-analyze it to produce a figure and a results file,
-copy the figure into the paper folder,
-convert the results to LaTeX,
-and compile the paper.
+analyze it to produce a figure, a table, and a results file,
+and compile the paper,
+which includes the figure, table, and numbers by their paths in the project.
 You should now have a `paper/main.pdf` file.
 
-Calkit created the Python environment and pulled the LaTeX Docker image
-automatically.
-If something it needs isn't installed, e.g., Docker,
+<!-- TODO: needs human review -->
+
+Calkit created the Python environment and installed TeX Live
+automatically,
+so there's no LaTeX to install yourself.
+If something the project needs isn't installed, e.g., uv,
 it will show you the command to install it and offer to run it:
 
 ```
-App 'docker' is not installed.
-  brew install --cask docker
-Run this to install 'docker'? [Y/n]
+App 'uv' is not installed.
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+Run this to install 'uv'? [Y/n]
 ```
 
 You can also run this check on its own with `calkit check reqs`.
@@ -144,12 +146,13 @@ Stale stages:
           stale outputs:
             figures/x-vs-y.png
             results/summary.json
+            tables/fits.tex
           modified inputs:
             scripts/analyze.py
 ```
 
-The figure and results file are stale because the script that produces
-them changed,
+The figure, table, and results file are stale because the script that
+produces them changed,
 and the answer is stale because its evidence is.
 We can see more detail with:
 

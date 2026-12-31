@@ -90,7 +90,7 @@ goes in the repo.
 This will save us time later because there will be no question about
 where to look for stuff, because the answer is: in the repo.
 
-This repo will use [Git](https:/git-scm.com) for text-based files
+This repo will use [Git](https://git-scm.com) for text-based files
 and [DVC](https://dvc.org) for binary files, e.g., our Excel spreadsheets
 and Word documents.
 Don't worry though, we're not actually going to interact with Git

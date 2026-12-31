@@ -89,11 +89,13 @@ e.g., a dataset under `datasets`,
 and push.
 See [declaring artifacts](../calkit-yaml.md#declaring-artifacts).
 
-## Using DVC remotes other than a Calkit hub
+## Storing files somewhere other than the hub
 
-It's possible to configure DVC to use a different remote storage location,
-e.g., an AWS S3 bucket.
-However,
-any artifacts stored externally will not be viewable on the hub,
-and permissions for these locations will need to be configured
-for each collaborator manually.
+<!-- TODO: needs human review -->
+
+A project's large files can go to your own storage instead,
+e.g., a Hugging Face bucket, Box, or an S3 bucket,
+selected in the project's settings on the hub.
+You still log in only to Calkit,
+and collaborators don't need accounts with your storage provider.
+See [storage](../storage.md) for how to connect each one.

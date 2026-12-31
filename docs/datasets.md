@@ -59,10 +59,9 @@ datasets:
   # From a Git repo
   - path: data/from-git.csv
     imported_from:
-      git:
-        repo_url: https://github.com/someone/something.git
-        path: data/their-dataset-name.csv
-        rev: 4031e49efbea3be3b6b10e66f30d7cff6dfc60cc
+      git_repo_url: https://github.com/someone/something.git
+      path: data/their-dataset-name.csv
+      git_ref: 4031e49efbea3be3b6b10e66f30d7cff6dfc60cc
 ```
 
 ## Declaring a dataset you collected yourself

@@ -2423,13 +2423,15 @@ def test_releases(
         for request, _ in httpserver.log
         if request.method == "DELETE"
     ] == ["/records/draft1/draft"]
-    # With no token, the job's error says so
+    # With no token, the job's error says so, and where to connect one
     monkeypatch.delenv("ZENODO_TOKEN")
     job = start_job(new | {"name": "v0.1.0"})
     run_job(job["id"])
     failed = get_job(job["id"])
     assert failed["status"] == "failed"
-    assert failed["error"] == "No token for caltechdata found"
+    assert failed["error"].startswith(
+        "No CaltechDATA token; connect CaltechDATA at "
+    )
 
 
 def test_get_printed_numbers(tmp_path):

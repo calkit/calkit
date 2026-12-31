@@ -521,8 +521,10 @@ def test_rename_path_edge_cases(tmp_dir):
     # pattern, or submodules' settings
     write("data/r1.csv", "changed")
     write(".gitmodules", "# Changed\n")
-    rename("data/r[0-9].csv", "data/all.csv")
-    assert get_committed() == ["data/all.csv", "data/r[0-9].csv"]
+    # Click expands patterns itself on Windows, so there it's a plain name
+    name = "r2" if sys.platform == "win32" else "r[0-9]"
+    rename(f"data/{name}.csv", "data/all.csv")
+    assert get_committed() == ["data/all.csv", f"data/{name}.csv"]
     git("checkout", ".")
     # A file ignored by its name anywhere still is under another
     write("d/secret.txt", "")

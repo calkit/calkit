@@ -720,6 +720,15 @@ def test_ck_release(tmp_dir):
         "Release 'v0.1' has its entry in references.bib, which the "
         "document doesn't name as a bibliography",
     ]
+    # Unless what it names is a copy with the entry, e.g., one a map-paths
+    # stage puts beside it, whose own key is the one cited
+    with open("paper/references.bib", "w") as f:
+        f.write(bib.replace("Doe2026_124,", "copied,"))
+    assert map_paper() == (
+        [],
+        ["\\cksetrelease{}{copied}", "\\cksetrelease{v0.1}{Doe2026_1}"],
+    )
+    os.remove("paper/references.bib")
     with open("paper/main.tex", "w") as f:
         f.write(main)
     # One whose entry is gone is reported, rather than an older one cited

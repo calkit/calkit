@@ -17,6 +17,7 @@ def _call(
     params: dict | None = None,
 ):
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -323,6 +324,7 @@ def test_post_project_stage_from_script_or_notebook(
         "fig.savefig('figures/fit.png')\n"
     )
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",
@@ -646,6 +648,7 @@ def test_post_project_pipeline_stage(
         },
     )
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",

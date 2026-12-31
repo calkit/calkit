@@ -1307,6 +1307,221 @@ def find_shown(document: str, wdir: str | None = None) -> list[str]:
     return list(dict.fromkeys(cited + detect_inputs(document, wdir=wdir)))
 
 
+_GRAPHICS_PATH_RE = re.compile(
+    r"\\graphicspath\s*\{(?P<dirs>(?:\s*\{[^{}]*\})+)\s*\}"
+)
+
+
+def get_graphics_dirs(text: str) -> list[str]:
+    """The folders a LaTeX source has ``\\includegraphics`` look in too, with
+    ``\\graphicspath``, as written, i.e., relative to the root document."""
+    return [
+        name.strip()
+        for match in _GRAPHICS_PATH_RE.finditer(text)
+        for name in re.findall(r"\{([^{}]*)\}", match.group("dirs"))
+    ]
+
+
+def move_references(
+    text: str,
+    src: str,
+    dst: str,
+    dirs: list[tuple[str, str]],
+    exists: Callable[[str], bool] | None = None,
+    also: list[tuple[str, str]] | None = None,
+    unresolved: list[str] | None = None,
+    project: tuple[str, str] = ("", ""),
+    graphics_dirs: list[str] | None = None,
+) -> tuple[str, list[tuple[str, str]]]:
+    """Point a LaTeX source's references to ``src``, or a path under it, at
+    where they are after it moves to ``dst``, changing nothing else.
+
+    calkit.sty's commands, e.g., ``\\ckfigure``, name paths relative to the
+    project, like ``src`` and ``dst``. Plain includes, e.g.,
+    ``\\includegraphics`` and ``\\input``, are relative to a folder TeX
+    looks in, e.g., the root document's, so when that folder moves, one of
+    the project's files that didn't is pointed at from where it is now.
+    A path written without its extension is kept that way.
+
+    Parameters
+    ----------
+    text : str
+        The source.
+    src : str
+        The path being moved, relative to the project.
+    dst : str
+        Where it's moved to.
+    dirs : list[tuple[str, str]]
+        Folders plain includes are relative to, in the order TeX tries
+        them, each before and after the move, relative to the project.
+    exists : Callable[[str], bool], optional
+        Whether a project path exists before the move, so a name without
+        an extension is only taken for ``src`` if TeX would find it first,
+        e.g., not ``plot`` for ``plot.png`` when ``plot.pdf`` exists too,
+        and so a file that didn't move can be found to point at.
+    also : list[tuple[str, str]], optional
+        Other paths moved at the same time, each before and after, e.g.,
+        the PDF built from a moved document.
+    unresolved : list[str], optional
+        Collects the names of includes that may no longer be found, since
+        the first folder TeX looks in moved, and they're of no file in the
+        project, e.g., a figure that isn't made yet.
+    project : tuple[str, str]
+        The folder of the project the source is in, before and after, if
+        paths are relative to another, e.g., its superproject, since
+        calkit.sty's commands name paths relative to their own project.
+    graphics_dirs : list[str], optional
+        Folders figures are looked for in after ``dirs``, as
+        ``get_graphics_dirs`` finds in the document's sources.
+
+    Returns
+    -------
+    tuple[str, list[tuple[str, str]]]
+        The new source, and each path changed in it, before and after.
+    """
+    from calkit.core import get_moved_path
+
+    ck_exts: dict[str, list[str]] = {
+        "value": [],
+        "figure": _GRAPHICS_EXTS,
+        "table": _TABLE_EXTS,
+        "include": [".tex"],
+    }
+    # Names TeX looks for in its own files too, e.g., a package, so one
+    # that isn't in the project isn't missing, and one that is, e.g., a
+    # class beside the document, is better kept by name than by path
+    tex_commands = {
+        "documentclass",
+        "usepackage",
+        "RequirePackage",
+        "templatetype",
+        "bibliographystyle",
+    }
+    moves = [(src, dst)] + list(also or [])
+
+    def get_moved(path: str) -> str | None:
+        for move_src, move_dst in moves:
+            moved = get_moved_path(path, move_src, move_dst)
+            if moved is not None:
+                return moved
+        return None
+
+    def get_new_graphics_dir(name: str) -> str:
+        """Where a folder for figures is after the move."""
+        full = posixpath.normpath(posixpath.join(dirs[0][0], name))
+        moved = get_moved(full)
+        if moved is None and exists is not None and exists(full):
+            moved = full
+        return moved or posixpath.normpath(posixpath.join(dirs[0][1], name))
+
+    def move(
+        name: str,
+        exts: list[str],
+        dirs: list[tuple[str, str]],
+        command: str | None = None,
+    ) -> str:
+        """The name of where a file is after the move, or the name itself."""
+        if not name or "#" in name or "\\" in name or "://" in name:
+            return name
+        names = [(name, "")]
+        if posixpath.splitext(name)[1].lower() not in exts:
+            names += [(name + ext, ext) for ext in exts if ext]
+        search_dirs = list(dirs)
+        if exts is _GRAPHICS_EXTS and dirs != [project]:
+            search_dirs += [
+                (posixpath.join(dirs[0][0], d), get_new_graphics_dir(d))
+                for d in graphics_dirs or []
+            ]
+        for i, (old_dir, new_dir) in enumerate(search_dirs):
+            for candidate, ext in names:
+                full = posixpath.normpath(posixpath.join(old_dir, candidate))
+                moved = get_moved(full)
+                if moved is None:
+                    # TeX stops at the first file it finds, here or in an
+                    # earlier folder, so it refers to that one, not to what
+                    # moved; the name as written is only the file if it's
+                    # the only candidate, since TeX tries extensions first
+                    if not (
+                        (ext or len(names) == 1)
+                        and exists is not None
+                        and exists(full)
+                    ):
+                        continue
+                    if new_dir == old_dir:
+                        return name
+                    if command in tex_commands:
+                        if unresolved is not None:
+                            unresolved.append(name)
+                        return name
+                    # It's still where it was, from where it's looked for
+                    # now
+                    moved = full
+                new = posixpath.relpath(moved, new_dir) if new_dir else moved
+                # Out of a graphics folder, it's found from the document's
+                if i >= len(dirs) and new != candidate:
+                    new = posixpath.relpath(moved, dirs[0][1] or ".")
+                if ext and new.endswith(ext):
+                    new = new[: -len(ext)]
+                return new
+        if (
+            unresolved is not None
+            and exists is not None
+            and command not in tex_commands
+            and dirs
+            and dirs[0][0] != dirs[0][1]
+        ):
+            unresolved.append(name)
+        return name
+
+    def replace(
+        arg: str, exts: list[str], dirs: list[tuple[str, str]], command: str
+    ) -> str:
+        # Each of a list of names, e.g., \bibliography{refs,more}, keeping
+        # the spaces around it
+        parts = []
+        for part in arg.split(","):
+            name = part.strip().strip('"')
+            new = move(name, exts, dirs, command)
+            parts.append(part.replace(name, new, 1) if new != name else part)
+        return ",".join(parts)
+
+    spans = []
+    for match in _INPUT_RE.finditer(text):
+        command = match.group(1)
+        exts = _INPUT_COMMANDS[command]
+        spans.append(
+            (match.span(2), replace(match.group(2), exts, dirs, command))
+        )
+    for match in _GRAPHICS_PATH_RE.finditer(text):
+        offset = match.start("dirs")
+        for entry in re.finditer(r"\{([^{}]*)\}", match.group("dirs")):
+            name = entry.group(1)
+            if not name.strip() or "\\" in name or "#" in name:
+                continue
+            new = posixpath.relpath(
+                get_new_graphics_dir(name.strip()), dirs[0][1] or "."
+            )
+            if new != posixpath.normpath(name.strip()):
+                span = (offset + entry.start(1), offset + entry.end(1))
+                spans.append((span, new + "/"))
+    for match in _CK_COMMAND_RE.finditer(text):
+        first = match.group("first")
+        exts = ck_exts[match.group("kind")]
+        new = move(first.strip(), exts, [project])
+        if new != first.strip():
+            spans.append(
+                (match.span("first"), first.replace(first.strip(), new))
+            )
+    changes = []
+    for (start, end), new in sorted(spans, reverse=True):
+        old = text[start:end]
+        if new == old:
+            continue
+        text = text[:start] + new + text[end:]
+        changes.append((old.strip(), new.strip()))
+    return text, changes[::-1]
+
+
 def include_figure(
     document: str, shown: str, path: str, wdir: str | None = None
 ) -> dict[str, str]:

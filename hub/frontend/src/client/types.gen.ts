@@ -493,6 +493,74 @@ export type ArtifactComponent = {
 }
 
 /**
+ * BackgroundJob
+ *
+ * A job the worker is running, will run, or ran lately.
+ */
+export type BackgroundJob = {
+  /**
+   * Id
+   */
+  id: string
+  /**
+   * Kind
+   */
+  kind: "warm" | "storage-transfer" | "other"
+  /**
+   * Status
+   */
+  status: "running" | "queued" | "failed" | "finished"
+  /**
+   * Project
+   */
+  project?: string | null
+  /**
+   * Queued
+   */
+  queued?: string | null
+  /**
+   * Started
+   */
+  started?: string | null
+  /**
+   * Ended
+   */
+  ended?: string | null
+  /**
+   * Error
+   */
+  error?: string | null
+}
+
+/**
+ * BackgroundJobPost
+ */
+export type BackgroundJobPost = {
+  /**
+   * Project
+   */
+  project: string
+}
+
+/**
+ * BackgroundJobs
+ */
+export type BackgroundJobs = {
+  /**
+   * Jobs
+   */
+  jobs: Array<BackgroundJob>
+  /**
+   * N Workers
+   */
+  n_workers: number
+  /**
+   * Last Github Push
+   */
+  last_github_push?: string | null
+}
+
+/**
  * Body_login-login_access_token
  */
 export type BodyLoginLoginAccessToken = {
@@ -14174,6 +14242,65 @@ export type GetHubStatsResponses = {
 
 export type GetHubStatsResponse =
   GetHubStatsResponses[keyof GetHubStatsResponses]
+
+export type GetBackgroundJobsData = {
+  body?: never
+  path?: never
+  query?: {
+    /**
+     * Limit
+     */
+    limit?: number
+  }
+  url: "/background-jobs"
+}
+
+export type GetBackgroundJobsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetBackgroundJobsError =
+  GetBackgroundJobsErrors[keyof GetBackgroundJobsErrors]
+
+export type GetBackgroundJobsResponses = {
+  /**
+   * Successful Response
+   */
+  200: BackgroundJobs
+}
+
+export type GetBackgroundJobsResponse =
+  GetBackgroundJobsResponses[keyof GetBackgroundJobsResponses]
+
+export type PostBackgroundJobData = {
+  body: BackgroundJobPost
+  path?: never
+  query?: never
+  url: "/background-jobs"
+}
+
+export type PostBackgroundJobErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostBackgroundJobError =
+  PostBackgroundJobErrors[keyof PostBackgroundJobErrors]
+
+export type PostBackgroundJobResponses = {
+  /**
+   * Successful Response
+   */
+  200: Message
+}
+
+export type PostBackgroundJobResponse =
+  PostBackgroundJobResponses[keyof PostBackgroundJobResponses]
 
 export type GetSubscriptionPlansData = {
   body?: never

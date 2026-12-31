@@ -187,6 +187,33 @@
       ]
     },
     {
+      "id": 9,
+      "title": "Worker logs",
+      "type": "logs",
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "expr": "{service=~\"worker|cron\", project=~\"$project\"}",
+          "legendFormat": ""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
       "id": 20,
       "type": "row",
       "title": "Cache",
@@ -194,7 +221,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 36
       },
       "collapsed": false
     },
@@ -206,7 +233,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 25
+        "y": 37
       },
       "datasource": {
         "type": "prometheus",
@@ -232,7 +259,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 25
+        "y": 37
       },
       "datasource": {
         "type": "prometheus",
@@ -253,7 +280,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 33
+        "y": 45
       },
       "datasource": {
         "type": "prometheus",
@@ -283,7 +310,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 33
+        "y": 45
       },
       "datasource": {
         "type": "prometheus",
@@ -304,7 +331,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 41
+        "y": 53
       },
       "datasource": {
         "type": "prometheus",
@@ -325,7 +352,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 41
+        "y": 53
       },
       "datasource": {
         "type": "prometheus",
@@ -338,5 +365,31 @@
         }
       ]
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Stack",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "project",
+          "refId": "project",
+          "stream": "{service=\"worker\"}",
+          "type": 1
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
 }

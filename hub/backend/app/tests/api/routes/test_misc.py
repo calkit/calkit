@@ -209,13 +209,88 @@ def test_github_webhook_only_accepts_signed_pushes(
     # Signed, but not something to act on
     assert post(body, event="ping").json() == {"message": "Ignored"}
     # Signed and well-formed, but no project tracks that repo
+    pushes = {}
+    monkeypatch.setattr(
+        app.cache, "set_json", lambda k, v, ttl=None: pushes.update({k: v})
+    )
     assert post(body).json() == {"message": "Ignored"}
+    # GitHub reaching the hub at all is worth knowing
+    assert list(pushes) == [app.tasks.LAST_GITHUB_PUSH_KEY]
     assert queued == []
     # Signed by GitHub but not the shape we expect: a bad request, not a
     # server error
     assert post("{not json").status_code == 400
     assert post("[1, 2, 3]").status_code == 400
     assert post("{}").json() == {"message": "Ignored"}
+
+
+def test_background_jobs(
+    client: TestClient,
+    db: Session,
+    superuser_token_headers: dict[str, str],
+    normal_user_token_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.tasks
+
+    jobs = app.tasks.BackgroundJobs(
+        jobs=[
+            app.tasks.BackgroundJob(
+                id="a", kind="warm", status="running", project="o/p"
+            )
+        ],
+        n_workers=1,
+    )
+    monkeypatch.setattr(app.tasks, "get_jobs", lambda limit: jobs)
+    queued: list[tuple[str, str, bool]] = []
+    is_up = [True]
+    monkeypatch.setattr(
+        app.tasks,
+        "enqueue_warm",
+        lambda owner, name, force=False: (
+            queued.append((owner, name, force)) or is_up[0]
+        ),
+    )
+    owner_name = f"jobs-{uuid.uuid4().hex[:8]}"
+    owner = Account(name=owner_name, github_name=owner_name)
+    db.add(owner)
+    db.commit()
+    project = Project(
+        name="proj",
+        title="Project",
+        git_repo_url="https://github.com/someone/jobs",
+        owner_account_id=owner.id,
+    )
+    db.add(project)
+    db.commit()
+    req = {"project": f"{owner.name}/proj"}
+    # Only superusers, since they can be for private projects
+    for headers in ({}, normal_user_token_headers):
+        for resp in (
+            client.get("/background-jobs", headers=headers),
+            client.post("/background-jobs", headers=headers, json=req),
+        ):
+            assert resp.status_code in (401, 403)
+    assert queued == []
+    resp = client.get("/background-jobs", headers=superuser_token_headers)
+    assert resp.status_code == 200
+    assert resp.json()["n_workers"] == 1
+    assert resp.json()["jobs"][0]["project"] == "o/p"
+
+    def run(project_name: str) -> int:
+        return client.post(
+            "/background-jobs",
+            headers=superuser_token_headers,
+            json={"project": project_name},
+        ).status_code
+
+    # Run even if the commit was read already
+    assert run(req["project"]) == 200
+    assert queued == [(owner.name, "proj", True)]
+    assert run("nobody/nothing") == 404
+    assert run("no-slash") == 404
+    is_up[0] = False
+    assert run(req["project"]) == 503
 
 
 def test_get_hub_stats(

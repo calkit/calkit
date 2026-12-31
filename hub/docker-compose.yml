@@ -344,7 +344,7 @@ services:
       - CALTECHDATA_URL=${CALTECHDATA_URL:-}
       - GOOGLE_CREDENTIALS=${GOOGLE_CREDENTIALS-}
       - PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
-    command: ["rq", "worker", "--url", "${REDIS_URL:-redis://cache:6379/0}", "warm"]
+    command: ["rq", "worker", "--config", "app.worker", "--url", "${REDIS_URL:-redis://cache:6379/0}", "warm"]
 
   # Queues jobs that run on a schedule, e.g., keeping Box connections alive,
   # for the worker to run; the schedule is in app/cron.py

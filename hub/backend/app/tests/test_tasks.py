@@ -1,6 +1,11 @@
 """Tests for the warm queue."""
 
+import uuid
+
+import pytest
+
 import app.tasks
+import app.warm
 
 
 class _Queue:
@@ -64,3 +69,59 @@ def test_startup_warms_are_bounded(monkeypatch):
         lambda *a: (_ for _ in ()).throw(AssertionError("should not run")),
     )
     assert app.tasks.enqueue_startup_warms(0) == 0
+
+
+def test_get_jobs(monkeypatch):
+    from rq import Queue, SimpleWorker
+
+    # Without a queue there's nothing to list
+    with monkeypatch.context() as m:
+        m.setattr(app.tasks, "get_queue", lambda: None)
+        assert app.tasks.get_jobs().jobs == []
+    if app.tasks.get_queue() is None:
+        pytest.skip("No Redis")
+    # One no other worker takes jobs from
+    monkeypatch.setattr(app.tasks, "QUEUE_NAME", f"test-{uuid.uuid4().hex}")
+    queue = app.tasks.get_queue()
+    assert isinstance(queue, Queue)
+    seen = []
+
+    def warm(owner, name, force):
+        # What's running is listed first, though it's queued again
+        app.tasks.enqueue_warm(owner, name)
+        seen.append([(j.project, j.status) for j in app.tasks.get_jobs().jobs])
+        app.tasks.get_queue().remove(app.tasks.get_jobs().jobs[0].id)
+        if name == "raises":
+            raise ValueError("No repo\nReally")
+        return {"failed": ["figures"] if name == "partial" else []}
+
+    monkeypatch.setattr(app.warm, "warm_project", warm)
+    names = ["fine", "partial", "raises"]
+    try:
+        for name in names:
+            app.tasks.enqueue_warm("o", name)
+        res = app.tasks.get_jobs()
+        assert [(j.project, j.status, j.kind) for j in res.jobs] == [
+            (f"o/{name}", "queued", "warm") for name in names
+        ]
+        assert res.n_workers == 0
+        # One waits as long as it takes, since it'd be dropped silently
+        assert queue.connection.ttl(f"rq:job:{res.jobs[0].id}") == -1
+        SimpleWorker([queue], connection=queue.connection).work(burst=True)
+        assert seen[0] == [
+            ("o/fine", "running"),
+            ("o/partial", "queued"),
+            ("o/raises", "queued"),
+        ]
+        jobs = {j.project: j for j in app.tasks.get_jobs().jobs}
+        assert jobs["o/fine"].status == "finished"
+        assert jobs["o/fine"].error is None and jobs["o/fine"].ended
+        assert jobs["o/partial"].status == "failed"
+        assert jobs["o/partial"].error == "Failed: figures"
+        assert jobs["o/raises"].status == "failed"
+        assert jobs["o/raises"].error == "Really"
+        assert len(app.tasks.get_jobs(limit=2).jobs) == 2
+    finally:
+        for job in app.tasks.get_jobs().jobs:
+            queue.connection.delete(f"rq:job:{job.id}")
+        queue.delete(delete_jobs=True)

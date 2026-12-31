@@ -11,12 +11,12 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from git.exc import GitCommandError
-from pythonjsonlogger import jsonlogger
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.api.main import api_router
 from app.config import settings
+from app.core import configure_logging
 
 # Prometheus multiprocess mode requires its data dir to exist *before*
 # prometheus_client is imported (which the instrumentator import below
@@ -30,16 +30,7 @@ if _prom_dir:
 
 from prometheus_fastapi_instrumentator import Instrumentator  # noqa: E402
 
-# Configure JSON logging so Loki can parse structured log lines. force=True
-# is required: other modules (e.g. app.core) are imported before this runs
-# and may have already attached a default plain-text handler to the root
-# logger, which would make this basicConfig a silent no-op and break every
-# Loki `| json` query.
-handler = logging.StreamHandler()
-handler.setFormatter(
-    jsonlogger.JsonFormatter("%(asctime)s %(name)s %(levelname)s %(message)s")
-)
-logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
+configure_logging()
 
 
 class _SkipMetricsAccessLog(logging.Filter):

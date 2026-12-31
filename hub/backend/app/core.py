@@ -20,12 +20,25 @@ try:
 except ImportError:  # pragma: no cover - depends on the libyaml build
     from yaml import SafeLoader as _YamlLoader
 
-# NOTE: logging handlers/formatters are configured centrally in app.main.
-# Do not call logging.basicConfig() here: app.core is imported before
-# app.main configures logging, and basicConfig is a no-op once the root
-# logger has a handler, which would silently disable JSON logging (and
-# break every Loki `| json` query / Alloy stage.json extraction).
 logger = logging.getLogger(__name__)
+
+
+def configure_logging() -> None:
+    """Log as JSON, so Loki can parse it, from ``INFO`` up.
+
+    Called by each process that starts, rather than on import, since the
+    first to add a handler to the root logger wins. ``force`` replaces any a
+    dependency added already.
+    """
+    from pythonjsonlogger import jsonlogger
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        jsonlogger.JsonFormatter(
+            "%(asctime)s %(name)s %(levelname)s %(message)s"
+        )
+    )
+    logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 
 
 def get_cli_env() -> dict[str, str]:

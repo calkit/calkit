@@ -32,12 +32,13 @@ import { z } from "zod"
 
 import { type UserPublic, UsersService } from "../../client"
 import AddUser from "../../components/Admin/AddUser"
+import BackgroundJobsTable from "../../components/Admin/BackgroundJobsTable"
 import EditUserSubscription from "../../components/Admin/EditUserSubscription"
-import ClearableInput from "../../components/Common/ClearableInput"
-import Tooltip from "../../components/Common/Tooltip"
 import FeatureVotesTable from "../../components/Admin/FeatureVotesTable"
 import FeedbackTable from "../../components/Admin/FeedbackTable"
 import ActionsMenu from "../../components/Common/ActionsMenu"
+import ClearableInput from "../../components/Common/ClearableInput"
+import Tooltip from "../../components/Common/Tooltip"
 import useAuth, { isLoggedIn } from "../../hooks/useAuth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 import { capitalizeFirstLetter, formatTimestamp } from "../../lib/strings"
@@ -467,6 +468,7 @@ function Admin() {
       <UsersTable />
       <FeedbackTable />
       <FeatureVotesTable />
+      <BackgroundJobsTable />
     </Container>
   )
 }

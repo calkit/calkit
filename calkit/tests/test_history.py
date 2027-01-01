@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import stat
 import subprocess
 
 import pytest
@@ -132,7 +133,10 @@ def test_restore(tmp_path, monkeypatch):
     # A version of a deck that's in no cache leaves everything as it was
     git("reset", "-q", "--hard")
     subprocess.check_call(["dvc", "checkout", "-q"])
-    os.remove(calkit.history.get_cache_path(get_md5(b"deck 1"), "."))
+    cache_path = calkit.history.get_cache_path(get_md5(b"deck 1"), ".")
+    # DVC keeps what's in its cache read-only, which stops Windows removing it
+    os.chmod(cache_path, stat.S_IWRITE)
+    os.remove(cache_path)
     with pytest.raises(ValueError, match="isn't on this machine"):
         restore("fig.png", first)
     with open("deck.pptx", "rb") as f:

@@ -4,14 +4,18 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import time
+from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from pytest_httpserver import HTTPServer
 
 import calkit
 import calkit.config
@@ -2144,6 +2148,292 @@ def test_drafts(tmp_path, monkeypatch):
     assert reply["result"]["data"] == "cG5n"
 
 
+def test_releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, httpserver: HTTPServer
+) -> None:
+    import calkit.browser_link
+    from calkit.browser_link import (
+        get_calkit_cmd,
+        get_job,
+        get_releases,
+        run_job,
+        start_job,
+    )
+
+    home = make_home(tmp_path, monkeypatch)
+    project = home / "calkit" / "proj"
+    make_project(project, "me", "proj")
+    git("commit", "-q", "--allow-empty", "-m", "Init", cwd=project)
+    me = {
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "affiliation": None,
+        "orcid": None,
+    }
+    monkeypatch.setattr(
+        calkit.config, "read", lambda: Mock(default_archival_service="zenodo")
+    )
+    monkeypatch.setattr(calkit.config, "get_user_author", lambda: me)
+    # Nothing's run: only the process that would run a job is recorded
+    started = []
+    real_popen = subprocess.Popen
+    link_cmd = get_calkit_cmd("calkit.browser_link")
+
+    def popen(cmd: list[str], **kwargs: Any) -> subprocess.Popen | None:
+        if cmd[: len(link_cmd)] == link_cmd:
+            started.append(cmd)
+            return None
+        return real_popen(cmd, **kwargs)
+
+    monkeypatch.setattr("subprocess.Popen", popen)
+    services = [
+        {"id": "caltechdata", "name": "CaltechDATA"},
+        {"id": "zenodo", "name": "Zenodo"},
+    ]
+    # None yet, so the first is named for, with the user as its author and
+    # the default licenses, since the project has neither
+    reply = get_reply({"type": "project.releases", "project": "me/proj"})
+    assert reply["result"] == {
+        "releases": [],
+        "services": services,
+        "new": {
+            "name": "v0.1.0",
+            "service": "zenodo",
+            "authors": [],
+            "user_author": me,
+            "license_ids": ["mit", "cc-by-4.0"],
+        },
+    }
+    reply = get_reply({"type": "project.releases", "project": "me/gone"})
+    assert not reply["ok"] and "isn't on this machine" in reply["error"]
+    # A draft is on an archival service with no tag here; a published one
+    # has its tag, and one kept in the project or on GitHub is neither
+    (project / "calkit.yaml").write_text(
+        "owner: me\nname: proj\ntitle: Dye fading\nreleases:\n"
+        "  v0.1.0:\n    kind: project\n    path: .\n    publisher: zenodo\n"
+        "    record_id: 11\n    doi: 10.5281/zenodo.11\n"
+        "    url: https://doi.org/10.5281/zenodo.11\n    date: 2026-01-02\n"
+        "  v0.2.0:\n    kind: project\n    path: .\n"
+        "    publisher: caltechdata\n    record_id: abc-12\n"
+        "    doi: 10.22002/abc-12\n    date: '2026-02-03'\n"
+        "  for-review:\n    kind: publication\n    path: paper/main.pdf\n"
+        "    internal: true\n    date: '2026-02-04'\n"
+        "  data:\n    path: data.csv\n    publisher: github\n"
+        "    url: https://github.com/me/proj/releases/tag/data\n"
+    )
+    (project / "LICENSE").write_text("MIT License\n")
+    (project / "CITATION.cff").write_text(
+        "cff-version: 1.2.0\nauthors:\n"
+        "  - given-names: Grace\n    family-names: Hopper\n"
+    )
+    git("tag", "v0.1.0", cwd=project)
+    found = get_releases(str(project))
+    assert [(r["name"], r["draft"]) for r in found["releases"]] == [
+        ("v0.1.0", False),
+        ("v0.2.0", True),
+        ("for-review", False),
+        ("data", False),
+    ]
+    assert found["releases"][1] == {
+        "name": "v0.2.0",
+        "kind": "project",
+        "path": ".",
+        "publisher": "caltechdata",
+        "date": "2026-02-03",
+        "doi": "10.22002/abc-12",
+        "url": None,
+        "internal": False,
+        "draft": True,
+    }
+    # A date YAML reads as one is still text
+    assert found["releases"][0]["date"] == "2026-01-02"
+    assert found["new"] == {
+        "name": "v0.3.0",
+        "service": "zenodo",
+        "authors": [{"first_name": "Grace", "last_name": "Hopper"}],
+        "user_author": None,
+        "license_ids": None,
+    }
+    # Creating one is a draft of the whole project, never pushed or
+    # published, run as a job
+    calkit_cmd = get_calkit_cmd()
+    new = {"kind": "release", "project": "me/proj", "service": "caltechdata"}
+    job = start_job(new | {"name": "v0.3.0"})
+    assert job["cmd"] == calkit_cmd + [
+        "new",
+        "release",
+        "--name",
+        "v0.3.0",
+    ] + [
+        "--kind",
+        "project",
+        "--to",
+        "caltechdata",
+        "--draft",
+    ]
+    assert job["release_name"] == "v0.3.0" and job["status"] == "queued"
+    assert started == [link_cmd + ["job", job["id"]]]
+    # One at a time, with anything else that commits
+    for busy in [
+        new | {"name": "v0.4.0"},
+        {"kind": "delete-release", "project": "me/proj", "name": "v0.2.0"},
+        {"kind": "run", "project": "me/proj"},
+    ]:
+        with pytest.raises(ValueError, match="already being created"):
+            start_job(busy)
+    os.remove(calkit.browser_link.get_job_path(job["id"]))
+    for bad, error in [
+        ({"name": "v0.2.0"}, "already exists"),
+        ({"name": "--dry-run"}, "release name"),
+        ({"name": "a b"}, "release name"),
+        ({}, "release name"),
+        ({"name": "v1", "service": "figshare"}, "Unknown archival service"),
+        ({"name": "v1", "service": "github"}, "Unknown archival service"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            start_job(new | bad)
+    # Deleting one is left to the command, which asks its service whether
+    # it's still a draft
+    job = start_job(
+        {"kind": "delete-release", "project": "me/proj", "name": "v0.2.0"}
+    )
+    assert job["cmd"] == calkit_cmd + ["delete", "release", "v0.2.0"]
+    assert job["release_name"] == "v0.2.0"
+    with pytest.raises(ValueError, match="already being deleted"):
+        start_job(new | {"name": "v0.3.0"})
+    os.remove(calkit.browser_link.get_job_path(job["id"]))
+    for bad_name in [None, "", "--no-commit"]:
+        with pytest.raises(ValueError, match="release name"):
+            start_job(
+                {
+                    "kind": "delete-release",
+                    "project": "me/proj",
+                    "name": bad_name,
+                }
+            )
+    # With no license file or authors, nothing can be asked in a job, so
+    # the default licenses are given, and the authors written first
+    os.remove(project / "LICENSE")
+    os.remove(project / "CITATION.cff")
+    for bad_authors, error in [
+        (None, "An author is needed"),
+        ([], "An author is needed"),
+        ([{"first_name": "Ada"}], "first and last name"),
+        ([{"first_name": "Ada", "last_name": 3}], "given by name"),
+        (["Ada Lovelace"], "given by name"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            start_job(new | {"name": "v0.3.0", "authors": bad_authors})
+    assert not os.path.exists(project / "CITATION.cff")
+    author = {"first_name": " Ada", "last_name": "Lovelace", "orcid": None}
+    job = start_job(new | {"name": "v0.3.0", "authors": [author]})
+    assert job["cmd"][-4:] == ["--license", "mit", "--license", "cc-by-4.0"]
+    cff = calkit.ryaml.load(project / "CITATION.cff")
+    assert cff["title"] == "Dye fading"
+    assert cff["authors"] == [
+        {"given-names": "Ada", "family-names": "Lovelace"}
+    ]
+    os.remove(calkit.browser_link.get_job_path(job["id"]))
+    # Authors the project has are kept, whatever's sent
+    job = start_job(
+        new
+        | {
+            "name": "v0.3.0",
+            "authors": [{"first_name": "Someone", "last_name": "Else"}],
+        }
+    )
+    assert calkit.ryaml.load(project / "CITATION.cff") == cff
+    os.remove(calkit.browser_link.get_job_path(job["id"]))
+    # A project with no title would be asked for one
+    (project / "calkit.yaml").write_text("owner: me\nname: proj\n")
+    with pytest.raises(ValueError, match="needs a title"):
+        start_job(new | {"name": "v0.3.0"})
+    # Run against a stand-in for the archival service, the job makes a
+    # draft with nothing to answer its questions, and deletes it again
+    for name in ["AUTHOR", "COMMITTER"]:
+        monkeypatch.setenv(f"GIT_{name}_NAME", "T")
+        monkeypatch.setenv(f"GIT_{name}_EMAIL", "t@example.com")
+    for service in ["ZENODO", "CALTECHDATA"]:
+        monkeypatch.setenv(
+            f"CALKIT_INVENIO_BASE_URL_{service}",
+            httpserver.url_for("").rstrip("/"),
+        )
+    # Only the token given here, not one this machine has saved
+    monkeypatch.setenv(
+        "PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring"
+    )
+    monkeypatch.setenv("ZENODO_TOKEN", "test-token")
+    httpserver.expect_request("/records", method="POST").respond_with_json(
+        {"id": "draft1", "pids": {}}
+    )
+    httpserver.expect_request(
+        "/records/draft1/draft/files", method="POST"
+    ).respond_with_json({"entries": []})
+    httpserver.expect_request(
+        re.compile(r"^/records/draft1/draft/files/.+/content$"), method="PUT"
+    ).respond_with_data("", status=200)
+    httpserver.expect_request(
+        re.compile(r"^/records/draft1/draft/files/.+/commit$"), method="POST"
+    ).respond_with_json({"key": "file", "status": "completed"})
+    httpserver.expect_request(
+        "/records/draft1/draft/pids/doi", method="POST"
+    ).respond_with_json({"pids": {"doi": {"identifier": "10.5072/zenodo.1"}}})
+    httpserver.expect_request(
+        "/records/draft1", method="GET"
+    ).respond_with_json({"message": "Not registered"}, status=404)
+    httpserver.expect_request(
+        "/records/draft1/draft", method="DELETE"
+    ).respond_with_data("", status=204)
+    os.remove(project / "CITATION.cff")
+    (project / "calkit.yaml").write_text(
+        "owner: me\nname: proj\ntitle: Dye fading\n"
+    )
+    subprocess.check_call(
+        [sys.executable, "-m", "dvc", "init", "-q"], cwd=project
+    )
+    git("tag", "-d", "v0.1.0", cwd=project)
+    git("add", "-A", cwd=project)
+    git("commit", "-q", "-m", "Set title", cwd=project)
+    job = start_job(
+        new | {"name": "v0.1.0", "service": "zenodo", "authors": [author]}
+    )
+    run_job(job["id"])
+    done = get_job(job["id"])
+    assert done["status"] == "succeeded", done["output"]
+    [release] = get_releases(str(project))["releases"]
+    assert release["name"] == "v0.1.0" and release["draft"]
+    assert release["doi"] == "10.5072/zenodo.1"
+    assert release["publisher"] == "zenodo"
+    # Its entry is in the references, committed, with nothing published
+    assert "10.5072/zenodo.1" in (project / "references.bib").read_text()
+    for args in [["status", "--porcelain"], ["tag"]]:
+        assert not subprocess.check_output(["git", *args], cwd=project)
+    paths = [request.path for request, _ in httpserver.log]
+    assert not any(path.endswith("/publish") for path in paths)
+    job = start_job(
+        {"kind": "delete-release", "project": "me/proj", "name": "v0.1.0"}
+    )
+    run_job(job["id"])
+    done = get_job(job["id"])
+    assert done["status"] == "succeeded", done["output"]
+    assert get_releases(str(project))["releases"] == []
+    assert "10.5072/zenodo.1" not in (project / "references.bib").read_text()
+    assert [
+        request.path
+        for request, _ in httpserver.log
+        if request.method == "DELETE"
+    ] == ["/records/draft1/draft"]
+    # With no token, the job's error says so, and where to connect one
+    monkeypatch.delenv("ZENODO_TOKEN")
+    job = start_job(new | {"name": "v0.1.0"})
+    run_job(job["id"])
+    failed = get_job(job["id"])
+    assert failed["status"] == "failed"
+    assert failed["error"].startswith(
+        "No CaltechDATA token; connect CaltechDATA at "
+    )
+
+
 def test_get_printed_numbers(tmp_path):
     from calkit.browser_link import get_printed_numbers
 
@@ -2197,6 +2487,184 @@ def test_get_printed_numbers(tmp_path):
         {"notebook": "clean.ipynb", "stage": "clean"} | found,
         {"notebook": "clean.ipynb", "stage": "clean"} | assigned,
     ]
+
+
+def test_get_notebook_code(tmp_path, monkeypatch):
+    import calkit.browser_link
+    from calkit.browser_link import get_notebook_code
+
+    cells = [
+        {"cell_type": "markdown", "id": "a", "source": ["# Fit\n", "Rates."]},
+        {
+            "cell_type": "code",
+            "id": "b",
+            "source": ["fit = {'slope': 2.5}\n", "rate = 0.31"],
+            "outputs": [{"output_type": "stream", "text": "x" * 100}],
+        },
+        {"cell_type": "raw", "id": "c", "source": "---"},
+        {"cell_type": "code", "id": "d", "source": "fig.savefig('x.png')"},
+        # Older notebooks' cells have no IDs
+        {"cell_type": "code", "source": "print(rate)"},
+    ]
+    (tmp_path / "nbs").mkdir()
+    (tmp_path / "nbs" / "fit.ipynb").write_text(
+        json.dumps(
+            {
+                "cells": cells,
+                "metadata": {"kernelspec": {"language": "Julia"}},
+            }
+        )
+    )
+    (tmp_path / "r.ipynb").write_text(
+        json.dumps(
+            {"cells": [], "metadata": {"language_info": {"name": "cobol"}}}
+        )
+    )
+    (tmp_path / "bad.ipynb").write_text("[1, 2")
+    (tmp_path / "big.ipynb").write_text(
+        json.dumps({"cells": [{"cell_type": "code", "source": "x" * 600_000}]})
+    )
+    (tmp_path / "calkit.yaml").write_text(
+        "pipeline:\n"
+        "  stages:\n"
+        "    fit:\n"
+        "      kind: jupyter-notebook\n"
+        "      wdir: nbs\n"
+        "      notebook_path: fit.ipynb\n"
+        "      environment: py\n"
+        "      cell_outputs:\n"
+        "        - {kind: value, cell_id: b, variable_name: fit}\n"
+        "        - {kind: value, cell_id: b, variable_name: rate}\n"
+        "        - {kind: figure, cell_id: d, output_path: figs/x.png}\n"
+        "        - {kind: value, cell_id: gone, variable_name: old}\n"
+        "    matlab:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: r.ipynb\n"
+        "      language: matlab\n"
+        "      environment: m\n"
+        "    unknown:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: r.ipynb\n"
+        "      environment: py\n"
+        "    bad:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: bad.ipynb\n"
+        "      environment: py\n"
+        "    big:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: big.ipynb\n"
+        "      environment: py\n"
+        "    missing:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: missing.ipynb\n"
+        "      environment: py\n"
+        "    outside:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: ../outside.ipynb\n"
+        "      environment: py\n"
+        "    plot:\n"
+        "      kind: python-script\n"
+        "      script_path: plot.py\n"
+        "      environment: py\n"
+    )
+    wdir = str(tmp_path)
+    # Every cell, in order, without its outputs, and what's saved after it
+    code = get_notebook_code(wdir, "fit")
+    assert code == {
+        "notebook_path": "nbs/fit.ipynb",
+        "language": "julia",
+        "cells": [
+            {"kind": "markdown", "source": "# Fit\nRates.", "saves": []},
+            {
+                "kind": "code",
+                "source": "fit = {'slope': 2.5}\nrate = 0.31",
+                "saves": ["fit", "rate"],
+            },
+            {"kind": "raw", "source": "---", "saves": []},
+            {
+                "kind": "code",
+                "source": "fig.savefig('x.png')",
+                "saves": ["nbs/figs/x.png"],
+            },
+            {"kind": "code", "source": "print(rate)", "saves": []},
+        ],
+        "cell_index": None,
+    }
+    # The cell saving a value, by its variable, however it's cited, or a
+    # figure, by its path in the project
+    values_path = ".calkit/notebooks/outputs/fit.ipynb/values.json"
+    for key, path, cell_index in [
+        ("rate", None, 1),
+        ("fit.slope", "./nbs/fit.ipynb", 1),
+        ("rate", f"nbs/{values_path}", 1),
+        (None, "nbs/figs/x.png", 3),
+        # Not ones no cell is declared to save
+        ("slope", None, None),
+        ("old", None, None),
+        ("rate", "nbs/results.json", None),
+        (None, "figs/x.png", None),
+        ("rate", "nbs/figs/x.png", None),
+    ]:
+        found = get_notebook_code(wdir, "fit", key, path)
+        assert found["cell_index"] == cell_index, (key, path)
+        assert found["cells"] == code["cells"]
+    # Or a cell by its ID, whatever it saves, e.g., one only printing so far
+    for cell_id, key, cell_index in [
+        ("d", None, 3),
+        ("d", "rate", 3),
+        ("a", None, 0),
+        ("gone", None, None),
+        ("", "rate", 1),
+        (4, "rate", 1),
+    ]:
+        found = get_notebook_code(wdir, "fit", key, cell_id=cell_id)
+        assert found["cell_index"] == cell_index, (cell_id, key)
+    assert get_notebook_code(wdir, "matlab")["language"] == "octave"
+    assert get_notebook_code(wdir, "unknown") == {
+        "notebook_path": "r.ipynb",
+        "language": None,
+        "cells": [],
+        "cell_index": None,
+    }
+    for stage, error in [
+        ("plot", "doesn't run a notebook"),
+        ("nope", "doesn't run a notebook"),
+        (None, "must be a string"),
+        ("bad", "can't be read as a notebook"),
+        ("big", "too much code"),
+        ("missing", "isn't on this machine"),
+        ("outside", "isn't in the project"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            get_notebook_code(wdir, stage)
+    # Through the host, for a project here
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [wdir] if name == "proj" else [],
+    )
+    reply = get_reply(
+        {
+            "type": "project.notebookCode",
+            "project": "me/proj",
+            "stage": "fit",
+            "key": "rate",
+        }
+    )
+    assert reply["result"]["cell_index"] == 1
+    reply = get_reply(
+        {
+            "type": "project.notebookCode",
+            "project": "me/proj",
+            "stage": "fit",
+            "cell_id": "d",
+        }
+    )
+    assert reply["result"]["cell_index"] == 3
+    reply = get_reply(
+        {"type": "project.notebookCode", "project": "me/gone", "stage": "fit"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Policies in registry")

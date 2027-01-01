@@ -18,7 +18,9 @@ from calkit.releases import (
     create_bibtex,
     create_citation_cff,
     create_release_readme,
+    find_references_path,
     get_default_title,
+    get_next_name,
     ls_files,
     parse_bibtex,
     prune_for_stage,
@@ -168,6 +170,112 @@ def test_create_bibtex():
     )
     entries = parse_bibtex(entry)
     assert len(entries) == 1
+    # What TeX reads as markup in a title or a name is escaped, since a
+    # document citing the release typesets them, and a DOI is left as it is
+    entry = create_bibtex(
+        authors=[{"first_name": "A", "last_name": "Smith & Sons"}],
+        release_date="2026-03-25",
+        title="Wind & waves: fig_1 at 50% of C:\\load",
+        doi="10.1234/a_b",
+        record_id="123",
+    )
+    assert "author       = {Smith \\& Sons, A}," in entry
+    assert (
+        "title        = {Wind \\& waves: fig\\_1 at 50\\% of "
+        "C:\\textbackslash{}load},"
+    ) in entry
+    assert "doi          = {10.1234/a_b}," in entry
+    assert len(parse_bibtex(entry)) == 1
+
+
+def test_find_references_path(tmp_dir):
+    def write(path: str, text: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def write_document(path: str, bibliography: str) -> None:
+        write(
+            path,
+            "\\documentclass{article}\n\\begin{document}\n"
+            f"\\input{{body}}\n{bibliography}\n\\end{{document}}\n",
+        )
+
+    entry = "@article{liu2025, title={Orbits}}\n"
+    stage = {"kind": "latex", "environment": "tex", "target_path": "main.tex"}
+    # A paper linked from Overleaf, reading the file beside it, named
+    # without its extension
+    synced = {"overleaf_sync": {"paper": {"url": "https://x.co/project/a1"}}}
+    write_document("paper/main.tex", "\\bibliography{references}")
+    write("paper/body.tex", "Hi.\n")
+    write("paper/references.bib", entry)
+    assert find_references_path({}) is None
+    assert find_references_path(synced) == "paper/references.bib"
+    # Or built by a stage, or a publication's source, wherever it's run from
+    staged = {"pipeline": {"stages": {"paper": stage | {"wdir": "paper"}}}}
+    assert find_references_path(staged) == "paper/references.bib"
+    pubs = {"publications": [{"path": "paper/main.pdf"}]}
+    assert find_references_path(pubs) == "paper/references.bib"
+    assert (
+        find_references_path(pubs, wdir=os.path.join("..", tmp_dir.name))
+        == "paper/references.bib"
+    )
+    # One named in a file the document inputs, with biblatex, counts the
+    # same, and a file that isn't there doesn't
+    write_document("paper/main.tex", "")
+    write("paper/body.tex", "\\addbibresource{references.bib}\n")
+    assert find_references_path(synced) == "paper/references.bib"
+    write("paper/body.tex", "\\addbibresource{references.bib, missing.bib}\n")
+    assert find_references_path(synced) == "paper/references.bib"
+    # Nor does one outside the project, or reached through a link out of it
+    outside = tmp_dir.parent / f"{tmp_dir.name}-outside.bib"
+    outside.write_text(entry)
+    write("paper/body.tex", f"\\bibliography{{../../{outside.name}}}\n")
+    assert find_references_path(synced) is None
+    if sys.platform != "win32":
+        os.symlink(outside, "paper/linked.bib")
+        write("paper/body.tex", "\\bibliography{linked}\n")
+        assert find_references_path(synced) is None
+        os.remove("paper/linked.bib")
+    outside.unlink()
+    # Documents reading the same file agree, and ones reading different
+    # files, or one reading several, don't say where an entry goes
+    write("paper/body.tex", "\\bibliography{references}\n")
+    write_document("slides/main.tex", "\\bibliography{../paper/references}")
+    write("slides/body.tex", "Hi.\n")
+    both = staged | {"publications": [{"path": "slides/main.tex"}]}
+    assert find_references_path(both) == "paper/references.bib"
+    write("slides/refs.bib", entry)
+    write_document("slides/main.tex", "\\bibliography{refs}")
+    assert find_references_path(both) is None
+    write_document(
+        "slides/main.tex", "\\bibliography{refs,../paper/references}"
+    )
+    assert find_references_path({"publications": both["publications"]}) is None
+    # Reading the sync settings leaves what was given as it was
+    legacy = {
+        "publications": [
+            {"path": "notes/notes.pdf", "overleaf": {"wdir": "paper"}}
+        ]
+    }
+    assert find_references_path(legacy) == "paper/references.bib"
+    assert "overleaf" in legacy["publications"][0]
+    # A file a stage writes, or kept out of Git, isn't where an entry would
+    # last, e.g., a copy of a shared file made for the paper
+    assert find_references_path(synced) == "paper/references.bib"
+    write(
+        "dvc.lock",
+        "stages:\n  copy:\n    outs:\n    - path: paper/references.bib\n",
+    )
+    assert find_references_path(synced) is None
+    os.remove("dvc.lock")
+    write("paper/references.bib.dvc", "outs:\n- path: references.bib\n")
+    assert find_references_path(synced) is None
+    os.remove("paper/references.bib.dvc")
+    subprocess.run(["git", "init", "-q"], check=True)
+    assert find_references_path(synced) == "paper/references.bib"
+    write(".gitignore", "/paper/references.bib\n")
+    assert find_references_path(synced) is None
 
 
 def test_create_release_readme():
@@ -217,6 +325,19 @@ def test_get_default_title():
         get_default_title("v1", ["paper/paper.pdf", "data.csv"], ck_info)
         is None
     )
+
+
+def test_get_next_name() -> None:
+    assert get_next_name([]) == "v0.1.0"
+    # Names that aren't versions say nothing about the next
+    assert (
+        get_next_name(["submitted", "workshop/2026", "v1-draft"]) == "v0.1.0"
+    )
+    # After the highest, as it's written, whatever order they're in
+    assert get_next_name(["v0.2.1", "v0.10.0", "v0.9.3"]) == "v0.11.0"
+    assert get_next_name(["0.1.0", "paper"]) == "0.2.0"
+    assert get_next_name(["v1.0"]) == "v1.1"
+    assert get_next_name(["v1.0", "v0.9.0"]) == "v1.1"
 
 
 def test_parse_bibtex(monkeypatch):

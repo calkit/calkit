@@ -2,7 +2,7 @@
  * Reading a LaTeX document for what it shows from its project, e.g., \ckvalue
  * and numbers typed in, and where its marked-up diffs are kept.
  */
-import type { Provenance } from "./types";
+import type { ProjectRelease, Provenance } from "./types";
 
 /**
  * Where a project keeps the marked-up version of a document.
@@ -48,6 +48,11 @@ export interface Citation {
   options: string;
   /** Included plainly, so its path may also leave off the extension. */
   included?: boolean;
+  /**
+   * What a value read as typed in, before it was linked to one that read
+   * differently, as its line's `% calkit: was` comment says.
+   */
+  was?: string;
 }
 
 // Mirror _CK_COMMAND_RE in calkit/latex.py, where only \ckvalue takes a
@@ -62,6 +67,8 @@ const INCLUDE_RE =
   /\\(includegraphics|input|include)\s*((?:\[[^\]]*\])*)\s*\{([^}]*)\}/g;
 // What TeX tries after the name as written, as in _INPUT_COMMANDS
 const GRAPHICS_EXTS = [".pdf", ".png", ".jpg", ".jpeg", ".eps", ".ps", ".gif"];
+// What a comment says a value on its line was typed as, and the value's key
+const WAS_COMMENT_RE = /calkit:\s*was\s+(\S+)\s+\((.*?)\)(?=\s|$)/g;
 
 /** A command showing project content, and where it is in its line. */
 export interface CitationMatch {
@@ -78,6 +85,15 @@ export interface CitationMatch {
  */
 export function citationsIn(line: string): CitationMatch[] {
   const comment = line.search(/(?<!\\)%/);
+  // What each linked value was typed as, by key, the first if said twice
+  const was = new Map<string, string>();
+  for (const [, text, key] of comment >= 0
+    ? line.slice(comment).matchAll(WAS_COMMENT_RE)
+    : []) {
+    if (!was.has(key.trim())) {
+      was.set(key.trim(), text);
+    }
+  }
   const matches = [
     ...line.matchAll(CK_VALUE_RE),
     ...line.matchAll(CK_FILE_RE),
@@ -104,9 +120,112 @@ export function citationsIn(line: string): CitationMatch[] {
           options: (options ?? "").replace(/^\[|\]$/g, "").trim(),
           included: true,
         };
+    if (citation.kind === "value" && was.has(citation.key ?? "")) {
+      citation.was = was.get(citation.key ?? "");
+    }
     found.push({ citation, start, end: start + command.length });
   }
   return found.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * A `\\ckrelease` command, which cites one of the project's releases by
+ * its entry in the references.
+ */
+export interface ReleaseCitation {
+  /** The release it names, or nothing for the project's latest. */
+  name: string;
+  /** Starred, i.e., the citation alone, without the sentence around it. */
+  only: boolean;
+}
+
+// Mirrors _CK_RELEASE_RE in calkit/latex.py
+const CK_RELEASE_RE =
+  /\\ckrelease(?![A-Za-z@])(?:\s*(\*))?(?:\s*\[([^\]]*)\])?/g;
+
+/**
+ * The `\\ckrelease` commands in one line of source, in order, but for
+ * those in a comment, or in a macro's definition, whose name is a
+ * parameter, e.g., `#1`.
+ */
+export function releaseCitationsIn(
+  line: string,
+): { release: ReleaseCitation; start: number; end: number }[] {
+  const comment = line.search(/(?<!\\)%/);
+  return [...line.matchAll(CK_RELEASE_RE)].flatMap((match) => {
+    const start = match.index ?? 0;
+    if ((comment >= 0 && start >= comment) || match[2]?.includes("#")) {
+      return [];
+    }
+    return [
+      {
+        release: { name: (match[2] ?? "").trim(), only: Boolean(match[1]) },
+        start,
+        end: start + match[0].length,
+      },
+    ];
+  });
+}
+
+/** The command that cites a release, to insert into a document. */
+export function getReleaseText(release: ReleaseCitation): string {
+  return (
+    `\\ckrelease${release.only ? "*" : ""}` +
+    (release.name ? `[${release.name}]` : "")
+  );
+}
+
+/**
+ * The release a `\\ckrelease` cites: the one named, or with no name, the
+ * project's latest, i.e., of those of the whole project with a DOI, which
+ * a draft has too, the one with the latest date, or the one recorded last
+ * among any made the same day. Null if there's none.
+ *
+ * Mirrors ``find_release_citation_key`` in calkit/latex.py.
+ */
+export function getCitedRelease(
+  name: string,
+  releases: ProjectRelease[],
+): ProjectRelease | null {
+  if (name) {
+    return releases.find((release) => release.name === name) ?? null;
+  }
+  let latest: ProjectRelease | null = null;
+  for (const release of releases) {
+    if (
+      release.kind === "project" &&
+      release.doi &&
+      !release.internal &&
+      (!latest || (release.date ?? "") >= (latest.date ?? ""))
+    ) {
+      latest = release;
+    }
+  }
+  return latest;
+}
+
+/**
+ * What's wrong with what a `\\ckrelease` cites, if anything, i.e., that
+ * there's no such release, or it has no DOI, so it prints as ??.
+ */
+export function getReleaseProblem(
+  citation: ReleaseCitation,
+  releases: ProjectRelease[],
+): CitationProblem | null {
+  const release = getCitedRelease(citation.name, releases);
+  if (release?.doi) {
+    return null;
+  }
+  return {
+    severity: "error",
+    kind: "missing",
+    message: release
+      ? `Release ${release.name} has no DOI to cite`
+      : citation.name
+      ? `Release ${citation.name} isn't in the project`
+      : "No release with a DOI to cite yet",
+    path: "",
+  };
 }
 
 /** The command showing project content that a position in a line is in. */
@@ -809,6 +928,15 @@ function roundsTo(number: TypedNumber, value: number): boolean {
 }
 
 /**
+ * How far from a typed number something is still near enough to be a
+ * mistyped or outdated copy of it.
+ */
+function getCloseTolerance(number: TypedNumber): number {
+  const half = (0.5 * 10 ** (number.exponent ?? 0)) / 10 ** number.decimals;
+  return Math.max(Math.abs(number.value) * 0.25, half * 4);
+}
+
+/**
  * The results a typed number could be, i.e., those that round to it, or
  * failing that, the few nearest it, which may be what it should have said.
  * A whole number is only the value saved from a variable a notebook sets
@@ -835,9 +963,7 @@ export function typedNumberMatches(
   if (exact.length) {
     return { exact, close: [] };
   }
-  // Near enough to be a mistyped or outdated copy of it
-  const half = (0.5 * 10 ** (number.exponent ?? 0)) / 10 ** number.decimals;
-  const near = Math.max(Math.abs(number.value) * 0.25, half * 4);
+  const near = getCloseTolerance(number);
   const close = values
     .filter((v) => off(v) <= near)
     .sort((a, b) => off(a) - off(b))
@@ -897,6 +1023,49 @@ export function printedNumberMatches(
   return set.length || number.whole ? set : matches;
 }
 
+/**
+ * The few numbers cells printed nearest a typed one, nearest first, which
+ * it may be a mistyped or outdated copy of, as `typedNumberMatches` gives
+ * the saved results close to it, when no cell printed what rounds to it
+ * or set it. Never for a whole number, and not a number one of the `saved`
+ * values from its notebook already offers, i.e., rounds to as printed.
+ */
+export function getClosePrintedMatches(
+  number: TypedNumber,
+  printed: PrintedNumbers[],
+  saved: ResultValue[] = [],
+): PrintedMatch[] {
+  if (number.whole || printedNumberMatches(number, printed).length) {
+    return [];
+  }
+  const near = getCloseTolerance(number);
+  const off = (match: PrintedMatch) =>
+    Math.abs(Number(match.printed) - number.value);
+  const matches: PrintedMatch[] = [];
+  for (const { numbers, ...cell } of printed) {
+    for (const text of cell.assigned ? [] : numbers) {
+      const [mantissa, power] = text.split(/[eE]/);
+      const shown: TypedNumber = {
+        text,
+        value: Number(text),
+        decimals: mantissa.split(".")[1]?.length ?? 0,
+        grouped: false,
+        exponent: power === undefined ? null : Number(power),
+      };
+      if (
+        Number.isFinite(shown.value) &&
+        !saved.some((v) => v.path === cell.notebook && roundsTo(shown, v.value))
+      ) {
+        matches.push({ ...cell, printed: text });
+      }
+    }
+  }
+  return matches
+    .filter((match) => off(match) <= near)
+    .sort((a, b) => off(a) - off(b))
+    .slice(0, 3);
+}
+
 /** The `\\ckvalue` showing a result the way a typed number was written. */
 export function typedNumberCitation(
   number: TypedNumber,
@@ -921,6 +1090,21 @@ export function roundedLike(number: TypedNumber, value: number): string {
         maximumFractionDigits: number.decimals,
       })
     : fixed;
+}
+
+/**
+ * The comment a line ends with to say what a number on it read as typed
+ * in, before it was linked to a value that reads differently rounded the
+ * same way, e.g., 50 for one that's now 52, so the change isn't lost with
+ * the number, or null if linking changes nothing the document says.
+ */
+export function getWasComment(
+  number: TypedNumber,
+  value: ResultValue,
+): string | null {
+  return roundedLike(number, value.value) === number.text
+    ? null
+    : `% calkit: was ${number.text} (${value.key})`;
 }
 
 // A typed number or table nothing in the project shows yet, which is a gap

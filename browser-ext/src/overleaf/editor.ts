@@ -16,15 +16,18 @@
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import {
   type Citation,
+  type ReleaseCitation,
   type TypedNumber,
   citationsIn,
+  releaseCitationsIn,
   typedNumbersInDocument,
 } from "../core/latex";
 import { type EditContext, isEditCurrent } from "../core/review";
 
 /**
- * A command showing project content, or a number or table typed in that
- * looks like a result, and where it is in the document.
+ * A command showing project content or citing one of its releases, or a
+ * number or table typed in that looks like a result, and where it is in
+ * the document.
  */
 export type EditorItem = {
   from: number;
@@ -33,8 +36,24 @@ export type EditorItem = {
   line: number;
   column: number;
 } & (
-  | { citation: Citation; typed?: undefined; table?: undefined }
-  | { typed: TypedNumber; citation?: undefined; table?: undefined }
+  | {
+      citation: Citation;
+      typed?: undefined;
+      table?: undefined;
+      release?: undefined;
+    }
+  | {
+      typed: TypedNumber;
+      citation?: undefined;
+      table?: undefined;
+      release?: undefined;
+    }
+  | {
+      release: ReleaseCitation;
+      citation?: undefined;
+      typed?: undefined;
+      table?: undefined;
+    }
   | {
       /** The table's numbers, and where its \\begin command ends, which
        * is all that's marked, though hovering anywhere in it shows why. */
@@ -48,6 +67,7 @@ export type EditorItem = {
       };
       citation?: undefined;
       typed?: undefined;
+      release?: undefined;
     }
 );
 
@@ -133,6 +153,9 @@ export type ToEditor =
       endOfLine?: boolean;
       /** Other typed numbers reading the same, to replace along with it. */
       others?: number[];
+      /** Added to the end of the item's line with the swap, e.g., to say
+       * what a number was before it was linked. */
+      comment?: string;
     };
 
 // CodeMirror comes from Overleaf's bundle at runtime, so it's untyped here
@@ -247,6 +270,15 @@ function scan(view: View): void {
         line: n,
         column: match.start,
         citation: match.citation,
+      });
+    }
+    for (const match of releaseCitationsIn(line.text)) {
+      items.push({
+        from: line.from + match.start,
+        to: line.from + match.end,
+        line: n,
+        column: match.start,
+        release: match.release,
       });
     }
   }
@@ -882,6 +914,9 @@ function replaceItem(message: ToEditor & { type: "replaceItem" }): void {
       return fail(changed);
     }
     changes.push({ from: other.from, to: other.to, insert: message.text });
+  }
+  if (message.comment && !message.endOfLine) {
+    changes.push({ from: end, to: end, insert: message.comment });
   }
   const text = doc.toString();
   const body = text.search(/^[^%\n]*\\begin\s*\{document\}/m);

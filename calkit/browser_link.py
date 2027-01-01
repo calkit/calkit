@@ -80,9 +80,16 @@ JOB_KINDS = (
     "create",
     "install-editor",
     "detect",
+    "release",
+    "delete-release",
 )
 # Those that change a checkout, so only one at a time works on each
-CHECKOUT_JOB_KINDS = ("run", "sync", "save")
+CHECKOUT_JOB_KINDS = ("run", "sync", "save", "release", "delete-release")
+# A release's name, which is also its Git tag's
+RELEASE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# What a release is licensed as when the project has no license file, as
+# 'calkit new release' offers
+RELEASE_DEFAULT_LICENSE_IDS = ("mit", "cc-by-4.0")
 # A job that hasn't started by then never will, e.g., its process died first
 JOB_START_SECONDS = 60
 # Reading a script for a stage, as the hub allows it
@@ -106,7 +113,9 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.source",
     "project.originSuggestions",
     "project.printedNumbers",
+    "project.notebookCode",
     "project.fileChunk",
+    "project.releases",
     "draft.run",
     "draft.cancel",
     "folder.choose",
@@ -130,6 +139,7 @@ COUNTED_REQUESTS = {
     "project.addExportStage",
     "project.moveExternalData",
     "project.newScript",
+    "project.notebookCode",
     "project.openInApp",
     "project.recordOrigin",
     "shell.open",
@@ -151,6 +161,15 @@ DRAFT_LANGUAGES = {
     ".jl": "julia",
     ".m": "octave",
     ".sh": "shell",
+}
+# The language a notebook's code is highlighted as, by what its stage or
+# kernel calls it
+NOTEBOOK_LANGUAGES = {
+    "python": "python",
+    "julia": "julia",
+    "r": "r",
+    "matlab": "octave",
+    "octave": "octave",
 }
 # How long a draft's run may take, and how much of what it prints is kept
 DRAFT_RUN_TIMEOUT_SECONDS = 600
@@ -376,12 +395,18 @@ def get_reply(msg: dict) -> dict:
       them.
     - ``project.originSuggestions``: what likely makes a file with no
       origin, e.g., a notebook that writes it, for someone to confirm.
+    - ``project.notebookCode``: the cells of the notebook a stage runs, and
+      which one saves a value or figure, to read the code behind it.
+    - ``project.releases``: a checkout's releases, which of them are
+      drafts, and what a new one would be made with, as ``get_releases``
+      says.
     - ``folder.choose``: a folder chosen in this machine's own dialog,
       e.g., one with an analysis to clone a project into, and whether it
       has anything in it.
     - ``job.start``, ``job.get``, and ``jobs.list``: run something that
-      takes a while, i.e., a pipeline run, an Overleaf sync, or a clone, in
-      a process of its own, which outlives the host, and check on it.
+      takes a while, i.e., a pipeline run, an Overleaf sync, a clone, or
+      creating or deleting a draft release, in a process of its own, which
+      outlives the host, and check on it.
     """
     import contextlib
 
@@ -634,6 +659,24 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_printed_numbers(paths[0])
+    elif kind == "project.notebookCode":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_notebook_code(
+            paths[0],
+            msg.get("stage"),
+            msg.get("key"),
+            msg.get("path"),
+            msg.get("cell_id"),
+        )
+    elif kind == "project.releases":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_releases(paths[0])
     elif kind == "project.connections":
         from calkit.connections import get_project_graph
 
@@ -2489,9 +2532,16 @@ def start_job(msg: dict) -> dict:
     pipeline, then saving and syncing with Overleaf unless ``sync`` is
     false, as ``calkit run --save --overleaf`` does, syncing a
     folder with Overleaf, saving everything, as ``calkit save -a`` does,
-    cloning it to a ``location``, or creating it on a
+    cloning it to a ``location``, creating it on a
     ``hub`` from a folder here at ``location``, with an Overleaf project
-    imported into it, returning its record.
+    imported into it, creating a draft release of it named ``name`` on an
+    archival ``service``, as ``calkit new release --draft`` does, or
+    deleting one, as ``calkit delete release`` does, returning its record.
+
+    A release is made without prompts, which nothing could answer: with
+    ``authors`` written to CITATION.cff if it has none, and the licenses
+    ``calkit new release`` offers by default if the project has no license
+    file.
 
     A job runs ``cmd``, then each of ``then`` in turn, stopping at the
     first that fails.
@@ -2609,7 +2659,70 @@ def start_job(msg: dict) -> dict:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         wdir = paths[0]
-        if kind == "run":
+        release_name = msg.get("name")
+        # What to write to CITATION.cff once the job's sure to start
+        cff_authors: list[dict] = []
+        cff_title = None
+        if kind == "release":
+            from calkit.licenses import find_license_file
+            from calkit.releases import SERVICES, read_authors_from_cff
+
+            service = msg.get("service")
+            if not isinstance(
+                release_name, str
+            ) or not RELEASE_NAME_RE.fullmatch(release_name):
+                raise ValueError(
+                    "A release name of letters, numbers, '.', '-', and '_' "
+                    "is needed"
+                )
+            if service not in SERVICES:
+                raise ValueError(f"Unknown archival service {service!r}")
+            ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+            if release_name in (ck_info.get("releases") or {}):
+                raise ValueError(f"Release '{release_name}' already exists")
+            cff_title = ck_info.get("title")
+            if not cff_title:
+                raise ValueError("Project needs a title in calkit.yaml first")
+            # A draft, which publishes nothing and isn't pushed
+            cmd = calkit_cmd + ["new", "release", "--name", release_name]
+            cmd += ["--kind", "project", "--to", service, "--draft"]
+            if find_license_file(wdir) is None:
+                for license_id in RELEASE_DEFAULT_LICENSE_IDS:
+                    cmd += ["--license", license_id]
+            if not read_authors_from_cff(os.path.join(wdir, "CITATION.cff")):
+                given = msg.get("authors")
+                for author in given if isinstance(given, list) else []:
+                    if not isinstance(author, dict) or not all(
+                        isinstance(v, str) or v is None
+                        for v in author.values()
+                    ):
+                        raise ValueError("An author is given by name")
+                    first = (author.get("first_name") or "").strip()
+                    last = (author.get("last_name") or "").strip()
+                    if not first or not last:
+                        raise ValueError(
+                            "An author needs a first and last name"
+                        )
+                    cff_authors.append(
+                        {"first_name": first, "last_name": last}
+                        | {
+                            k: author[k].strip()
+                            for k in ("affiliation", "orcid")
+                            if (author.get(k) or "").strip()
+                        }
+                    )
+                if not cff_authors:
+                    raise ValueError("An author is needed")
+        elif kind == "delete-release":
+            # Only a draft, which its archival service is asked about
+            if (
+                not isinstance(release_name, str)
+                or not release_name
+                or release_name.startswith("-")
+            ):
+                raise ValueError("A release name is needed")
+            cmd = calkit_cmd + ["delete", "release", release_name]
+        elif kind == "run":
             # Saved and synced with Overleaf after unless asked not to
             cmd = calkit_cmd + ["run"]
             if msg.get("sync", True):
@@ -2640,8 +2753,20 @@ def start_job(msg: dict) -> dict:
                         "run": "The pipeline is already running here",
                         "sync": "It's already syncing with Overleaf here",
                         "save": "It's already saving here",
+                        "release": "A release is already being created here",
+                        "delete-release": (
+                            "A release is already being deleted here"
+                        ),
                     }[job["kind"]]
                 )
+        if cff_authors:
+            from calkit.releases import set_cff_authors
+
+            set_cff_authors(
+                cff_authors,
+                ck_info={"title": cff_title},
+                path=os.path.join(wdir, "CITATION.cff"),
+            )
     job_id = uuid.uuid4().hex
     repo_info: dict[str, Any] = {"git_rev": None, "branch": None}
     if kind not in ("clone", "create", "install-editor"):
@@ -2660,6 +2785,9 @@ def start_job(msg: dict) -> dict:
         "location": location if kind in ("clone", "create") else None,
         # For a detect, when it was read, so a change since is noticed
         "script_path": cmd[-1] if kind == "detect" else None,
+        "release_name": (
+            release_name if kind in ("release", "delete-release") else None
+        ),
         "script_stat": (
             get_file_stat(os.path.join(wdir, cmd[-1]))
             if kind == "detect"
@@ -3014,6 +3142,122 @@ def get_printed_numbers(wdir: str) -> list[dict]:
             )
         ]
     return found
+
+
+def get_notebook_code(
+    wdir: str,
+    stage: Any,
+    key: Any = None,
+    path: Any = None,
+    cell_id: Any = None,
+) -> dict:
+    """The cells of the notebook a stage runs, in order, each with its
+    ``kind``, ``source``, and what the stage ``saves`` after it, i.e., its
+    values by variable and its figures and tables by path, to read the code
+    behind one of them without running anything.
+
+    ``cell_index`` is the cell saving the value named by ``key``, as a
+    document cites it, or, without a key, the figure or table at ``path``,
+    or None if no cell is declared to, e.g., for a file the notebook's own
+    code writes, or the cell with ``cell_id``, if given, e.g., one that
+    only prints a number so far. ``language`` is what to highlight it as,
+    if that's known.
+    """
+    import posixpath
+
+    import calkit.notebooks
+
+    if not isinstance(stage, str) or not stage:
+        raise ValueError("A stage must be a string")
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    ck_stage = ((ck_info.get("pipeline") or {}).get("stages") or {}).get(stage)
+    if (
+        not isinstance(ck_stage, dict)
+        or ck_stage.get("kind") != "jupyter-notebook"
+        or not isinstance(ck_stage.get("notebook_path"), str)
+    ):
+        raise ValueError(f"Stage '{stage}' doesn't run a notebook")
+    notebook = calkit.notebooks.get_stage_notebook_path(ck_stage)
+    full_path = get_full_path(wdir, notebook)
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{notebook} isn't on this machine")
+    # Its saved outputs can make it far bigger than its code
+    if os.path.getsize(full_path) > MAX_VALUE_FILE_BYTES * 5:
+        raise ValueError(f"{notebook} is too big to show here")
+    try:
+        with open(full_path, encoding="utf-8") as f:
+            nb = json.load(f)
+    except ValueError:
+        nb = None
+    if not isinstance(nb, dict) or not isinstance(nb.get("cells"), list):
+        raise ValueError(f"{notebook} can't be read as a notebook")
+    # What's saved after each cell, by its ID, and which one is asked about;
+    # a value's key names its variable first, e.g., 'fit.slope' is in 'fit',
+    # and only counts in the file the stage saves its cells' values to
+    path = posixpath.normpath(path) if isinstance(path, str) else None
+    variable = None
+    if isinstance(key, str) and path in (
+        None,
+        notebook,
+        calkit.notebooks.get_stage_values_path(ck_stage, ck_info),
+    ):
+        variable = key.split(".")[0]
+    saves: dict[str, list[str]] = {}
+    wanted_id = None
+    for output in ck_stage.get("cell_outputs") or []:
+        if not isinstance(output, dict) or not output.get("cell_id"):
+            continue
+        if output.get("kind") == "value":
+            name = str(output.get("variable_name"))
+            wanted = variable is not None and name == variable
+        else:
+            name = posixpath.normpath(
+                posixpath.join(
+                    ck_stage.get("wdir") or "",
+                    calkit.notebooks.get_normalized_output_path(
+                        str(output.get("output_path"))
+                    ),
+                )
+            )
+            wanted = key is None and name == path
+        saves.setdefault(str(output["cell_id"]), []).append(name)
+        if wanted:
+            wanted_id = str(output["cell_id"])
+    if isinstance(cell_id, str) and cell_id:
+        wanted_id = cell_id
+    cells = []
+    cell_index = None
+    n_bytes = 0
+    for i, cell in enumerate(nb["cells"]):
+        cell = cell if isinstance(cell, dict) else {}
+        source = cell.get("source", "")
+        source = "".join(source) if isinstance(source, list) else str(source)
+        n_bytes += len(source.encode())
+        cell_id = str(cell.get("id") or "")
+        if wanted_id is not None and cell_id == wanted_id:
+            cell_index = i
+        cells.append(
+            {
+                "kind": cell.get("cell_type"),
+                "source": source,
+                "saves": saves.get(cell_id, []),
+            }
+        )
+    # With room for how JSON writes it, since a reply has a size limit
+    if n_bytes > SOURCE_MAX_BYTES // 2:
+        raise ValueError(f"{notebook} has too much code to show here")
+    language = ck_stage.get("language")
+    metadata = nb.get("metadata")
+    for field, name in [("language_info", "name"), ("kernelspec", "language")]:
+        described = metadata.get(field) if isinstance(metadata, dict) else None
+        if not language and isinstance(described, dict):
+            language = described.get(name)
+    return {
+        "notebook_path": notebook,
+        "language": NOTEBOOK_LANGUAGES.get(str(language or "python").lower()),
+        "cells": cells,
+        "cell_index": cell_index,
+    }
 
 
 def get_content_paths(wdir: str) -> list[str]:
@@ -3798,6 +4042,73 @@ def get_provenance(wdir: str, path: Any, key: str | None = None) -> dict:
         read_bytes=read_bytes,
         is_dvc_output=is_dvc_output,
     )
+
+
+def get_releases(wdir: str) -> dict:
+    """A checkout's releases as ``calkit.yaml`` records them, oldest first,
+    each with whether it's a draft, i.e., on an archival service with no Git
+    tag here, which publishing it makes; the archival services a new one
+    can go to; and what a new one would be made with: a name, the service
+    used by default, the authors in CITATION.cff, or else the user's own
+    details to start from, and the licenses it's given if the project has
+    no license file.
+    """
+    import calkit.config
+    import calkit.git
+    import calkit.licenses
+    import calkit.releases
+
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    recorded = ck_info.get("releases")
+    recorded = recorded if isinstance(recorded, dict) else {}
+    tag_names = [tag.name for tag in calkit.git.get_repo(wdir).tags]
+    services = calkit.releases.SERVICES
+    releases = []
+    for name, release in recorded.items():
+        if not isinstance(release, dict):
+            continue
+        releases.append(
+            {
+                "name": str(name),
+                "kind": release.get("kind"),
+                "path": release.get("path"),
+                "publisher": release.get("publisher"),
+                "date": str(release["date"]) if release.get("date") else None,
+                "doi": release.get("doi"),
+                "url": release.get("url"),
+                "internal": bool(release.get("internal")),
+                "draft": (
+                    release.get("publisher") in services
+                    and release.get("record_id") is not None
+                    and not release.get("internal")
+                    and str(name) not in tag_names
+                ),
+            }
+        )
+    authors = calkit.releases.read_authors_from_cff(
+        os.path.join(wdir, "CITATION.cff")
+    )
+    has_license = calkit.licenses.find_license_file(wdir) is not None
+    return {
+        "releases": releases,
+        "services": [
+            {"id": service, "name": info["name"]}
+            for service, info in services.items()
+        ],
+        "new": {
+            "name": calkit.releases.get_next_name(
+                [str(name) for name in recorded] + tag_names
+            ),
+            "service": calkit.config.read().default_archival_service,
+            "authors": authors,
+            "user_author": (
+                None if authors else calkit.config.get_user_author()
+            ),
+            "license_ids": (
+                None if has_license else list(RELEASE_DEFAULT_LICENSE_IDS)
+            ),
+        },
+    }
 
 
 def get_checkout_status(wdir: str) -> dict:

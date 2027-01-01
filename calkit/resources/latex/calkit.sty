@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/12/28 v0.5 Calkit project components]
+\ProvidesPackage{calkit}[2026/12/30 v0.6 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -495,6 +495,23 @@
       { \ck@missing { #3 ~ from ~ #2 } }
   }
 \cs_new_eq:NN \ck@refval \__calkit_refval:nnn
+% Written by Calkit into _calkit/values.tex for a release a document cites
+% with \ckrelease: its name as the document gives it, or nothing for the
+% project's latest, and the citation key of its entry in the references
+\cs_new_protected:Npn \cksetrelease #1#2
+  { \cs_set:cpn { ck@r@ \__calkit_name:n {#1} } {#2} }
+% The key is expanded before \cite gets it, as if it were typed there, so
+% it's cited the same with natbib or biblatex as without
+\cs_new_protected:Npn \ck@release #1
+  {
+    \cs_if_exist:cTF { ck@r@ \__calkit_name:n {#1} }
+      { \exp_args:Nv \cite { ck@r@ \__calkit_name:n {#1} } }
+      {
+        \tl_if_blank:nTF {#1}
+          { \ck@missing { The~project's~latest~release } }
+          { \ck@missing { Release~ \tl_to_str:n {#1} } }
+      }
+  }
 \ExplSyntaxOff
 \InputIfFileExists{\ck@dir/values.tex}{}{}
 % \cknum[format]{number}: a number formatted the way \ckvalue formats one,
@@ -510,6 +527,26 @@
 % Calkit writes to the _calkit/values.tex beside the document. The
 % reference is cited as usual, e.g., with \cite, wherever it belongs.
 \newcommand\ckrefval[3][]{\ck@refval{#1}{#2}{#3}}
+% \ckrelease[name]: a sentence saying where the project's code and data
+% are, citing a release's entry in the references file, which Calkit adds
+% when the release is made: the project's latest, or the one named.
+% \ckrelease*[name] is the citation alone, for a sentence worded another
+% way.
+\DeclareRobustCommand\ckrelease{\@ifstar\ck@releaseonly\ck@releasetext}
+% Only a bracket right after the star is a name, so a space after the
+% citation is kept, and a bracket after that is the document's own
+\newcommand\ck@releaseonly{\futurelet\ck@releasenext\ck@releaseonly@}
+\newcommand\ck@releaseonly@{%
+  \ifx\ck@releasenext[\expandafter\ck@releasenamed
+  \else\expandafter\ck@releaselatest\fi}
+\def\ck@releasenamed[#1]{\ck@release{#1}}
+\newcommand\ck@releaselatest{\ck@release{}}
+% A letter after the sentence starts the next one, with the space TeX
+% dropped after the command's name put back
+\newcommand\ck@releasetext[1][]{%
+  All the code and data to reproduce these results is available
+  from~\ck@release{#1}.\futurelet\ck@releasenext\ck@releasespace}
+\newcommand\ck@releasespace{\ifcat\noexpand\ck@releasenext a\space\fi}
 \ifdefined\NewExpandableDocumentCommand
   \NewExpandableDocumentCommand\ck@plainvalue{O{}mm}{\ck@plain{#2}{#3}}
   \NewExpandableDocumentCommand\ck@plainrefval{O{}mm}%
@@ -538,7 +575,7 @@
     \ifx\ck@captionlink\@undefined\let\ck@captionurl\@empty
     \else\let\ck@captionurl\ck@captionlink\fi
     \IfBooleanTF{#1}{\ck@caption*{\ck@captiontext{#3}}}%
-      {\IfNoValueTF{#2}{\ck@caption[#3]{\ck@captiontext{#3}}}%
+      {\IfNoValueTF{#2}{\ck@caption[{#3}]{\ck@captiontext{#3}}}%
         {\ck@caption[#2]{\ck@captiontext{#3}}}}}
 \fi
 % After everything else has set \caption up, e.g., the caption package

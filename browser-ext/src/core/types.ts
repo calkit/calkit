@@ -395,6 +395,50 @@ export interface CalkitYamlInfo {
   hubUrl: string | null;
 }
 
+/** A release of a project, as its calkit.yaml records it. */
+export interface ProjectRelease {
+  name: string;
+  kind?: string | null;
+  path?: string | string[] | null;
+  /** Where it is, e.g., "zenodo", or nothing for one kept in the project. */
+  publisher?: string | null;
+  date?: string | null;
+  doi?: string | null;
+  url?: string | null;
+  internal?: boolean;
+  /**
+   * On an archival service but not published, as far as the project on
+   * this machine says, which the hub doesn't.
+   */
+  draft?: boolean | null;
+}
+
+/** Who a release is by, as calkit names an author's fields. */
+export interface ReleaseAuthor {
+  first_name: string;
+  last_name: string;
+  affiliation?: string | null;
+  orcid?: string | null;
+}
+
+/** A project's releases, as recorded, and how a new one would be made. */
+export interface ProjectReleases {
+  releases: ProjectRelease[];
+  /** The archival services a new one can go to, from calkit.releases. */
+  services: { id: string; name: string }[];
+  /** Only from this machine, where a new one is made. */
+  new?: {
+    name: string;
+    /** The service used by default. */
+    service: string;
+    /** Those in CITATION.cff, or else the user, to start from. */
+    authors: ReleaseAuthor[];
+    user_author: Partial<Record<keyof ReleaseAuthor, string | null>> | null;
+    /** What it's licensed as when the project has no license file. */
+    license_ids: string[] | null;
+  } | null;
+}
+
 /** The fields of a GitHub repo the extension uses, from GET /user/github/repos. */
 export interface GithubRepo {
   full_name: string;

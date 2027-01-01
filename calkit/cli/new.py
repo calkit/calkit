@@ -6727,11 +6727,22 @@ def new_release(
     if archived:
         # Add to references so it can be cited
         typer.echo("Adding BibTeX entry to references")
-        reference_collections = ck_info.get("references", [])
+        reference_collections = ck_info.get("references") or []
         if len(reference_collections) > 1:
             warn("Multiple references collections; writing to first")
         if not reference_collections:
-            references = dict(path="references.bib")
+            # Where the project's documents can cite it from, if they all
+            # read one file, which mustn't stop a release already uploaded
+            try:
+                read_path = calkit.releases.find_references_path(ck_info)
+            except Exception:
+                read_path = None
+            if read_path is not None:
+                typer.echo(
+                    f"Using {read_path} (read by project's documents) "
+                    "for references"
+                )
+            references = dict(path=read_path or "references.bib")
             ck_info["references"] = [references]
         else:
             references = reference_collections[0]

@@ -1751,6 +1751,8 @@ def _mask_typed_number_zones(tex_source: str, main: bool) -> str:
         # Citations and cross-references, with their options
         r"\\[a-zA-Z]*cite[a-zA-Z]*\*?\s*(?:\[[^\]]*\]\s*)*\{[^}]*\}",
         r"\\[a-zA-Z]*ref\*?\s*\{[^}]*\}",
+        # A release's citation, whose name may follow a space
+        r"\\ckrelease(?![A-Za-z@])\s*\*?\s*(?:\[[^\]]*\])?",
         # Layout and definitions
         r"\\(?:setcounter|addtocounter|setlength|addtolength|linespread|"
         r"fontsize|scalebox|resizebox|raisebox|rule|kern|hskip|vskip|"

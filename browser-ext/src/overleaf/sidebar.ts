@@ -1,10 +1,15 @@
 /**
- * The Calkit tab in Overleaf's left rail: the document's components and the
- * stages that make them.
+ * The Calkit tab in Overleaf's left rail: the document's components, the
+ * stages that make them, and the project's releases.
  */
 import calkitLogo from "../../public/icons/calkit.svg?raw";
 import { projectUrl } from "../core/hub-url";
-import { type Citation, citationText, isOutdated } from "../core/latex";
+import {
+  type Citation,
+  citationText,
+  getReleaseText,
+  isOutdated,
+} from "../core/latex";
 import { send } from "../core/messages";
 import {
   type OverleafLinkPublic,
@@ -20,6 +25,7 @@ import {
   STYLES,
 } from "../core/ui";
 import { type EditorItem } from "./editor";
+import { refreshReleases, renderReleases } from "./releases";
 import { renderTerminalList, TERMINAL_LIST_STYLES } from "./terminals";
 import {
   currentProjectId,
@@ -59,11 +65,13 @@ export let railStyle: HTMLStyleElement | null = null;
 const RAIL_PANE_ID = "calkit-rail-pane";
 // Whether Calkit's tab is the one showing in Overleaf's sidebar
 export let railOpen = false;
-// What's redrawn, and the terminals' list after it, which isn't, since a
-// click whose button is moved between press and release is lost
+// What's redrawn, and the releases and the terminals' list after it, which
+// aren't, since a click whose button is moved between press and release is
+// lost, and so is what's typed into a form
 let railPane: {
   host: HTMLElement;
   body: HTMLElement;
+  releases: HTMLElement;
   terminals: HTMLElement;
 } | null = null;
 // The component opened in the sidebar, kept through redraws, which come
@@ -450,6 +458,8 @@ export function setRail(open: boolean): void {
     railPane?.host.remove();
     return;
   }
+  // One may have been made since, e.g., from a terminal
+  void refreshReleases();
   // A closed sidebar has no content area to show it in, so open it on the
   // file tree first
   const content = document.querySelector(".ide-rail-tab-content");
@@ -526,9 +536,13 @@ function placeRailPane(): void {
     const style = document.createElement("style");
     style.textContent = STYLES + RAIL_STYLES + TERMINAL_LIST_STYLES;
     const body = el("div");
+    const releases = el("div");
     const terminals = el("div");
-    root.append(style, el("div", { class: "rail" }, [body, terminals]));
-    railPane = { host, body, terminals };
+    root.append(
+      style,
+      el("div", { class: "rail" }, [body, releases, terminals]),
+    );
+    railPane = { host, body, releases, terminals };
     drawRail();
   }
   if (railPane.host.parentElement !== content) {
@@ -636,6 +650,10 @@ export function drawRail(): void {
   const terminals = link?.local_path ? renderTerminalList(link) : null;
   if (railPane.terminals.firstChild !== terminals) {
     railPane.terminals.replaceChildren(...(terminals ? [terminals] : []));
+  }
+  const releases = link ? renderReleases(link) : null;
+  if (railPane.releases.firstChild !== releases) {
+    railPane.releases.replaceChildren(...(releases ? [releases] : []));
   }
   if (!link) {
     body.append(
@@ -746,6 +764,8 @@ export function drawRail(): void {
     // What it shows, and which time, since its line moves with edits
     const text = item.citation
       ? citationText(item.citation)
+      : item.release
+      ? getReleaseText(item.release)
       : item.typed
       ? item.typed.text
       : "table";
@@ -756,6 +776,10 @@ export function drawRail(): void {
       ? item.citation.key
         ? `${item.citation.path} · ${item.citation.key}`
         : item.citation.path
+      : item.release
+      ? item.release.name
+        ? `Release ${item.release.name}`
+        : "Latest release"
       : item.typed
       ? `Typed number ${item.typed.text}`
       : "Typed table";

@@ -49,6 +49,8 @@ import type {
   OverleafSyncResponse,
   OverleafSyncStatus,
   ProjectPublic,
+  ProjectRelease,
+  ProjectReleases,
   ProjectsPublic,
   Provenance,
   PullRequestRefs,
@@ -603,6 +605,72 @@ async function handle(
           },
         },
       );
+    }
+    case "project.releases": {
+      // As recorded on this machine, when it's here, where drafts are
+      // told apart and new ones made
+      const local = `${message.owner}/${message.project}`;
+      if ((await getLocalCheckout(local)).path) {
+        try {
+          return await askLocal<ProjectReleases>({
+            type: "project.releases",
+            project: local,
+          });
+        } catch (e) {
+          // An older Calkit there doesn't know the question, so they're
+          // only listed
+          if (!String(e).includes("Unknown request type")) {
+            throw e;
+          }
+        }
+      }
+      const releases = await request<ProjectRelease[]>(
+        `${projectPath(message.owner, message.project)}/releases`,
+      );
+      // Read by the hub from calkit.yaml as pushed, with those it hosts
+      // for review
+      return { releases, services: [], new: null } satisfies ProjectReleases;
+    }
+    case "project.newRelease":
+      await waitForJob(
+        await askLocal<LocalJob>({
+          type: "job.start",
+          kind: "release",
+          project: `${message.owner}/${message.project}`,
+          name: message.name,
+          service: message.service,
+          authors: message.authors ?? [],
+        }),
+      );
+      return null;
+    case "project.deleteRelease":
+      await waitForJob(
+        await askLocal<LocalJob>({
+          type: "job.start",
+          kind: "delete-release",
+          project: `${message.owner}/${message.project}`,
+          name: message.name,
+        }),
+      );
+      return null;
+    case "project.releaseProgress": {
+      const jobs = await askLocal<LocalJob[]>({
+        type: "jobs.list",
+        project: `${message.owner}/${message.project}`,
+      });
+      const job = jobs.find(
+        (j) =>
+          (j.kind === "release" || j.kind === "delete-release") &&
+          ["queued", "running"].includes(j.status),
+      );
+      if (!job) {
+        return null;
+      }
+      return {
+        kind: job.kind as "release" | "delete-release",
+        name: job.release_name ?? "",
+        text: job.output?.trim().split("\n").at(-1) ?? "",
+      };
     }
     case "content.imageDataUrl":
       return fetchDataUrl(message.url, { imageOnly: true });

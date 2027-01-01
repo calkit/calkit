@@ -741,7 +741,7 @@ def map_components(
 ) -> None:
     """Map in components a LaTeX document includes with `\\ck*` commands."""
     for problem in calkit.latex.map_ck_components(tex_file):
-        warn(f"{problem}; it will print as ??")
+        warn(calkit.latex.get_problem_warning(problem))
 
 
 @latex_app.command(name="warm-cache")
@@ -999,7 +999,7 @@ def build(
     # Components the document includes with calkit.sty's commands, e.g.,
     # \ckfigure, have to be beside it before TeX can read them
     for problem in calkit.latex.map_ck_components(tex_file):
-        warn(f"{problem}; it will print as ??")
+        warn(calkit.latex.get_problem_warning(problem))
     # Plain \includegraphics counts as much as \ckfigure, and is fine
     # wherever the pipeline made the file. Paths are the enclosing
     # project's, wherever the build runs from, e.g., a stage's wdir

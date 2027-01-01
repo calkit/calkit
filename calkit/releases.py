@@ -60,6 +60,8 @@ def create_bibtex(
     service: Literal["zenodo", "caltechdata"] = "zenodo",
 ) -> str:
     """Create a BibTeX entry for a release."""
+    import calkit.latex
+
     first_author_last_name = authors[0]["last_name"]
     authors_string = f"{authors[0]['last_name']}, {authors[0]['first_name']}"
     if len(authors) > 1:
@@ -80,8 +82,9 @@ def create_bibtex(
     )
     return BIBTEX_TEMPLATE.format(
         entry_key=entry_key,
-        authors=_escape_bibtex_value(authors_string),
-        title=_escape_bibtex_value(title),
+        # Plain text a document typesets, where, e.g., & or % is markup
+        authors=calkit.latex.escape_tex(authors_string),
+        title=calkit.latex.escape_tex(title or ""),
         doi=_escape_bibtex_value(doi),
         month=month,
         year=year,
@@ -213,6 +216,79 @@ def add_bibtex_entry(
     else:
         separator = "\n\n"
     return text + separator + new_entry.strip() + "\n"
+
+
+def find_references_path(ck_info: dict, wdir: str | None = None) -> str | None:
+    """The one BibTeX file the project's LaTeX documents read, which is
+    where a release's entry goes in a project that declares no references,
+    so they can cite it, or ``None`` if they read none, or more than one.
+
+    The documents are those the project's publications and LaTeX stages
+    are built from, and those in a folder synced with Overleaf. A file that
+    isn't there, or is outside the project, doesn't count, and nor does one
+    a stage writes or that's kept out of Git, which an entry wouldn't last
+    in.
+    """
+    import copy
+
+    import git
+
+    import calkit.git
+    import calkit.latex
+    import calkit.overleaf
+    from calkit.references.values import get_document_bibliographies
+    from calkit.reproducibility import get_latex_documents
+
+    root = wdir or "."
+    documents = get_latex_documents(root, ck_info)
+    # Read from a copy, since legacy sync settings are moved out of what's
+    # given
+    try:
+        synced_dirs = list(
+            calkit.overleaf.get_sync_info(
+                wdir=wdir, ck_info=copy.deepcopy(ck_info)
+            )
+        )
+    except Exception:
+        synced_dirs = []
+    for synced_dir in synced_dirs:
+        folder = os.path.join(root, synced_dir)
+        if os.path.isdir(folder):
+            documents += [
+                Path(os.path.relpath(document, root)).as_posix()
+                for document in calkit.latex.root_documents(folder)
+            ]
+    real_root = os.path.realpath(root)
+    try:
+        repo = git.Repo(root, search_parent_directories=True)
+    except Exception:
+        repo = None
+    try:
+        out_paths = set(calkit.dvc.get_lock_out_paths(wdir))
+    except Exception:
+        out_paths = set()
+    paths: list[str] = []
+    for document in dict.fromkeys(documents):
+        for path in get_document_bibliographies(document, wdir=wdir):
+            full_path = os.path.join(root, path)
+            if (
+                path not in paths
+                and path.lower().endswith(".bib")
+                and os.path.isfile(full_path)
+                and calkit.core.is_path_within(
+                    os.path.realpath(full_path), real_root
+                )
+                and posixpath.normpath(path) not in out_paths
+                and not os.path.isfile(full_path + ".dvc")
+                and not (
+                    repo is not None
+                    and calkit.git.get_ignored_by_rule(
+                        repo, os.path.abspath(full_path)
+                    )
+                )
+            ):
+                paths.append(path)
+    return paths[0] if len(paths) == 1 else None
 
 
 def create_doi_badge(doi: str, service: str) -> str:
@@ -651,6 +727,24 @@ def get_default_title(
     else:
         title = None
     return f"{title} {name}" if title else None
+
+
+def get_next_name(taken: list[str]) -> str:
+    """A name for a project's next release, e.g., to offer as a default:
+    ``v0.1.0`` for the first, else the highest version among ``taken``,
+    i.e., its releases' and tags' names, with its minor version raised,
+    written as that one is, e.g., ``v0.3.0`` after ``v0.2.1``.
+    """
+    versions = []
+    for name in taken:
+        match = re.fullmatch(r"(v?)(\d+)\.(\d+)(?:\.(\d+))?", name)
+        if match:
+            prefix, major, minor, patch = match.groups()
+            versions.append((int(major), int(minor), prefix, patch is None))
+    if not versions:
+        return "v0.1.0"
+    major, minor, prefix, short = max(versions)
+    return f"{prefix}{major}.{minor + 1}" + ("" if short else ".0")
 
 
 def fetch_missing_paths(

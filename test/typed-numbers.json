@@ -50,6 +50,10 @@
       "both": ["5.5"]
     },
     {
+      "tex": "It fell \\ckvalue[.1f]{fit.ipynb}{drop}\\% in 0.42 s. % calkit: was 5.5 (drop)",
+      "both": ["0.42"]
+    },
+    {
       "tex": "\\includegraphics[width=0.75\\textwidth]{fig0.5.pdf}",
       "both": []
     },
@@ -68,6 +72,14 @@
     {
       "tex": "Read \\ckvalue[.2f]{results/0.42.json}{Cd}.",
       "both": []
+    },
+    {
+      "tex": "\\ckrelease used 0.42, as did \\ckrelease[v0.1.0].",
+      "both": ["0.42"]
+    },
+    {
+      "tex": "Cited as \\ckrelease*[2025.1] and \\ckrelease* [0.2] for 1.5 m.",
+      "both": ["1.5"]
     },
     {
       "tex": "\\vspace{12pt} \\hspace{0.5em} \\setlength{\\parindent}{0.55in}",

@@ -15,6 +15,11 @@ import {
   citationProblems,
   citationText,
   citationsIn,
+  getCitedRelease,
+  getClosePrintedMatches,
+  getReleaseProblem,
+  getReleaseText,
+  getWasComment,
   notebookOfValuesPath,
   printedNumberMatches,
   roundedLike,
@@ -54,7 +59,13 @@ import {
   showInPanel,
   recheckAfterEdit,
 } from "./index";
-import { valueText, renderProvenance, setStarterValue } from "./origins";
+import {
+  openScriptEditor,
+  valueText,
+  renderProvenance,
+  setStarterValue,
+} from "./origins";
+import { getProjectReleases, renderReleaseCitation } from "./releases";
 import { askAgent } from "./terminals";
 import { drawPdfBoxes, scheduleReviewThreads } from "./pdf-viewer";
 import { markRailTab, drawRail } from "./sidebar";
@@ -148,6 +159,12 @@ export async function checkCitations(): Promise<void> {
               await projectTables(link),
             ),
           ];
+        } else if (item.release) {
+          const problem = getReleaseProblem(
+            item.release,
+            (await getProjectReleases(link)).releases,
+          );
+          found[i] = problem ? [problem] : [];
         } else {
           found[i] = citationProblems(
             item.citation,
@@ -262,6 +279,11 @@ export async function fillCard(
       renderTypedTable(body, link, item.table, tables, at);
       return;
     }
+    if (item.release) {
+      const found = await getProjectReleases(link);
+      clear(body).append(renderReleaseCitation(link, item.release, found));
+      return;
+    }
     const provenance = await citationProvenance(link, item.citation);
     clear(body);
     renderProvenance(body, link, item.citation, provenance, false, editing);
@@ -290,6 +312,7 @@ async function replaceInEditor(
   text: string,
   endOfLine = false,
   others: number[] = [],
+  comment?: string,
 ): Promise<string | undefined> {
   const id = `replace-${++replacements}`;
   const error = await new Promise<string | undefined>((resolve) => {
@@ -310,6 +333,7 @@ async function replaceInEditor(
       usePackage: !endOfLine,
       endOfLine,
       others,
+      comment,
     });
   });
   if (error) {
@@ -381,6 +405,9 @@ function renderTyped(
   const fromNotebooks = exact.length
     ? []
     : printedNumberMatches(number, printed);
+  const nearPrinted = exact.length
+    ? []
+    : getClosePrintedMatches(number, printed, close);
   const problem = getTypedNumberProblem(number, values, printed);
   const canWrite = link.current_user_access !== "read";
   const message = el("div", { class: "small", style: { marginTop: "6px" } });
@@ -389,12 +416,53 @@ function renderTyped(
   const copies = (editorCitations?.items ?? []).flatMap((item, index) =>
     index !== at.index && item.typed?.text === number.text ? [index] : [],
   );
-  const use = async (value: ResultValue) => {
+  // Shows a value in the number's place, maybe one from a variable just
+  // added to what its notebook's stage saves, and says whether it could
+  const use = async (value: ResultValue, saving?: string) => {
     const text = citationText(typedNumberCitation(number, value));
-    const error = await replaceInEditor(link, at, text);
+    // Linking may change what the paper says, so what it said is kept in
+    // a comment on its line, for its card and whoever reads the source
+    const comment = getWasComment(number, value);
+    const error = await replaceInEditor(
+      link,
+      at,
+      text,
+      false,
+      [],
+      comment ? ` ${comment}` : undefined,
+    );
     if (error) {
       clear(message).append(errorMessage(error));
+      return false;
     }
+    if (comment || saving) {
+      // The edit closes the card that asked for it
+      showInPanel((body) =>
+        body.append(
+          el("div", { class: "name", text: `${value.path}: ${value.key}` }),
+          el("div", { style: { fontWeight: "600", margin: "4px 0" } }, [
+            document.createTextNode(roundedLike(number, value.value)),
+            comment
+              ? el("span", {
+                  class: "dim small",
+                  style: { fontWeight: "400", marginLeft: "8px" },
+                  text: `Was ${number.text}`,
+                })
+              : null,
+          ]),
+          ...(saving
+            ? [
+                el("div", {
+                  class: "dim small",
+                  text: `Saving ${saving} on each run`,
+                }),
+                el("div", { class: "actions" }, [renderRunButtons(link)]),
+              ]
+            : []),
+        ),
+      );
+    }
+    return true;
   };
   const row = (value: ResultValue) => {
     const reads = roundedLike(number, value.value);
@@ -413,6 +481,10 @@ function renderTyped(
         ? el("button", {
             class: "action secondary",
             text: "Link",
+            title:
+              reads === number.text
+                ? ""
+                : `Changes ${number.text} to ${reads}, noted in a comment`,
             onClick: () => void use(value),
           })
         : null,
@@ -422,7 +494,9 @@ function renderTyped(
   // added as a value and the pipeline has saved it, since the variable may
   // hold more than this number, e.g., a dict of them, whose key the saved
   // value then shows
-  const printedRow = (match: PrintedMatch) => {
+  // The variable a cell's number is in: one it prints or assigns, or
+  // failing those, any other, typed in
+  const variableChoice = (match: PrintedMatch) => {
     const variable = el("select", { class: "grow" }) as HTMLSelectElement;
     for (const name of match.variables) {
       variable.append(el("option", { text: name, value: name }));
@@ -431,7 +505,10 @@ function renderTyped(
       class: "grow",
       placeholder: "Variable",
     }) as HTMLInputElement;
-    const choice = match.variables.length ? variable : other;
+    return match.variables.length ? variable : other;
+  };
+  const printedRow = (match: PrintedMatch) => {
+    const choice = variableChoice(match);
     const useIt = el("button", {
       class: "action secondary",
       text: "Use this",
@@ -475,6 +552,84 @@ function renderTyped(
         }`,
       }),
       canWrite ? el("div", { class: "row" }, [choice, useIt]) : null,
+    ]);
+  };
+  // A number a notebook printed that's near it, which it may be an outdated
+  // copy of, is linked in one step: its variable is saved on each run and
+  // shown here, with what was typed kept in a comment, and the notebook's
+  // code opens at its cell first, to check it's the right one
+  const nearPrintedRow = (match: PrintedMatch) => {
+    const reads = roundedLike(number, Number(match.printed));
+    const choice = variableChoice(match);
+    const linkIt = el("button", {
+      class: "action secondary",
+      text: "Link",
+      title:
+        `Saves variable on each run; changes ${number.text} to ${reads}, ` +
+        "noted in a comment",
+    }) as HTMLButtonElement;
+    linkIt.addEventListener("click", async () => {
+      const name = choice.value.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        clear(message).append(errorMessage("Not a variable name"));
+        return;
+      }
+      linkIt.disabled = true;
+      try {
+        const saved = await send({
+          type: "project.addCellOutput",
+          owner: link.project_owner_name,
+          project: link.project_name,
+          notebook: match.notebook,
+          stage: match.stage,
+          cell_id: match.cell,
+          variable_name: name,
+        });
+        // Where its values are kept, if not beside the notebook
+        const cited = citationsIn(saved.citations[0] ?? "")[0]?.citation;
+        linkIt.disabled = await use(
+          {
+            path: cited?.path ?? match.notebook,
+            key: name,
+            value: Number(match.printed),
+          },
+          name,
+        );
+      } catch (e) {
+        linkIt.disabled = false;
+        clear(message).append(
+          errorMessage(e instanceof Error ? e.message : String(e)),
+        );
+      }
+    });
+    return el("div", { class: "stack", style: { marginTop: "4px" } }, [
+      el("div", {
+        class: "small",
+        text: `${match.notebook}, cell ${match.cell_index + 1}: ${
+          match.printed
+        }`,
+      }),
+      el("div", {
+        class: "dim small",
+        text: `Would read ${reads}, not ${number.text}`,
+      }),
+      el("div", { class: "row" }, [
+        canWrite ? choice : el("span", { class: "grow" }),
+        el("button", {
+          class: "action secondary",
+          text: "View code",
+          title: `Read ${match.notebook} at cell ${match.cell_index + 1}`,
+          onClick: () =>
+            openScriptEditor(link, {
+              stage: match.stage,
+              source: match.notebook,
+              path: "",
+              cell: match.cell,
+              notebook: true,
+            }),
+        }),
+        canWrite ? linkIt : null,
+      ]),
     ]);
   };
   // A variable a notebook sets to it is saved as a value and shown from
@@ -567,13 +722,14 @@ function renderTyped(
       ...exact.slice(0, 5).map(row),
     );
   } else {
-    if (close.length) {
+    if (close.length || nearPrinted.length) {
       container.append(
         el("div", {
           class: "dim small",
           text: "The nearest results, if it's a mistyped or outdated copy:",
         }),
         ...close.map(row),
+        ...nearPrinted.map(nearPrintedRow),
       );
     }
     if (fromNotebooks.length) {
@@ -899,7 +1055,68 @@ export function watchEditor(): void {
 }
 
 /**
- * Insert a figure, table, or value from the project at the cursor.
+ * Insert one of calkit.sty's commands at the cursor, then sync, which
+ * brings what it cites into the paper and loads calkit.sty, saying how it
+ * went in ``message``. With no editor to type into, it's copied to paste.
+ */
+export async function insertCommand(
+  link: OverleafLinkPublic,
+  path: string,
+  text: string,
+  message: HTMLElement,
+  reload: () => void = () => undefined,
+): Promise<void> {
+  const sync = async () => {
+    clear(message).append(loading("Syncing"));
+    // Overleaf saves an edit a moment after it's made, and a sync
+    // started first would miss it
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    try {
+      await syncOverleaf(link.project_owner_name, link.project_name, path);
+      clear(message);
+      reload();
+    } catch (e) {
+      clear(message).append(
+        errorMessage(e instanceof Error ? e.message : String(e)),
+      );
+    }
+  };
+  try {
+    const how = await insertIntoEditor(text);
+    // Synced right away so it shows up, unless it still has to be pasted
+    if (how === "inserted") {
+      await sync();
+      return;
+    }
+    clear(message).append(
+      el("div", {
+        class: "dim small",
+        text:
+          "Copied; paste it where it should go, then sync to bring it " +
+          "into the paper. The document needs \\usepackage{calkit} in " +
+          "its preamble.",
+      }),
+      el("div", { class: "actions" }, [
+        el("button", {
+          class: "action secondary",
+          text: "Sync now",
+          onClick: (e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            void sync();
+          },
+        }),
+      ]),
+    );
+  } catch (e) {
+    clear(message).append(
+      errorMessage(e instanceof Error ? e.message : String(e)),
+    );
+  }
+}
+
+/**
+ * Insert a figure, table, or value from the project, or a statement citing
+ * its release, at the cursor.
  *
  * What's inserted is a calkit.sty command naming it by its path in the
  * project. The next sync brings what it cites into the paper's _calkit
@@ -916,53 +1133,8 @@ export function renderInsert(
   const list = el("div", { class: "stack", style: { marginTop: "6px" } });
   const message = el("div", { class: "small" });
   const format = textInput({ placeholder: "Format, e.g., .2f (optional)" });
-  const insert = async (citation: Citation) => {
-    try {
-      const how = await insertIntoEditor(citationText(citation));
-      const sync = async () => {
-        clear(message).append(loading("Syncing"));
-        // Overleaf saves an edit a moment after it's made, and a sync
-        // started first would miss it
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        try {
-          await syncOverleaf(owner, project, path);
-          reload();
-        } catch (e) {
-          clear(message).append(
-            errorMessage(e instanceof Error ? e.message : String(e)),
-          );
-        }
-      };
-      // Synced right away so it shows up, unless it still has to be pasted
-      if (how === "inserted") {
-        await sync();
-        return;
-      }
-      clear(message).append(
-        el("div", {
-          class: "dim small",
-          text:
-            "Copied; paste it where it should go, then sync to bring it " +
-            "into the paper. The document needs \\usepackage{calkit} in " +
-            "its preamble.",
-        }),
-        el("div", { class: "actions" }, [
-          el("button", {
-            class: "action secondary",
-            text: "Sync now",
-            onClick: (e: Event) => {
-              (e.currentTarget as HTMLButtonElement).disabled = true;
-              void sync();
-            },
-          }),
-        ]),
-      );
-    } catch (e) {
-      clear(message).append(
-        errorMessage(e instanceof Error ? e.message : String(e)),
-      );
-    }
-  };
+  const insert = (citation: Citation) =>
+    insertCommand(link, path, citationText(citation), message, reload);
   const row = (title: string, detail: string, onClick: () => void) =>
     el("div", { class: "row" }, [
       el("div", { class: "grow" }, [
@@ -1103,6 +1275,37 @@ export function renderInsert(
       clear(list).append(renderFailure(e, { onSignedIn: reload }));
     }
   };
+  // A release is cited by a statement saying where the code and data are,
+  // or alone, for a sentence worded another way
+  const showReleases = async () => {
+    clear(list).append(loading());
+    try {
+      const { releases } = await getProjectReleases(link);
+      const latest = getCitedRelease("", releases);
+      clear(list);
+      for (const [title, only] of [
+        ["Availability statement", false],
+        ["Release citation only", true],
+      ] as const) {
+        const text = getReleaseText({ name: "", only });
+        list.append(
+          row(title, text, () =>
+            insertCommand(link, path, text, message, reload),
+          ),
+        );
+      }
+      list.append(
+        el("div", {
+          class: "dim small",
+          text: latest
+            ? `Cites latest release, ${latest.name}`
+            : "No release to cite yet; prints ?? until there is",
+        }),
+      );
+    } catch (e) {
+      clear(list).append(renderFailure(e, { onSignedIn: reload }));
+    }
+  };
   return el("div", { style: { marginTop: "10px" } }, [
     el("div", {
       class: "small",
@@ -1124,6 +1327,11 @@ export function renderInsert(
         class: "action secondary",
         text: "Value",
         onClick: () => void showValues(),
+      }),
+      el("button", {
+        class: "action secondary",
+        text: "Release",
+        onClick: () => void showReleases(),
       }),
     ]),
     list,

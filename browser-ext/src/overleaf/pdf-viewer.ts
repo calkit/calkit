@@ -320,8 +320,9 @@ export async function drawPdfBoxes(): Promise<void> {
     if (!highlightOn && item.citation && !problem) {
       continue;
     }
-    // A whole number nothing in the project repeats isn't a component
-    if (item.typed && !itemProblems.length) {
+    // A whole number nothing in the project repeats isn't a component,
+    // and a release's citation isn't boxed
+    if ((item.typed && !itemProblems.length) || item.release) {
       continue;
     }
     // Typed, it's dashed, with its card on hover rather than a tag

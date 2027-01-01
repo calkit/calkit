@@ -674,7 +674,7 @@ def test_build_ck_components(tmp_dir):
         "\\begin{figure}\\ckfigure[width=1cm]{figures/plot}"
         "\\ckfigure{figures/other.png}\\caption{Both}\\end{figure}\n"
         "\\cktable{tables/float}\n"
-        "\\begin{figure}\\rule{1cm}{1cm}\\caption{Other}\\end{figure}\n"
+        "\\begin{figure}\\rule{1cm}{1cm}\\caption{Other [sic]}\\end{figure}\n"
         "\\end{document}\n"
     )
     preambles = {
@@ -706,6 +706,16 @@ def test_build_ck_components(tmp_dir):
     ]
     assert urls["own"] == urls["asked"]
     assert urls["captions"] == urls["asked"]
+    # A caption with a bracket in it reads as written
+    pdf = pypdfium2.PdfDocument("paper/asked.pdf")
+    try:
+        asked_text = " ".join(
+            " ".join(page.get_textpage().get_text_range().split())
+            for page in pdf
+        )
+    finally:
+        pdf.close()
+    assert "Figure 3: Other [sic]" in asked_text
     # Numbers are as wide as typed ones in the text around them, so in its
     # font, with math's minus, unless in math or asked to be math, and two
     # PDF figures with page groups on a page aren't warned about
@@ -854,6 +864,100 @@ def test_build_ck_components(tmp_dir):
         assert "".join(shown.split()) == (
             "Child.Signs:\u22121.4\u00d710\u22121."
         )
+
+
+@skipif_windows_default_tex
+def test_build_ck_release(tmp_dir):
+    import pypdfium2
+
+    import calkit.releases
+
+    def build() -> tuple[str, str]:
+        out = subprocess.run(
+            ["calkit", "latex", "build", "paper/main.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        pdf = pypdfium2.PdfDocument("paper/main.pdf")
+        try:
+            text = " ".join(pdf[0].get_textpage().get_text_range().split())
+        finally:
+            pdf.close()
+        return out.stdout, text
+
+    subprocess.check_call(["calkit", "init"])
+    bib = "@article{liu2025, title={Orbits}, author={Liu, A.}, year={2025}}\n"
+    with open("references.bib", "w") as f:
+        f.write(bib)
+    ck_info = calkit.load_calkit_info()
+    ck_info["references"] = [{"path": "references.bib"}]
+    calkit.save_calkit_info(ck_info)
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\usepackage{calkit}\n"
+            "\\begin{document}\n"
+            "Orbits decay \\cite{liu2025}.\n"
+            "\\section{Data availability}\n"
+            "\\ckrelease\nRaw data: on request.\n\n"
+            "Archived: \\ckrelease* and [sic]. First: \\ckrelease*[v0.1].\n"
+            "\\bibliographystyle{plain}\n"
+            "\\bibliography{../references}\n"
+            "\\end{document}\n"
+        )
+    # Before there's a release, it builds, saying what's missing
+    stdout, text = build()
+    assert "The project has no release with a DOI to cite" in stdout
+    assert "Release 'v0.1' is not in calkit.yaml" in stdout
+    assert "Orbits decay [1]." in text
+    assert (
+        "All the code and data to reproduce these results is available "
+        "from ??. Raw data: on request. Archived: ?? and [sic]. First: ??."
+    ) in text
+    with open("paper/main.log", errors="replace") as f:
+        log = " ".join(f.read().split())
+    assert "The project's latest release hasn't been brought in yet" in log
+    assert "Release v0.1 hasn't been brought in yet" in log
+    # A draft release, as 'calkit new release --draft' records it, is cited
+    # by its entry in the references, like any other
+    for name, record_id in [("v0.1", 11), ("v0.2", 12)]:
+        doi = f"10.0000/draft.{record_id}"
+        bib = calkit.releases.add_bibtex_entry(
+            bib,
+            calkit.releases.create_bibtex(
+                authors=[{"first_name": "Jane", "last_name": "Doe"}],
+                release_date=f"2026-12-{record_id}",
+                title=f"Test project {name} & more at 50%",
+                doi=doi,
+                record_id=record_id,
+                service="caltechdata",
+            ),
+        )
+        ck_info.setdefault("releases", {})[name] = {
+            "kind": "project",
+            "path": ".",
+            "date": f"2026-12-{record_id}",
+            "publisher": "caltechdata",
+            "record_id": record_id,
+            "doi": doi,
+        }
+    calkit.save_calkit_info(ck_info)
+    with open("references.bib", "w") as f:
+        f.write(bib)
+    stdout, text = build()
+    assert "print as ??" not in stdout
+    with open("paper/_calkit/values.tex") as f:
+        values = f.read()
+    assert "\\cksetrelease{}{Doe2026_12}\n" in values
+    assert "\\cksetrelease{v0.1}{Doe2026_11}\n" in values
+    assert (
+        "All the code and data to reproduce these results is available "
+        "from [2]. Raw data: on request. Archived: [2] and [sic]. First: [1]."
+    ) in text
+    assert "Orbits decay [3]." in text
+    assert "[2] Jane Doe. Test project v0.2 & more at 50%" in text
 
 
 @skipif_windows_default_tex

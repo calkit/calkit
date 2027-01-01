@@ -1,0 +1,75 @@
+name: example-buildkite
+hub: https://calkit.io
+title: Calkit Buildkite example
+
+environments:
+  plotting:
+    kind: julia
+    path: envs/plotting/Project.toml
+    julia: "1.11"
+  tex:
+    kind: texlive
+    release: 2025
+    description: TeX Live, installed by Calkit.
+
+pipeline:
+  stages:
+    # Steps of a pipeline defined in the solver's repo, in Buildkite's own
+    # syntax. The repo and its steps file come from the pipeline's settings
+    # on Buildkite. A passed build at the pinned commit counts, whoever
+    # started it, so this creates a build only when there isn't one.
+    sim-longruns:
+      kind: buildkite-pipeline
+      pipeline: https://buildkite.com/calkit/wave-sim-longruns
+      git_ref: main
+      steps:
+        - longrun-low
+        - longrun-high
+      artifacts:
+        - step: longrun-low
+          path: output/longrun-low/*
+          to: data/sims/longrun-low
+        - step: longrun-high
+          path: output/longrun-high/*
+          to: data/sims/longrun-high
+    plot:
+      kind: julia-script
+      script_path: scripts/plot.jl
+      environment: plotting
+      inputs:
+        - data/sims
+      outputs:
+        - figures/energy.pdf
+        - figures/state.pdf
+    build-paper:
+      kind: latex
+      environment: tex
+      target_path: paper/main.tex
+      outputs:
+        - paper/main.pdf
+
+publications:
+  - path: paper/main.pdf
+    kind: journal-article
+    title: Long-run energy of a wave solver
+    description: Uses long runs from the solver's Buildkite pipeline.
+    stage: build-paper
+
+figures:
+  - path: figures/energy.pdf
+    title: Long-run energy
+    description: Energy over time from the low and high resolution long
+      runs.
+    stage: plot
+  - path: figures/state.pdf
+    title: Final state
+    description: Each long run's solution at its last step.
+    stage: plot
+
+# Text syncs both ways. Figures reach Overleaf through \ckfigure, which
+# copies them into paper/_calkit, and are pushed one way, since the
+# pipeline makes them. To use your own Overleaf project, replace the URL
+# and run 'calkit overleaf sync'.
+overleaf_sync:
+  paper:
+    url: https://www.overleaf.com/project/<project-id>

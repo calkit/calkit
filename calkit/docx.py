@@ -134,6 +134,10 @@ class Paragraph:
     pending: bool = False
     authors: list[str] = field(default_factory=list)
     element: ET.Element | None = field(default=None, repr=False)
+    # Its inline math, in order
+    maths: list[ET.Element] = field(default_factory=list, repr=False)
+    # Whether it's on a slide added since the deck was sent
+    on_new_slide: bool = False
 
 
 @dataclass
@@ -186,6 +190,127 @@ class Original:
     project: ProjectRef | None = None
     # Each footnote's text, in order, or None if it wasn't kept
     notes: list[str] | None = None
+    # Where a deck's paragraphs and equations were, since PowerPoint has no
+    # bookmarks: each slide's ID, and its shapes' with their names in order
+    slides: list[tuple[str, list[tuple[str, list[str]]]]] = field(
+        default_factory=list
+    )
+
+    def to_xml(self) -> bytes:
+        from calkit.presentations import get_figure_tag
+
+        root = ET.Element(_tag(CALKIT_NS, "review"))
+        root.set("id", self.id)
+        root.set("source", self.source)
+        if self.rev:
+            root.set("rev", self.rev)
+        if self.uri:
+            root.set("uri", self.uri)
+        if self.dirty:
+            root.set("dirty", "true")
+        if self.kept_inline:
+            root.set("inline", "kept")
+        parents = {}
+        for slide_id, shapes in self.slides:
+            slide = ET.SubElement(root, _tag(CALKIT_NS, "slide"))
+            slide.set("id", slide_id)
+            for shape_id, names in shapes:
+                shape = ET.SubElement(slide, _tag(CALKIT_NS, "shape"))
+                shape.set("id", shape_id)
+                shape.set("names", " ".join(names))
+                parents.update(dict.fromkeys(names, shape))
+        for name, text in self.paragraphs.items():
+            p = ET.SubElement(parents.get(name, root), _tag(CALKIT_NS, "p"))
+            p.set("id", name)
+            p.text = text
+        for name, digest in self.media.items():
+            m = ET.SubElement(root, _tag(CALKIT_NS, "media"))
+            m.set("name", name)
+            m.set("sha1", digest)
+        for path, md5 in self.figures.items():
+            fig = ET.SubElement(root, _tag(CALKIT_NS, "figure"))
+            fig.set("uri", get_figure_tag(path, self.project))
+            fig.set("md5", md5)
+        for text in self.notes or []:
+            ET.SubElement(root, _tag(CALKIT_NS, "note")).text = text
+        if self.notes is not None:
+            root.set("notes", "kept")
+        for name, tex in self.equations.items():
+            eq = ET.SubElement(root, _tag(CALKIT_NS, "eq"))
+            eq.set("id", name)
+            eq.text = tex
+        for name, maths in self.inline.items():
+            for index, tex in maths:
+                im = ET.SubElement(root, _tag(CALKIT_NS, "im"))
+                im.set("id", name)
+                im.set("k", str(index))
+                im.text = tex
+        data: bytes = ET.tostring(root, xml_declaration=True, encoding="UTF-8")
+        return data
+
+    @classmethod
+    def from_xml(cls, data: bytes) -> Original | None:
+        """What a custom XML part records, or None if it's another app's."""
+        from calkit.presentations import parse_tag
+
+        root = ET.fromstring(data)
+        if root.tag != _tag(CALKIT_NS, "review"):
+            return None
+        inline: dict[str, list[tuple[int, str]]] = {}
+        for im in root.iter(_tag(CALKIT_NS, "im")):
+            inline.setdefault(im.get("id", ""), []).append(
+                (int(im.get("k", "0")), im.text or "")
+            )
+        figures = [
+            (parse_tag(f.get("uri")), f.get("md5", ""))
+            for f in root.iter(_tag(CALKIT_NS, "figure"))
+        ]
+        return cls(
+            id=root.get("id", ""),
+            rev=root.get("rev"),
+            source=root.get("source", ""),
+            paragraphs={
+                p.get("id", ""): p.text or ""
+                for p in root.iter(_tag(CALKIT_NS, "p"))
+            },
+            media={
+                m.get("name", ""): m.get("sha1", "")
+                for m in root.iter(_tag(CALKIT_NS, "media"))
+            },
+            equations={
+                eq.get("id", ""): eq.text or ""
+                for eq in root.iter(_tag(CALKIT_NS, "eq"))
+            },
+            inline=inline,
+            kept_inline=root.get("inline") == "kept",
+            figures={c.path: md5 for c, md5 in figures},
+            uri=root.get("uri"),
+            dirty=root.get("dirty") == "true",
+            project=next((c.project for c, _ in figures), None),
+            notes=[n.text or "" for n in root.iter(_tag(CALKIT_NS, "note"))]
+            if root.get("notes") == "kept"
+            else None,
+            slides=[
+                (
+                    slide.get("id", ""),
+                    [
+                        (shape.get("id", ""), shape.get("names", "").split())
+                        for shape in slide.iter(_tag(CALKIT_NS, "shape"))
+                    ],
+                )
+                for slide in root.iter(_tag(CALKIT_NS, "slide"))
+            ],
+        )
+
+    def make_item_props(self) -> bytes:
+        """What goes with the custom XML part, saying what it is."""
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<ds:datastoreItem ds:itemID="{%s}" xmlns:ds="http://schemas.'
+            'openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs>'
+            '<ds:schemaRef ds:uri="%s"/></ds:schemaRefs></ds:datastoreItem>'
+            % (self.id.upper(), CALKIT_NS)
+        ).encode()
 
 
 def normalize(text: str) -> str:
@@ -261,8 +386,26 @@ class Document:
                     bookmark = name
             text = normalize("".join(texts))
             if text or bookmark:
-                out.append(Paragraph(text, bookmark, pending, authors, p))
+                maths = [el for el in p if el.tag == _tag(M, "oMath")]
+                out.append(
+                    Paragraph(text, bookmark, pending, authors, p, maths)
+                )
         return out
+
+    @property
+    def tables(self) -> list[ET.Element]:
+        return list(self.doc.iter(_tag(W, "tbl")))
+
+    @property
+    def display_math(self) -> list[tuple[ET.Element, ET.Element]]:
+        """Each paragraph that's only math, and its first equation."""
+        listed = {p.element for p in self.paragraphs}
+        return [
+            (el, math)
+            for el in self.doc.iter(_tag(W, "p"))
+            if el not in listed
+            and (math := next(el.iter(_tag(M, "oMath")), None)) is not None
+        ]
 
     @property
     def notes(self) -> list[Paragraph]:
@@ -322,55 +465,8 @@ class Document:
 
     # Custom XML part carrying the original text and export identity
     def write_original(self, original: Original) -> None:
-        from calkit.presentations import get_figure_tag
-
-        root = ET.Element(_tag(CALKIT_NS, "review"))
-        root.set("id", original.id)
-        root.set("source", original.source)
-        if original.rev:
-            root.set("rev", original.rev)
-        if original.uri:
-            root.set("uri", original.uri)
-        if original.dirty:
-            root.set("dirty", "true")
-        if original.kept_inline:
-            root.set("inline", "kept")
-        for name, text in original.paragraphs.items():
-            p = ET.SubElement(root, _tag(CALKIT_NS, "p"))
-            p.set("id", name)
-            p.text = text
-        for name, digest in original.media.items():
-            m = ET.SubElement(root, _tag(CALKIT_NS, "media"))
-            m.set("name", name)
-            m.set("sha1", digest)
-        for path, md5 in original.figures.items():
-            fig = ET.SubElement(root, _tag(CALKIT_NS, "figure"))
-            fig.set("uri", get_figure_tag(path, original.project))
-            fig.set("md5", md5)
-        for text in original.notes or []:
-            ET.SubElement(root, _tag(CALKIT_NS, "note")).text = text
-        if original.notes is not None:
-            root.set("notes", "kept")
-        for name, tex in original.equations.items():
-            eq = ET.SubElement(root, _tag(CALKIT_NS, "eq"))
-            eq.set("id", name)
-            eq.text = tex
-        for name, maths in original.inline.items():
-            for index, tex in maths:
-                im = ET.SubElement(root, _tag(CALKIT_NS, "im"))
-                im.set("id", name)
-                im.set("k", str(index))
-                im.text = tex
-        self.parts["customXml/item1.xml"] = ET.tostring(
-            root, xml_declaration=True, encoding="UTF-8"
-        )
-        self.parts["customXml/itemProps1.xml"] = (
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<ds:datastoreItem ds:itemID="{%s}" xmlns:ds="http://schemas.'
-            'openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs>'
-            '<ds:schemaRef ds:uri="%s"/></ds:schemaRefs></ds:datastoreItem>'
-            % (original.id.upper(), CALKIT_NS)
-        ).encode()
+        self.parts["customXml/item1.xml"] = original.to_xml()
+        self.parts["customXml/itemProps1.xml"] = original.make_item_props()
         self.parts["customXml/_rels/item1.xml.rels"] = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Relationships xmlns="%s"><Relationship Id="rId1" Type="%s/'
@@ -381,49 +477,8 @@ class Document:
         self._ensure_default_ct("xml", "application/xml")
 
     def read_original(self) -> Original | None:
-        from calkit.presentations import parse_tag
-
         data = self.parts.get("customXml/item1.xml")
-        if data is None:
-            return None
-        root = ET.fromstring(data)
-        if root.tag != _tag(CALKIT_NS, "review"):
-            return None
-        inline: dict[str, list[tuple[int, str]]] = {}
-        for im in root.iter(_tag(CALKIT_NS, "im")):
-            inline.setdefault(im.get("id", ""), []).append(
-                (int(im.get("k", "0")), im.text or "")
-            )
-        figures = [
-            (parse_tag(f.get("uri")), f.get("md5", ""))
-            for f in root.iter(_tag(CALKIT_NS, "figure"))
-        ]
-        return Original(
-            id=root.get("id", ""),
-            rev=root.get("rev"),
-            source=root.get("source", ""),
-            paragraphs={
-                p.get("id", ""): p.text or ""
-                for p in root.iter(_tag(CALKIT_NS, "p"))
-            },
-            media={
-                m.get("name", ""): m.get("sha1", "")
-                for m in root.iter(_tag(CALKIT_NS, "media"))
-            },
-            equations={
-                eq.get("id", ""): eq.text or ""
-                for eq in root.iter(_tag(CALKIT_NS, "eq"))
-            },
-            inline=inline,
-            kept_inline=root.get("inline") == "kept",
-            figures={c.path: md5 for c, md5 in figures},
-            uri=root.get("uri"),
-            dirty=root.get("dirty") == "true",
-            project=next((c.project for c, _ in figures), None),
-            notes=[n.text or "" for n in root.iter(_tag(CALKIT_NS, "note"))]
-            if root.get("notes") == "kept"
-            else None,
-        )
+        return Original.from_xml(data) if data is not None else None
 
     @property
     def media_hashes(self) -> dict[str, str]:

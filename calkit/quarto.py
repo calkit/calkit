@@ -3498,6 +3498,68 @@ def get_format_options(meta: dict, to: str | None = None) -> list[dict]:
     return found
 
 
+def find_office_outputs(
+    target_path: str,
+    project_dir: str,
+    args: list[str],
+    since: float,
+) -> tuple[str, list[str]]:
+    """A document's path in its project, and the Word and PowerPoint files
+    that rendering it has written since a time, relative to the project.
+
+    ``target_path`` is relative to the current directory, where Quarto ran
+    with ``args``.
+    """
+    root = os.path.realpath(project_dir)
+    full = os.path.realpath(target_path)
+    source = Path(os.path.relpath(full, root)).as_posix()
+    text = read_document_text(full) or ""
+    metas = get_metadata(text, source, root)
+    stems = {Path(full).stem}
+    quarto_dir = os.path.join(root, get_quarto_dir(source, root))
+    # Beside the document, or the same place in its project's output folder
+    out_dirs = {
+        os.path.join(quarto_dir, name)
+        for name in ("_site", "_book", "_manuscript")
+    }
+    for meta in metas:
+        for options in get_format_options(meta):
+            if options.get("output-file"):
+                stems.add(Path(str(options["output-file"])).stem)
+        project = meta.get("project")
+        if isinstance(project, dict) and project.get("output-dir"):
+            out_dirs.add(os.path.join(quarto_dir, str(project["output-dir"])))
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition("=")
+        value = value if eq else "".join(args[i + 1 : i + 2])
+        if name in ("--output", "-o"):
+            stems.add(Path(value).stem)
+        elif name == "--output-dir":
+            out_dirs |= {
+                os.path.abspath(value),
+                os.path.join(quarto_dir, value),
+            }
+    folder = os.path.dirname(full)
+    rel_dir = os.path.relpath(folder, quarto_dir)
+    dirs = [folder] + [
+        d
+        for out_dir in sorted(out_dirs)
+        for d in (os.path.join(out_dir, rel_dir), out_dir)
+    ]
+    found = []
+    for d in dirs:
+        for stem in sorted(stems):
+            for ext in (".docx", ".pptx"):
+                path = os.path.normpath(os.path.join(d, stem + ext))
+                # File times can be a little coarse
+                if (
+                    os.path.isfile(path)
+                    and os.path.getmtime(path) >= since - 2
+                ):
+                    found.append(Path(os.path.relpath(path, root)).as_posix())
+    return source, list(dict.fromkeys(found))
+
+
 def embeds_resources(
     text: str, document_path: str, wdir: str | None = None
 ) -> bool:
@@ -3570,6 +3632,20 @@ def get_filter_problem(
     )
 
 
+def lists_filter(
+    text: str, document_path: str, wdir: str | None = None
+) -> bool:
+    """Whether a document's metadata lists Calkit's filter, so it can't
+    render without the extension."""
+    return any(
+        f == "calkit" or (isinstance(f, dict) and f.get("path") == "calkit")
+        for meta in get_metadata(text, document_path, wdir)
+        for options in get_format_options(meta)
+        if isinstance(options.get("filters"), list)
+        for f in options["filters"]
+    )
+
+
 def add_filter(
     text: str, document_path: str, wdir: str | None = None
 ) -> tuple[str, str | None]:
@@ -3578,15 +3654,8 @@ def add_filter(
     and why it couldn't be, if it couldn't, e.g., a ``filters`` list
     written on one line.
     """
-    for meta in get_metadata(text, document_path, wdir):
-        for options in get_format_options(meta):
-            filters = options.get("filters")
-            if isinstance(filters, list) and any(
-                f == "calkit"
-                or (isinstance(f, dict) and f.get("path") == "calkit")
-                for f in filters
-            ):
-                return text, None
+    if lists_filter(text, document_path, wdir):
+        return text, None
     fm = re.match(r"---\n((?:.*?\n)?)---[ \t]*(?:\n|$)", text, re.DOTALL)
     if fm is None:
         return f"---\n{FILTER_CONFIG}---\n\n{text}", None

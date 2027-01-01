@@ -21,6 +21,7 @@ from typing import Callable
 import calkit
 import calkit.docx
 import calkit.latex
+import calkit.pptx
 import calkit.quarto
 from calkit.models.docx import (
     LatexDocxComment,
@@ -37,6 +38,15 @@ Redo = Callable[[calkit.latex.Block], "list[str] | None"]
 # Starts the bookmark of a paragraph that isn't typed in the source, e.g.,
 # what code prints, so a change to it can be told about, if not merged
 UNTYPED_BOOKMARK = "ck_00000000_"
+
+
+def open_review(
+    path: str,
+) -> calkit.docx.Document | calkit.pptx.Presentation:
+    """A returned Word document or PowerPoint deck."""
+    if path.lower().endswith(".pptx"):
+        return calkit.pptx.Presentation(path)
+    return calkit.docx.Document(path)
 
 
 class NotAnExportError(ValueError):
@@ -121,10 +131,12 @@ def _record_paths(export_id: str, wdir: str | None = None) -> list[str]:
 
 def previous_decisions(
     export_id: str, wdir: str | None = None
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[tuple[str, str | None]], set[str]]:
     """Edits rejected and comments dismissed in earlier merges of an
-    export, by key."""
-    rejected: set[str] = set()
+    export, by key, and what each edit proposed, since each reviewer of
+    the same export can change the same paragraph. Older records don't say
+    what it was."""
+    rejected: set[tuple[str, str | None]] = set()
     dismissed: set[str] = set()
     for path in _record_paths(export_id, wdir):
         try:
@@ -134,7 +146,9 @@ def previous_decisions(
         except Exception:
             continue
         rejected |= {
-            c.key for c in record.changes if c.status == "rejected" and c.key
+            (c.key, c.proposed)
+            for c in record.changes
+            if c.status == "rejected" and c.key
         }
         dismissed |= {
             c.key for c in record.comments if c.status == "dismissed"
@@ -194,11 +208,44 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             if "_".join(name.split("_")[:3]) == base
         ]
         whole = [" ".join(pieces)] if len(pieces) > 1 else []
+
+        def find_exact(text: str) -> calkit.latex.Block | None:
+            letters = calkit.latex.keep_letters_and_digits(text)
+            return min(
+                (
+                    b
+                    for b in blks
+                    if b.path == path
+                    and letters
+                    and calkit.latex.keep_letters_and_digits(b.text) == letters
+                ),
+                key=lambda b: abs(b.lineno - lineno),
+                default=None,
+            )
+
+        # One that reads as it was sent, or if it isn't where it was, as it
+        # came back, before one that's only like it, e.g., "Left side" for
+        # "Right side" once that's been edited
+        if texts:
+            found = find_exact(texts[0])
+            if found is None:
+                found = calkit.latex.find_block(blks, path, lineno, texts[0])
+                if found is None or found.lineno != lineno:
+                    found = next(
+                        (b for t in texts[1:] if (b := find_exact(t))), None
+                    )
+            if found is not None:
+                return found
         for text in [*texts, *whole]:
             found = calkit.latex.find_block(blks, path, lineno, text)
             if found is not None:
                 return found
         return None
+
+    def was_rejected(item: LatexDocxEdit) -> bool:
+        return not rejected.isdisjoint(
+            {(item.key, item.proposed), (item.key, None)}
+        )
 
     def place(
         item: LatexDocxEdit, blk: calkit.latex.Block, redo: Redo | None
@@ -210,7 +257,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         item.path, item.lineno = blk.path, blk.lineno
         item.source = _block_lines(current)
         plan._blocks[item.key] = blk
-        if item.key in rejected:
+        if was_rejected(item):
             item.status = "rejected"
             return
         if redo is None:
@@ -233,6 +280,14 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         """A block's lines with its text, as sent, as it came back."""
         if cur.quarto:
             src = "\n".join(ln.text for ln in cur.lines)
+            # A caption's number isn't typed, e.g., "Figure 1: "
+            label = re.match(r"\w+\s+[\w.-]+:\s+", old)
+            if (
+                label is not None
+                and new.startswith(label.group())
+                and not cur.text.startswith(label.group())
+            ):
+                old, new = old[label.end() :], new[label.end() :]
             old = calkit.quarto.from_word_text(old, src)
             new = calkit.quarto.from_word_text(new, src)
         else:
@@ -245,7 +300,10 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     root = wdir or "."
     # Every stage output's, once one is needed
     locked_md5s: list[dict[str, str | None]] = []
-    doc = calkit.docx.Document(os.path.join(root, docx_path))
+    doc = open_review(os.path.join(root, docx_path))
+    app_name = (
+        "PowerPoint" if isinstance(doc, calkit.pptx.Presentation) else "Word"
+    )
     original = doc.read_original()
     if original is None:
         raise NotAnExportError(
@@ -341,7 +399,8 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     sent_notes = original.notes or []
     if len(notes) != len(sent_notes):
         plan.warnings.append(
-            "Footnotes were added or removed in Word; merge them by hand"
+            f"Footnotes were added or removed in {app_name}; merge them by "
+            "hand"
         )
         notes = []
     note_blks = [b for b in blks if calkit.quarto.is_note(b)]
@@ -374,8 +433,21 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
                 functools.partial(redo_text, old=sent, new=note.text),
             )
         if blk is None or item.status == "unplaced":
-            item.status = "rejected" if item.key in rejected else "unplaced"
+            item.status = "rejected" if was_rejected(item) else "unplaced"
             item.reason = "The footnote edit doesn't fit; apply it by hand"
+    if isinstance(doc, calkit.pptx.Presentation) and doc.slides_reordered:
+        plan.warnings.append(
+            "Slides were reordered in PowerPoint; reorder them by hand"
+        )
+    if (
+        quarto
+        and not original.kept_inline
+        and (doc.display_math or any(p.maths for p in paragraphs))
+    ):
+        plan.warnings.append(
+            "Pandoc wasn't installed when this was made, so edits to "
+            "equations aren't seen; merge them by hand"
+        )
     # Every paragraph of a Quarto export is bookmarked, so one without is
     # new, and one that's gone was removed or joined to another. A bookmark
     # can also be lost, e.g., in a table, leaving the paragraph as it was.
@@ -390,22 +462,21 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
                 bare.remove(same)
                 continue
             path, lineno = locate(name)
-            plan.edits.append(
-                LatexDocxEdit(
-                    key=f"gone:{name}",
-                    path=path or original.source,
-                    lineno=lineno if path else 0,
-                    status="rejected"
-                    if f"gone:{name}" in rejected
-                    else "unplaced",
-                    sent=sent,
-                    proposed="",
-                    reason=(
-                        "The paragraph was removed in Word, or joined to "
-                        "another; do it by hand"
-                    ),
-                )
+            item = LatexDocxEdit(
+                key=f"gone:{name}",
+                path=path or original.source,
+                lineno=lineno if path else 0,
+                status="unplaced",
+                sent=sent,
+                proposed="",
+                reason=(
+                    f"The paragraph was removed in {app_name}, or joined to "
+                    "another; do it by hand"
+                ),
             )
+            if was_rejected(item):
+                item.status = "rejected"
+            plan.edits.append(item)
         prev: calkit.docx.Paragraph | None = None
         n_after: dict[str, int] = {}
         for para in paragraphs:
@@ -442,16 +513,17 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             split = 2 * sum(w in cut for w in new_words) >= len(new_words)
             if (
                 blk is None
+                or para.on_new_slide
                 or blk.floating
                 or blk.display
                 or split
                 or calkit.quarto._YAML_TEXT_RE.match(blk.lines[0].text)
                 or blk.lines[0].text.lstrip().startswith(("!", ":"))
             ):
-                item.status = (
-                    "rejected" if item.key in rejected else "unplaced"
+                item.status = "rejected" if was_rejected(item) else "unplaced"
+                item.reason = (
+                    f"The paragraph was added in {app_name}; add it by hand"
                 )
-                item.reason = "The paragraph was added in Word; add it by hand"
                 continue
 
             def redo_new(
@@ -476,7 +548,6 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     # reads it as, to the same piece of the paragraph's math in the source.
     # An export from before that was kept has each lined up with the
     # source's math by order instead.
-    m_omath = calkit.docx._tag(calkit.docx.M, "oMath")
     # Lined up by order only for Word's import, which converts the math as
     # this does, going by the export's record on this machine
     older_word_export = False
@@ -500,7 +571,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         (
             para,
             original.inline.get(para.bookmark or ""),
-            [c for c in para.element if c.tag == m_omath],
+            para.maths,
         )
         for para in paragraphs
         if para.element is not None
@@ -714,7 +785,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             continue
         if pending is None and eq_tex is None:
             item.status = "unplaced"
-            item.reason = "The equation was removed in Word"
+            item.reason = f"The equation was removed in {app_name}"
             place(item, blk, None)
             continue
 
@@ -745,7 +816,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         tc = calkit.latex.TexComment(
             [
                 calkit.latex.Entry(
-                    doc.last_modified_by or "Word",
+                    doc.last_modified_by or app_name,
                     "Edited this equation to read: "
                     + " ".join(eq_tex.split()),
                 )
@@ -1023,6 +1094,7 @@ def apply(
             path=item.path,
             lineno=item.lineno,
             status=item.status,
+            proposed=item.proposed,
             author=", ".join(item.authors) or None,
             figures_changed=item.figures_changed,
         )
@@ -1129,8 +1201,16 @@ def apply(
                 at -= existing.nlines
         content[at - 1 : at - 1] = tc.render()
         status_for[key].status = "added" if existing is None else "updated"
-    for path, content in files.items():
-        new = "\n".join(content)
+    # With Calkit's filter, so Quarto 1 doesn't render comments as text
+    if any(blk.quarto for blk, *_ in placed):
+        text, problem = calkit.quarto.add_filter(
+            "\n".join(files[plan.source]), plan.source, plan.wdir
+        )
+        files[plan.source] = text.split("\n")
+        if problem is not None:
+            plan.warnings.append(problem)
+    for path, file_lines in files.items():
+        new = "\n".join(file_lines)
         full = Path(plan.wdir, path)
         if new != full.read_text(encoding="utf-8"):
             calkit.write_text(full, new)

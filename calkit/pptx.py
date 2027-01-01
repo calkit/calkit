@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import collections
 import copy
 import dataclasses
+import difflib
 import hashlib
 import io
 import os
 import posixpath
 import re
+import shutil
 import tempfile
 import uuid
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 
 from calkit.presentations import (
@@ -26,12 +30,26 @@ from calkit.presentations import (
     get_text,
 )
 
+if TYPE_CHECKING:
+    import calkit.docx
+
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 CT = "http://schemas.openxmlformats.org/package/2006/content-types"
 IMAGE_REL = R + "/image"
+CUSTOM_XML_REL = R + "/customXml"
+# Comments as PowerPoint writes them now, with replies and resolving, and
+# the extension that threads those it wrote before
+P188 = "http://schemas.microsoft.com/office/powerpoint/2018/8/main"
+P15 = "http://schemas.microsoft.com/office/powerpoint/2012/main"
+# Math in text
+A14 = "http://schemas.microsoft.com/office/drawing/2010/main"
+# What apps that can't show something show instead, a copy of it
+FALLBACK = (
+    "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+)
 # Where a deck says which project its links are relative to
 CUSTOM_PROPS_PART = "docProps/custom.xml"
 CUSTOM_NS = (
@@ -74,6 +92,15 @@ def _target_part(part: str, target: str) -> str:
     if target.startswith("/"):
         return target.lstrip("/")
     return posixpath.normpath(posixpath.join(posixpath.dirname(part), target))
+
+
+@dataclasses.dataclass
+class TextShape:
+    """A shape's text on a slide, or the slide's speaker notes, as one."""
+
+    slide: int
+    id: str
+    paras: list[ET.Element]
 
 
 @dataclasses.dataclass
@@ -129,6 +156,13 @@ class Presentation:
         self._xml: dict[str, ET.Element] = {}
         # Images a figure replaced, dropped on save if nothing else shows them
         self._unlinked: set[str] = set()
+        # Parts as they were opened, for what only reads them
+        self._opened: dict[str, ET.Element] = {}
+        # Where each paragraph came from in the source, and the paragraphs
+        # on slides added since, in a deck that's out for review
+        self._bookmarks: dict[ET.Element, str] = {}
+        self._on_new_slides: set[ET.Element] = set()
+        self.slides_reordered = False
         main = next(
             _target_part("", r.get("Target", ""))
             for r in ET.fromstring(self.parts["_rels/.rels"])
@@ -138,11 +172,12 @@ class Presentation:
             r.get("Id"): _target_part(main, r.get("Target", ""))
             for r in ET.fromstring(self.parts[_rels_part(main)])
         }
-        # The slides' parts in order, as the presentation lists them
-        self.slides = [
-            main_rels[s.get(_tag(R, "id"), "")]
-            for s in ET.fromstring(self.parts[main]).iter(_tag(P, "sldId"))
-        ]
+        self._main = main
+        # The slides' parts in order, as the presentation lists them, and
+        # the ID each keeps when it's moved
+        listed = list(ET.fromstring(self.parts[main]).iter(_tag(P, "sldId")))
+        self.slides = [main_rels[s.get(_tag(R, "id"), "")] for s in listed]
+        self.slide_ids = [s.get("id", "") for s in listed]
 
     def xml(self, part: str) -> ET.Element:
         """A part's XML, parsed once, so changes to it are saved."""
@@ -552,6 +587,516 @@ class Presentation:
         ET.SubElement(prop, _tag(VT_NS, "lpwstr")).text = value
         return True
 
+    # What reviewing one takes, as calkit.docx.Document has for Word
+    def _read(self, part: str) -> ET.Element:
+        """A part's XML as it was opened, which isn't written back, since
+        that could drop a namespace PowerPoint needs, e.g., for math."""
+        if part not in self._opened:
+            self._opened[part] = ET.fromstring(self.parts[part])
+        return self._opened[part]
+
+    def _get_related(self, part: str, kind: str) -> list[str]:
+        """The parts a part links to with a relationship of a kind, e.g.,
+        ``notesSlide``."""
+        rels = self.parts.get(_rels_part(part))
+        return [
+            _target_part(part, r.get("Target", ""))
+            for r in (ET.fromstring(rels) if rels is not None else [])
+            if r.get("Type", "").endswith(f"/{kind}")
+            and r.get("TargetMode") != "External"
+        ]
+
+    @property
+    def _text_shapes(self) -> list[TextShape]:
+        """Each shape with text or math in it, in order, without what the
+        template puts on every slide, and then the slide's notes."""
+        found = []
+        shape_tags = (_tag(P, "sp"), _tag(P, "graphicFrame"))
+        for n, slide in enumerate(self.slides):
+            for part in [slide, *self._get_related(slide, "notesSlide")]:
+                for el in _iter_shown(self._read(part)):
+                    if el.tag not in shape_tags:
+                        continue
+                    ph = el.find(f"./*/{_tag(P, 'nvPr')}/{_tag(P, 'ph')}")
+                    kind = ph.get("type") if ph is not None else None
+                    if kind in TEMPLATE_PLACEHOLDERS:
+                        continue
+                    # On a notes page, only the notes are typed
+                    if part != slide and kind != "body":
+                        continue
+                    props = el.find(f"./*/{_tag(P, 'cNvPr')}")
+                    shape_id = "" if props is None else props.get("id", "")
+                    paras = [
+                        p
+                        for p in _iter_shown(el)
+                        if p.tag == _tag(A, "p")
+                        and (_get_para_text(p) or _get_maths(p))
+                    ]
+                    if paras:
+                        found.append(
+                            TextShape(
+                                n,
+                                shape_id if part == slide else "notes",
+                                paras,
+                            )
+                        )
+        return found
+
+    @property
+    def paragraphs(self) -> list[calkit.docx.Paragraph]:
+        from calkit.docx import Paragraph
+
+        return [
+            Paragraph(
+                _get_para_text(p),
+                self._bookmarks.get(p),
+                element=p,
+                maths=_get_maths(p),
+                on_new_slide=p in self._on_new_slides,
+            )
+            for shape in self._text_shapes
+            for p in shape.paras
+            if _get_para_text(p) or p in self._bookmarks
+        ]
+
+    @property
+    def tables(self) -> list[ET.Element]:
+        return [
+            el
+            for slide in self.slides
+            for el in _iter_shown(self._read(slide))
+            if el.tag == _tag(A, "tbl")
+        ]
+
+    @property
+    def display_math(self) -> list[tuple[ET.Element, ET.Element]]:
+        """Each paragraph that's only math, and its first equation."""
+        return [
+            (p, maths[0])
+            for shape in self._text_shapes
+            for p in shape.paras
+            if not _get_para_text(p) and (maths := _get_maths(p))
+        ]
+
+    def equations(
+        self, names: list[str]
+    ) -> dict[str, tuple[ET.Element | None, list[str] | None]]:
+        """The equation in each named paragraph; PowerPoint doesn't track
+        changes, so none are pending."""
+        math_for = {
+            name: next(iter(_get_maths(p)), None)
+            for p, name in self._bookmarks.items()
+        }
+        return {n: (math_for.get(n), None) for n in names}
+
+    @property
+    def notes(self) -> list[calkit.docx.Paragraph]:
+        """Footnotes, which Quarto puts on a slide of their own."""
+        return []
+
+    def add_bookmark(self, para: ET.Element, name: str, bid: int) -> None:
+        self._bookmarks[para] = name
+
+    def write_original(self, original: calkit.docx.Original) -> None:
+        """Keep what the deck says in it, in a part of its own, as Word
+        documents do."""
+        slides: dict[int, list[tuple[str, list[str]]]] = {
+            n: [] for n in range(len(self.slides))
+        }
+        for shape in self._text_shapes:
+            slides[shape.slide].append(
+                (
+                    shape.id,
+                    [
+                        self._bookmarks[p]
+                        for p in shape.paras
+                        if p in self._bookmarks
+                    ],
+                )
+            )
+        original.slides = [
+            (self.slide_ids[n], shapes) for n, shapes in slides.items()
+        ]
+        n = 1
+        while f"customXml/item{n}.xml" in self.parts:
+            n += 1
+        self.parts[f"customXml/item{n}.xml"] = original.to_xml()
+        self.parts[f"customXml/itemProps{n}.xml"] = original.make_item_props()
+        self.parts[f"customXml/_rels/item{n}.xml.rels"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{PKG_REL}"><Relationship Id="rId1" '
+            f'Type="{CUSTOM_XML_REL}Props" Target="itemProps{n}.xml"/>'
+            "</Relationships>"
+        ).encode()
+        rels = self.xml(_rels_part(self._main))
+        ids = {r.get("Id") for r in rels}
+        ET.SubElement(
+            rels,
+            _tag(PKG_REL, "Relationship"),
+            {
+                "Id": next(
+                    f"rId{i}"
+                    for i in range(1, len(ids) + 2)
+                    if f"rId{i}" not in ids
+                ),
+                "Type": CUSTOM_XML_REL,
+                "Target": posixpath.relpath(
+                    f"customXml/item{n}.xml", posixpath.dirname(self._main)
+                ),
+            },
+        )
+        ET.SubElement(
+            self.xml("[Content_Types].xml"),
+            _tag(CT, "Override"),
+            {
+                "PartName": f"/customXml/itemProps{n}.xml",
+                "ContentType": "application/vnd.openxmlformats-officedocument"
+                ".customXmlProperties+xml",
+            },
+        )
+
+    def read_original(self) -> calkit.docx.Original | None:
+        """What the deck said when it was sent, if it says, matching its
+        paragraphs to those it had."""
+        from calkit.docx import Original
+
+        for name, data in self.parts.items():
+            if re.fullmatch(r"customXml/item\d+\.xml", name):
+                original = Original.from_xml(data)
+                if original is not None:
+                    self._match(original)
+                    return original
+        return None
+
+    def _match(self, original: calkit.docx.Original) -> None:
+        """Bookmark the paragraphs as they were sent.
+
+        Slides and shapes keep their IDs in PowerPoint, but other apps
+        number them again, so they're matched by what they say too.
+        """
+
+        def read(text: str) -> collections.Counter:
+            return collections.Counter(text.lower().split())
+
+        def pair(
+            sent: list[tuple[str, collections.Counter]],
+            now: list[tuple[str, collections.Counter]],
+        ) -> dict[int, int]:
+            """What each of those now was when sent, by index."""
+            scores = []
+            for i, (sent_id, was) in enumerate(sent):
+                for j, (now_id, words) in enumerate(now):
+                    total = was.total() + words.total()
+                    score = 2 * (was & words).total() / total if total else 0
+                    score += 0.3 * (sent_id == now_id)
+                    if score >= 0.3:
+                        scores.append((-score, abs(i - j), i, j))
+            pairs: dict[int, int] = {}
+            for *_, i, j in sorted(scores):
+                if j not in pairs and i not in pairs.values():
+                    pairs[j] = i
+            return pairs
+
+        # Math has no text, but takes a place
+        said = original.paragraphs
+        shapes: dict[int, list[TextShape]] = {
+            n: [] for n in range(len(self.slides))
+        }
+        for shape in self._text_shapes:
+            shapes[shape.slide].append(shape)
+        texts = {
+            p: _get_para_text(p) or "\ufffc"
+            for found in shapes.values()
+            for shape in found
+            for p in shape.paras
+        }
+        sent_slides = original.slides
+        slide_pairs = pair(
+            [
+                (
+                    slide_id,
+                    read(
+                        " ".join(
+                            said.get(n, "") for _, names in sent for n in names
+                        )
+                    ),
+                )
+                for slide_id, sent in sent_slides
+            ],
+            [
+                (
+                    self.slide_ids[n],
+                    read(" ".join(texts[p] for s in found for p in s.paras)),
+                )
+                for n, found in shapes.items()
+            ],
+        )
+        order = [slide_pairs[n] for n in sorted(slide_pairs)]
+        self.slides_reordered = order != sorted(order)
+        for n, found in shapes.items():
+            if n not in slide_pairs:
+                self._on_new_slides |= {p for s in found for p in s.paras}
+                continue
+            sent = sent_slides[slide_pairs[n]][1]
+            shape_pairs = pair(
+                [
+                    (i, read(" ".join(said.get(n, "") for n in names)))
+                    for i, names in sent
+                ],
+                [
+                    (s.id, read(" ".join(texts[p] for p in s.paras)))
+                    for s in found
+                ],
+            )
+            # Those left, if it's as many as there were, are in order
+            left = [
+                i for i in range(len(sent)) if i not in shape_pairs.values()
+            ]
+            new = [j for j in range(len(found)) if j not in shape_pairs]
+            if len(left) == len(new):
+                shape_pairs.update(zip(new, left))
+            for j, i in shape_pairs.items():
+                names, paras = sent[i][1], found[j].paras
+                was = [said.get(name) or "\ufffc" for name in names]
+                now = [texts[p] for p in paras]
+                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                    a=was, b=now, autojunk=False
+                ).get_opcodes():
+                    if tag == "equal" or i2 - i1 == j2 - j1:
+                        self._bookmarks.update(zip(paras[j1:j2], names[i1:i2]))
+                        continue
+                    # Paragraphs were added or removed among those edited
+                    edited = pair(
+                        [("", read(t)) for t in was[i1:i2]],
+                        [("-", read(t)) for t in now[j1:j2]],
+                    )
+                    for to, of in edited.items():
+                        self._bookmarks[paras[j1 + to]] = names[i1 + of]
+
+    @property
+    def media_hashes(self) -> dict[str, str]:
+        """The images its slides show, by part name, not counting those of
+        equations that PowerPoint keeps for apps that can't show them."""
+        found = {}
+        for slide in self.slides:
+            rels = {
+                r.get("Id"): _target_part(slide, r.get("Target", ""))
+                for r in ET.fromstring(
+                    self.parts.get(_rels_part(slide), b"<none/>")
+                )
+                if r.get("TargetMode") != "External"
+            }
+            for el in _iter_shown(self._read(slide)):
+                part = (
+                    rels.get(el.get(_tag(R, "embed")))
+                    if el.tag == _tag(A, "blip")
+                    else None
+                )
+                if part in self.parts:
+                    found[part] = hashlib.sha1(self.parts[part]).hexdigest()
+        return found
+
+    @property
+    def last_modified_by(self) -> str | None:
+        for el in ET.fromstring(
+            self.parts.get("docProps/core.xml", b"<none/>")
+        ):
+            if el.tag.endswith("}lastModifiedBy"):
+                return el.text
+        return None
+
+    def set_identifier(self, value: str) -> None:
+        from calkit.docx import DC
+
+        if "docProps/core.xml" not in self.parts:
+            return
+        core = self.xml("docProps/core.xml")
+        el = core.find(_tag(DC, "identifier"))
+        if el is None:
+            el = ET.SubElement(core, _tag(DC, "identifier"))
+        el.text = value
+
+    @property
+    def paragraphs_with_images(self) -> set[int]:
+        """What comments on pictures say they're in."""
+        return {-1 - n for n in range(len(self.slides))}
+
+    @property
+    def comments(self) -> list[calkit.docx.Comment]:
+        """Its comments, on the paragraph they're about, if they say, or
+        else the first of their shape or slide."""
+        from calkit.docx import Comment, normalize
+
+        names: dict[str, str] = {}
+        for part in ("ppt/authors.xml", "ppt/commentAuthors.xml"):
+            for el in ET.fromstring(self.parts.get(part, b"<none/>")):
+                names[el.get("id", "")] = el.get("name", "")
+        shapes = self._text_shapes
+        out: list[Comment] = []
+
+        def read_text(el: ET.Element | None) -> str:
+            return "\n".join(
+                "".join(t.text or "" for t in p.iter(_tag(A, "t")))
+                for p in (el.iter(_tag(A, "p")) if el is not None else [])
+            ).strip()
+
+        def add(
+            el: ET.Element,
+            key: str,
+            text: str,
+            date: str | None,
+            parent: str | None,
+            anchor: dict,
+        ) -> None:
+            out.append(
+                Comment(
+                    names.get(el.get("authorId", "")) or "PowerPoint",
+                    date,
+                    text,
+                    key,
+                    parent_id=parent,
+                    done=el.get("status") in ("resolved", "closed"),
+                    **anchor,
+                )
+            )
+
+        for n, slide in enumerate(self.slides):
+            on_slide = [s for s in shapes if s.slide == n]
+            first = next(
+                (
+                    self._bookmarks[p]
+                    for s in on_slide
+                    for p in s.paras
+                    if p in self._bookmarks
+                ),
+                None,
+            )
+            for part in self._get_related(slide, "comments"):
+                for cm in self._read(part):
+                    if cm.tag == _tag(P, "cm"):
+                        # As older versions write them, each with a place on
+                        # the slide rather than what it's on
+                        key = f"{cm.get('authorId')}-{cm.get('idx')}"
+                        parent = next(cm.iter(_tag(P15, "parentCm")), None)
+                        text_el = cm.find(_tag(P, "text"))
+                        add(
+                            cm,
+                            key,
+                            (text_el.text or "").strip()
+                            if text_el is not None
+                            else "",
+                            cm.get("dt"),
+                            f"{parent.get('authorId')}-{parent.get('idx')}"
+                            if parent is not None
+                            else None,
+                            {"bookmark": first},
+                        )
+                        continue
+                    if cm.tag != _tag(P188, "cm"):
+                        continue
+                    marks = {el.tag.rpartition("}")[2]: el for el in cm.iter()}
+                    anchor: dict = {"bookmark": first}
+                    shape_id = next(
+                        (
+                            marks[m].get("id")
+                            for m in ("spMk", "graphicFrameMk")
+                            if m in marks
+                        ),
+                        None,
+                    )
+                    shape = next(
+                        (s for s in on_slide if s.id == shape_id), None
+                    )
+                    if shape is not None:
+                        anchor = self._get_anchor(
+                            slide, shape, marks.get("txMk"), first
+                        )
+                    elif "picMk" in marks:
+                        # Its caption is the next text on the slide
+                        order = [
+                            props.get("id", "")
+                            for props in _iter_shown(self._read(slide))
+                            if props.tag == _tag(P, "cNvPr")
+                        ]
+                        pic_id = marks["picMk"].get("id", "")
+                        below = set(
+                            order[order.index(pic_id) :]
+                            if pic_id in order
+                            else []
+                        )
+                        anchor["paragraph_n"] = -1 - n
+                        anchor["next_bookmark"] = next(
+                            (
+                                self._bookmarks[p]
+                                for s in on_slide
+                                if s.id in below
+                                for p in s.paras
+                                if p in self._bookmarks
+                            ),
+                            None,
+                        )
+                    key = cm.get("id", "")
+                    add(
+                        cm,
+                        key,
+                        read_text(cm.find(_tag(P188, "txBody"))),
+                        cm.get("created"),
+                        None,
+                        anchor,
+                    )
+                    for reply in cm.iter(_tag(P188, "reply")):
+                        add(
+                            reply,
+                            reply.get("id", ""),
+                            read_text(reply.find(_tag(P188, "txBody"))),
+                            reply.get("created"),
+                            key,
+                            {},
+                        )
+        for c in out:
+            c.highlight = normalize(c.highlight) if c.highlight else None
+        return out
+
+    def _get_anchor(
+        self,
+        slide: str,
+        shape: TextShape,
+        selected: ET.Element | None,
+        default: str | None,
+    ) -> dict:
+        """Where a comment on a shape, or on text selected in it, is."""
+        marked = [p for p in shape.paras if p in self._bookmarks]
+        anchor: dict = {
+            "bookmark": self._bookmarks[marked[0]] if marked else default
+        }
+        if selected is None or not marked:
+            return anchor
+        # Counted in characters from the start of the shape's text, with
+        # one between paragraphs
+        start = int(selected.get("cp", "0"))
+        end = start + int(selected.get("len", "0"))
+        at = 0
+        el = next(
+            el
+            for el in _iter_shown(self._read(slide))
+            if shape.paras[0] in list(el.iter())
+            and el.tag in (_tag(P, "sp"), _tag(P, "graphicFrame"))
+        )
+        for p in el.iter(_tag(A, "p")):
+            text = _get_para_text(p, as_typed=True)
+            if at <= start <= at + len(text) and p in self._bookmarks:
+                anchor["bookmark"] = self._bookmarks[p]
+                highlight = text[start - at : end - at]
+                # Selecting all of it is a comment on the paragraph
+                if highlight.strip() and highlight.strip() != text.strip():
+                    anchor["highlight"] = highlight
+                    anchor["highlight_occ"] = text[: start - at].count(
+                        highlight
+                    )
+                break
+            at += len(text) + 1
+        return anchor
+
     def save(self, path: str | None = None) -> None:
         """Write it, beside the output first and then moved into place, so
         a failure leaves what was there.
@@ -575,6 +1120,10 @@ class Presentation:
                     info.create_system = 3
                     info.external_attr = 0o600 << 16
                     z.writestr(info, data, zipfile.ZIP_DEFLATED)
+            # As readable as it was, since temporary files are only the
+            # user's own
+            if os.path.exists(output):
+                shutil.copymode(output, tmp)
             os.replace(tmp, output)
         finally:
             if os.path.exists(tmp):
@@ -704,6 +1253,39 @@ def _get_fitted_height(
     if not scale_y:
         return None
     return round(int(size.get("cx", 0)) * scale_x * height / (width * scale_y))
+
+
+def _iter_shown(el: ET.Element) -> Iterator[ET.Element]:
+    """An element and all in it, without the copies kept for apps that
+    can't show something, e.g., a picture of an equation."""
+    yield el
+    for child in el:
+        if child.tag != FALLBACK:
+            yield from _iter_shown(child)
+
+
+def _get_para_text(para: ET.Element, as_typed: bool = False) -> str:
+    """A paragraph's text without its math."""
+    from calkit.docx import normalize
+
+    text = ""
+    for el in para:
+        if el.tag in (_tag(A, "r"), _tag(A, "fld")):
+            text += el.findtext(_tag(A, "t")) or ""
+        elif el.tag == _tag(A, "br"):
+            text += " "
+    return text if as_typed else normalize(text)
+
+
+def _get_maths(para: ET.Element) -> list[ET.Element]:
+    from calkit.docx import M
+
+    return [
+        math
+        for el in para
+        if el.tag == _tag(A14, "m")
+        for math in el.iter(_tag(M, "oMath"))
+    ]
 
 
 def _get_text(tx_body: ET.Element) -> str:

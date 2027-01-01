@@ -2,8 +2,10 @@
 
 import dataclasses
 import os
+import re
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -16,6 +18,7 @@ import calkit.cli.quarto
 import calkit.docx
 import calkit.docx_merge
 import calkit.latex
+import calkit.pptx
 import calkit.presentations
 import calkit.quarto
 from calkit.cli.main.core import app
@@ -298,7 +301,7 @@ def test_quarto_round_trip(
     monkeypatch.chdir(tmp_path)
     calkit.save_calkit_info({"owner": "alice", "name": "wake"})
     subprocess.run(["git", "init", "-q"], check=True)
-    monkeypatch.setattr(calkit.cli.quarto, "render", render)
+    monkeypatch.setattr(calkit.cli.quarto, "render_in_env", render)
     sources = ["paper.qmd", "methods.qmd", "sub/more.qmd"]
     before = {n: Path("paper", n).read_text() for n in sources}
     result = CliRunner().invoke(
@@ -481,3 +484,256 @@ def test_quarto_round_trip(
     assert "Use a log scale" in flagged
     assert "Figure 1: Speed deficit behind the turbine." in flagged
     assert "Cite the newer paper" not in flagged
+
+
+def test_quarto_outputs_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def render_in_env(target_path: str, **kwargs: Any) -> str:
+        # Stands in for Quarto, writing what it did beside the document
+        for name, out in [("rendered.docx", "paper"), ("talk.pptx", "talk")]:
+            if Path(target_path).stem == out:
+                shutil.copyfile(
+                    FIXTURES / "quarto" / name,
+                    f"paper/{out}{Path(name).suffix}",
+                )
+        return str(tmp_path)
+
+    def read_parts(path: str) -> dict[str, str]:
+        with zipfile.ZipFile(path) as z:
+            return {
+                n: z.read(n).decode("utf-8", "surrogateescape")
+                for n in z.namelist()
+            }
+
+    def write_parts(path: str, parts: dict[str, str]) -> None:
+        with zipfile.ZipFile(path, "w") as z:
+            for n, text in parts.items():
+                z.writestr(n, text.encode("utf-8", "surrogateescape"))
+
+    def merge(path: str) -> str:
+        kind = Path(path).suffix[1:]
+        result = CliRunner().invoke(app, ["quarto", f"merge-{kind}", path])
+        assert result.exit_code == 0, result.output
+        return " ".join(result.output.split())
+
+    shutil.copytree(FIXTURES / "quarto", tmp_path / "paper")
+    for name in ["rendered.docx", "talk.pptx"]:
+        os.remove(tmp_path / "paper" / name)
+    monkeypatch.chdir(tmp_path)
+    calkit.save_calkit_info({"owner": "alice", "name": "wake"})
+    subprocess.run(["git", "init", "-q"], check=True)
+    monkeypatch.setattr(calkit.cli.quarto, "render_in_env", render_in_env)
+    sources = ["paper.qmd", "methods.qmd", "sub/more.qmd", "talk.qmd"]
+    before = {n: Path("paper", n).read_text() for n in sources}
+    # Rendering says in what it made where each paragraph is from, the same
+    # way each time, and leaves the rest as Quarto made it
+    for stem, ext in [("paper", "docx"), ("talk", "pptx")]:
+        outputs = []
+        for _ in range(2):
+            result = CliRunner().invoke(
+                app, ["quarto", "render", f"paper/{stem}.qmd", "-e", "_system"]
+            )
+            assert result.exit_code == 0, result.output
+            assert "Warning" not in result.output
+            outputs.append(Path(f"paper/{stem}.{ext}").read_bytes())
+        assert outputs[0] == outputs[1]
+        mode = os.stat(f"paper/{stem}.{ext}").st_mode
+        assert mode == os.stat("calkit.yaml").st_mode
+        # A copy nobody changed merges to nothing
+        shutil.copyfile(f"paper/{stem}.{ext}", f"same.{ext}")
+        assert "Applied 0 edits (0 already there, 0 pending, 0" in merge(
+            f"same.{ext}"
+        )
+    assert {n: Path("paper", n).read_text() for n in sources} == before
+    parts = read_parts("paper/paper.docx")
+    rendered = read_parts(str(FIXTURES / "quarto" / "rendered.docx"))
+    assert parts["word/settings.xml"] == rendered["word/settings.xml"]
+    assert parts["word/comments.xml"] == rendered["word/comments.xml"]
+    parts = read_parts("paper/talk.pptx")
+    rendered = read_parts(str(FIXTURES / "quarto" / "talk.pptx"))
+    slides = [n for n in parts if n.startswith("ppt/slides/")]
+    assert all(parts[n] == rendered[n] for n in slides)
+    # The Word document merges as an export does, without tracked changes
+    doc = calkit.docx.Document("paper/paper.docx")
+    (t,) = [
+        t
+        for t in doc.doc.iter(calkit.docx._tag(calkit.docx.W, "t"))
+        if "a model turbine recovers" in (t.text or "")
+    ]
+    t.text = (t.text or "").replace("a model", "a small")
+    doc.save("returned.docx")
+    assert "Applied 1 edits" in merge("returned.docx")
+    assert "a small turbine rec" in Path("paper/paper.qmd").read_text()
+    # A deck changed on its slides and in its notes, with a comment on
+    # selected text, one on a picture, and one from an older PowerPoint
+    sent = read_parts("paper/talk.pptx")
+    parts = dict(sent)
+    for slide, old, new in [
+        (2, "a wind farm power", "a wind farm a tenth of its power"),
+        (2, "<m:t>2</m:t>", "<m:t>3</m:t>"),
+        (3, "Mean velocity", "Time-averaged velocity"),
+        (4, "0.6", "0.7"),
+        (5, "<m:t>p</m:t>", "<m:t>q</m:t>"),
+        (6, "Right side text", "Right-hand text"),
+    ]:
+        name = f"ppt/slides/slide{slide}.xml"
+        assert parts[name].count(old) == 1, (old, parts[name])
+        parts[name] = parts[name].replace(old, new)
+    head, tail = parts["ppt/slides/slide2.xml"].split("of its power", 1)
+    parts["ppt/slides/slide2.xml"] = head + tail.replace(
+        "</a:p>",
+        "</a:p><a:p><a:r><a:t>They load blades too</a:t></a:r></a:p>",
+        1,
+    ).join(["of its power", ""])
+    notes = "ppt/notesSlides/notesSlide1.xml"
+    parts[notes] = parts[notes].replace("the crew", "the whole crew")
+    a_ns = calkit.pptx.A
+    p188 = calkit.pptx.P188
+    parts["ppt/authors.xml"] = (
+        f'<x:authorLst xmlns:x="{p188}"><x:author id="{{A}}" name="Ann"/>'
+        "</x:authorLst>"
+    )
+    parts["ppt/commentAuthors.xml"] = (
+        f'<p:cmAuthorLst xmlns:p="{calkit.pptx.P}">'
+        '<p:cmAuthor id="0" name="Cy"/></p:cmAuthorLst>'
+    )
+    (pic_id,) = re.findall(
+        r'<p:pic>.*?<p:cNvPr[^>]* id="(\d+)"', parts["ppt/slides/slide3.xml"]
+    )
+
+    def body(text: str) -> str:
+        return (
+            f'<x:txBody xmlns:a="{a_ns}"><a:p><a:r><a:t>{text}</a:t></a:r>'
+            "</a:p></x:txBody>"
+        )
+
+    for slide, kind, comments in [
+        (
+            6,
+            "http://schemas.microsoft.com/office/2018/10/relationships",
+            f'<x:cmLst xmlns:x="{p188}" xmlns:c="urn:c"><x:cm id="{{C1}}" '
+            'authorId="{A}" created="2027-01-01T10:00:00.000"><c:txMkLst>'
+            '<c:spMk id="3"/><c:txMk cp="10" len="4"/></c:txMkLst>'
+            '<x:replyLst><x:reply id="{R1}" authorId="{A}">'
+            f"{body('Never mind')}</x:reply></x:replyLst>"
+            f"{body('Which text?')}</x:cm></x:cmLst>",
+        ),
+        (
+            3,
+            "http://schemas.microsoft.com/office/2018/10/relationships",
+            f'<x:cmLst xmlns:x="{p188}" xmlns:c="urn:c"><x:cm id="{{C2}}" '
+            f'authorId="{{A}}" status="resolved"><c:picMk id="{pic_id}"/>'
+            f"{body('Bigger labels?')}</x:cm></x:cmLst>",
+        ),
+        (
+            4,
+            calkit.pptx.R,
+            f'<p:cmLst xmlns:p="{calkit.pptx.P}"><p:cm authorId="0" '
+            'dt="2020-01-01T10:00:00.000" idx="1"><p:pos x="1" y="1"/>'
+            "<p:text>Any more cases?</p:text></p:cm></p:cmLst>",
+        ),
+    ]:
+        parts[f"ppt/comments/comment{slide}.xml"] = comments
+        rels = f"ppt/slides/_rels/slide{slide}.xml.rels"
+        parts[rels] = parts[rels].replace(
+            "</Relationships>",
+            f'<Relationship Id="rIdC" Type="{kind}/comments" '
+            f'Target="../comments/comment{slide}.xml"/></Relationships>',
+        )
+    # What PowerPoint keeps beside math, for apps that can't show it, isn't
+    # more text
+    name = "ppt/slides/slide5.xml"
+    parts[name] = parts[name].replace(
+        "</mc:Choice>",
+        "</mc:Choice><mc:Fallback><p:sp><p:txBody><a:p><a:r><a:t>Old"
+        "</a:t></a:r></a:p></p:txBody></p:sp></mc:Fallback>",
+    )
+    write_parts("returned.pptx", parts)
+    assert "Applied 8 edits" in merge("returned.pptx")
+    after = Path("paper/talk.qmd").read_text()
+    for expected in [
+        "---\nfilters:\n  - at: pre-ast\n    path: calkit\ntitle:",
+        "- Wakes cost a wind farm a tenth of its power\n- They load blades",
+        "$E = m c^3$ here",
+        "Remember to thank the whole crew.",
+        "![Time-averaged velocity in the wake](wake.png){#fig-wake}\n\n"
+        "[>> Bigger labels?]",
+        "| Gust | 0.7     |",
+        "= -\\nabla q",
+        "Left side [!! text][>> Which text?]",
+        "[>> Never mind]{reply-to=",
+        "## Rates[>> Any more cases?]",
+        "Right-hand text.",
+    ]:
+        assert expected in after, (expected, after)
+    threads = calkit.quarto.parse_comments(after)
+    assert [(t.entries[0].author, t.resolved) for t in threads] == [
+        ("Ann", True),
+        ("Cy", False),
+        ("Ann", False),
+    ]
+    # Merged again, it's all there already
+    output = merge("returned.pptx")
+    assert "Applied 0 edits (8 already there, 0 pending, 0" in output
+    assert Path("paper/talk.qmd").read_text() == after
+    # Another reviewer's, from an app that numbers slides and shapes again,
+    # with a slide added, one removed, and one moved
+    Path("paper/talk.qmd").write_text(before["talk.qmd"])
+    parts = dict(sent)
+    for name in slides:
+        if name.endswith(".xml"):
+            parts[name] = re.sub(
+                r'(<p:cNvPr[^>]* )id="(\d+)"',
+                lambda m: f'{m.group(1)}id="{int(m.group(2)) + 40}"',
+                parts[name],
+            )
+    parts["ppt/slides/slide1.xml"] = re.sub(
+        r"<a:t>[^<]*</a:t>",
+        "<a:t>Brand new</a:t>",
+        parts["ppt/slides/slide1.xml"],
+    )
+    parts["ppt/slides/slide6.xml"] = parts["ppt/slides/slide6.xml"].replace(
+        "Two columns", "Both columns"
+    )
+    main = "ppt/presentation.xml"
+    ids = re.findall(r"<p:sldId [^>]*/>", parts[main])
+    assert len(ids) == 6
+    order = [ids[1], ids[0], ids[5], ids[3], ids[4]]
+    parts[main] = re.sub(
+        r"<p:sldId .*<p:sldId [^>]*/>",
+        "".join(
+            re.sub(r' id="\d+"', f' id="{900 + i}"', s)
+            for i, s in enumerate(order)
+        ),
+        parts[main],
+        flags=re.S,
+    )
+    write_parts("second.pptx", parts)
+    plan = calkit.docx_merge.plan("second.pptx")
+    assert "Slides were reordered" in " ".join(plan.warnings)
+    statuses = {(e.sent, e.proposed): e.status for e in plan.edits}
+    assert statuses.pop(("Two columns", "Both columns")) == "applicable"
+    for gone in ["Measured wake", "Wakes behind turbines"]:
+        assert (gone, "") in statuses
+    assert ("", "Brand new") in statuses
+    assert set(statuses.values()) == {"unplaced"}
+    # Declining one reviewer's change doesn't decline another's to the same
+    # paragraph
+    for name, new in [("a.pptx", "Blade wakes"), ("b.pptx", "Wake basics")]:
+        parts = dict(sent)
+        parts["ppt/slides/slide2.xml"] = parts[
+            "ppt/slides/slide2.xml"
+        ].replace("Background", new)
+        write_parts(name, parts)
+    plan = calkit.docx_merge.plan("a.pptx")
+    (edit,) = plan.edits
+    record = calkit.docx_merge.apply(plan, accept=set(), reject={edit.key})
+    calkit.docx_merge.write_record(record, source=plan.source)
+    assert [
+        calkit.docx_merge.plan(n).edits[0].status for n in ("a.pptx", "b.pptx")
+    ] == ["rejected", "applicable"]
+    # A deck Quarto made without Calkit can't say where it's from
+    shutil.copyfile(FIXTURES / "quarto" / "talk.pptx", "plain.pptx")
+    with pytest.raises(calkit.docx_merge.NotAnExportError):
+        calkit.docx_merge.plan("plain.pptx")

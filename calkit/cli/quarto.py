@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import typer
 from typing_extensions import Annotated
@@ -114,11 +114,9 @@ def render(
     'ckfigure', 'cktable', and 'ckinclude' came from is worked out, and the
     Quarto extension that shows them is written.
     """
-    import calkit
-    import calkit.environments
+    import time
+
     import calkit.quarto
-    from calkit.cli.main.core import run_in_env
-    from calkit.markdown import MarkdownParseError, results_by_name
 
     # Without explicit environment or format, render as the document's stage
     if environment is None and to is None:
@@ -145,6 +143,54 @@ def render(
                 no_check=no_check,
             )
             return
+    started = time.time()
+    project_dir = render_in_env(
+        target_path,
+        environment=environment,
+        quarto_args=quarto_args,
+        allow_machine_quarto=allow_machine_quarto,
+        to=to,
+        no_check=no_check,
+    )
+    # So a reviewed copy of a Word or PowerPoint file it made can be merged
+    # back. What it's for is done either way, so this can't fail it.
+    if not calkit.quarto.is_quarto(target_path):
+        return
+    wdir = os.getcwd()
+    outputs: list[str] = []
+    try:
+        source, outputs = calkit.quarto.find_office_outputs(
+            target_path, project_dir, quarto_args or [], since=started
+        )
+        if outputs:
+            import calkit.docx_export
+
+            os.chdir(project_dir)
+            calkit.docx_export.mark_outputs(source, outputs)
+    except Exception as e:
+        warn(
+            f"Couldn't record the source in {', '.join(outputs) or 'outputs'}, "
+            f"so edits to it can't be merged back: {e}"
+        )
+    finally:
+        os.chdir(wdir)
+
+
+def render_in_env(
+    target_path: str,
+    environment: str | None,
+    quarto_args: list[str] | None = None,
+    allow_machine_quarto: bool = False,
+    to: str | None = None,
+    no_check: bool = False,
+) -> str:
+    """Render a document, returning the folder of the project it's in."""
+    import calkit
+    import calkit.environments
+    import calkit.quarto
+    from calkit.cli.main.core import run_in_env
+    from calkit.markdown import MarkdownParseError, results_by_name
+
     # The project is wherever calkit.yaml is above the document, since a
     # stage renders from its working directory
     doc_path = os.path.abspath(target_path)
@@ -231,7 +277,11 @@ def render(
                 )
                 if os.path.isfile(record_path):
                     os.remove(record_path)
-        if values or components:
+        if (
+            values
+            or components
+            or calkit.quarto.lists_filter(text, document_rel, project_dir)
+        ):
             calkit.quarto.write_components(document_rel, wdir=project_dir)
     except (MarkdownParseError, ValueError) as e:
         raise_error(str(e))
@@ -274,6 +324,7 @@ def render(
             )
         finally:
             os.chdir(wdir)
+    return project_dir
 
 
 @quarto_app.command(name="to-docx")
@@ -395,7 +446,7 @@ def to_docx(
     bare = None
     os.chdir(wdir)
     try:
-        render(
+        render_in_env(
             target_path=Path(os.path.relpath(source, wdir)).as_posix(),
             quarto_args=(stage.args if stage is not None else [])
             + ["--output", bare_name, "--lua-filter", filter_arg],
@@ -421,114 +472,19 @@ def to_docx(
     finally:
         os.remove(bare)
     doc.path = Path(os.path.relpath(output)).as_posix()
-    lines = calkit.quarto.flatten(source)
-    blks = calkit.quarto.blocks(lines)
-    w_tbl = calkit.docx._tag(calkit.docx.W, "tbl")
-    m_omath = calkit.docx._tag(calkit.docx.M, "oMath")
-    paras = doc.paragraphs
-    matched = calkit.latex.align(
-        [p.text for p in paras],
-        [b for b in blks if not b.display and not calkit.quarto.is_note(b)],
-    )
-    # A cell of a few characters matches nothing by itself, so it goes with
-    # the rest of its table
-    table_of = {
-        p: n for n, t in enumerate(doc.doc.iter(w_tbl)) for p in t.iter()
-    }
-    block_for_table = {
-        table_of[p.element]: b
-        for p, b in zip(paras, matched)
-        if p.element in table_of and b is not None and b.floating
-    }
-    for i, p in enumerate(paras):
-        if p.element is None:
-            continue
-        table_blk = block_for_table.get(table_of.get(p.element, -1))
-        if table_blk is not None and p.text in table_blk.text:
-            matched[i] = table_blk
-    original: dict[str, str] = {}
-    para_for_block: dict[int, Any] = {}
-    seen: dict[str, int] = {}
-    placed_math: list[tuple[str, int, Any]] = []
-    unanchored = 0
-    for i, (p, blk) in enumerate(zip(paras, matched)):
-        if p.element is None:
-            continue
-        if blk is None:
-            unanchored += 1
-            name = f"{calkit.docx_merge.UNTYPED_BOOKMARK}{unanchored}"
-        else:
-            name = calkit.latex.make_bookmark_name(blk.path, blk.lineno)
-            seen[name] = seen.get(name, 0) + 1
-            if seen[name] > 1:
-                name = f"{name}_{seen[name]}"
-            para_for_block.setdefault(id(blk), p.element)
-            # Its math is its source's in order, where there's as much
-            maths = [el for el in p.element if el.tag == m_omath]
-            src = "\n".join(ln.text for ln in blk.lines)
-            if len(maths) == len(calkit.quarto.find_inline_math(src)):
-                placed_math += [(name, k, el) for k, el in enumerate(maths)]
-        doc.add_bookmark(p.element, name, 9000 + i)
-        original[name] = p.text
-    # Display math has no text, so it's matched by its LaTeX, in order
-    listed = {p.element for p in paras}
-    displays = []
-    for el in doc.doc.iter(calkit.docx._tag(calkit.docx.W, "p")):
-        math = next(el.iter(m_omath), None) if el not in listed else None
-        if math is not None:
-            displays.append((el, math))
-    read_back = calkit.docx.omml_to_latex(
-        [m for _, m in displays] + [el for *_, el in placed_math]
-    )
-    equations: dict[str, str] = {}
-    left = [b for b in blks if b.display]
-    for i, ((el, _), tex) in enumerate(zip(displays, read_back)):
-        at = next(
-            (
-                k
-                for k, b in enumerate(left)
-                if tex and calkit.latex.math_similarity(b, tex) >= 0.6
-            ),
-            None,
-        )
-        if at is None or tex is None:
-            continue
-        blk = left[at]
-        left = left[at + 1 :]
-        name = calkit.latex.make_bookmark_name(blk.path, blk.lineno)
-        doc.add_bookmark(el, name, 9000 + len(paras) + i)
-        equations[name] = tex
-        para_for_block[id(blk)] = el
-    inline: dict[str, list[tuple[int, str]]] = {}
-    for (name, k, _), tex in zip(placed_math, read_back[len(displays) :]):
-        if tex is not None:
-            inline.setdefault(name, []).append((k, tex))
+    sent = calkit.docx_export.identify(doc, source)
     record = calkit.docx_export.save(
         doc,
         source=source,
-        lines=lines,
-        blks=blks,
-        para_for_block=para_for_block,
-        original=original,
-        equations=equations,
-        inline=inline,
-        figures={
-            path: calkit.get_md5(path)
-            for f in calkit.quarto.find_shown_figures(
-                lines, source, os.path.isfile
-            )
-            for path in f.paths
-        },
+        sent=sent,
         engine="quarto",
-        unanchored=unanchored,
-        inline_equations=sum(len(v) for v in inline.values()),
         comment_only=comment_only,
         log=log,
     )
     typer.echo(
-        f"Wrote {record.docx} ({len(paras) - unanchored} paragraphs "
-        f"anchored, {unanchored} not typed in the source, "
-        f"{record.comments_exported} comments, {len(equations)} equations, "
+        f"Wrote {record.docx} ({record.paragraphs - record.unanchored} "
+        f"paragraphs anchored, {record.unanchored} not typed in the source, "
+        f"{record.comments_exported} comments, {record.equations} equations, "
         f"{record.inline_equations} inline)"
     )
 
@@ -557,6 +513,8 @@ def merge_docx(
 ) -> None:
     """Merge a reviewed Word document back into the Quarto source.
 
+    The document can be from ``to-docx``, or one a quarto stage or 'calkit
+    quarto render' made.
     Accepted changes are applied. Tracked changes not yet accepted or
     rejected, and edits to what isn't typed in the source, e.g., values,
     citations, and what code prints, are left alone with a warning.
@@ -565,6 +523,42 @@ def merge_docx(
     from calkit.cli.latex import run_docx_merge
 
     run_docx_merge(docx_path, no_comments=no_comments, log=log)
+
+
+@quarto_app.command(name="merge-pptx")
+def merge_pptx(
+    pptx_path: Annotated[str, typer.Argument(help="Reviewed .pptx to merge.")],
+    no_comments: Annotated[
+        bool,
+        typer.Option(
+            "--no-comments", help="Don't write comments to the .qmd."
+        ),
+    ] = False,
+    log: Annotated[
+        bool,
+        typer.Option(
+            "--log",
+            "-l",
+            help=(
+                "Also keep the merge record in the project, under "
+                ".calkit/quarto/docx-merges, rather than only on this "
+                "machine."
+            ),
+        ),
+    ] = False,
+) -> None:
+    """Merge a reviewed PowerPoint deck back into the Quarto source.
+
+    The deck has to be one a quarto stage or 'calkit quarto render' made.
+    Changes to slides' text, tables, equations, and speaker notes are
+    applied, and comments become comment threads in the document.
+    PowerPoint doesn't track changes, so check them with 'git diff'.
+    Edits to what isn't typed in the source, and slides added, removed, or
+    reordered, are left alone with a warning.
+    """
+    from calkit.cli.latex import run_docx_merge
+
+    run_docx_merge(pptx_path, no_comments=no_comments, log=log)
 
 
 def find_comment_file(path: str | None, id: str | None) -> str | None:

@@ -1,13 +1,14 @@
-"""Reviewed Word documents, and merging them into their source.
+"""Reviewed Word documents and PowerPoint decks, and merging them into
+their source.
 
-The lead exports a manuscript to Word with ``calkit latex to-docx``, or
-``calkit quarto to-docx``, and
-reviewers mark it up in Word. This is where the marked-up copies come
+The lead exports a manuscript to Word with ``calkit latex to-docx`` or
+``calkit quarto to-docx``, or sends what a Quarto document renders to, and
+reviewers mark it up. This is where the marked-up copies come
 back to: a reviewer uploads one, it goes into the project repo under
 ``reviews/`` as a DVC-tracked file, and the lead works through what it
 proposes -- accepting, rejecting, or leaving each tracked change and
 comment thread -- and merges the decisions into the source as a
-commit. The CLI's ``merge-docx`` reads the same documents and writes the
+commit. The CLI's ``merge-docx`` and ``merge-pptx`` read the same documents and write the
 same records, so a review handled here can be finished on a laptop and
 vice versa.
 """
@@ -29,7 +30,6 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 import app.projects
-import calkit.docx
 import calkit.docx_merge
 from app.api.deps import CurrentUser, SessionDep
 from app.dvc import run_dvc_command
@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 REVIEWS_DIR = "reviews"
+REVIEW_EXTS = (".docx", ".pptx")
 MAX_REVIEW_BYTES = 50_000_000
 
 
@@ -111,14 +112,16 @@ def _safe_review_path(path: str) -> str:
         not path
         or path.startswith("..")
         or "/../" in path
-        or not path.lower().endswith(".docx")
+        or not path.lower().endswith(REVIEW_EXTS)
     ):
-        raise HTTPException(400, "Path must be a .docx inside the project")
+        raise HTTPException(
+            400, "Path must be a .docx or .pptx inside the project"
+        )
     return path
 
 
 def _review_paths(wdir: str) -> list[str]:
-    """Every .docx under reviews/, whether Git- or DVC-tracked."""
+    """Every .docx and .pptx under reviews/, whether Git- or DVC-tracked."""
     root = os.path.join(wdir, REVIEWS_DIR)
     if not os.path.isdir(root):
         return []
@@ -126,10 +129,8 @@ def _review_paths(wdir: str) -> list[str]:
     for dirpath, _, names in os.walk(root):
         rel_dir = os.path.relpath(dirpath, wdir).replace(os.sep, "/")
         for name in names:
-            if name.lower().endswith(".docx"):
-                found.add(f"{rel_dir}/{name}")
-            elif name.lower().endswith(".docx.dvc"):
-                found.add(f"{rel_dir}/{name[: -len('.dvc')]}")
+            if name.lower().removesuffix(".dvc").endswith(REVIEW_EXTS):
+                found.add(f"{rel_dir}/{name.removesuffix('.dvc')}")
     return sorted(found)
 
 
@@ -254,11 +255,12 @@ def read_upload(file: UploadFile) -> bytes:
 
 
 def default_review_path(filename: str | None, suffix: str = "") -> str:
-    stem, _ = os.path.splitext(os.path.basename(filename or ""))
+    stem, ext = os.path.splitext(os.path.basename(filename or ""))
+    ext = ".pptx" if ext.lower() == ".pptx" else ".docx"
     stem = re.sub(r"[^\w.\-]+", "-", stem).strip("-") or "review"
     if suffix:
         stem += "-" + re.sub(r"[^\w.\-]+", "-", suffix).strip("-")
-    return f"{REVIEWS_DIR}/{stem}.docx"
+    return f"{REVIEWS_DIR}/{stem}{ext}"
 
 
 def stage_review(
@@ -278,11 +280,13 @@ def stage_review(
     path = _safe_review_path(path)
     wdir = str(repo.working_dir)
     full = os.path.join(wdir, path)
-    with tempfile.NamedTemporaryFile(suffix=".docx") as tmp:
+    with tempfile.NamedTemporaryFile(
+        suffix=os.path.splitext(path)[1].lower()
+    ) as tmp:
         tmp.write(data)
         tmp.flush()
         try:
-            original = calkit.docx.Document(tmp.name).read_original()
+            original = calkit.docx_merge.open_review(tmp.name).read_original()
         except Exception:
             original = None
     if original is None:

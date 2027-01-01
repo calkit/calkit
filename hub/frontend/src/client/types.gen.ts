@@ -4282,6 +4282,12 @@ export type LatexDocxMergeChange = {
    */
   status: string
   /**
+   * Proposed
+   *
+   * What the change was to, if kept, since each reviewer can change the same paragraph.
+   */
+  proposed?: string | null
+  /**
    * Author
    *
    * Who made the change, known only while it's still tracked; Word drops the author when a change is accepted.

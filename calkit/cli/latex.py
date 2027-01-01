@@ -4148,19 +4148,21 @@ def to_docx(
     record = calkit.docx_export.save(
         doc,
         source=source,
-        lines=lines,
-        blks=blks,
-        para_for_block=para_for_block,
-        original=original,
-        equations=equations,
-        inline=inline_eqs,
-        figures=figures,
+        sent=calkit.docx_export.Sent(
+            lines=lines,
+            blks=blks,
+            para_for_block=para_for_block,
+            original=original,
+            equations=equations,
+            inline=inline_eqs,
+            figures=figures,
+            unanchored=sum(
+                1 for p, m in zip(paras, matched) if m is None and p.text
+            ),
+            inline_equations=inline_count,
+        ),
         engine=engine,
         pdf=pdf_path,
-        unanchored=sum(
-            1 for p, m in zip(paras, matched) if m is None and p.text
-        ),
-        inline_equations=inline_count,
         comment_only=comment_only,
         log=log,
     )
@@ -4221,10 +4223,12 @@ def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
     except (calkit.docx_merge.NotAnExportError, FileNotFoundError) as e:
         raise_error(str(e))
     if plan.media_changed:
+        app_name = "PowerPoint" if docx_path.endswith(".pptx") else "Word"
         warn(
-            "Figures were changed in Word and can't be merged; edit the "
-            "pipeline instead: " + ", ".join(plan.media_changed)
+            f"Figures were changed in {app_name} and can't be merged; edit "
+            "the pipeline instead: " + ", ".join(plan.media_changed)
         )
+    n_warned = len(plan.warnings)
     for warning in plan.warnings:
         warn(warning)
     for edit in plan.edits:
@@ -4256,6 +4260,8 @@ def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
                 f"changed since export: {', '.join(item.figures_changed)}"
             )
     record = calkit.docx_merge.apply(plan, write_comments=not no_comments)
+    for warning in plan.warnings[n_warned:]:
+        warn(warning)
     kinds = {e.key: e.kind for e in plan.edits}
     names = {"math": "inline math edit", "equation": "equation edit"}
     for change in record.changes:

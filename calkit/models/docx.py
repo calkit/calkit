@@ -79,6 +79,11 @@ class LatexDocxMergeChange(BaseModel):
             "'rejected'."
         )
     )
+    proposed: str | None = Field(
+        default=None,
+        description="What the change was to, if kept, since each reviewer "
+        "can change the same paragraph.",
+    )
     author: str | None = Field(
         default=None,
         description=(

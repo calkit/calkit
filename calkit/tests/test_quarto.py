@@ -1910,3 +1910,51 @@ def test_comment_marks_render(
     assert "A link, [>> code], and em after." in out
     assert "Unclosed [>> stays." in out
     assert "How?" not in out and "Fast." not in out
+
+
+def test_find_office_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def write(path: str, text: str = "") -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(text)
+
+    def find(path: str, *args: str) -> list[str]:
+        source, found = calkit.quarto.find_office_outputs(
+            path, str(tmp_path), list(args), since=now
+        )
+        assert source == Path(path).as_posix()
+        return found
+
+    now = time.time()
+    write("docs/talk.qmd", "---\ntitle: T\n---\n")
+    for name in ["talk.docx", "talk.pptx", "talk.html", "other.docx"]:
+        write(f"docs/{name}")
+    assert find("docs/talk.qmd") == ["docs/talk.docx", "docs/talk.pptx"]
+    # Not one from before, e.g., of another format
+    os.utime("docs/talk.pptx", (now - 60, now - 60))
+    assert find("docs/talk.qmd") == ["docs/talk.docx"]
+    # Named otherwise, by an argument or in its metadata
+    write("docs/a.docx")
+    write("docs/b.pptx")
+    assert find("docs/talk.qmd", "--output", "a.docx") == [
+        "docs/a.docx",
+        "docs/talk.docx",
+    ]
+    write(
+        "docs/talk.qmd",
+        "---\nformat:\n  pptx:\n    output-file: b.pptx\n---\n",
+    )
+    assert "docs/b.pptx" in find("docs/talk.qmd")
+    # In its project's output folder
+    write("site/_quarto.yml", "project:\n  output-dir: built\n")
+    write("site/part/report.qmd", "Hi.\n")
+    write("site/built/part/report.docx")
+    assert find("site/part/report.qmd") == ["site/built/part/report.docx"]
+    write("site/out/part/report.docx")
+    assert find("site/part/report.qmd", "--output-dir=out") == [
+        "site/built/part/report.docx",
+        "site/out/part/report.docx",
+    ]

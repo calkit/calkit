@@ -7153,6 +7153,19 @@ export const LatexDocxMergeChangeSchema = {
       description:
         "'applied', 'already-applied', 'pending', 'unplaced', or 'rejected'.",
     },
+    proposed: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Proposed",
+      description:
+        "What the change was to, if kept, since each reviewer can change the same paragraph.",
+    },
     author: {
       anyOf: [
         {

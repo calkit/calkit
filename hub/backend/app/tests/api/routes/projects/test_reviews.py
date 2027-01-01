@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 import calkit.docx
 import calkit.latex
+import calkit.pptx
 
 URL = "/projects/o/p/latex-reviews"
 FIXTURES = Path(__file__).parents[7] / "test" / "docx"
@@ -340,6 +341,50 @@ def test_merge_quarto_review(
         assert "[>> Which ones?]" in text
         (record,) = (wdir / ".calkit/quarto/docx-merges").iterdir()
         assert repo.git.ls_files(str(record))
+        # A deck it rendered to goes through the same way
+        deck = calkit.pptx.Presentation(str(FIXTURES / "quarto" / "talk.pptx"))
+        para = next(p for p in deck.paragraphs if "power" in p.text)
+        assert para.element is not None
+        mark = calkit.latex.make_bookmark_name("report/talk.qmd", 10)
+        deck.add_bookmark(para.element, mark, 0)
+        deck.write_original(
+            calkit.docx.Original(
+                "22222222-2222-2222-2222-222222222222",
+                None,
+                "report/talk.qmd",
+                {mark: para.text},
+                deck.media_hashes,
+            )
+        )
+        slide = "ppt/slides/slide2.xml"
+        deck.parts[slide] = deck.parts[slide].replace(
+            b"wind farm power", b"wind farm energy"
+        )
+        deck.save(str(tmp_path / "talk.pptx"))
+        resp = client.post(
+            URL,
+            files={
+                "file": (
+                    "talk.pptx",
+                    (tmp_path / "talk.pptx").read_bytes(),
+                    "application/octet-stream",
+                )
+            },
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        plan = resp.json()
+        assert plan["path"] == "reviews/talk.pptx"
+        edit = next(e for e in plan["edits"] if e["key"] == mark)
+        assert edit["status"] == "applicable"
+        resp = client.post(
+            f"{URL}/{plan['path']}/merge",
+            json={"accept": [mark], "comments": []},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        text = (wdir / "report/talk.qmd").read_text()
+        assert "- Wakes cost a wind farm energy\n" in text
 
 
 def test_review_paths_are_checked(

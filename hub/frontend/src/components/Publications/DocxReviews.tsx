@@ -1,5 +1,6 @@
 /**
- * Returned Word copies of a LaTeX or Quarto document, and deciding on each edit and
+ * Returned Word copies of a LaTeX or Quarto document, or PowerPoint decks
+ * made from one, and deciding on each edit and
  * comment in one before merging it into the source.
  */
 import {
@@ -54,6 +55,10 @@ interface DocxReviewsProps {
 // The CLI command for the source's format
 function getCommand(source: string): string {
   return source.endsWith(".qmd") ? "calkit quarto" : "calkit latex"
+}
+
+function getApp(path: string): string {
+  return path.endsWith(".pptx") ? "PowerPoint" : "Word"
 }
 
 // A word-level diff of two paragraphs, as runs of equal, removed, and added
@@ -139,7 +144,7 @@ function FiguresChanged({ paths }: { paths?: string[] }) {
 }
 
 const EDIT_STATUS: Record<string, { label: string; color: string }> = {
-  applicable: { label: "Accepted in Word", color: "green" },
+  applicable: { label: "Edited", color: "green" },
   pending: { label: "Tracked change", color: "orange" },
   "already-applied": { label: "Already in source", color: "gray" },
   unplaced: { label: "Apply by hand", color: "red" },
@@ -397,8 +402,9 @@ function ReviewTriage({
               ))}
               {(plan.media_changed ?? []).length > 0 && (
                 <Text fontSize="sm" color="orange.400">
-                  Figures were changed in Word and can't be merged; edit the
-                  pipeline instead: {(plan.media_changed ?? []).join(", ")}
+                  Figures were changed in {getApp(plan.path)} and can't be
+                  merged; edit the pipeline instead:{" "}
+                  {(plan.media_changed ?? []).join(", ")}
                 </Text>
               )}
               <Box>
@@ -472,7 +478,11 @@ function ReviewTriage({
                 commit. Rejected edits and dismissed comments won't be offered
                 again. Anything left undecided stays open for later, here or
                 with{" "}
-                <Code fontSize="xs">{getCommand(plan.source)} merge-docx</Code>.
+                <Code fontSize="xs">
+                  {getCommand(plan.source)} merge-
+                  {plan.path.endsWith(".pptx") ? "pptx" : "docx"}
+                </Code>
+                .
               </Text>
             </VStack>
           ) : null}
@@ -541,14 +551,18 @@ export default function DocxReviews({
   })
   if (!userHasWriteAccess) return null
   const command = getCommand(source)
+  // Quarto makes decks too
+  const isQuarto = source.endsWith(".qmd")
   const reviews: LatexReview[] = reviewsQuery.data ?? []
   return (
     <Box>
       <Flex align="center" mb={1}>
-        <Heading size="sm">Word reviews</Heading>
-        <Tooltip label="Upload a reviewed Word copy of this document">
+        <Heading size="sm">
+          {isQuarto ? "Word and PowerPoint reviews" : "Word reviews"}
+        </Heading>
+        <Tooltip label="Upload reviewed copy">
           <IconButton
-            aria-label="Upload reviewed Word document"
+            aria-label="Upload reviewed copy"
             icon={<FaUpload />}
             size="xs"
             variant="primary"
@@ -560,7 +574,7 @@ export default function DocxReviews({
         <input
           ref={fileInput}
           type="file"
-          accept=".docx"
+          accept={isQuarto ? ".docx,.pptx" : ".docx"}
           hidden
           onChange={(ev) => {
             const file = ev.target.files?.[0]
@@ -573,8 +587,9 @@ export default function DocxReviews({
         <Spinner size="sm" />
       ) : reviews.length === 0 ? (
         <Text fontSize="xs" color="gray.500">
-          Export with <Code fontSize="xs">{command} to-docx</Code>, send it
-          around, and upload what comes back.
+          Export with <Code fontSize="xs">{command} to-docx</Code>
+          {isQuarto ? ", or render to Word or PowerPoint" : ""}, send it around,
+          and upload what comes back.
         </Text>
       ) : (
         <VStack align="stretch" spacing={1}>

@@ -2362,7 +2362,17 @@ class QuartoStage(Stage):
                 or is_output(value.path)
             ) and value.path not in self._value_paths:
                 self._value_paths.append(value.path)
-        if write_files and (values or divs):
+        # Comments need it too, which are all a document could use it for
+        if write_files and (
+            values
+            or divs
+            or (
+                "path: calkit" in text
+                and calkit.quarto.lists_filter(
+                    text, self.project_target_path, project_dir
+                )
+            )
+        ):
             calkit.quarto.write_components(
                 self.project_target_path, wdir=project_dir
             )

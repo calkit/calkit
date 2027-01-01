@@ -5927,11 +5927,12 @@ Options:
 
 Work with Quarto.
 
-| Command                                       | Description                                                 |
-| --------------------------------------------- | ----------------------------------------------------------- |
-| [`render`](#subcommand-quarto-render)         | Render a Quarto document in an environment.                 |
-| [`to-docx`](#subcommand-quarto-to-docx)       | Export a Word copy of a Quarto document for review.         |
-| [`merge-docx`](#subcommand-quarto-merge-docx) | Merge a reviewed Word document back into the Quarto source. |
+| Command                                       | Description                                                   |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| [`render`](#subcommand-quarto-render)         | Render a Quarto document in an environment.                   |
+| [`to-docx`](#subcommand-quarto-to-docx)       | Export a Word copy of a Quarto document for review.           |
+| [`merge-docx`](#subcommand-quarto-merge-docx) | Merge a reviewed Word document back into the Quarto source.   |
+| [`merge-pptx`](#subcommand-quarto-merge-pptx) | Merge a reviewed PowerPoint deck back into the Quarto source. |
 
 <a id="subcommand-quarto-render"></a>
 
@@ -5999,7 +6000,7 @@ Options:
 
 Merge a reviewed Word document back into the Quarto source.
 
-Accepted changes are applied. Tracked changes not yet accepted or rejected, and edits to what isn't typed in the source, e.g., values, citations, and what code prints, are left alone with a warning. Comments become comment threads in the document.
+The document can be from `to-docx`, or one a quarto stage or 'calkit quarto render' made. Accepted changes are applied. Tracked changes not yet accepted or rejected, and edits to what isn't typed in the source, e.g., values, citations, and what code prints, are left alone with a warning. Comments become comment threads in the document.
 
 Usage:
 
@@ -6012,6 +6013,33 @@ Arguments:
 | Argument    | Type | Required | Default | Description              |
 | ----------- | ---- | -------- | ------- | ------------------------ |
 | `docx_path` | str  | yes      |         | Reviewed .docx to merge. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                    |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Don't write comments to the .qmd.                                                                              |
+| `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/quarto/docx-merges, rather than only on this machine. |
+
+<a id="subcommand-quarto-merge-pptx"></a>
+
+#### `calkit quarto merge-pptx`
+
+Merge a reviewed PowerPoint deck back into the Quarto source.
+
+The deck has to be one a quarto stage or 'calkit quarto render' made. Changes to slides' text, tables, equations, and speaker notes are applied, and comments become comment threads in the document. PowerPoint doesn't track changes, so check them with 'git diff'. Edits to what isn't typed in the source, and slides added, removed, or reordered, are left alone with a warning.
+
+Usage:
+
+```text
+calkit quarto merge-pptx [OPTIONS] PPTX-PATH
+```
+
+Arguments:
+
+| Argument    | Type | Required | Default | Description              |
+| ----------- | ---- | -------- | ------- | ------------------------ |
+| `pptx_path` | str  | yes      |         | Reviewed .pptx to merge. |
 
 Options:
 

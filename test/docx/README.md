@@ -44,7 +44,10 @@ Basic macro in a temporary profile, so it doesn't touch your own settings.
   rendered it for `calkit quarto to-docx`, before Calkit added anything.
   The tests stand it in for Quarto so they run anywhere.
 
-To regenerate it, with Quarto, R, and its `knitr` and `rmarkdown` packages
+- `quarto/talk.pptx`: the deck in `quarto/talk.qmd` as Quarto rendered it,
+  with `quarto render talk.qmd`, before Calkit added anything.
+
+To regenerate the document, with Quarto, R, and its `knitr` and `rmarkdown` packages
 installed, run from the repo root:
 
 ```sh

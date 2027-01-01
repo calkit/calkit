@@ -18,11 +18,15 @@ paper tutorial.
 with its measurements in it, and the spectrophotometer's folder next to it,
 with the temperature log only one notebook reads from there.
 ``starter-paper.zip`` is the Overleaf project, with figures uploaded by hand
-and numbers typed in. Two mistakes are there on purpose for learners to
-find. The activation energy is stale, which connecting it fixes, and its
+and numbers typed in. Mistakes are there on purpose for learners to find.
+The activation energy was updated in the abstract but is stale in the
+results, which connecting both to the notebook's value fixes, and its
 sentence says the fit used each run's setpoint temperature, which the
-notebook no longer does, and nothing fixes but reading the code. The data is
-synthetic, with a fixed seed.
+notebook no longer does, and nothing fixes but reading the code. The
+introduction cites one reference that doesn't exist, with a DOI that isn't
+registered, and one that's in no bibliography, both of which
+``calkit check references`` reports. The data is synthetic, with a fixed
+seed.
 
 Needs LibreOffice's ``soffice`` on ``PATH`` to export the setup diagram.
 """
@@ -379,9 +383,16 @@ tex = r"""\documentclass{article}
 
 \maketitle
 
+\begin{abstract}
+We measured how fast a blue dye fades in solution at four temperatures.
+Fading sped up with temperature, with an activation energy of
+EAABSTRACT~kJ/mol.
+\end{abstract}
+
 \section{Introduction}
 
-Dyes in solution fade over time, and faster when it's warm.
+Dyes in solution fade over time~\cite{okafor2021}, and faster when it's
+warm~\cite{hartwell2019}.
 We measured how fast a blue dye fades at four temperatures and estimated
 the activation energy of the process.
 
@@ -458,14 +469,17 @@ Data are available from the authors upon reasonable request.
 tex = (
     tex.replace("RATE25", f"{rates[25]:.3f}")
     .replace("TABLE", table)
+    # Updated in the abstract when the notebook changed, but not below
+    .replace("EAABSTRACT", f"{ea_printed:.1f}")
     # With a decimal, as the notebook prints it, since whole numbers in a
     # paper aren't marked as typed
     .replace("EA", f"{ea_stale:.1f}")
 )
 with open(os.path.join(paper, "main.tex"), "w") as f:
     f.write(tex)
-# Its one reference, so a release made in the workshop has a bibliography
-# to be cited from
+# Its one real reference, so a release made in the workshop has a
+# bibliography to be cited from, and one that's made up, under the DOI
+# prefix kept for examples; the other key cited is in no bibliography
 bib = r"""@article{arrhenius1889,
   author = {Arrhenius, Svante},
   title = {{{\"U}ber die Reaktionsgeschwindigkeit bei der Inversion von
@@ -476,6 +490,18 @@ bib = r"""@article{arrhenius1889,
   pages = {226--248},
   year = {1889},
   doi = {10.1515/zpch-1889-0416}
+}
+
+@article{hartwell2019,
+  author = {Hartwell, J. M. and Osei, K. and Lindqvist, T.},
+  title = {Thermal bleaching kinetics of triarylmethane dyes in buffered
+    aqueous solution},
+  journal = {Journal of Applied Dye Chemistry},
+  volume = {12},
+  number = {3},
+  pages = {201--214},
+  year = {2019},
+  doi = {10.5555/jadc.2019.00412}
 }
 """
 with open(os.path.join(paper, "references.bib"), "w") as f:

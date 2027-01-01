@@ -119,13 +119,65 @@ test("copyOutOfDvcCache", async () => {
     assert.equal(await copyOutOfDvcCache(deck), false);
     assert.equal(fs.readFileSync(deck, "utf8"), "edited");
   }
-  // A link of the user's own stays one
-  const { deck } = makeProject("own-link");
+  // A link of the user's own stays one, unless it leads into the cache
+  const { object, deck } = makeProject("own-link");
   const shared = path.join(root, "own-link", "shared.pptx");
   fs.writeFileSync(shared, "slides");
   fs.symlinkSync(shared, deck);
   assert.equal(await copyOutOfDvcCache(deck), false);
   assert.equal(fs.lstatSync(deck).isSymbolicLink(), true);
+  fs.unlinkSync(shared);
+  fs.symlinkSync(object, shared);
+  assert.equal(await copyOutOfDvcCache(deck), true);
+  assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
+  assert.equal(fs.lstatSync(shared).isSymbolicLink(), true);
+  // It's no more open to others than it was, and can be saved
+  const secret = makeProject("private");
+  fs.chmodSync(secret.object, 0o400);
+  fs.symlinkSync(secret.object, secret.deck);
+  await copyOutOfDvcCache(secret.deck);
+  assert.equal(fs.statSync(secret.deck).mode & 0o777, 0o600);
+  // Opening one twice copies it once
+  const twice = link("twice");
+  assert.deepEqual(
+    await Promise.all([
+      copyOutOfDvcCache(twice.deck),
+      copyOutOfDvcCache(twice.deck),
+    ]),
+    [true, true],
+  );
+  assert.equal(fs.readFileSync(twice.deck, "utf8"), "slides");
+});
+
+test("copyOutOfDvcCache keeps what the pipeline writes meanwhile", async () => {
+  const { object, deck } = makeProject("rewritten");
+  const { copyFile } = fs.promises;
+  after(() => {
+    fs.promises.copyFile = copyFile;
+  });
+  const copyThen = (rewrite: () => void) => {
+    fs.promises.copyFile = async (...args) => {
+      fs.promises.copyFile = copyFile;
+      await copyFile(...args);
+      fs.unlinkSync(deck);
+      rewrite();
+    };
+  };
+  // As a file of its own
+  fs.symlinkSync(object, deck);
+  copyThen(() => fs.writeFileSync(deck, "rebuilt"));
+  assert.equal(await copyOutOfDvcCache(deck), false);
+  assert.equal(fs.readFileSync(deck, "utf8"), "rebuilt");
+  // As a link to another object, which is copied instead
+  const rebuilt = path.join(path.dirname(object), `a${HASH.slice(1)}`);
+  fs.writeFileSync(rebuilt, "rebuilt again");
+  fs.unlinkSync(deck);
+  fs.symlinkSync(object, deck);
+  copyThen(() => fs.symlinkSync(rebuilt, deck));
+  assert.equal(await copyOutOfDvcCache(deck), true);
+  assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
+  assert.equal(fs.readFileSync(deck, "utf8"), "rebuilt again");
+  assert.deepEqual(fs.readdirSync(path.dirname(deck)), ["deck.pptx"]);
 });
 
 test("openInApp", async () => {

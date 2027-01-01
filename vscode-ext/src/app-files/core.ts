@@ -2,6 +2,7 @@
  * Files edited or viewed in another app, e.g., slides in PowerPoint, and
  * getting one DVC links into its cache ready to open there.
  */
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -52,31 +53,60 @@ export function getMissingReason(filePath: string): string | undefined {
         "Check its drive is connected.";
 }
 
+// Copies being made, by path, so opening a file twice makes one
+const copies = new Map<string, Promise<boolean>>();
+
 // Put a copy of a file in place of its link into the DVC cache, as
 // `dvc unprotect` does, returning whether it was one. An app would open the
 // object the link leads to, which has no extension to say what it is, and
 // could save over it, changing every version that shares it.
-export async function copyOutOfDvcCache(filePath: string): Promise<boolean> {
-  const stat = await fs.promises.lstat(filePath);
-  const target = getLinkTarget(filePath);
-  const linked = target
-    ? CACHE_OBJECT.test(target)
-    : // DVC makes what it hard links read-only
-      stat.nlink > 1 && (stat.mode & 0o222) === 0;
-  if (!linked) {
-    return false;
+export function copyOutOfDvcCache(filePath: string): Promise<boolean> {
+  const copy = async (): Promise<boolean> => {
+    const link = await fs.promises.lstat(filePath);
+    const target = getLinkTarget(filePath);
+    const file = await fs.promises.stat(filePath);
+    const linked =
+      (target !== undefined &&
+        // It may lead there through another link
+        [target, await fs.promises.realpath(filePath)].some((p) =>
+          CACHE_OBJECT.test(p),
+        )) ||
+      // DVC makes what it hard links read-only
+      (file.nlink > 1 && (file.mode & 0o222) === 0);
+    if (!linked || !file.isFile()) {
+      return false;
+    }
+    const tmpPath = path.join(
+      path.dirname(filePath),
+      `.${path.basename(filePath)}.${randomUUID()}.tmp`,
+    );
+    try {
+      await fs.promises.copyFile(
+        filePath,
+        tmpPath,
+        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+      );
+      await fs.promises.chmod(tmpPath, (file.mode & 0o777) | 0o200);
+      // The pipeline may have rewritten it meanwhile
+      const now = await fs.promises.lstat(filePath);
+      if (
+        now.dev !== link.dev ||
+        now.ino !== link.ino ||
+        now.mtimeMs !== link.mtimeMs ||
+        getLinkTarget(filePath) !== target
+      ) {
+        return await copy();
+      }
+      await fs.promises.rename(tmpPath, filePath);
+      return true;
+    } finally {
+      await fs.promises.rm(tmpPath, { force: true });
+    }
+  };
+  let made = copies.get(filePath);
+  if (!made) {
+    made = copy().finally(() => copies.delete(filePath));
+    copies.set(filePath, made);
   }
-  const tmpPath = path.join(
-    path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.tmp`,
-  );
-  try {
-    await fs.promises.copyFile(filePath, tmpPath);
-    await fs.promises.chmod(tmpPath, 0o644);
-    await fs.promises.rename(tmpPath, filePath);
-  } catch (error) {
-    await fs.promises.rm(tmpPath, { force: true });
-    throw error;
-  }
-  return true;
+  return made;
 }

@@ -428,3 +428,157 @@ def test_resolve_conflicts(tmp_dir):
         with open(f"out-{x}.txt") as f:
             assert f.read() == "6"
     assert get_stale() == []
+    assert calkit.merge.is_merged_file("dvc.yaml")
+    assert calkit.merge.is_merged_file("sub/dvc.yaml")
+    # When dvc.lock is already resolved, stage-runs.json is auto-resolved
+    # to match it without re-merging dvc.lock
+    subprocess.check_call(["git", "checkout", "-qb", "runs_only"])
+    write("extra_t.py", "A = 10\n")
+    commit("Runs theirs")
+    subprocess.check_call(["git", "checkout", "-q", main])
+    write("extra_o.py", "B = 20\n")
+    commit("Runs ours")
+    assert git_("merge", "runs_only").returncode != 0
+    subprocess.check_call(
+        [
+            "git",
+            "checkout",
+            "--theirs",
+            "--",
+            "dvc.lock",
+            "out-a.txt",
+            "out-b.txt",
+        ]
+    )
+    subprocess.check_call(["git", "add", "dvc.lock", "out-a.txt", "out-b.txt"])
+    result = calkit.merge.resolve_conflicts(repo)
+    assert result["unmerged"] == []
+    assert calkit.STAGE_RUNS_FPATH in result["resolved"]
+    assert "dvc.lock" not in result["resolved"]
+    subprocess.check_call(["calkit", "check", "stage-runs"])
+    # A stage dropped from an already-resolved dvc.lock is dropped from
+    # stage-runs.json too
+    subprocess.check_call(
+        ["git", "checkout", "-m", "--", calkit.STAGE_RUNS_FPATH]
+    )
+    with open("dvc.lock") as f:
+        lock_data = calkit.ryaml.load(f)
+    del lock_data["stages"]["each[a]"]
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock_data, f)
+    subprocess.check_call(["git", "add", "dvc.lock"])
+    result = calkit.merge.resolve_conflicts(repo)
+    assert result["unmerged"] == []
+    assert "each[a]" not in read_json(calkit.STAGE_RUNS_FPATH)
+    assert "each[b]" in read_json(calkit.STAGE_RUNS_FPATH)
+    subprocess.check_call(["git", "merge", "--abort"])
+    # A dvc.yaml conflict when calkit.yaml has no stages removes dvc.yaml
+    with open("calkit.yaml") as f:
+        ck = calkit.ryaml.load(f)
+    ck = {"name": "base", "description": "base", "title": "base"} | ck
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    commit("Add metadata before empty pipeline test", run=False)
+    subprocess.check_call(["git", "checkout", "-qb", "empty_pipe"])
+    ck["pipeline"] = {"stages": {}}
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    os.remove("dvc.yaml")
+    commit("Empty pipeline", run=False)
+    subprocess.check_call(["git", "checkout", "-q", main])
+    with open("calkit.yaml") as f:
+        ck = calkit.ryaml.load(f)
+    ck["name"] = "ours"
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    with open("dvc.yaml", "a") as f:
+        f.write("# ours\n")
+    commit("Update dvc.yaml", run=False)
+    assert git_("merge", "empty_pipe").returncode != 0
+    assert "dvc.yaml" in calkit.merge.get_unmerged_paths(repo)
+    assert "calkit.yaml" not in calkit.merge.get_unmerged_paths(repo)
+    result = calkit.merge.resolve_conflicts(repo)
+    assert result["unmerged"] == []
+    assert "dvc.yaml" in result["resolved"]
+    assert not os.path.exists("dvc.yaml")
+    subprocess.check_call(["git", "merge", "--abort"])
+    # A subproject whose path sorts before dvc.yaml is still compiled before
+    # its parent, so the parent's recursive compile never sees conflict markers
+    os.makedirs("analysis", exist_ok=True)
+    sub_ck = {
+        "pipeline": {
+            "stages": {
+                "sub_stage": {
+                    "kind": "shell-command",
+                    "command": "echo base > sub.txt",
+                    "description": "Sub stage",
+                    "environment": "_system",
+                    "outputs": [{"path": "sub.txt", "storage": "git"}],
+                }
+            }
+        }
+    }
+    with open("analysis/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(sub_ck, f)
+    with open("calkit.yaml") as f:
+        ck = calkit.ryaml.load(f)
+    ck["subprojects"] = [{"path": "analysis"}]
+    ck["pipeline"] = {
+        "stages": {
+            "root_stage": {
+                "kind": "shell-command",
+                "command": "echo base > root.txt",
+                "description": "Root stage",
+                "environment": "_system",
+                "outputs": [{"path": "root.txt", "storage": "git"}],
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    calkit.pipeline.to_dvc(write=True, manage_gitignore=False)
+    commit("Add subproject", run=False)
+    subprocess.check_call(["git", "checkout", "-qb", "sub_dvc"])
+    sub_ck["pipeline"]["stages"]["sub_stage"]["command"] = (
+        "echo theirs > sub.txt"
+    )
+    with open("analysis/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(sub_ck, f)
+    ck["pipeline"]["stages"]["root_stage"]["command"] = (
+        "echo theirs > root.txt"
+    )
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    calkit.pipeline.to_dvc(write=True, manage_gitignore=False)
+    commit("Update subproject command", run=False)
+    subprocess.check_call(["git", "checkout", "-q", main])
+    with open("analysis/calkit.yaml") as f:
+        sub_ck = calkit.ryaml.load(f)
+    sub_ck["pipeline"]["stages"]["sub_stage"]["inputs"] = ["calkit.yaml"]
+    with open("analysis/calkit.yaml", "w") as f:
+        calkit.ryaml.dump(sub_ck, f)
+    with open("calkit.yaml") as f:
+        ck = calkit.ryaml.load(f)
+    ck["pipeline"]["stages"]["root_stage"]["inputs"] = ["helper.py"]
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck, f)
+    calkit.pipeline.to_dvc(write=True, manage_gitignore=False)
+    commit("Add subproject inputs", run=False)
+    assert git_("merge", "sub_dvc").returncode != 0
+    assert calkit.merge.get_unmerged_paths(repo) == [
+        "analysis/dvc.yaml",
+        "dvc.yaml",
+    ]
+    result = calkit.merge.resolve_conflicts(repo)
+    assert result["unmerged"] == []
+    assert "analysis/dvc.yaml" in result["resolved"]
+    assert "dvc.yaml" in result["resolved"]
+    with open("analysis/dvc.yaml") as f:
+        assert yaml.safe_load(f)["stages"] == calkit.pipeline.to_dvc(
+            wdir="analysis", write=False
+        )
+    with open("dvc.yaml") as f:
+        assert yaml.safe_load(f)["stages"] == calkit.pipeline.to_dvc(
+            write=False
+        )
+    subprocess.check_call(["git", "merge", "--abort"])

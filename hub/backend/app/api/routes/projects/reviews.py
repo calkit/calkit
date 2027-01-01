@@ -59,6 +59,9 @@ class LatexReview(BaseModel):
     export_id: str
     source: str = Field(description="Main .tex file it was exported from.")
     rev: str | None = Field(description="Commit it was exported at.")
+    dirty: bool = Field(
+        default=False, description="Whether the source had uncommitted edits."
+    )
     size: int
     storage: str = Field(description="'git' or 'dvc'.")
     last_modified_by: str | None
@@ -214,6 +217,7 @@ def _plan(
         export_id=plan.export_id,
         source=plan.source,
         rev=plan.rev,
+        dirty=plan.dirty,
         size=os.path.getsize(os.path.join(wdir, path)),
         storage=storage,
         last_modified_by=plan.last_modified_by,

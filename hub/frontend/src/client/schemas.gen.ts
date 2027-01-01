@@ -7256,6 +7256,12 @@ export const LatexReviewSchema = {
       title: "Rev",
       description: "Commit it was exported at.",
     },
+    dirty: {
+      type: "boolean",
+      title: "Dirty",
+      description: "Whether the source had uncommitted edits.",
+      default: false,
+    },
     size: {
       type: "integer",
       title: "Size",
@@ -7436,6 +7442,12 @@ export const LatexReviewPlanSchema = {
       ],
       title: "Rev",
       description: "Commit it was exported at.",
+    },
+    dirty: {
+      type: "boolean",
+      title: "Dirty",
+      description: "Whether the source had uncommitted edits.",
+      default: false,
     },
     size: {
       type: "integer",

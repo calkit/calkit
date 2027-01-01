@@ -860,6 +860,12 @@ def test_build_ck_components(tmp_dir):
         assert sent.figures == {
             "figures/plot.png": calkit.get_md5("figures/plot.png")
         }
+        # And which version of the source it's from, which was never committed
+        assert sent.dirty
+        assert sent.uri == (
+            "calkit://calkit.io/someone/test/paper/word.tex?kind=document"
+            f"&rev={sent.rev}&dirty=true&export={sent.id}"
+        )
 
 
 @skipif_windows_default_tex

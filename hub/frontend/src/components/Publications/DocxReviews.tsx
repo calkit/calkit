@@ -368,6 +368,15 @@ function ReviewTriage({
                 : "No tracked changes or comments"}
               {plan.last_modified_by &&
                 `, last saved by ${plan.last_modified_by}`}
+              <br />
+              Exported from <Code fontSize="xs">{plan.source}</Code>
+              {plan.rev && (
+                <>
+                  {" "}
+                  at <Code fontSize="xs">{plan.rev.slice(0, 7)}</Code>
+                </>
+              )}
+              {plan.dirty && " with uncommitted changes"}
             </Text>
           )}
         </ModalHeader>

@@ -4358,6 +4358,12 @@ export type LatexReview = {
    */
   rev: string | null
   /**
+   * Dirty
+   *
+   * Whether the source had uncommitted edits.
+   */
+  dirty?: boolean
+  /**
    * Size
    */
   size: number
@@ -4467,6 +4473,12 @@ export type LatexReviewPlan = {
    * Commit it was exported at.
    */
   rev: string | null
+  /**
+   * Dirty
+   *
+   * Whether the source had uncommitted edits.
+   */
+  dirty?: boolean
   /**
    * Size
    */

@@ -12,6 +12,7 @@ import calkit.cli.latex
 import calkit.docx
 import calkit.docx_merge
 import calkit.latex
+import calkit.presentations
 from calkit.models.docx import LatexDocxMerge
 
 FIXTURES = Path(__file__).parent.parent.parent / "test" / "docx"
@@ -169,12 +170,22 @@ def test_plan_figures_changed(
     assert by_text["picture"].highlight is None
     assert by_text["citing"].path == "paper/methods.tex"
     # Nothing has changed since the export
-    doc.write_original(
-        dataclasses.replace(original, figures={fig: calkit.get_md5(fig)})
+    wake = calkit.presentations.ProjectRef("calkit.io", "alice", "wake")
+    sent = dataclasses.replace(
+        original,
+        figures={fig: calkit.get_md5(fig)},
+        uri=f"{wake.uri}/paper/main.tex?kind=document&rev=abc1234",
+        dirty=True,
+        project=wake,
     )
+    doc.write_original(sent)
     doc.save("reviews/figures.docx")
     reread = doc.read_original()
-    assert reread is not None and list(reread.figures) == [fig]
+    assert reread == sent
+    assert calkit.docx_merge.plan("reviews/figures.docx").dirty
+    # Said in full, since the document leaves the project
+    xml = doc.parts["customXml/item1.xml"].decode()
+    assert f"{wake.uri}/{fig}?kind=figure" in xml
     assert not any(get_changed().values())
     # The pipeline redraws it
     Path(fig).write_bytes(b"redrawn")

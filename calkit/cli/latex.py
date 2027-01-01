@@ -2455,6 +2455,7 @@ def to_docx(
     import sys
     import uuid
     from typing import Any
+    from urllib.parse import quote, urlencode
 
     import calkit.docx
     import calkit.git
@@ -2462,6 +2463,7 @@ def to_docx(
     import calkit.pipeline
     from calkit.models.docx import LatexDocxExport
     from calkit.models.pipeline import LatexStage
+    from calkit.presentations import TAG_PREFIX, get_project_ref
 
     def restore_formulas(
         doc: calkit.docx.Document, blks: list[calkit.latex.Block]
@@ -4171,7 +4173,11 @@ def to_docx(
     try:
         repo = calkit.git.get_repo()
         rev = repo.head.commit.hexsha
-        dirty = any(repo.is_dirty(path=p) for p in {ln.path for ln in lines})
+        # One never committed isn't in that version either
+        dirty = any(
+            repo.is_dirty(path=p, untracked_files=True)
+            for p in {ln.path for ln in lines}
+        )
     except Exception:
         pass
     # At random, so each export can be told apart, unless the build is asked
@@ -4194,6 +4200,15 @@ def to_docx(
         for f in calkit.latex.find_shown_figures(lines, source, os.path.isfile)
         for p in f.paths
     }
+    # A link to the version of the source it's from, as links to components
+    # are written
+    project = get_project_ref()
+    uri = (project.uri + "/" if project else TAG_PREFIX) + quote(source)
+    settings = {"kind": "document", "rev": rev or ""}
+    if dirty:
+        settings["dirty"] = "true"
+    settings["export"] = export_id
+    uri += "?" + urlencode({k: v for k, v in settings.items() if v})
     doc.write_original(
         calkit.docx.Original(
             export_id,
@@ -4204,9 +4219,12 @@ def to_docx(
             equations=equations,
             inline=inline_eqs,
             figures=figures,
+            uri=uri,
+            dirty=dirty,
+            project=project,
         )
     )
-    doc.set_identifier(f"calkit-latex-export:{export_id}:{rev or ''}:{source}")
+    doc.set_identifier(uri)
     doc.save()
     record = LatexDocxExport(
         id=export_id,

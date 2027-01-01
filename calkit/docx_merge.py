@@ -44,6 +44,7 @@ class MergePlan:
     export_id: str
     source: str
     rev: str | None
+    dirty: bool
     docx: str
     wdir: str
     edits: list[LatexDocxEdit]
@@ -230,6 +231,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         export_id=original.id,
         source=original.source,
         rev=original.rev,
+        dirty=original.dirty,
         docx=Path(docx_path).as_posix(),
         wdir=root,
         edits=[],

@@ -264,9 +264,12 @@ The `.docx` is the contract, and the parts that must not change later:
   per bookmark.
   Tested: Word preserved it, and the bookmarks, through accepting all
   revisions and saving.
-  The rev and path also go in the core properties (`identifier` as
-  `calkit-latex-export:<id>:<rev>:<tex path>`) so they're visible in a
-  file dialog; those survived a save too.
+  The source is also written as a Calkit URI, there and as the core
+  properties' `identifier`, which survived a save too, e.g.,
+  `calkit://calkit.io/alice/wake/paper/main.tex?kind=document&rev=<sha>&export=<id>`,
+  with `dirty=true` if it had uncommitted changes.
+  The document leaves the project, so it has to say which one it's from,
+  as links in presentations do.
   The UUID is unused in v1 and exists so sessions and hub delivery can
   key on it without touching the file format.
   A file that went through Google Docs loses the part; that's a hard
@@ -392,7 +395,7 @@ the lead's end, and nothing of it lives only in the hub:
   and it turned out to fit in the record that already existed.
   A pass that decides nothing writes no record, so the history is of
   decisions rather than page loads.
-- The export carries the MD5 of each figure the document shows.
+- The export carries the URI and MD5 of each figure the document shows.
   The plan compares them with the project's now, by file or by DVC's
   records, since the hub doesn't check figures out, and names the changed
   ones on each edit or comment in the figure's float or citing its label.

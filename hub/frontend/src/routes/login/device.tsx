@@ -208,18 +208,18 @@ function CliAuth() {
             process.
           </Text>
           <Button
-            variant="primary"
-            isLoading={authorizeMutation.isPending}
-            onClick={() => authorizeMutation.mutate()}
-          >
-            Authorize CLI
-          </Button>
-          <Button
             variant="ghost"
             onClick={() => navigate({ to: "/" })}
             isDisabled={authorizeMutation.isPending}
           >
             Cancel
+          </Button>
+          <Button
+            variant="primary"
+            isLoading={authorizeMutation.isPending}
+            onClick={() => authorizeMutation.mutate()}
+          >
+            Authorize CLI
           </Button>
         </VStack>
       </Box>

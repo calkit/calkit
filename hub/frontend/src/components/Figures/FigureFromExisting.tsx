@@ -144,6 +144,7 @@ const LabelAsFigure = ({ isOpen, onClose }: LabelFigureProps) => {
             </FormControl>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -151,7 +152,6 @@ const LabelAsFigure = ({ isOpen, onClose }: LabelFigureProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

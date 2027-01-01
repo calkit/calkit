@@ -1,10 +1,26 @@
 import { TanStackRouterVite } from "@tanstack/router-vite-plugin"
 import react from "@vitejs/plugin-react-swc"
+import { fileURLToPath } from "node:url"
 import { defineConfig } from "vite"
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react(), TanStackRouterVite()],
+  resolve: {
+    alias: [
+      // Its browser build decodes HTML entities with `document`, which the
+      // Markdown preview's worker doesn't have
+      {
+        find: /^decode-named-character-reference$/,
+        replacement: fileURLToPath(
+          new URL(
+            "./node_modules/decode-named-character-reference/index.js",
+            import.meta.url,
+          ),
+        ),
+      },
+    ],
+  },
   server: {
     // Bind to all interfaces so it's reachable from host when running in Docker
     host: true, // equivalent to 0.0.0.0
@@ -27,6 +43,13 @@ export default defineConfig({
     // If you run into websocket issues behind proxies, set explicit HMR host/port here.
     // hmr: { host: "localhost", port: 5173, protocol: "ws" },
   },
+  // Modules, so a worker can load what it needs lazily, e.g., sass for the
+  // Quarto preview
+  worker: { format: "es" },
+  // The previews' workers too, which the dev server's scan for dependencies
+  // to pre-bundle doesn't reach from index.html, so finding one on a first
+  // render, e.g., sass for Quarto, re-bundled them and reloaded the page
+  optimizeDeps: { entries: ["index.html", "src/**/*.worker.ts"] },
   build: {
     rollupOptions: {
       output: {
@@ -41,6 +64,11 @@ export default defineConfig({
         assetFileNames: "[name]-[hash].[ext]",
         manualChunks(id) {
           if (!id.includes("node_modules")) {
+            return undefined
+          }
+
+          // Only the Quarto preview's worker loads it, lazily
+          if (id.includes("/node_modules/sass/")) {
             return undefined
           }
 

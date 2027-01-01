@@ -11,7 +11,7 @@
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | [`init`](#top-command-init)                      | Initialize the current working directory.                                                                    |
 | [`clone`](#top-command-clone)                    | Clone or download a copy of a project.                                                                       |
-| [`status\|st`](#top-command-status-st)           | View status (project, version control, and/or pipeline).                                                     |
+| [`status\|st`](#top-command-status-st)           | View status (project, version control, syncs, and/or pipeline).                                              |
 | [`diff`](#top-command-diff)                      | Get a unified Git and DVC diff.                                                                              |
 | [`add`](#top-command-add)                        | Add paths to the repo.                                                                                       |
 | [`commit`](#top-command-commit)                  | Commit a change to the repo.                                                                                 |
@@ -38,6 +38,7 @@
 | [`config`](#command-group-config)                | Configure Calkit.                                                                                            |
 | [`new\|create`](#command-group-new-create)       | Create a new Calkit object.                                                                                  |
 | [`delete\|rm`](#command-group-delete-rm)         | Delete a Calkit object.                                                                                      |
+| [`rename\|mv`](#command-group-rename-mv)         | Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.                     |
 | [`notebooks\|nb`](#command-group-notebooks-nb)   | Work with computational notebooks.                                                                           |
 | [`list\|ls`](#command-group-list-ls)             | List Calkit objects.                                                                                         |
 | [`show`](#command-group-show)                    | Show Calkit objects.                                                                                         |
@@ -110,7 +111,7 @@ Options:
 
 ### `calkit status|st`
 
-View status (project, version control, and/or pipeline).
+View status (project, version control, syncs, and/or pipeline).
 
 Usage:
 
@@ -126,11 +127,11 @@ Arguments:
 
 Options:
 
-| Option             | Type      | Required | Default | Description                                                                                                                                                                                           |
-| ------------------ | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, or imports. By default, all but imports are shown, since checking imports asks each one's source. Can be specified multiple times. |
-| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                          |
-| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                |
+| Option             | Type      | Required | Default | Description                                                                                                                                                                                                                                                                                                  |
+| ------------------ | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--category`, `-c` | list[str] | no       |         | Status categories to show: project, questions, git, dvc, pipeline, syncs, or imports. By default, all but imports are shown, since checking imports asks each one's source. Naming syncs asks each system for new edits, which is otherwise done at most every few minutes. Can be specified multiple times. |
+| `--no-env-check`   | boolean   | no       | False   | Skip environment checks. Note that this may produce an inaccurate pipeline status if materialized environments have changed.                                                                                                                                                                                 |
+| `--json`           | boolean   | no       | False   | Output status as JSON.                                                                                                                                                                                                                                                                                       |
 
 <a id="top-command-diff"></a>
 
@@ -719,9 +720,9 @@ calkit xr [OPTIONS] CMD...
 
 Arguments:
 
-| Argument | Type      | Required | Default | Description                                                                                                                                                                                           |
-| -------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cmd`    | list[str] | yes      |         | Command to execute and record. If the first argument is a script, notebook or LaTeX file, it will be treated as a stage with that file as the target. Any command, including arguments, is supported. |
+| Argument | Type      | Required | Default | Description                                                                                                                                                                                          |
+| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cmd`    | list[str] | yes      |         | Command to execute and record. If the first argument is a script, notebook, or document, it will be treated as a stage with that file as the target. Any command, including arguments, is supported. |
 
 Options:
 
@@ -891,47 +892,53 @@ calkit config github-codespace
 
 Create a new Calkit object.
 
-| Command                                                                   | Description                                                                                                             |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                   |
-| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                    |
-| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                   |
-| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation.                                                                                             |
-| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                            |
-| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                     |
-| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                        |
-| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                              |
-| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID.                       |
-| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                                                     |
-| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                                        |
-| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                                       |
-| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                                                   |
-| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                                               |
-| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                                         |
-| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                    |
-| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                                                   |
-| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                    |
-| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                         |
-| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                           |
-| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                    |
-| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                      |
-| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                  |
-| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                                                   |
-| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                                                   |
-| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                         |
-| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                   |
-| [`octave-env`](#subcommand-new-create-octave-env)                         | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index. |
-| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                                               |
-| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                                                    |
-| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                  |
-| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                   |
-| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                  |
-| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                             |
-| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                               |
-| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                               |
-| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                   |
-| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                       |
-| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                               |
+| Command                                                                   | Description                                                                                                                                                  |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`project`](#subcommand-new-create-project)                               | Create a new project.                                                                                                                                        |
+| [`figure\|fig`](#subcommand-new-create-figure-fig)                        | Create a new figure.                                                                                                                                         |
+| [`result`](#subcommand-new-create-result)                                 | Declare a new result.                                                                                                                                        |
+| [`presentation\|pres`](#subcommand-new-create-presentation-pres)          | Declare a new presentation, or, with a template, create one.                                                                                                 |
+| [`document\|doc`](#subcommand-new-create-document-doc)                    | Create a new document and a stage that builds it.                                                                                                            |
+| [`google-slides`](#subcommand-new-create-google-slides)                   | Create a Google Slides presentation and add it to the project, with a stage that exports it.                                                                 |
+| [`google-docs-sync`](#subcommand-new-create-google-docs-sync)             | Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.                                                                |
+| [`question`](#subcommand-new-create-question)                             | Add a new question.                                                                                                                                          |
+| [`subproject`](#subcommand-new-create-subproject)                         | Create a subproject in a folder of this project.                                                                                                             |
+| [`ref-value`](#subcommand-new-create-ref-value)                           | Record a value a document quotes from a reference, to cite with \ckrefval.                                                                                   |
+| [`comment`](#subcommand-new-create-comment)                               | Start a review comment thread above a paragraph of a LaTeX, Typst, or Markdown document, or after the text it's about in a Quarto document, printing its ID. |
+| [`notebook\|nb`](#subcommand-new-create-notebook-nb)                      | Add a new notebook.                                                                                                                                          |
+| [`docker-env`](#subcommand-new-create-docker-env)                         | Create a new Docker environment.                                                                                                                             |
+| [`foreach-stage`](#subcommand-new-create-foreach-stage)                   | Create a new DVC 'foreach' stage.                                                                                                                            |
+| [`dataset`](#subcommand-new-create-dataset)                               | Create a new dataset.                                                                                                                                        |
+| [`publication\|pub`](#subcommand-new-create-publication-pub)              | Create a new publication.                                                                                                                                    |
+| [`conda-env`](#subcommand-new-create-conda-env)                           | Create a new Conda environment.                                                                                                                              |
+| [`uv-env`](#subcommand-new-create-uv-env)                                 | Create a new uv project environment.                                                                                                                         |
+| [`npm-env`](#subcommand-new-create-npm-env)                               | Create a new npm environment for JavaScript packages.                                                                                                        |
+| [`bun-env`](#subcommand-new-create-bun-env)                               | Create a new Bun environment for JavaScript packages, run with Bun rather than Node.                                                                         |
+| [`slurm-env`](#subcommand-new-create-slurm-env)                           | Create a new SLURM environment.                                                                                                                              |
+| [`pbs-env`](#subcommand-new-create-pbs-env)                               | Create a new PBS environment.                                                                                                                                |
+| [`uv-venv`](#subcommand-new-create-uv-venv)                               | Create a new uv virtual environment.                                                                                                                         |
+| [`venv`](#subcommand-new-create-venv)                                     | Create a new Python virtual environment with venv.                                                                                                           |
+| [`pixi-env`](#subcommand-new-create-pixi-env)                             | Create a new pixi virtual environment.                                                                                                                       |
+| [`julia-env`](#subcommand-new-create-julia-env)                           | Create a new Julia environment or add an existing one to calkit.yaml.                                                                                        |
+| [`renv`](#subcommand-new-create-renv)                                     | Create a new R environment with renv.                                                                                                                        |
+| [`texlive-env`](#subcommand-new-create-texlive-env)                       | Create a new TeX Live environment, which builds LaTeX documents without Docker or a system TeX.                                                              |
+| [`matlab-env`](#subcommand-new-create-matlab-env)                         | Create a new MATLAB environment, with a locked MATLAB release, products, project paths, and packages.                                                        |
+| [`octave-env`](#subcommand-new-create-octave-env)                         | Create a new Octave environment, with a locked Octave version, project paths, and packages from Octave's package index.                                      |
+| [`nix-env`](#subcommand-new-create-nix-env)                               | Create a new Nix flake-based environment.                                                                                                                    |
+| [`status`](#subcommand-new-create-status)                                 | Add a new project status to the log.                                                                                                                         |
+| [`python-script-stage`](#subcommand-new-create-python-script-stage)       | Add a stage to the pipeline that runs a Python script.                                                                                                       |
+| [`julia-script-stage`](#subcommand-new-create-julia-script-stage)         | Add a stage to the pipeline that runs a Julia script.                                                                                                        |
+| [`matlab-script-stage`](#subcommand-new-create-matlab-script-stage)       | Add a stage to the pipeline that runs a MATLAB script.                                                                                                       |
+| [`latex-stage`](#subcommand-new-create-latex-stage)                       | Add a stage to the pipeline that compiles a LaTeX document.                                                                                                  |
+| [`markdown-stage`](#subcommand-new-create-markdown-stage)                 | Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.                                                     |
+| [`typst-stage`](#subcommand-new-create-typst-stage)                       | Add a stage to the pipeline that compiles a Typst document.                                                                                                  |
+| [`quarto-stage`](#subcommand-new-create-quarto-stage)                     | Add a stage to the pipeline that renders a Quarto document.                                                                                                  |
+| [`myst-stage`](#subcommand-new-create-myst-stage)                         | Add a stage to the pipeline that builds a MyST project, or one document in it.                                                                               |
+| [`mermaid-stage`](#subcommand-new-create-mermaid-stage)                   | Add a stage to the pipeline that draws a Mermaid diagram.                                                                                                    |
+| [`jupyter-notebook-stage`](#subcommand-new-create-jupyter-notebook-stage) | Add a stage to the pipeline that runs a Jupyter notebook.                                                                                                    |
+| [`release`](#subcommand-new-create-release)                               | Create a new release.                                                                                                                                        |
+| [`workspace`](#subcommand-new-create-workspace)                           | Create another workspace for this project, e.g., to work on a change without disturbing this one.                                                            |
+| [`kit`](#subcommand-new-create-kit)                                       | Write a copy of a figure or document with a kit embedded.                                                                                                    |
 
 <a id="subcommand-new-create-project"></a>
 
@@ -1037,7 +1044,7 @@ Options:
 
 #### `calkit new|create presentation|pres`
 
-Declare a new presentation.
+Declare a new presentation, or, with a template, create one.
 
 Usage:
 
@@ -1047,20 +1054,57 @@ calkit new|create presentation|pres [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `path`   | str  | yes      |         |             |
+| Argument | Type | Required | Default | Description                                                                 |
+| -------- | ---- | -------- | ------- | --------------------------------------------------------------------------- |
+| `path`   | str  | yes      |         | Path for the presentation. With a template, its source, or a folder for it. |
 
 Options:
 
-| Option              | Type    | Required | Default | Description                                                  |
-| ------------------- | ------- | -------- | ------- | ------------------------------------------------------------ |
-| `--title`           | str     | yes      |         |                                                              |
-| `--description`     | str     | no       |         |                                                              |
-| `--kind`            | str     | no       |         | Kind of presentation, either 'slides' or 'poster'.           |
-| `--stage`           | str     | no       |         | Name of the pipeline stage that generates this presentation. |
-| `--no-commit`       | boolean | no       | False   |                                                              |
-| `--overwrite`, `-f` | boolean | no       | False   | Overwrite existing presentation if one exists.               |
+| Option                | Type    | Required | Default | Description                                                                                                          |
+| --------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `--title`             | str     | yes      |         |                                                                                                                      |
+| `--description`       | str     | no       |         |                                                                                                                      |
+| `--kind`              | str     | no       |         | Kind of presentation, either 'slides' or 'poster'.                                                                   |
+| `--stage`             | str     | no       |         | Name of the pipeline stage that generates this presentation.                                                         |
+| `--template`, `-t`    | str     | no       |         | Template to start its source from, e.g., 'latex/beamer', with a stage that builds it, as 'calkit new document' does. |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, when creating it.                                                                         |
+| `--myst`              | boolean | no       | False   | Start a .md source as MyST (front matter) rather than plain Markdown.                                                |
+| `--no-commit`         | boolean | no       | False   |                                                                                                                      |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite existing presentation if one exists.                                                                       |
+
+<a id="subcommand-new-create-document-doc"></a>
+
+#### `calkit new|create document|doc`
+
+Create a new document and a stage that builds it.
+
+For a publication or presentation, use 'calkit new publication' or 'calkit new presentation' with its source as the path.
+
+Usage:
+
+```text
+calkit new|create document|doc [OPTIONS] PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                 |
+| -------- | ---- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | yes      |         | Path for the document. Its extension sets the format: .tex (LaTeX), .qmd (Quarto), .typ (Typst), or .md (Markdown or MyST). |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                                                                                                                                                          |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--title`             | str     | yes      |         | Title of the document.                                                                                                                                                               |
+| `--description`       | str     | no       |         | Description of the document.                                                                                                                                                         |
+| `--myst`              | boolean | no       | False   | Start a .md document as MyST (front matter) rather than plain Markdown.                                                                                                              |
+| `--template`, `-t`    | str     | no       |         | Template to start from, of the document's format, e.g., 'latex/article' or 'typst/arxiv'.                                                                                            |
+| `--stage`             | str     | no       |         | Name of the pipeline stage to add that builds it, e.g., 'paper'; its folder's name, or with none, its own, by default.                                                               |
+| `--no-stage`          | boolean | no       | False   | Don't add a stage that builds it.                                                                                                                                                    |
+| `--environment`, `-e` | str     | no       |         | Environment for its stage, which should provide its format's tool; for LaTeX, the project's TeX Live environment or a new one, and otherwise this machine's (`_system`), by default. |
+| `--no-commit`         | boolean | no       | False   | Do not commit resulting changes to the repo.                                                                                                                                         |
+| `--overwrite`, `-f`   | boolean | no       | False   | Overwrite the file if it exists.                                                                                                                                                     |
 
 <a id="subcommand-new-create-google-slides"></a>
 
@@ -1085,6 +1129,35 @@ Options:
 | `--figure`    | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                            |
 | `--no-pptx`   | boolean   | no       | False   | Don't keep a PowerPoint copy in the project.                                 |
 | `--no-commit` | boolean   | no       | False   |                                                                              |
+
+<a id="subcommand-new-create-google-docs-sync"></a>
+
+#### `calkit new|create google-docs-sync`
+
+Keep a Markdown file the same as a Google Docs document, so it can be edited in either place.
+
+The file is written from the document, and 'calkit sync' then brings edits in from Google Docs and sends the project's. To only bring them in, use 'calkit import google-docs'.
+
+Usage:
+
+```text
+calkit new|create google-docs-sync [OPTIONS] URL PATH
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                    |
+| -------- | ---- | -------- | ------- | -------------------------------------------------------------- |
+| `url`    | str  | yes      |         | The document's URL.                                            |
+| `path`   | str  | yes      |         | Markdown file to keep the same as it, e.g., 'docs/methods.md'. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                        |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Leave its comments out of the file.                |
+| `--overwrite`   | boolean | no       | False   | Replace a file that's different from the document. |
+| `--no-commit`   | boolean | no       | False   |                                                    |
 
 <a id="subcommand-new-create-question"></a>
 
@@ -1175,7 +1248,7 @@ Options:
 
 #### `calkit new|create comment`
 
-Start a review comment thread above a paragraph of a LaTeX or Markdown document, printing its ID.
+Start a review comment thread above a paragraph of a LaTeX, Typst, or Markdown document, or after the text it's about in a Quarto document, printing its ID.
 
 A comment on a PDF is added to the publication's review file instead, as a numbered item saying where it's about, e.g., Page 3, line 120 ("quoted text"), in a section like Major comments, so it can be pasted into a journal's review form. The review file is listed in calkit.yaml and made beside the PDF if there isn't one.
 
@@ -1193,17 +1266,18 @@ Arguments:
 
 Options:
 
-| Option         | Type    | Required | Default | Description                                                                                                          |
-| -------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| `--text`, `-m` | str     | yes      |         | The comment.                                                                                                         |
-| `--line`, `-l` | int     | no       |         | A line in, or just above, the paragraph to comment on; for a PDF, the line number printed in its margin, if any.     |
-| `--page`       | int     | no       |         | For a PDF, the page it's about.                                                                                      |
-| `--highlight`  | str     | no       |         | Rendered text in the paragraph it's about.                                                                           |
-| `--section`    | str     | no       |         | For a PDF, the review's comments section to add it to (e.g., major or minor), made if missing; defaults to the last. |
-| `--occ`        | int     | no       | 0       | Which occurrence of the highlight text, from 0.                                                                      |
-| `--author`     | str     | no       |         | Defaults to Git's user.name.                                                                                         |
-| `--email`      | str     | no       |         | Defaults to Git's user.email.                                                                                        |
-| `--json`       | boolean | no       | False   | Output the thread as JSON.                                                                                           |
+| Option         | Type    | Required | Default | Description                                                                                                            |
+| -------------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--text`, `-m` | str     | yes      |         | The comment.                                                                                                           |
+| `--line`, `-l` | int     | no       |         | A line in, or just above, the paragraph to comment on; for a PDF, the line number printed in its margin, if any.       |
+| `--page`       | int     | no       |         | For a PDF, the page it's about.                                                                                        |
+| `--highlight`  | str     | no       |         | Rendered text in the paragraph it's about.                                                                             |
+| `--section`    | str     | no       |         | For a PDF, the review's comments section to add it to (e.g., major or minor), made if missing; defaults to the last.   |
+| `--occ`        | int     | no       | 0       | Which occurrence of the highlight text, from 0.                                                                        |
+| `--column`     | int     | no       |         | Where the highlight starts on --line, from 0, to set --occ from; it's dropped where it can't go, e.g., in Quarto code. |
+| `--author`     | str     | no       |         | Defaults to Git's user.name.                                                                                           |
+| `--email`      | str     | no       |         | Defaults to Git's user.email.                                                                                          |
+| `--json`       | boolean | no       | False   | Output the thread as JSON.                                                                                             |
 
 <a id="subcommand-new-create-notebook-nb"></a>
 
@@ -1350,9 +1424,9 @@ calkit new|create publication|pub [OPTIONS] PATH
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                                               |
-| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------- |
-| `path`   | str  | yes      |         | Path for the publication. If using a template, this could be a directory. |
+| Argument | Type | Required | Default | Description                                                                                                                                                              |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `path`   | str  | yes      |         | Path for the publication: its source, e.g., paper/main.tex, to create it, with a stage that builds it, or its output, e.g., a PDF, or, with a template, a folder for it. |
 
 Options:
 
@@ -1366,6 +1440,7 @@ Options:
 | `--deps-from-stage-outs` | str       | no       |         | Stage name from which to add outputs as dependencies.                                  |
 | `--template`, `-t`       | str       | no       |         | Template with which to create the source files. Should be in the format {type}/{name}. |
 | `--environment`          | str       | no       |         | Name of the build environment to create, if desired.                                   |
+| `--myst`                 | boolean   | no       | False   | Start a .md source as MyST (front matter) rather than plain Markdown.                  |
 | `--no-commit`            | boolean   | no       | False   | Do not commit resulting changes to the repo.                                           |
 | `--overwrite`, `-f`      | boolean   | no       | False   | Overwrite existing objects if they already exist.                                      |
 
@@ -1713,6 +1788,7 @@ Options:
 | ------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
 | `--name`, `-n`      | str     | no       | tex     | Environment name.                                                                                       |
 | `--release`         | int     | no       |         | TeX Live release; defaults to the latest frozen one, written out so it only changes when you change it. |
+| `--pandoc`          | str     | no       |         | Pandoc version to include, e.g., '3.12', for Markdown built into PDFs.                                  |
 | `--description`     | str     | no       |         | Description.                                                                                            |
 | `--overwrite`, `-f` | boolean | no       | False   | Overwrite an existing environment.                                                                      |
 | `--no-check`        | boolean | no       | False   | Don't lock and install it now.                                                                          |
@@ -1962,6 +2038,130 @@ Options:
 | `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
 | `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
 
+<a id="subcommand-new-create-markdown-stage"></a>
+
+#### `calkit new|create markdown-stage`
+
+Add a stage to the pipeline from a Markdown file: its annotated code blocks, and optionally a PDF of it.
+
+Usage:
+
+```text
+calkit new|create markdown-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                              |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                        |
+| `--target`                     | str       | yes      |         | Target Markdown file path.                                                                               |
+| `--environment`, `-e`          | str       | no       |         | Environment for code blocks that don't name one.                                                         |
+| `--pdf`                        | boolean   | no       | False   | Also build it into a PDF with pandoc and LaTeX.                                                          |
+| `--pdf-env`                    | str       | no       |         | Environment for the PDF; by default the project's TeX Live environment, with pandoc added, or a new one. |
+| `--pdf-path`                   | str       | no       |         | Where to write the PDF, beside it by default.                                                            |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                       |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                 |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                              |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                            |
+
+<a id="subcommand-new-create-typst-stage"></a>
+
+#### `calkit new|create typst-stage`
+
+Add a stage to the pipeline that compiles a Typst document.
+
+What it reads with Calkit's library, or with Typst's own functions given a path, and the Typst files it loads, are inputs without being listed.
+
+Usage:
+
+```text
+calkit new|create typst-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | Target .typ file path.                                                                                         |
+| `--pdf`                        | str       | no       |         | Path to write the PDF to, beside it by default.                                                                |
+| `--typst-arg`                  | list[str] | no       |         | Extra argument for 'typst compile'. Repeat the option to pass more than one.                                   |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-quarto-stage"></a>
+
+#### `calkit new|create quarto-stage`
+
+Add a stage to the pipeline that renders a Quarto document.
+
+Usage:
+
+```text
+calkit new|create quarto-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | Target .qmd file path.                                                                                         |
+| `--to`                         | str       | no       |         | Output format, e.g., 'pdf', or what its front matter says by default.                                          |
+| `--quarto-arg`                 | list[str] | no       |         | Extra argument for 'quarto render'. Repeat the option to pass more than one.                                   |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
+<a id="subcommand-new-create-myst-stage"></a>
+
+#### `calkit new|create myst-stage`
+
+Add a stage to the pipeline that builds a MyST project, or one document in it.
+
+Usage:
+
+```text
+calkit new|create myst-stage [OPTIONS]
+```
+
+Options:
+
+| Option                         | Type      | Required | Default | Description                                                                                                    |
+| ------------------------------ | --------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                 | str       | yes      |         | Stage name, typically kebab-case.                                                                              |
+| `--environment`, `-e`          | str       | yes      |         | Environment to use to run the stage.                                                                           |
+| `--target`                     | str       | yes      |         | The MyST project's folder, its myst.yml, or a document in it to build alone.                                   |
+| `--myst-arg`                   | list[str] | no       |         | Extra argument for 'myst build', e.g., '--pdf'. Repeat the option to pass more than one.                       |
+| `--input`, `-i`                | list[str] | no       |         | A path on which the stage depends.                                                                             |
+| `--output`, `-o`               | list[str] | no       |         | A path that is produced by the stage.                                                                          |
+| `--out-git`                    | list[str] | no       |         | An output that should be stored with Git instead of DVC.                                                       |
+| `--out-git-no-delete`          | list[str] | no       |         | An output that should be tracked with Git instead of DVC, and also should not be deleted before running stage. |
+| `--out-no-delete`              | list[str] | no       |         | An output that should not be deleted before running.                                                           |
+| `--out-no-store`               | list[str] | no       |         | An output that should not be stored in version control.                                                        |
+| `--out-no-store-no-delete`     | list[str] | no       |         | An output that should not be stored in version control, and should not be deleted before running.              |
+| `--overwrite`, `--force`, `-f` | boolean   | no       | False   | Overwrite an existing stage with this name if necessary.                                                       |
+| `--no-check`                   | boolean   | no       | False   | Do not check if the target, deps, environment, etc., exist.                                                    |
+| `--no-commit`                  | boolean   | no       | False   | Do not commit changes to Git.                                                                                  |
+
 <a id="subcommand-new-create-mermaid-stage"></a>
 
 #### `calkit new|create mermaid-stage`
@@ -2029,35 +2229,37 @@ Create a new release.
 Usage:
 
 ```text
-calkit new|create release [OPTIONS] [PATH]
+calkit new|create release [OPTIONS] [PATHS...]
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                     |
-| -------- | ---- | -------- | ------- | ----------------------------------------------- |
-| `path`   | str  | no       | .       | The path to release; '.' for a project release. |
+| Argument | Type      | Required | Default | Description                                                                        |
+| -------- | --------- | -------- | ------- | ---------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | The path to release; '.' for a project release. A GitHub release can take several. |
 
 Options:
 
-| Option                    | Type      | Required | Default | Description                                                                                                                                                                                           |
-| ------------------------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--name`, `-n`            | str       | yes      |         | A name for the release, typically kebab-case or a semantic version. Will be used for the Git tag and GitHub release title.                                                                            |
-| `--kind`                  | str       | no       |         | What kind of release to create. Will attempt to infer from path if not provided.                                                                                                                      |
-| `--description`, `--desc` | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                 |
-| `--date`                  | str       | no       |         | Release date. Will default to today.                                                                                                                                                                  |
-| `--pipeline`              | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out. |
-| `--kit`                   | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                         |
-| `--no-docker-images`      | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                            |
-| `--dry-run`               | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                           |
-| `--no-commit`             | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                    |
-| `--no-push`               | boolean   | no       | False   | Do not push to Git remote.                                                                                                                                                                            |
-| `--internal`              | boolean   | no       | False   | Create an internal release that is not published to an archival service. Still creates a Git tag and release record in calkit.yaml, but does not upload files or create a GitHub release.             |
-| `--no-github`             | boolean   | no       | False   | Do not create a GitHub release.                                                                                                                                                                       |
-| `--to`                    | str       | no       |         | Archival service to use for external releases (zenodo or caltechdata); ignored for --internal releases. If not specified, default_archival_service from the config will be used.                      |
-| `--draft`                 | boolean   | no       | False   | Create draft record with reserved DOI but do not publish.                                                                                                                                             |
-| `--license`               | list[str] | no       |         | License ID (from https://spdx.org/licenses). Multiple can be specified. Will try to infer from LICENSE file, if present.                                                                              |
-| `--verbose`, `-v`         | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                 |
+| Option                                  | Type      | Required | Default | Description                                                                                                                                                                                                                                         |
+| --------------------------------------- | --------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                          | str       | yes      |         | A name for the release, typically kebab-case or a semantic version. Will be used for the Git tag and GitHub release title.                                                                                                                          |
+| `--kind`                                | str       | no       |         | What kind of release to create. Will attempt to infer from path if not provided.                                                                                                                                                                    |
+| `--title`                               | str       | no       |         | Title for the release where it's published. By default, an archive's record takes the title of what's released, and a GitHub release that title and the release name, or the name alone.                                                            |
+| `--description`, `--desc`               | str       | no       |         | A description of the release. Will be auto-generated if not provided.                                                                                                                                                                               |
+| `--date`                                | str       | no       |         | Release date. Will default to today.                                                                                                                                                                                                                |
+| `--pipeline`                            | boolean   | no       | False   | Include everything needed to reproduce the released path, i.e., the pipeline, its lock file, and the stages, inputs, and environments the path depends on. Stages unrelated to the path are left out.                                               |
+| `--kit`                                 | boolean   | no       | False   | Embed a kit in the released file (what makes it, so it can be unpacked into a project); see 'calkit new kit'.                                                                                                                                       |
+| `--no-docker-images`                    | boolean   | no       | False   | Do not archive the project's Docker images in the release.                                                                                                                                                                                          |
+| `--dry-run`                             | boolean   | no       | False   | Only print actions that would be taken but don't take them.                                                                                                                                                                                         |
+| `--no-commit`                           | boolean   | no       | False   | Do not commit changes to Git repo.                                                                                                                                                                                                                  |
+| `--no-push`                             | boolean   | no       | False   | Do not push to Git remote.                                                                                                                                                                                                                          |
+| `--internal`                            | boolean   | no       | False   | Create an internal release that is not published to an archival service. Still creates a Git tag and release record in calkit.yaml, but does not upload files or create a GitHub release.                                                           |
+| `--no-github`                           | boolean   | no       | False   | Do not create a GitHub release.                                                                                                                                                                                                                     |
+| `--to`                                  | str       | no       |         | Where to release to: an archival service (zenodo or caltechdata), or github, for a GitHub release with the paths as its files and no DOI; ignored for --internal releases. If not specified, default_archival_service from the config will be used. |
+| `--draft`                               | boolean   | no       | False   | Create draft record with reserved DOI but do not publish.                                                                                                                                                                                           |
+| `--github-latest`, `--no-github-latest` | boolean   | no       |         | With --to github, whether to mark the release as the repo's latest. By default, only a project release is.                                                                                                                                          |
+| `--license`                             | list[str] | no       |         | License ID (from https://spdx.org/licenses). Multiple can be specified. Will try to infer from LICENSE file, if present.                                                                                                                            |
+| `--verbose`, `-v`                       | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                                               |
 
 <a id="subcommand-new-create-workspace"></a>
 
@@ -2197,6 +2399,136 @@ Options:
 | -------------- | ---- | -------- | ------- | ------------------------------------------------------------------- |
 | `--id`         | str  | no       |         | ID of the thread, which finds it in any of the project's documents. |
 | `--line`, `-l` | int  | no       |         | Number of any line in the thread.                                   |
+
+<a id="command-group-rename-mv"></a>
+
+### `calkit rename|mv`
+
+Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.
+
+| Command                                                     | Description                                                           |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`path`](#subcommand-rename-mv-path)                        | Move or rename a file or folder, updating what refers to it.          |
+| [`subproject`](#subcommand-rename-mv-subproject)            | Rename a subproject by moving its folder, updating what refers to it. |
+| [`stage`](#subcommand-rename-mv-stage)                      | Rename a pipeline stage, updating what refers to it.                  |
+| [`environment\|env`](#subcommand-rename-mv-environment-env) | Rename an environment, updating what refers to it.                    |
+
+<a id="subcommand-rename-mv-path"></a>
+
+#### `calkit rename|mv path`
+
+Move or rename a file or folder, updating what refers to it.
+
+It's moved with Git or DVC if either tracks it, and its paths are updated in calkit.yaml, e.g., stages' scripts, inputs, and outputs, figures, publications, and the showcase, and in the LaTeX documents stages build, e.g., in `\ckfigure` and `\includegraphics`. Moving a document's source also moves the PDF it's built into.
+
+`path` can be left out, e.g., `calkit mv old.csv new.csv`. A subproject is renamed by moving its folder, which also changes its name if it's named after the folder. What a project and its subprojects refer to is updated in all of them.
+
+A stage's code writes its outputs, so moving one takes `--force`, and changing the code to write it where it's moved.
+
+Usage:
+
+```text
+calkit rename|mv path [OPTIONS] SRC DST
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                       |
+| -------- | ---- | -------- | ------- | --------------------------------- |
+| `src`    | str  | yes      |         | File or folder to move.           |
+| `dst`    | str  | yes      |         | New path, or folder to move into. |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                                       |
+| -------------------- | ------- | -------- | ------- | ----------------------------------------------------------------- |
+| `--force`, `-f`      | boolean | no       | False   | Move even if a stage writes it; its code must be changed by hand. |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything.                 |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                                            |
+
+<a id="subcommand-rename-mv-subproject"></a>
+
+#### `calkit rename|mv subproject`
+
+Rename a subproject by moving its folder, updating what refers to it.
+
+This is the same as `calkit rename path`, after checking that it's a subproject.
+
+Usage:
+
+```text
+calkit rename|mv subproject [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `old`    | str  | yes      |         | Folder of the subproject. |
+| `new`    | str  | yes      |         | New folder.               |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-stage"></a>
+
+#### `calkit rename|mv stage`
+
+Rename a pipeline stage, updating what refers to it.
+
+Its runs are renamed in dvc.lock and .calkit/stage-runs.json too, along with the files Calkit keeps for it, e.g., its scheduler logs, so it isn't rerun.
+
+Usage:
+
+```text
+calkit rename|mv stage [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `old`    | str  | yes      |         | Name of the stage. |
+| `new`    | str  | yes      |         | New name.          |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-environment-env"></a>
+
+#### `calkit rename|mv environment|env`
+
+Rename an environment, updating what refers to it.
+
+Stages using it are updated, including as part of another, e.g., 'cluster:main', as are other environments and notebooks. Its lock file is moved, and its stages' runs updated in dvc.lock and .calkit/stage-runs.json, so they aren't rerun, unless it's an option of a switch or they use its name for something else.
+
+Usage:
+
+```text
+calkit rename|mv environment|env [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `old`    | str  | yes      |         | Name of the environment. |
+| `new`    | str  | yes      |         | New name.                |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
 
 <a id="command-group-notebooks-nb"></a>
 
@@ -2437,32 +2769,33 @@ Options:
 
 List Calkit objects.
 
-| Command                                                         | Description                                                                                    |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                 |
-| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                   |
-| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                  |
-| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                   |
-| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                             |
-| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                    |
-| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                      |
-| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX and Markdown documents.                                   |
-| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                              |
-| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds. |
-| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                     |
-| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                              |
-| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                  |
-| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                          |
-| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                   |
-| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                  |
-| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                        |
-| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                 |
-| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                  |
-| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                              |
-| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                           |
-| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                      |
-| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                               |
-| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                         |
+| Command                                                         | Description                                                                                                                               |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| [`notebooks\|nb`](#subcommand-list-ls-notebooks-nb)             | List notebooks in the project.                                                                                                            |
+| [`figures\|figs`](#subcommand-list-ls-figures-figs)             | List figures in the project.                                                                                                              |
+| [`datasets`](#subcommand-list-ls-datasets)                      | List datasets in the project.                                                                                                             |
+| [`results`](#subcommand-list-ls-results)                        | List results in the project.                                                                                                              |
+| [`documents\|docs`](#subcommand-list-ls-documents-docs)         | List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs. |
+| [`presentations\|pres`](#subcommand-list-ls-presentations-pres) | List presentations in the project.                                                                                                        |
+| [`tables\|tbls`](#subcommand-list-ls-tables-tbls)               | List tables in the project.                                                                                                               |
+| [`questions\|q`](#subcommand-list-ls-questions-q)               | List the project's questions (1-indexed).                                                                                                 |
+| [`comments`](#subcommand-list-ls-comments)                      | List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.                                                              |
+| [`publications\|pubs`](#subcommand-list-ls-publications-pubs)   | List publications in the project.                                                                                                         |
+| [`misc`](#subcommand-list-ls-misc)                              | List misc artifacts in the project, i.e., attributed paths that aren't one of the typed kinds.                                            |
+| [`references\|refs`](#subcommand-list-ls-references-refs)       | List reference collections in the project.                                                                                                |
+| [`environments\|envs`](#subcommand-list-ls-environments-envs)   | List environments in the project.                                                                                                         |
+| [`requirements\|reqs`](#subcommand-list-ls-requirements-reqs)   | List what a machine needs to run the project.                                                                                             |
+| [`templates`](#subcommand-list-ls-templates)                    | List all available Calkit templates, grouped by kind.                                                                                     |
+| [`installed`](#subcommand-list-ls-installed)                    | List apps installed on this machine that Calkit can install.                                                                              |
+| [`installers`](#subcommand-list-ls-installers)                  | List apps with a registered native installer.                                                                                             |
+| [`procedures`](#subcommand-list-ls-procedures)                  | List procedures in the current project.                                                                                                   |
+| [`releases`](#subcommand-list-ls-releases)                      | List releases.                                                                                                                            |
+| [`stages`](#subcommand-list-ls-stages)                          | List pipeline stages, including subprojects'.                                                                                             |
+| [`subprojects`](#subcommand-list-ls-subprojects)                | List subprojects, including nested ones, by path.                                                                                         |
+| [`latex-diffs`](#subcommand-list-ls-latex-diffs)                | List the LaTeX diffs the pipeline keeps and whether each is current.                                                                      |
+| [`remotes`](#subcommand-list-ls-remotes)                        | List Git and DVC remotes.                                                                                                                 |
+| [`imports`](#subcommand-list-ls-imports)                        | List everything in the project that was imported from elsewhere.                                                                          |
+| [`kits`](#subcommand-list-ls-kits)                              | List the kits created from this project, newest first.                                                                                    |
 
 <a id="subcommand-list-ls-notebooks-nb"></a>
 
@@ -2542,6 +2875,25 @@ Options:
 | `--declared-only` | boolean | no       | False   | Only list results declared in calkit.yaml; skip auto-detection. |
 | `--status`, `-s`  | boolean | no       | False   | Also say whether each result's stage is up to date.             |
 
+<a id="subcommand-list-ls-documents-docs"></a>
+
+#### `calkit list|ls documents|docs`
+
+List documents in the project, including publications and presentations, each with which it is, and those synced with, e.g., Google Docs.
+
+Usage:
+
+```text
+calkit list|ls documents|docs [OPTIONS]
+```
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                           |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------- |
+| `--status`, `-s` | boolean | no       | False   | Also say whether each document's stage is up to date. |
+| `--json`         | boolean | no       | False   | Output result as JSON.                                |
+
 <a id="subcommand-list-ls-presentations-pres"></a>
 
 #### `calkit list|ls presentations|pres`
@@ -2608,7 +2960,7 @@ Options:
 
 #### `calkit list|ls comments`
 
-List review comment threads in LaTeX and Markdown documents.
+List review comment threads in LaTeX, Typst, Markdown, and Quarto documents.
 
 Usage:
 
@@ -2618,9 +2970,9 @@ calkit list|ls comments [OPTIONS] [PATH]
 
 Arguments:
 
-| Argument | Type | Required | Default | Description                                                                                                                                                        |
-| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `path`   | str  | no       |         | Document to list threads from, including files it inputs, or a PDF, to list its review file's comments. Defaults to every document the pipeline builds into a PDF. |
+| Argument | Type | Required | Default | Description                                                                                                                                                                     |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to list threads from, including files it inputs, or a PDF, to list its review file's comments. Defaults to every document the pipeline builds or calkit.yaml declares. |
 
 Options:
 
@@ -3443,6 +3795,7 @@ Options:
 | `--figure`       | list[str] | no       |         | Project figure to put in it, a PNG, JPEG, or GIF.                                     |
 | `--kind`         | str       | no       |         | Kind of presentation, either 'slides' or 'poster'.                                    |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-drawings"></a>
 
@@ -3469,6 +3822,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="subcommand-import-google-docs"></a>
 
@@ -3495,6 +3849,8 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
+| `--no-comments`  | boolean   | no       | False   | Leave its comments out of Markdown.                                                   |
 
 <a id="subcommand-import-google-sheets"></a>
 
@@ -3521,6 +3877,7 @@ Options:
 | `--output`, `-o` | list[str] | yes      |         | File to export it to, by extension, e.g., 'figures/setup.png' or 'poster/poster.pdf'. |
 | `--stage`        | str       | no       |         | Name of the stage that exports it. Defaults to 'export-' and the first output's name. |
 | `--no-commit`    | boolean   | no       | False   |                                                                                       |
+| `--no-run`       | boolean   | no       | False   | Don't export it yet.                                                                  |
 
 <a id="command-group-office"></a>
 
@@ -3528,11 +3885,12 @@ Options:
 
 Work with Microsoft Office.
 
-| Command                                                           | Description                                            |
-| ----------------------------------------------------------------- | ------------------------------------------------------ |
-| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.          |
-| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                        |
-| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file. |
+| Command                                                           | Description                                                                                                                                                          |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.                                                                                                                        |
+| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                                      |
+| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                               |
+| [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'. |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3609,6 +3967,33 @@ Options:
 | `--figure`, `-f` | list[str] | yes      |         | Slide, picture name in the selection pane, and figure, e.g., '3:Plot=figures/plot.png', or '3=figures/plot.png' for the slide's only picture. |
 | `--output`, `-o` | str       | no       |         | File to write (default: update in place).                                                                                                     |
 | `--dpi`          | int       | no       | 300     | Resolution of a PDF figure.                                                                                                                   |
+
+<a id="subcommand-office-update-pptx"></a>
+
+#### `calkit office update-pptx`
+
+Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'.
+
+Usage:
+
+```text
+calkit office update-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `source` | str  | yes      |         | PowerPoint file to update. |
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                                                                                             |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                                                               |
+| `--project-dir`  | str     | no       |         | Project the linked files are in (default: current one, or, outside of one, the file's own, on this machine or its hub). |
+| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                                                             |
+| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                                                   |
 
 <a id="command-group-open"></a>
 
@@ -3748,16 +4133,16 @@ Options:
 
 Export data and artifacts from various applications.
 
-| Command                                                 | Description                                                                                                                  |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                   |
-| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
-| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
-| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
-| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides. |
-| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
-| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
-| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
+| Command                                                 | Description                                                                                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                      |
+| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                    |
+| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                     |
+| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first. |
+| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides.    |
+| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                               |
+| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                                  |
+| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                             |
 
 <a id="subcommand-export-mermaid"></a>
 
@@ -3840,7 +4225,7 @@ Options:
 
 #### `calkit export pptx`
 
-Export slides from a PowerPoint file to PDF or PNG.
+Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first.
 
 Usage:
 
@@ -3860,8 +4245,9 @@ Options:
 | --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `--output`, `-o`      | list[str] | yes      |         | File to export to, after the slides it shows, e.g., '3=figures/setup.png' or '2,4-6=talk.pdf'; a PDF without them shows every slide. |
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
-| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
+| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several or the whole deck).                                           |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
+| `--project-dir`       | str       | no       | .       | Project the figures, values, and tables shown come from.                                                                             |
 
 <a id="subcommand-export-google-slides"></a>
 
@@ -3941,6 +4327,7 @@ Options:
 | ------------------ | --------- | -------- | ------- | ------------------------------------------------------------- |
 | `--output`, `-o`   | list[str] | no       |         | File to export to, by extension, e.g., a .pdf, .png, or .csv. |
 | `--edit-time-path` | str       | no       |         | Where to record when it was last edited.                      |
+| `--comments`       | boolean   | no       | False   | Keep its comments in Markdown.                                |
 
 <a id="subcommand-export-google-sheets"></a>
 
@@ -3981,7 +4368,7 @@ Update objects.
 | [`vscode-config`](#subcommand-update-vscode-config)   | Update a project's VS Code config to match this version of Calkit's recommendations. |
 | [`github-actions`](#subcommand-update-github-actions) | Update a project's GitHub Actions to match this version of Calkit's recommendations. |
 | [`notebook`](#subcommand-update-notebook)             | Update notebook information.                                                         |
-| [`markdown`](#subcommand-update-markdown)             | Update the values Markdown files show, and check their imported images.              |
+| [`markdown`](#subcommand-update-markdown)             | Update Markdown files' values and included text, and check their imported images.    |
 | [`agent-skills`](#subcommand-update-agent-skills)     | Update Calkit's plugin in each coding agent on this machine.                         |
 | [`uv-env`](#subcommand-update-uv-env)                 | Update a uv environment.                                                             |
 | [`pixi-env`](#subcommand-update-pixi-env)             | Update a pixi environment.                                                           |
@@ -3992,7 +4379,7 @@ Update objects.
 | [`slurm-env`](#subcommand-update-slurm-env)           | Update a SLURM environment.                                                          |
 | [`env`](#subcommand-update-env)                       | Update an environment.                                                               |
 | [`environment`](#subcommand-update-environment)       | Update an environment.                                                               |
-| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml.                                              |
+| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml, or mark it up to date.                       |
 | [`figure`](#subcommand-update-figure)                 | Update a figure entry in calkit.yaml.                                                |
 | [`question`](#subcommand-update-question)             | Update a question in calkit.yaml, or verify or validate it.                          |
 | [`path-storage`](#subcommand-update-path-storage)     | Move paths between Git and DVC storage without rerunning anything.                   |
@@ -4134,9 +4521,9 @@ Options:
 
 #### `calkit update markdown`
 
-Update the values Markdown files show, and check their imported images.
+Update Markdown files' values and included text, and check their imported images.
 
-Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
+What each include holds, e.g., between '<!-- calkit include path=README.md section=results -->' and '<!-- /calkit include -->', is rewritten from the section, fragment, or whole file it names, unless it was edited there, which that would undo. Each value marker's text, e.g., the 0.29 in '<!-- ckvalue results.json rms .2f -->0.29<!-- /ckvalue -->', is rewritten from the JSON, YAML, or TOML results file and key it names. A format written in brackets, 'ckvalue[.2f] ...', as LaTeX's \ckvalue takes one, is moved after the key. Nothing else in the file changes. This is the update 'calkit run' makes after running the pipeline, for a project without one, e.g., one whose results are imported.
 
 Each local image a file shows that calkit.yaml records as imported, including one written from the project root like /images/fig.png, is checked against what the import fetched: it should exist and not have been edited since. Images are only checked, never changed; 'calkit sync import' is what brings in a newer version.
 
@@ -4154,9 +4541,10 @@ Arguments:
 
 Options:
 
-| Option    | Type    | Required | Default | Description                                                                                                                              |
-| --------- | ------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--check` | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, or an imported image that doesn't match its import. |
+| Option            | Type    | Required | Default | Description                                                                                                                                                                      |
+| ----------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--check`         | boolean | no       | False   | Change nothing, and fail if any file shows a value its results file no longer holds, text that's no longer what it includes, or an imported image that doesn't match its import. |
+| `--allow-missing` | boolean | no       | False   | Leave a file's values as they are if any can't be read, e.g., from results not made yet.                                                                                         |
 
 <a id="subcommand-update-agent-skills"></a>
 
@@ -4376,32 +4764,35 @@ Options:
 
 #### `calkit update stage`
 
-Update a pipeline stage in calkit.yaml.
+Update a pipeline stage in calkit.yaml, or mark it up to date.
+
+Marking a stage up to date is recorded with your Git name and email, the time, and what was out of date, in .calkit/stage-runs.json, until the stage is next run. Use it for outputs made before the stage was added to the pipeline, or for a change that can't affect them.
 
 Usage:
 
 ```text
-calkit update stage [OPTIONS] NAME
+calkit update stage [OPTIONS] NAMES...
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `name`   | str  | yes      |         | Stage name. |
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `names`  | list[str] | yes      |         | Stage name. With --mark-repro, can be several, or items of an iterated stage, e.g., 'stage@item'. |
 
 Options:
 
-| Option                | Type      | Required | Default | Description                                         |
-| --------------------- | --------- | -------- | ------- | --------------------------------------------------- |
-| `--environment`, `-e` | str       | no       |         | Set environment.                                    |
-| `--add-input`         | list[str] | no       |         | Add an input path.                                  |
-| `--rm-input`          | list[str] | no       |         | Remove an input path.                               |
-| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                            |
-| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc). |
-| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                   |
-| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                      |
-| `--rm-output`         | list[str] | no       |         | Remove an output path.                              |
+| Option                | Type      | Required | Default | Description                                                                                                                                                 |
+| --------------------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str       | no       |         | Set environment.                                                                                                                                            |
+| `--add-input`         | list[str] | no       |         | Add an input path.                                                                                                                                          |
+| `--rm-input`          | list[str] | no       |         | Remove an input path.                                                                                                                                       |
+| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                                                                                                                                    |
+| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc).                                                                                                         |
+| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                                                                                                                           |
+| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                                                                                                                              |
+| `--rm-output`         | list[str] | no       |         | Remove an output path.                                                                                                                                      |
+| `--mark-repro`        | str       | no       |         | Vouch that running the stage now would reproduce the outputs that are here, so it's up to date without a run, and say why, e.g., 'Only renamed a variable.' |
 
 <a id="subcommand-update-figure"></a>
 
@@ -4471,7 +4862,7 @@ Options:
 
 Move paths between Git and DVC storage without rerunning anything.
 
-A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
+A pipeline output's storage is changed where the pipeline declares it, e.g., an output's 'storage' or a LaTeX stage's 'pdf_storage', and a file added on its own is added again with the other system. Either way it's untracked from where it was, so it isn't left in both. The changes are committed, leaving out anything else already staged. With --no-commit, the tracking changes are staged, and calkit.yaml and dvc.yaml are left to commit.
 
 Usage:
 
@@ -4487,9 +4878,10 @@ Arguments:
 
 Options:
 
-| Option       | Type | Required | Default | Description                      |
-| ------------ | ---- | -------- | ------- | -------------------------------- |
-| `--to`, `-t` | str  | yes      |         | Where to store them: git or dvc. |
+| Option        | Type    | Required | Default | Description                      |
+| ------------- | ------- | -------- | ------- | -------------------------------- |
+| `--to`, `-t`  | str     | yes      |         | Where to store them: git or dvc. |
+| `--no-commit` | boolean | no       | False   | Do not commit changes to repo.   |
 
 <a id="subcommand-update-dataset"></a>
 
@@ -4613,6 +5005,7 @@ Check things.
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
 | [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
+| [`document\|doc`](#subcommand-check-document-doc)           | Check documents (every check if none given).                                                                 |
 
 <a id="subcommand-check-repro"></a>
 
@@ -4904,7 +5297,7 @@ Options:
 
 Check each stage in dvc.lock matches the recorded run that made it.
 
-A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline.
+A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline. Stages marked up to date with 'calkit update stage --mark-repro' are listed, with who vouched for them and why.
 
 Usage:
 
@@ -5085,6 +5478,58 @@ Options:
 | ------------- | ------- | -------- | ------- | -------------------------------------- |
 | `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
 
+<a id="subcommand-check-document-doc"></a>
+
+#### `calkit check document|doc`
+
+Check documents (every check if none given).
+
+Usage:
+
+```text
+calkit check document|doc COMMAND [ARGS]...
+```
+
+| Command                                           | Description                                                |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| [`values`](#subcommand-check-document-doc-values) | Check that every value in a document has a defined origin. |
+
+<a id="subcommand-check-document-doc-values"></a>
+
+##### `calkit check document|doc values`
+
+Check that every value in a document has a defined origin.
+
+A value has one if the document reads it, with \ckvalue from a file, e.g., a pipeline output or a config file with a setting, or with \ckrefval from a reference. This finds the numbers typed into a LaTeX document, and the files it inputs, instead, and fails if there are any that aren't marked with a '% calkit: ignore' comment on their line.
+
+Each is matched to the values in the JSON, YAML, and TOML files the pipeline writes, including those notebook stages save from their cells, to say what it could be read from. One a pipeline value only nearly rounds to, e.g., 235 where the pipeline says 235.85, is a likely mismatch. One that only a notebook's printed output has is shown with its cell, whose variable can be saved.
+
+Comments, the preamble but for an abstract, citations, cross-references, options, years, days of a month, names, e.g., GPT-4, and numbers naming, e.g., a figure or section, are skipped.
+
+'calkit fix document values' is the same as using --fix.
+
+Usage:
+
+```text
+calkit check document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                               |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to check: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                                                                                                                                   |
+| ------------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.                                                                                                                    |
+| `--json`                  | boolean | no       | False   | Output the report as JSON.                                                                                                                    |
+| `--fix`                   | boolean | no       | False   | In a terminal, go through each typed value, choosing a \ckvalue to replace it with or marking it to ignore. Otherwise, replace clear matches. |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.                                                                                                                    |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode.                                                                                                             |
+
 <a id="command-group-fix"></a>
 
 ### `calkit fix`
@@ -5096,6 +5541,7 @@ Fix things.
 | [`merge-conflicts`](#subcommand-fix-merge-conflicts) | Resolve merge conflicts in dvc.lock and stage run records.         |
 | [`storage`](#subcommand-fix-storage)                 | Move paths to where they're declared to be stored (Git or DVC).    |
 | [`line-endings`](#subcommand-fix-line-endings)       | Check text files out with the same line endings on every platform. |
+| [`document\|doc`](#subcommand-fix-document-doc)      | Fix documents.                                                     |
 
 <a id="subcommand-fix-merge-conflicts"></a>
 
@@ -5149,6 +5595,50 @@ Usage:
 ```text
 calkit fix line-endings
 ```
+
+<a id="subcommand-fix-document-doc"></a>
+
+#### `calkit fix document|doc`
+
+Fix documents.
+
+Usage:
+
+```text
+calkit fix document|doc COMMAND [ARGS]...
+```
+
+| Command                                         | Description                                         |
+| ----------------------------------------------- | --------------------------------------------------- |
+| [`values`](#subcommand-fix-document-doc-values) | Give values typed into a document a defined origin. |
+
+<a id="subcommand-fix-document-doc-values"></a>
+
+##### `calkit fix document|doc values`
+
+Give values typed into a document a defined origin.
+
+Same as 'calkit check document values --fix'.
+
+Usage:
+
+```text
+calkit fix document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                             |
+| -------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to fix: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                       |
+| ------------------------- | ------- | -------- | ------- | --------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.        |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.        |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode. |
 
 <a id="command-group-latex-tex"></a>
 
@@ -5226,7 +5716,7 @@ Options:
 
 Build a Markdown file into a PDF with pandoc and LaTeX.
 
-Value markers are filled from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
+Includes are filled from the files they name and value markers from their results files, which keeps the Markdown itself current too, and each value links to the question on the project's hub whose evidence cites it. The template gets the Calkit version and the project's URL as the `calkit-version`, `project-url`, and `project` variables.
 
 Usage:
 
@@ -6113,13 +6603,13 @@ Options:
 
 Sync with external systems.
 
-| Command                                 | Description                                          |
-| --------------------------------------- | ---------------------------------------------------- |
-| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing. |
-| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing. |
-| [`all`](#subcommand-sync-all)           | Sync all registered systems.                         |
-| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.       |
-| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                          |
+| Command                                 | Description                                                                                                           |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [`git`](#subcommand-sync-git)           | Sync the Git repository by pulling and then pushing.                                                                  |
+| [`dvc`](#subcommand-sync-dvc)           | Sync the DVC repository by pulling and then pushing.                                                                  |
+| [`all`](#subcommand-sync-all)           | Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given. |
+| [`import`](#subcommand-sync-import)     | Pull an imported file from where it came from.                                                                        |
+| [`overleaf`](#subcommand-sync-overleaf) | Sync folders with Overleaf.                                                                                           |
 
 <a id="subcommand-sync-git"></a>
 
@@ -6161,13 +6651,29 @@ Options:
 
 #### `calkit sync all`
 
-Sync all registered systems.
+Sync everything that can be edited in more than one place, as 'calkit sync' does on its own, or only the paths given.
+
+Commits edits to synced files, pulls from Git and DVC, merges in edits made in Google Docs and Overleaf and sends the project's, then pushes to Git and DVC. What isn't set up is skipped. Results aren't updated, so a document that shows out-of-date ones isn't sent, but a paper changed on Overleaf is rebuilt. Imports aren't updated.
 
 Usage:
 
 ```text
-calkit sync all
+calkit sync all [OPTIONS] [PATHS...]
 ```
+
+Arguments:
+
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `paths`  | list[str] | no       |         | Files or folders to sync, from 'syncs' or 'overleaf_sync' in calkit.yaml. Defaults to everything. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                           |
+| --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------- |
+| `--no-commit`   | boolean | no       | False   | Don't commit edits, or pull or push the project.                                      |
+| `--allow-stale` | boolean | no       | False   | Send documents even if they show out-of-date results.                                 |
+| `--any-branch`  | boolean | no       | False   | Sync documents even if the current branch is missing commits from the default branch. |
 
 <a id="subcommand-sync-import"></a>
 

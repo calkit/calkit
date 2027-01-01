@@ -25,7 +25,7 @@ from app.api.routes.projects.core import (
 from app.api.routes.projects.figures import _clean_rel_path
 from app.config import settings
 from app.core import logger, title_from_path
-from app.git import get_repo, get_repo_tree_for_ref
+from app.git import get_path_at_ref, get_repo, get_repo_tree_for_ref
 from app.models import Provenance
 from app.pipeline import pipeline_at_ref
 
@@ -42,6 +42,7 @@ DOCUMENT_STAGE_KINDS = {
     "markdown-pdf",
     "myst",
     "quarto",
+    "typst",
     "word-to-pdf",
 }
 DOCUMENT_EXTS = (".pdf", ".html", ".docx")
@@ -92,7 +93,9 @@ def get_project_provenance(
     ck_info = app.projects.get_ck_info_for_ref(
         project=project, repo=repo, ref=ref
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     pipeline = pipeline_at_ref(
         repo,
         ref,
@@ -101,7 +104,7 @@ def get_project_provenance(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
-        project_path=project.path,
+        project_path=get_path_at_ref(project, repo, ref),
     )
     out = Provenance.model_validate(
         calkit.provenance.get_path_provenance(

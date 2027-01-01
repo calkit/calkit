@@ -35,6 +35,7 @@ import type { AxiosError } from "axios"
 import { StorageService, type TokenPut, UsersService } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
 import { startBoxAuth } from "../../lib/box"
+import { startCaltechDataAuth } from "../../lib/caltechdata"
 import { appName } from "../../lib/core"
 import { handleError } from "../../lib/errors"
 import { startGitHubOAuth } from "../../lib/github"
@@ -67,9 +68,10 @@ function ConnectedAccounts() {
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
   const queryClient = useQueryClient()
   const showToast = useCustomToast()
-  const { disconnect, add_s3_keys, s3_connection } = useSearch({
-    from: "/_layout/settings",
-  })
+  // The CLI links here to connect Google when a command needs it, and to
+  // select a file Calkit can't open yet, which needs it connected first
+  const { disconnect, add_s3_keys, s3_connection, connect, select_google } =
+    useSearch({ from: "/_layout/settings" })
   const navigate = useNavigate({ from: "/settings" })
   const setDisconnect = (provider: string | undefined) =>
     navigate({ search: (prev) => ({ ...prev, disconnect: provider }) })
@@ -187,7 +189,7 @@ function ConnectedAccounts() {
     // Google Drive API scope, asking which account, since someone may be
     // signed in to a work account whose admin doesn't allow Calkit
     const scope = "https://www.googleapis.com/auth/drive.file"
-    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState()}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
+    location.href = `${getGoogleAuthUrl()}?client_id=${googleClientId}&state=${createGoogleOAuthState(select_google)}&scope=${encodeURIComponent(scope)}&access_type=offline&prompt=consent%20select_account&include_granted_scopes=true&response_type=code&redirect_uri=${encodeURIComponent(getGoogleRedirectUri())}`
   }
   // Zotero uses OAuth 1.0a, whose requests must be signed with our client
   // secret, so the backend has to hand us the authorization URL.
@@ -222,18 +224,24 @@ function ConnectedAccounts() {
       handleError(err, showToast)
     },
   })
+  const connectCaltechDataMutation = useMutation({
+    mutationFn: () => {
+      mixpanel.track("Clicked connect CaltechDATA")
+      return startCaltechDataAuth()
+    },
+    onError: (err: AxiosError) => {
+      handleError(err, showToast)
+    },
+  })
   const connectedAccountsQuery = useQuery({
     queryFn: () =>
       UsersService.getUserConnectedAccounts().then((response) => response.data),
     queryKey: ["user", "connected-accounts"],
   })
-  // The CLI links here to connect Google when a command needs it, and to
-  // select a file Calkit can't open yet
-  const { connect, select_google } = useSearch({ from: "/_layout/settings" })
   const startedConnecting = useRef(false)
   useEffect(() => {
     if (
-      connect === "google" &&
+      (connect === "google" || select_google) &&
       connectedAccountsQuery.isSuccess &&
       !connectedAccountsQuery.data?.google &&
       !startedConnecting.current
@@ -242,6 +250,22 @@ function ConnectedAccounts() {
       handleConnectGoogle()
     }
   })
+  // Why Calkit can't open a file, if it can't, trying a few times since
+  // Google may take a moment to give access to one just selected
+  const getGoogleFileError = async (
+    fileId: string,
+  ): Promise<AxiosError | null> => {
+    for (let nTries = 1; ; nTries++) {
+      try {
+        await UsersService.getUserGoogleFile({ file_id: fileId })
+        return null
+      } catch (e) {
+        const error = e as AxiosError
+        if (error.response?.status !== 404 || nTries >= 4) return error
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+      }
+    }
+  }
   const selectGoogleFilesMutation = useMutation({
     mutationFn: async (fileId?: string) => {
       const picker = (await UsersService.getUserGooglePicker()).data
@@ -250,15 +274,35 @@ function ConnectedAccounts() {
         apiKey: picker.api_key,
         appId: picker.app_id,
         fileId,
-        onPicked: (files) => {
+        onPicked: async (files) => {
           mixpanel.track("Selected Google files", { n: files.length })
-          showToast(
-            "Selected",
-            `Calkit can open ${files.map((f) => f.name).join(", ")}`,
-            "success",
-          )
           navigate({
             search: (prev) => ({ ...prev, select_google: undefined }),
+          })
+          // Selecting a file doesn't mean Google lets Calkit open it
+          const errors = await Promise.all(
+            files.map((f) => getGoogleFileError(f.id)),
+          )
+          const opened = files.filter((_, i) => !errors[i])
+          if (opened.length > 0) {
+            showToast(
+              "Selected",
+              `Calkit can open ${opened.map((f) => f.name).join(", ")}`,
+              "success",
+            )
+          }
+          files.forEach((f, i) => {
+            const error = errors[i]
+            if (!error) return
+            if (error.response?.status === 404) {
+              showToast(
+                `Can't open ${f.name}`,
+                "Check connected Google account can open it. Owner's organization may also block Calkit.",
+                "error",
+              )
+            } else {
+              handleError(error, showToast)
+            }
           })
         },
       })
@@ -327,9 +371,9 @@ function ConnectedAccounts() {
         (response) => response.data,
       )
     },
-    onSuccess: (_, provider) => {
+    onSuccess: (data, provider) => {
       mixpanel.track("Disconnected account", { provider })
-      showToast("Success!", `${provider} account disconnected.`, "success")
+      showToast("Success!", data.message, "success")
     },
     onError: (err: AxiosError) => {
       handleError(err, showToast)
@@ -421,6 +465,7 @@ function ConnectedAccounts() {
             {connectedAccountsQuery.data?.zenodo ? (
               <>
                 <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("zenodo")}
                 <IconButton
                   aria-label="Disconnect Zenodo"
                   icon={<FaTrash />}
@@ -433,6 +478,35 @@ function ConnectedAccounts() {
               </>
             ) : (
               <Button variant="primary" size="xs" onClick={handleConnectZenodo}>
+                Connect
+              </Button>
+            )}
+          </HStack>
+          <HStack mt={4}>
+            <Text>CaltechDATA:</Text>
+            {connectedAccountsQuery.data?.caltechdata ? (
+              <>
+                <Icon as={FaCheck} color="green.500" />
+                {getAccountNameText("caltechdata")}
+                <IconButton
+                  aria-label="Disconnect CaltechDATA"
+                  icon={<FaTrash />}
+                  size="xs"
+                  variant="ghost"
+                  colorScheme="red"
+                  onClick={() =>
+                    disconnectAccountMutation.mutate("caltechdata")
+                  }
+                  isLoading={disconnectAccountMutation.isPending}
+                />
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => connectCaltechDataMutation.mutate()}
+                isLoading={connectCaltechDataMutation.isPending}
+              >
                 Connect
               </Button>
             )}
@@ -800,6 +874,7 @@ function ConnectedAccounts() {
                 )}
               </ModalBody>
               <ModalFooter gap={3}>
+                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
                 <Button
                   variant="danger"
                   onClick={() => disconnectStorageServiceMutation.mutate()}
@@ -808,7 +883,6 @@ function ConnectedAccounts() {
                 >
                   {s3Label ? "Remove" : "Disconnect"}
                 </Button>
-                <Button onClick={() => setDisconnect(undefined)}>Cancel</Button>
               </ModalFooter>
             </ModalContent>
           </Modal>

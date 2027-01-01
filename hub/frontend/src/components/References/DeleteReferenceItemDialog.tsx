@@ -71,18 +71,18 @@ const DeleteReferenceItemDialog = ({
           </AlertDialogBody>
           <AlertDialogFooter gap={3}>
             <Button
-              variant="danger"
-              isLoading={mutation.isPending}
-              onClick={() => mutation.mutate()}
-            >
-              Delete
-            </Button>
-            <Button
               ref={cancelRef}
               onClick={onClose}
               isDisabled={mutation.isPending}
             >
               Cancel
+            </Button>
+            <Button
+              variant="danger"
+              isLoading={mutation.isPending}
+              onClick={() => mutation.mutate()}
+            >
+              Delete
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

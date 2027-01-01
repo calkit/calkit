@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 import typer
 
 import calkit
-from calkit.cli.core import raise_error
+from calkit.cli.core import load_dotenv, raise_error
 
 
 def run_matlab(
@@ -68,8 +68,6 @@ def run_matlab(
     """
     import subprocess
 
-    import dotenv
-
     from calkit.environments import matlab as env_matlab
     from calkit.environments import octave as env_octave
 
@@ -98,7 +96,7 @@ def run_matlab(
     assert command is not None
     os.chdir(project_dir)
     try:
-        dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
+        load_dotenv(verbose=verbose)
         ck_info = calkit.load_calkit_info()
         calkit.set_env_vars(ck_info=ck_info)
         envs = ck_info.get("environments") or {}

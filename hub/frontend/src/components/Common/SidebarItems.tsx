@@ -22,7 +22,9 @@ import { FaCubes } from "react-icons/fa"
 import {
   FiBarChart2,
   FiBookOpen,
+  FiCheckSquare,
   FiDatabase,
+  FiFileText,
   FiFolder,
   FiGitBranch,
   FiGrid,
@@ -42,17 +44,24 @@ import { SiJupyter } from "react-icons/si"
 import { TiFlowMerge } from "react-icons/ti"
 import { MachinesService, ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
-import { isRunGoing, useProjectPipelineRuns } from "../../hooks/useProject"
+import useProject, {
+  isRunGoing,
+  useProjectPipelineRuns,
+} from "../../hooks/useProject"
 import Tooltip from "./Tooltip"
 
 export interface ProjectNavItem {
   icon: IconType
   title: string
   path: string
-  // Hidden from the sidebar and command palette when logged out.
-  requiresLogin?: boolean
+  // Hidden from the sidebar and command palette for those who only have
+  // access because the project is public
+  requiresMembership?: boolean
   // Under More in the sidebar, since few people look at it
   more?: boolean
+  // Indented under the item above, being a view of it, e.g., Publications
+  // under Documents
+  nested?: boolean
 }
 
 // The project's navigable sections, shared with the Cmd+K command palette.
@@ -65,33 +74,45 @@ export const projectNavItems: ProjectNavItem[] = [
   { icon: FiImage, title: "Figures", path: "/figures" },
   { icon: FiGrid, title: "Tables", path: "/tables" },
   { icon: FiBarChart2, title: "Results", path: "/results", more: true },
-  { icon: FiBookOpen, title: "Publications", path: "/publications" },
-  { icon: FiMonitor, title: "Presentations", path: "/presentations" },
+  { icon: FiFileText, title: "Documents", path: "/documents" },
+  {
+    icon: FiBookOpen,
+    title: "Publications",
+    path: "/publications",
+    nested: true,
+  },
+  {
+    icon: FiMonitor,
+    title: "Presentations",
+    path: "/presentations",
+    nested: true,
+  },
   { icon: SiJupyter, title: "Notebooks", path: "/notebooks", more: true },
+  { icon: IoLibraryOutline, title: "References", path: "/references" },
   { icon: FiGitBranch, title: "History", path: "/history" },
-  { icon: FiTag, title: "Releases", path: "/releases", more: true },
-  { icon: FiHardDrive, title: "Software", path: "/software", more: true },
+  { icon: FiCheckSquare, title: "To-do", path: "/todo" },
   {
     icon: FiUsers,
     title: "Collaborators",
     path: "/collaborators",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
-  { icon: IoLibraryOutline, title: "References", path: "/references" },
+  { icon: FiTag, title: "Releases", path: "/releases", more: true },
+  { icon: FiHardDrive, title: "Software", path: "/software", more: true },
   { icon: FiFolder, title: "All files", path: "/files" },
   {
     icon: FiServer,
     title: "Workspaces",
     path: "/workspaces",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
   {
     icon: FiSettings,
     title: "Settings",
     path: "/settings",
-    requiresLogin: true,
+    requiresMembership: true,
     more: true,
   },
 ]
@@ -114,6 +135,8 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
     strict: false,
   }) as any
   const currentRef: string | undefined = layoutSearch?.ref
+  const { projectRequest } = useProject(accountName, projectName)
+  const isMember = Boolean(projectRequest.data?.current_user_is_member)
   // Colors the Workspaces icon green when one of the user's machines is
   // online with a workspace for this project, and says when the pipeline is
   // running on one. Same key as the Workspaces and pipeline pages, so they
@@ -175,8 +198,13 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
   useEffect(() => {
     setMoreOpen(onMorePage)
   }, [onMorePage])
-  const renderItem = ({ icon, title, path, requiresLogin }: ProjectNavItem) => {
-    if (requiresLogin && !user) {
+  const lineColor = useColorModeValue("gray.300", "gray.600")
+  const renderItem = (
+    { icon, title, path, requiresMembership, nested }: ProjectNavItem,
+    index: number,
+    items: ProjectNavItem[],
+  ) => {
+    if (requiresMembership && !isMember) {
       return null
     }
 
@@ -193,6 +221,38 @@ const SidebarItems = ({ onClose, basePath }: SidebarItemsProps) => {
         search={currentRef ? ({ ref: currentRef } as any) : undefined}
         w="100%"
         p={2}
+        pl={nested ? 7 : 2}
+        position={nested ? "relative" : undefined}
+        // A nested item hangs off a thin line down from the one above, like
+        // a leaf on a branch
+        _before={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: 0,
+                bottom: items[index + 1]?.nested ? 0 : "50%",
+                borderLeftWidth: "1px",
+                borderLeftStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
+        _after={
+          nested
+            ? {
+                content: '""',
+                position: "absolute",
+                left: "15px",
+                top: "50%",
+                width: "8px",
+                borderTopWidth: "1px",
+                borderTopStyle: "solid",
+                borderColor: lineColor,
+              }
+            : undefined
+        }
         activeOptions={{ exact: !isApps, includeSearch: false }}
         activeProps={{
           style: {

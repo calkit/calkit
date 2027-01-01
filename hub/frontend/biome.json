@@ -8,6 +8,8 @@
       "node_modules",
       "public",
       "src/routeTree.gen.ts",
+      "src/vendor",
+      "src/wasm-js-bridge",
       "playwright.config.ts",
       "playwright-report"
     ]

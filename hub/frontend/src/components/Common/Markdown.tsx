@@ -10,7 +10,13 @@ import {
 } from "@chakra-ui/react"
 import { Box } from "@chakra-ui/react"
 import { useQuery } from "@tanstack/react-query"
-import React, { useMemo } from "react"
+import { useRouter } from "@tanstack/react-router"
+import React, {
+  type MouseEvent,
+  createContext,
+  useContext,
+  useMemo,
+} from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
@@ -35,6 +41,8 @@ const sanitizeSchema = {
 
 interface MarkdownProps {
   children: string
+  /** Give headings ids like the docs site's, so in-page links work. */
+  headingIds?: boolean
   /** Render user-controlled short text without block elements or links. */
   inline?: boolean
   /** Truncate with an ellipsis after this many lines. */
@@ -63,6 +71,11 @@ interface MarkdownProps {
    * images become links, so nothing loads from elsewhere by itself.
    */
   untrusted?: boolean
+  /**
+   * Opens a link into the hub some other way than going to its page, e.g.,
+   * a figure in a modal, returning whether it did.
+   */
+  onLinkClick?: (href: string) => boolean
 }
 
 /** The repo path an image source points at, resolved against the directory
@@ -125,6 +138,30 @@ interface codeProps extends React.HTMLAttributes<HTMLElement> {
   insidePre?: boolean
 }
 
+/** Rehype plugin that gives each heading an id made from its text. */
+const rehypeHeadingIds = () => (tree: any) => {
+  const getText = (node: any): string =>
+    node.type === "text"
+      ? node.value
+      : (node.children ?? []).map(getText).join("")
+  const setIds = (node: any) => {
+    if (node.type === "element" && /^h[1-6]$/.test(node.tagName)) {
+      node.properties = {
+        ...node.properties,
+        id: getText(node)
+          .toLowerCase()
+          .trim()
+          .replace(/[^\w\s-]/g, "")
+          .replace(/[\s-]+/g, "-"),
+      }
+    }
+    for (const child of node.children ?? []) {
+      setIds(child)
+    }
+  }
+  setIds(tree)
+}
+
 const H1 = (props: any) => {
   return <Heading size="lg" mb={4} {...props} />
 }
@@ -134,11 +171,63 @@ const H2 = (props: any) => {
 const H3 = (props: any) => {
   return <Heading size="sm" my={2} {...props} />
 }
+const blockquote = (props: any) => {
+  return (
+    <Box
+      as="blockquote"
+      borderLeftWidth={2}
+      pl={3}
+      my={2}
+      color="ui.dim"
+      {...props}
+    />
+  )
+}
 const p = (props: any) => {
   return <Text my={2} mt={3} {...props} />
 }
+// What opens a link in place of following it, saying whether it did
+const LinkClickContext = createContext<((href: string) => boolean) | undefined>(
+  undefined,
+)
+
+// A link into the hub goes through the router, rather than loading the
+// page again
 const BlueLink = (props: any) => {
-  return <Link variant="blue" {...props} />
+  const router = useRouter({ warn: false })
+  const onLinkClick = useContext(LinkClickContext)
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    props.onClick?.(e)
+    const href = String(props.href ?? "")
+    if (
+      e.defaultPrevented ||
+      e.button !== 0 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      props.target === "_blank" ||
+      !href ||
+      href.startsWith("#")
+    ) {
+      return
+    }
+    let url: URL
+    try {
+      url = new URL(href, window.location.href)
+    } catch {
+      return
+    }
+    if (url.origin !== window.location.origin) return
+    if (onLinkClick?.(url.href)) {
+      e.preventDefault()
+      return
+    }
+    if (!router) return
+    e.preventDefault()
+    router.history.push(`${url.pathname}${url.search}${url.hash}`)
+  }
+  return <Link variant="blue" {...props} onClick={onClick} />
 }
 
 // An image in untrusted text, as a link to it rather than a request for it
@@ -222,6 +311,8 @@ const Markdown = ({
   foldedProse = false,
   repo,
   untrusted = false,
+  headingIds = false,
+  onLinkClick,
 }: MarkdownProps) => {
   const tableBorderColor = useColorModeValue("gray.200", "whiteAlpha.300")
   const tableHeaderBg = useColorModeValue("gray.50", "whiteAlpha.100")
@@ -347,6 +438,7 @@ const Markdown = ({
       ol: OrderedList,
       ul: UnorderedList,
       p: inline ? inlineParagraph : p,
+      blockquote,
       pre,
       code,
       a: BlueLink,
@@ -389,23 +481,27 @@ const Markdown = ({
         },
       }}
     >
-      <ReactMarkdown
-        components={components}
-        allowedElements={
-          inline
-            ? ["p", "span", "em", "strong", "del", "code", "br"]
-            : undefined
-        }
-        unwrapDisallowed={inline}
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[
-          ...(untrusted ? [] : [rehypeRaw]),
-          [rehypeSanitize, sanitizeSchema],
-          rehypeKatex,
-        ]}
-      >
-        {foldedProse ? expandFoldedParagraphs(children) : children}
-      </ReactMarkdown>
+      <LinkClickContext.Provider value={onLinkClick}>
+        <ReactMarkdown
+          components={components}
+          allowedElements={
+            inline
+              ? ["p", "span", "em", "strong", "del", "code", "br"]
+              : undefined
+          }
+          unwrapDisallowed={inline}
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[
+            ...(untrusted ? [] : [rehypeRaw]),
+            [rehypeSanitize, sanitizeSchema],
+            // After sanitizing, which would prefix the ids
+            ...(headingIds ? [rehypeHeadingIds] : []),
+            rehypeKatex,
+          ]}
+        >
+          {foldedProse ? expandFoldedParagraphs(children) : children}
+        </ReactMarkdown>
+      </LinkClickContext.Provider>
     </Box>
   )
 }

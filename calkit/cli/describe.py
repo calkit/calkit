@@ -24,7 +24,7 @@ def _describe_env(env: dict, env_name: str) -> dict:
     they are always present, even if their value is null.
     """
     # Here rather than at the top, since every command imports this module;
-    # what that saves is a question in decisions/calkit.yaml
+    # what that saves is a question in dev/calkit.yaml
     from calkit.environments import get_env_lock_fpath
 
     return {
@@ -440,10 +440,12 @@ def describe_file(
         except Exception as e:
             warn(f"Couldn't compare with this project: {e}", err=as_json)
             changes = None
+        attested = calkit.kits.describe_attestation(kit)
         if as_json:
             echo_json(
                 {
                     "path": path,
+                    "attestation": attested,
                     "calkit": manifest.model_dump(
                         exclude_none=True, by_alias=True
                     ),
@@ -470,6 +472,8 @@ def describe_file(
         if hub_url:
             typer.echo(f"On hub: {hub_url}")
         typer.echo(f"Made by stage: {manifest.artifact.stage}")
+        if attested is not None:
+            typer.echo(attested)
         if not kit.artifact_unchanged:
             typer.echo(typer.style("Modified since kit was created", fg="red"))
         elif kit.matches_pipeline is False:
@@ -521,11 +525,24 @@ def describe_file(
     kind, artifact = found if found is not None else (None, {})
     stage = calkit.pipeline.get_stage_for_output(rel_path, ck_info)
     stale_stages = None
+    attested = None
     if stage is not None:
         status = calkit.pipeline.get_status(ck_info=ck_info, targets=[stage])
         if status.errors:
             raise_error("Pipeline checks failed: " + "; ".join(status.errors))
         stale_stages = status.stale_stage_names
+        # It may be current on someone's word rather than from a run
+        lock_stages = calkit.dvc.read_lock_stages()
+        made_by = calkit.pipeline.get_lock_stage_for_output(
+            rel_path, {"stages": lock_stages}
+        )
+        if made_by is not None:
+            attested = calkit.pipeline.describe_attestation(
+                calkit.pipeline.get_recorded_run(
+                    made_by, lock_stages, calkit.read_stage_runs()
+                )
+                or {}
+            )
     gaps = calkit.provenance.find_project_provenance_gaps(
         [rel_path], ck_info=ck_info
     )
@@ -540,6 +557,7 @@ def describe_file(
                 "up_to_date": None
                 if stale_stages is None
                 else not stale_stages,
+                "attestation": attested,
                 "imported_from": artifact.get("imported_from"),
                 "created_by": artifact.get("created_by"),
                 "provenance_gaps": [
@@ -569,6 +587,8 @@ def describe_file(
             )
         else:
             typer.echo("Up to date")
+        if attested is not None:
+            typer.echo(attested)
     elif artifact.get("imported_from"):
         typer.echo(f"Imported from: {artifact['imported_from']}")
     elif artifact.get("created_by"):

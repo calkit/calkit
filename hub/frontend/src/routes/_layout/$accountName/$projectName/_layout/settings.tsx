@@ -197,6 +197,7 @@ const NewHfBucket = ({
           )}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           {hfConnected === false ? (
             <Button
               variant="primary"
@@ -215,7 +216,6 @@ const NewHfBucket = ({
               Create
             </Button>
           )}
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>
@@ -397,6 +397,7 @@ const UseS3Bucket = ({
           )}
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -405,7 +406,6 @@ const UseS3Bucket = ({
           >
             Use bucket
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>
@@ -420,6 +420,7 @@ function ProjectSettings() {
   const showToast = useCustomToast()
   const { projectRequest } = useProject(accountName, projectName)
   const isOwner = projectRequest.data?.current_user_access === "owner"
+  const isMember = Boolean(projectRequest.data?.current_user_is_member)
   const storageQuery = useQuery({
     queryKey: ["projects", accountName, projectName, "storage"],
     queryFn: () =>
@@ -427,6 +428,7 @@ function ProjectSettings() {
         owner_name: accountName,
         project_name: projectName,
       }).then((response) => response.data),
+    enabled: isMember,
   })
   const accountStorageQuery = useQuery({
     queryKey: ["accounts", accountName, "storage"],
@@ -444,6 +446,7 @@ function ProjectSettings() {
         owner_name: accountName,
         project_name: projectName,
       }).then((response) => response.data),
+    enabled: isMember,
   })
   const formatGb = (gb: number) =>
     gb < 1 ? `${(gb * 1000).toFixed(1)} MB` : `${gb.toFixed(2)} GB`
@@ -547,6 +550,16 @@ function ProjectSettings() {
     // Read-only storage can't hold new files
     .filter((r) => !r.read_only)
 
+  if (projectRequest.data && !isMember) {
+    return (
+      <Box>
+        <Heading size="md">Settings</Heading>
+        <Text color="ui.dim" mt={4}>
+          Only members can see settings
+        </Text>
+      </Box>
+    )
+  }
   return (
     <Box>
       <Heading size="md">Settings</Heading>

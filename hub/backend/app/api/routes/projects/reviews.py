@@ -34,7 +34,7 @@ import calkit.latex
 from app.api.deps import CurrentUser, SessionDep
 from app.dvc import run_dvc_command
 from app.git import get_repo, record_project_update
-from app.models import Project
+from app.models import Project, User
 from app.storage import get_project_storage, put_project_objects
 from calkit.models.docx import (
     LatexDocxComment,
@@ -143,7 +143,9 @@ def _md5(path: str) -> str:
     return h.hexdigest()
 
 
-def _materialize(project: Project, wdir: str, path: str) -> str:
+def _materialize(
+    project: Project, wdir: str, path: str, current_user: User
+) -> str:
     """Make sure the document's bytes are in the working tree.
 
     A DVC-tracked file isn't checked out with the repo; its bytes are
@@ -158,7 +160,9 @@ def _materialize(project: Project, wdir: str, path: str) -> str:
     md5 = str(out.get("md5") or "")
     if os.path.isfile(full) and _md5(full) == md5:
         return "dvc"
-    found = app.projects.find_out_object(project, out)
+    found = app.projects.find_out_object(
+        project, out, current_user=current_user
+    )
     if found is None:
         raise HTTPException(404, f"{path} has not been pushed to storage")
     storage, fpath = found
@@ -341,7 +345,7 @@ def get_project_latex_reviews(
     out: list[LatexReview] = []
     for path in _review_paths(wdir):
         try:
-            storage = _materialize(project, wdir, path)
+            storage = _materialize(project, wdir, path, current_user)
             _, review = _plan(project, wdir, path, storage)
         except HTTPException as e:
             logger.warning(f"Skipping review {path}: {e.detail}")
@@ -409,7 +413,7 @@ def get_project_latex_review(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    storage = _materialize(project, wdir, path)
+    storage = _materialize(project, wdir, path, current_user)
     plan, review = _plan(project, wdir, path, storage)
     return LatexReviewPlan(
         **review.model_dump(), edits=plan.edits, comments=plan.comments
@@ -445,7 +449,7 @@ def post_project_latex_review_merge(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    storage = _materialize(project, wdir, path)
+    storage = _materialize(project, wdir, path, current_user)
     plan, _ = _plan(project, wdir, path, storage)
     known = {e.key for e in plan.edits} | {c.key for c in plan.comments}
     unknown = (set(req.accept) | set(req.reject) | set(req.dismiss)) - known

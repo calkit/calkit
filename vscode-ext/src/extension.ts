@@ -8,7 +8,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as vscode from "vscode";
 import YAML from "yaml";
-import { isAppControlBlock, missingInstallDirs } from "./cli";
+import { isAppControlBlock, isCliTimeout, missingInstallDirs } from "./cli";
 import {
   compactSlurmOptions,
   findCalkitEnvKernelSourceCandidate,
@@ -46,7 +46,9 @@ import type {
 } from "./types";
 import {
   dvcStageOutputPaths,
+  collapseStaleStageDetails,
   expandIteratedPath,
+  getCalkitStageName,
   getStageIterationItems,
 } from "./pipeline/core";
 import {
@@ -108,6 +110,7 @@ import {
   type PipelineLatexDiff,
 } from "./latex/core";
 import { PDF_REVIEW_VIEW_TYPE, PdfReviewProvider } from "./latex/review";
+import { SourceComments } from "./comments/editor";
 import {
   FigureSourceCodeLensProvider,
   openFiguresCarousel,
@@ -229,6 +232,7 @@ const NOTEBOOK_EXTENSION = ".ipynb";
 const STATE_KEY_NOTEBOOK_PROFILES = "calkit.notebook.launchProfiles";
 const execFileAsync = promisify(execFile);
 const DEFAULT_MIN_CALKIT_VERSION = "0.55.3";
+const CLI_VERSION_CHECK_TIMEOUT_MS = 15_000;
 const DEFAULT_NOTEBOOK_SLURM_TIME = "120";
 const CALKIT_INSTALL_DOCS_URL = "https://docs.calkit.org/installation";
 const SMART_APP_CONTROL_DOCS_URL = `${CALKIT_INSTALL_DOCS_URL}/#windows-smart-app-control`;
@@ -324,6 +328,24 @@ export function activate(context: vscode.ExtensionContext): {
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
   context.subscriptions.push(outputChannel);
+  // Tell Calkit what runs it, for those who share usage, which it does only
+  // if turned on there and not turned off here
+  process.env.CALKIT_CLIENT = "vscode";
+  // What it was set to outside VS Code, e.g., to turn sharing off, stays
+  const ownShareUsage = process.env.CALKIT_SHARE_USAGE;
+  const applyTelemetrySetting = () => {
+    if (!vscode.env.isTelemetryEnabled) {
+      process.env.CALKIT_SHARE_USAGE = "false";
+    } else if (ownShareUsage === undefined) {
+      delete process.env.CALKIT_SHARE_USAGE;
+    } else {
+      process.env.CALKIT_SHARE_USAGE = ownShareUsage;
+    }
+  };
+  applyTelemetrySetting();
+  context.subscriptions.push(
+    vscode.env.onDidChangeTelemetryEnabled(applyTelemetrySetting),
+  );
   // Before anything runs calkit, which VS Code may not have on PATH
   const addedDirs = missingInstallDirs(
     process.env,
@@ -526,6 +548,17 @@ export function activate(context: vscode.ExtensionContext): {
       }),
   });
   pdfReviewProvider = pdfReview;
+  context.subscriptions.push(
+    new SourceComments({
+      promptUpgrade: (message) =>
+        void promptCalkitInstallOrUpgrade({
+          mode: "upgrade",
+          title: "Calkit CLI upgrade required",
+          message,
+        }),
+      log,
+    }),
+  );
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider(
       PDF_REVIEW_VIEW_TYPE,
@@ -2902,7 +2935,7 @@ async function ensureCalkitCliReady(): Promise<void> {
   try {
     const { stdout, stderr } = await execFileAsync("calkit", ["--version"], {
       cwd: workspaceRoot,
-      timeout: 5_000,
+      timeout: CLI_VERSION_CHECK_TIMEOUT_MS,
     });
     const output = `${stdout ?? ""}\n${stderr ?? ""}`;
     const installedVersion = extractFirstSemver(output);
@@ -2929,6 +2962,12 @@ async function ensureCalkitCliReady(): Promise<void> {
       `Calkit CLI check passed (installed=${installedVersion}, min=${minimumVersion})`,
     );
   } catch (error) {
+    if (isCliTimeout(error)) {
+      log(
+        `Calkit CLI check timed out after ${CLI_VERSION_CHECK_TIMEOUT_MS} ms; skipping install prompt.`,
+      );
+      return;
+    }
     const details = error instanceof Error ? error.message : String(error);
     log(`Calkit CLI check failed: ${details}`);
     // Installing again wouldn't help when Windows won't run what's there
@@ -3017,6 +3056,7 @@ async function promptCalkitInstallOrUpgrade(options: {
   const terminal = selected.powershell
     ? vscode.window.createTerminal({
         name: "Calkit Setup",
+        env: getTerminalEnv(),
         shellPath: "powershell.exe",
         shellArgs: [
           "-NoExit",
@@ -3026,7 +3066,10 @@ async function promptCalkitInstallOrUpgrade(options: {
           WINDOWS_INSTALL_SCRIPT,
         ],
       })
-    : vscode.window.createTerminal("Calkit Setup");
+    : vscode.window.createTerminal({
+        name: "Calkit Setup",
+        env: getTerminalEnv(),
+      });
   terminal.show(true);
   if (!selected.powershell) {
     terminal.sendText(selected.command, true);
@@ -3160,7 +3203,10 @@ function buildPipelineOutputMapFromYaml(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml.stages)) {
     for (const outputPath of dvcStageOutputPaths(stage)) {
-      result.set(path.join(workspaceRoot, outputPath), stageName);
+      result.set(
+        path.join(workspaceRoot, outputPath),
+        getCalkitStageName(stageName),
+      );
     }
   }
   return result;
@@ -3662,55 +3708,6 @@ let runStatusPolling = false;
 let suppressRwlockUntil = 0;
 const RUN_STATUS_POLL_INTERVAL_MS = 2500;
 
-function unionPaths(
-  a: string[] | undefined,
-  b: string[] | undefined,
-): string[] {
-  return [...new Set([...(a ?? []), ...(b ?? [])])];
-}
-
-// Merge the per-stage staleness detail from `calkit status --json` down to base
-// stage names. iterate_over stages report one entry per expansion
-// ("benchmark@zdt1"); the sidebar keys stages by the base name, so union each
-// expansion's modified paths/flags under "benchmark".
-function collapseStaleStageDetails(
-  raw: Record<string, StaleStageDetail>,
-): Record<string, StaleStageDetail> {
-  const merged: Record<string, StaleStageDetail> = {};
-  for (const [key, detail] of Object.entries(raw)) {
-    const base = key.split("@")[0];
-    const existing = merged[base];
-    if (!existing) {
-      merged[base] = {
-        stale_outputs: [...(detail.stale_outputs ?? [])],
-        modified_inputs: [...(detail.modified_inputs ?? [])],
-        modified_outputs: [...(detail.modified_outputs ?? [])],
-        modified_command: !!detail.modified_command,
-        always_run: !!detail.always_run,
-        is_subproject: !!detail.is_subproject,
-      };
-      continue;
-    }
-    existing.stale_outputs = unionPaths(
-      existing.stale_outputs,
-      detail.stale_outputs,
-    );
-    existing.modified_inputs = unionPaths(
-      existing.modified_inputs,
-      detail.modified_inputs,
-    );
-    existing.modified_outputs = unionPaths(
-      existing.modified_outputs,
-      detail.modified_outputs,
-    );
-    existing.modified_command =
-      existing.modified_command || !!detail.modified_command;
-    existing.always_run = existing.always_run || !!detail.always_run;
-    existing.is_subproject = existing.is_subproject || !!detail.is_subproject;
-  }
-  return merged;
-}
-
 async function pollPipelineRunStatus(
   context: vscode.ExtensionContext,
 ): Promise<void> {
@@ -3744,12 +3741,13 @@ async function pollPipelineRunStatus(
       // update the spinners and keep the previous stale badges. An iterate_over
       // sweep reports its expanded DVC items (e.g. "benchmark@zdt1"); the
       // sidebar keys stages by the base name, so collapse "stage@item" back to
-      // "stage" to drive the parent stage's spinner. A subproject's stages
+      // "stage" to drive the parent stage's spinner, as with a stage compiling
+      // made for one, e.g., "benchmark/detect-inputs". A subproject's stages
       // come back as DVC addresses, named here as they are when stale.
       applyRunningStages(
         new Set(
-          (pipeline.running_stages ?? []).map(
-            (name) => stageNameFromDvcAddress(name).split("@")[0],
+          (pipeline.running_stages ?? []).map((name) =>
+            getCalkitStageName(stageNameFromDvcAddress(name)),
           ),
         ),
       );
@@ -3766,7 +3764,9 @@ async function pollPipelineRunStatus(
       applyStaleStages(
         workspaceRoot,
         new Set(
-          (pipeline.stale_stage_names ?? []).map((name) => name.split("@")[0]),
+          (pipeline.stale_stage_names ?? []).map((name) =>
+            getCalkitStageName(name),
+          ),
         ),
         collapseStaleStageDetails(pipeline.stale_stages ?? {}),
       );
@@ -5275,7 +5275,20 @@ function getOrCreateTerminal(name: string, cwd: string): vscode.Terminal {
   if (existing) {
     return existing;
   }
-  return vscode.window.createTerminal({ name, cwd });
+  return vscode.window.createTerminal({ name, cwd, env: getTerminalEnv() });
+}
+
+/**
+ * What tells Calkit, in a terminal the extension runs it in, that VS Code
+ * ran it and whether telemetry is off here, since a terminal doesn't get the
+ * extension's own environment.
+ */
+function getTerminalEnv(): Record<string, string> {
+  const env: Record<string, string> = { CALKIT_CLIENT: "vscode" };
+  if (process.env.CALKIT_SHARE_USAGE !== undefined) {
+    env.CALKIT_SHARE_USAGE = process.env.CALKIT_SHARE_USAGE;
+  }
+  return env;
 }
 
 // Save a file if it's open with unsaved changes, so a stage runs on what's
@@ -5532,7 +5545,7 @@ async function buildOutputToStageMap(
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     for (const outPath of dvcStageOutputPaths(stage)) {
       if (!map.has(outPath)) {
-        map.set(outPath, stageName);
+        map.set(outPath, getCalkitStageName(stageName));
       }
     }
   }
@@ -5550,7 +5563,7 @@ async function findStageForFile(
     await readMergedProject(workspaceRoot);
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getCalkitStageName(stageName);
     }
   }
   for (const [stageName, stage] of Object.entries(
@@ -5612,7 +5625,7 @@ async function findStageProducingOutput(
   }
   for (const [stageName, stage] of Object.entries(dvcYaml?.stages ?? {})) {
     if (dvcStageOutputPaths(stage).includes(relPath)) {
-      return stageName;
+      return getCalkitStageName(stageName);
     }
   }
   return undefined;

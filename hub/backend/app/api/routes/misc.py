@@ -102,6 +102,12 @@ class TemplatePublic(BaseModel):
     kind: str
     title: str
     description: str | None = None
+    # The kinds of document it starts, e.g., slides, as publications' and
+    # presentations' kinds are named, or None for a project template
+    document_kinds: list[str] | None = None
+    # A project template's folder in its repo, if kept among others, which
+    # then comes without its history
+    subdir: str | None = None
 
 
 @router.get("/templates")
@@ -127,6 +133,10 @@ def get_templates(kind: str | None = None) -> list[TemplatePublic]:
             kind=template.kind,
             title=template.title or template.name,
             description=template.description,
+            document_kinds=None
+            if template.kind == "project"
+            else template.get_document_kinds(),
+            subdir=getattr(template, "subdir", None),
         )
         for template in templates
     ]
@@ -279,6 +289,15 @@ class AnalyticsStats(BaseModel):
         description=(
             "Human visits as above that included a project page, leaving out "
             "projects owned by excluded accounts"
+        )
+    )
+    active_cli_users: ActiveCounts = Field(
+        description=(
+            "People who ran a CLI command in the window and share usage, so "
+            "last_30_days is the CLI's MAU. Sharing is off unless turned "
+            "on, so this is a lower bound. Told apart by a random ID for "
+            "each install, not an account, so someone using two machines "
+            "counts twice and none are excluded."
         )
     )
     projects_viewed: ActiveCounts = Field(
@@ -479,6 +498,7 @@ def get_hub_stats(
             human_visits=count_active(visits),
             human_project_visits=count_active(project_visits),
             projects_viewed=count_active(projects_viewed),
+            active_cli_users=count_active(usage.cli_users),
         )
     return HubStats(
         users=UserStats(

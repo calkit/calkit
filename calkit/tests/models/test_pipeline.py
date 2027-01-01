@@ -40,6 +40,7 @@ from calkit.models.pipeline import (
     ReferencesCheckStage,
     ShellScriptStage,
     StageIteration,
+    TypstStage,
     WordToPdfStage,
     quote_arg,
     quote_literal_arg,
@@ -394,7 +395,7 @@ def test_manualstage():
         ManualStepStage(message="Export it", open={"path": "wake.svg"})
 
 
-def test_appexportstage():
+def test_appexportstage(tmp_path):
     s = InkscapeExportStage(
         source_path="figures/src/setup.svg",
         outputs=[{"path": "paper/setup.png", "storage": "git"}],
@@ -466,6 +467,47 @@ def test_appexportstage():
     # Every slide into one PDF
     deck = PptxExportStage(source_path="talk.pptx", outputs=["talk.pdf"])
     assert deck.to_dvc()["cmd"] == "calkit export pptx talk.pptx -o talk.pdf"
+    # What its shapes are linked to are inputs, where they're kept, and are
+    # named from the project wherever it runs
+    import shutil
+
+    (tmp_path / "talk").mkdir()
+    shutil.copy(
+        os.path.join(
+            os.path.dirname(__file__),
+            "..",
+            "..",
+            "..",
+            "test",
+            "components.pptx",
+        ),
+        tmp_path / "talk" / "talk.pptx",
+    )
+    (tmp_path / "figures").mkdir()
+    (tmp_path / "figures" / "plot.png").write_bytes(b"")
+    (tmp_path / "results.dvc").write_text("")
+    deck = PptxExportStage(
+        source_path="talk.pptx", outputs=["talk.pdf"], wdir="talk"
+    )
+    deck.preprocess(str(tmp_path), is_output=lambda p: False)
+    assert deck.to_dvc()["deps"] == [
+        "talk.pptx",
+        "../figures/plot.png",
+        "../results",
+    ]
+    assert deck.to_dvc()["cmd"] == (
+        "calkit export pptx talk.pptx -o talk.pdf --project-dir .."
+    )
+    # One neither kept nor made by a stage is left for the export to report
+    (tmp_path / "results.dvc").unlink()
+    deck.preprocess(
+        str(tmp_path), is_output=lambda p: p == "results/cases.csv"
+    )
+    assert deck.to_dvc()["deps"] == [
+        "talk.pptx",
+        "../figures/plot.png",
+        "../results/cases.csv",
+    ]
     # The command reads a system environment itself, so it's only run
     # through it when there's another machine to reach, setup to run, or a
     # lock to check
@@ -769,6 +811,115 @@ def test_latexstage(tmp_path):
         "paper/_calkit/values.tex",
     ]
     assert all_deps == [expected] * 3
+
+
+def test_typststage(tmp_path):
+    (tmp_path / "calkit.yaml").write_text(
+        "results:\n  - name: metrics\n    path: results/metrics.json\n"
+    )
+    (tmp_path / "paper" / "chapters").mkdir(parents=True)
+    (tmp_path / "paper" / "paper.typ").write_text(
+        '#import "calkit.typ": *\n'
+        '#include "chapters/intro.typ"\n'
+        '#ckvalue("metrics", "rms", format: ".3f")\n'
+        '#ckfigure("figures/fit.png") <fig-fit>\n'
+        '#cktable("results/missing.csv")\n'
+        '#ckfigure("sweeps/a.png")\n'
+        '#image("logo.png")\n'
+        '#bibliography("refs.bib")\n'
+    )
+    # A chapter importing the library from its own folder, with what it
+    # shows, and what it reads itself
+    (tmp_path / "paper" / "chapters" / "intro.typ").write_text(
+        '#import "calkit.typ": ckfigure\n'
+        '#ckfigure("figures/intro.png")\n'
+        '#let d = csv("/data/raw.csv")\n'
+    )
+    (tmp_path / "paper" / "logo.png").write_bytes(b"")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "raw.csv").write_text("a\n1\n")
+    (tmp_path / "data" / "raw.csv.dvc").write_text("")
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "metrics.json").write_text('{"rms": 1}')
+    # Someone's own calkit.typ is theirs, so it's read, not replaced
+    (tmp_path / "paper" / "chapters" / "calkit.typ").write_text("#let x = 1")
+    s = TypstStage(
+        name="paper",
+        environment="typst",
+        target_path="paper/paper.typ",
+        output_path="build/paper.pdf",
+    )
+    # A figure another stage makes, or in a folder it makes that isn't
+    # there yet, is read, but a file nothing makes is missing
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+        write_files=True,
+    )
+    assert (tmp_path / "paper" / "calkit.typ").is_file()
+    assert (tmp_path / "paper" / "chapters" / "calkit.typ").read_text() == (
+        "#let x = 1"
+    )
+    # Typst doesn't make the PDF's folder
+    assert (tmp_path / "build").is_dir()
+    sd = s.to_dvc()
+    assert sd["cmd"] == (
+        "calkit xenv -n typst --no-check -- typst compile --root . "
+        "--input calkit-missing=results/missing.csv "
+        "paper/paper.typ build/paper.pdf"
+    )
+    assert sd["deps"] == [
+        "paper/paper.typ",
+        "results/metrics.json",
+        "figures/fit.png",
+        "sweeps",
+        "figures/intro.png",
+        "paper/logo.png",
+        "data/raw.csv",
+        "paper/chapters/intro.typ",
+        "paper/calkit.typ",
+        "paper/chapters/calkit.typ",
+    ]
+    assert sd["outs"] == ["build/paper.pdf"]
+    # The same on a clone without what's kept elsewhere, and without the
+    # library written
+    (tmp_path / "paper" / "calkit.typ").unlink()
+    (tmp_path / "data" / "raw.csv").unlink()
+    s.preprocess(
+        str(tmp_path),
+        is_output=lambda p: (
+            p in ("figures/fit.png", "figures/intro.png") or p == "sweeps"
+        ),
+    )
+    assert s.to_dvc() == sd
+    # From a working directory, the root is the project
+    s = TypstStage(
+        name="paper",
+        environment="_system",
+        target_path="paper.typ",
+        wdir="paper",
+        output_path="out/paper.pdf",
+        output_storage="git",
+        args=["--input", "draft=true"],
+    )
+    (tmp_path / "results" / "missing.csv").write_text("a\n")
+    s.preprocess(str(tmp_path), is_output=lambda p: p in ("figures", "sweeps"))
+    assert s.dvc_cmd.endswith(
+        "typst compile --root .. --input draft=true paper.typ out/paper.pdf"
+    )
+    assert "../results/metrics.json" in s.dvc_deps
+    assert "calkit.typ" in s.dvc_deps
+    assert s.dvc_outs == [{"out/paper.pdf": {"cache": False}}]
+    # A path with spaces is quoted, and one a shell would change is left out
+    s._missing_paths = ["a b.png", "c$d.png"]
+    assert '--input "calkit-missing=a b.png" paper.typ' in s.dvc_cmd
+    # Only PDF output for now, though the name leaves room for others
+    with pytest.raises(ValidationError):
+        TypstStage(
+            environment="_system", target_path="a.typ", output_path="a.png"
+        )
 
 
 def test_quartostage(tmp_path):
@@ -2654,3 +2805,44 @@ def test_references_check_stage(tmp_path, monkeypatch):
     assert stage.outputs == []
     assert [out.path for out in stage.check_outputs] == [report, responses]
     assert custom.check_outputs == []
+
+
+def test_get_document_paths():
+    from calkit.models.pipeline import get_document_paths
+
+    for stage, expected in [
+        (
+            {"kind": "latex", "target_path": "paper/main.tex", "wdir": "w"},
+            ("w/paper/main.tex", "w/paper/main.pdf"),
+        ),
+        (
+            {"kind": "latex", "target_path": "a.tex", "output_dir": "build"},
+            ("a.tex", "build/a.pdf"),
+        ),
+        ({"kind": "typst", "target_path": "t.typ"}, ("t.typ", "t.pdf")),
+        (
+            {"kind": "typst", "target_path": "t.typ", "output_path": "o.pdf"},
+            ("t.typ", "o.pdf"),
+        ),
+        (
+            {"kind": "word-to-pdf", "word_doc_path": "d.docx"},
+            ("d.docx", "d.pdf"),
+        ),
+        # Quarto and MyST build no one file, and Markdown only with a PDF
+        ({"kind": "quarto", "target_path": "q.qmd"}, ("q.qmd", None)),
+        ({"kind": "myst", "target_path": "m.md"}, ("m.md", None)),
+        ({"kind": "markdown", "target_path": "R.md"}, ("R.md", None)),
+        (
+            {
+                "kind": "markdown",
+                "target_path": "R.md",
+                "pdf": {"environment": "t"},
+            },
+            ("R.md", "R.pdf"),
+        ),
+        # Not a document, or not a stage
+        ({"kind": "python-script", "script_path": "x.py"}, (None, None)),
+        ({"kind": "latex"}, (None, None)),
+        ("latex", (None, None)),
+    ]:
+        assert get_document_paths(stage) == expected, stage

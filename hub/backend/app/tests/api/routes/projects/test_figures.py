@@ -42,6 +42,7 @@ def _post(
     client: TestClient, headers: dict[str, str], repo: git.Repo, body: dict
 ):
     fake_project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_account_name="o",
         address="p",

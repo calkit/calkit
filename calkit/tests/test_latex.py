@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 import calkit.latex
 
 
@@ -357,6 +359,41 @@ def test_ck_components(tmp_dir):
         "only JSON, "
         "YAML, and TOML results files are supported",
     ]
+    # A format calkit.sty doesn't know is warned about once, unlike its
+    # own and siunitx options
+    plan = calkit.latex.plan_ck_components(
+        [
+            calkit.latex.CkComponent("value", "r.json", "x", format=fmt)
+            for fmt in [
+                ".2f",
+                ",d",
+                ".2r",
+                ".2m",
+                ".1\\%",
+                "+.2f",
+                "+.0\\%",
+                "+.2m",
+                ",.0\\%",
+                "-.2f",
+                "round-mode=places",
+                ".2q",
+                ".2q",
+                "+.2q",
+            ]
+        ]
+        + [
+            calkit.latex.CkComponent(
+                "value", "ref:liu", "s", format="abc", ref=("liu", "s")
+            )
+        ],
+        is_file=lambda rel: True,
+        read_text=lambda rel: '{"x": 1}',
+    )
+    assert [p for p in plan.problems if "format" in p] == [
+        "Unknown format '.2q' for x from r.json; shown unformatted",
+        "Unknown format '+.2q' for x from r.json; shown unformatted",
+        "Unknown format 'abc' for 's' quoted from 'liu'; shown unformatted",
+    ]
     # Nothing is read through a link out of the project, e.g., one committed
     # to Git, though one within it is fine, as is one into DVC's cache,
     # wherever that's kept, and a name Calkit uses in _calkit can't be
@@ -510,6 +547,137 @@ def test_ck_components(tmp_dir):
     assert os.path.isfile("more/calkit.sty")
 
 
+def test_move_references():
+    text = r"""\documentclass{article}
+\usepackage{calkit}
+\begin{document}
+\ckfigure[width=\linewidth]{ figures/plot }
+\ckvalue[.2f]{analysis.ipynb}{slope}
+\cktable{tables/fit.csv}
+\includegraphics[width=1in]{../figures/plot}
+\includegraphics{../figures/plot.png}
+\includegraphics{../figures/other}
+\input{sections/intro}
+\bibliography{refs, more}
+% \includegraphics{../figures/plot.pdf}
+\end{document}
+"""
+    dirs = [("paper", "paper")]
+    new, changes = calkit.latex.move_references(
+        text, "figures/plot.pdf", "figures/fit.pdf", dirs
+    )
+    assert new == text.replace("{ figures/plot }", "{ figures/fit }").replace(
+        "{../figures/plot}", "{../figures/fit}"
+    ).replace("{../figures/plot.pdf}", "{../figures/fit.pdf}")
+    assert changes == [
+        ("figures/plot", "figures/fit"),
+        ("../figures/plot", "../figures/fit"),
+        ("../figures/plot.pdf", "../figures/fit.pdf"),
+    ]
+    # A file's extension is written once it changes, and a name without
+    # one isn't for the file moving if TeX finds another first
+    new, _ = calkit.latex.move_references(
+        text,
+        "figures/plot.png",
+        "figures/plot.svg",
+        dirs,
+        exists=lambda p: p in {"figures/plot.pdf", "figures/plot.png"},
+    )
+    assert "\\includegraphics{../figures/plot.svg}" in new
+    assert "{ figures/plot }" in new
+    assert "{../figures/plot}" in new
+    # A folder, a notebook values are cited from, an input, and one of a
+    # list of names
+    new, _ = calkit.latex.move_references(text, "figures", "figs", dirs)
+    assert new.count("figs/") == 5
+    new, _ = calkit.latex.move_references(
+        text, "analysis.ipynb", "notebooks/analysis.ipynb", dirs
+    )
+    assert "\\ckvalue[.2f]{notebooks/analysis.ipynb}{slope}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/sections/intro.tex", "paper/intro.tex", dirs
+    )
+    assert "\\input{intro}" in new
+    new, _ = calkit.latex.move_references(
+        text, "paper/more.bib", "paper/bib/more.bib", dirs
+    )
+    assert "\\bibliography{refs, bib/more}" in new
+    # A document moved to another folder keeps reaching what moved
+    new, _ = calkit.latex.move_references(
+        text, "tables/fit.csv", "tables/fits.csv", [("paper", "")]
+    )
+    assert "\\cktable{tables/fits.csv}" in new
+    new, _ = calkit.latex.move_references(
+        text, "figures/other.png", "figs/other.png", [("paper", "")]
+    )
+    assert "\\includegraphics{figs/other}" in new
+    # A file TeX finds in an earlier folder is the one referred to
+    nested = [("paper", "paper"), ("paper/sections", "paper/sections")]
+    for name in ["plot", "plot.png"]:
+        source = f"\\includegraphics{{{name}}}\n"
+        new, changes = calkit.latex.move_references(
+            source,
+            "paper/sections/plot.png",
+            "paper/sections/fig.png",
+            nested,
+            exists=lambda p: p in {"paper/plot.pdf", "paper/plot.png"},
+        )
+        assert (new, changes) == (source, [])
+    new, _ = calkit.latex.move_references(
+        "\\includegraphics{plot}\n",
+        "paper/sections/plot.png",
+        "paper/sections/fig.png",
+        nested,
+        exists=lambda p: p == "paper/sections/plot.png",
+    )
+    assert new == "\\includegraphics{fig}\n"
+    # Moving the folder TeX looks in points at what didn't move from there,
+    # with what can't be pointed at collected
+    source = (
+        "\\documentclass{pnas-new}\n"
+        "\\usepackage{graphicx}\n"
+        "\\includegraphics{../figures/plot.pdf}\n"
+        "\\includegraphics{../figures/missing}\n"
+        "\\input{sections/intro}\n"
+    )
+    files = {
+        "figures/plot.pdf",
+        "paper/sections/intro.tex",
+        "paper/pnas-new.cls",
+    }
+    unresolved: list[str] = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper",
+        "docs/paper",
+        [("paper", "docs/paper")],
+        exists=lambda p: p in files,
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{../../figures/plot")
+    assert unresolved == ["../figures/missing"]
+    # As does moving the document by itself, with its PDF at once, but not
+    # to a class beside it, which TeX finds by name
+    unresolved = []
+    new, _ = calkit.latex.move_references(
+        source,
+        "paper/main.tex",
+        "main.tex",
+        [("paper", "")],
+        exists=lambda p: p in files,
+        also=[("paper/main.pdf", "main.pdf")],
+        unresolved=unresolved,
+    )
+    assert new == source.replace("{../figures/plot", "{figures/plot").replace(
+        "{sections/", "{paper/sections/"
+    )
+    assert unresolved == ["pnas-new", "../figures/missing"]
+    assert calkit.latex.move_references(text, "figure", "x", dirs) == (
+        text,
+        [],
+    )
+
+
 def test_include_figure(tmp_dir):
     os.makedirs("paper/sections")
     with open("paper/main.tex", "w") as f:
@@ -621,6 +789,8 @@ def test_expand_ck_components(tmp_dir):
         f.write("name\tx\tnote\na_1\t0.25\t50%\n")
     with open("data/tables/d.csv", "w") as f:
         f.write("1,2\n3,4\n")
+    with open("data/tables/long.csv", "w") as f:
+        f.write("i\n" + "".join(f"{i}\n" for i in range(150)))
     os.makedirs("data/figures")
     with open("data/figures/plot.png", "wb") as fb:
         fb.write(b"png")
@@ -639,6 +809,8 @@ def test_expand_ck_components(tmp_dir):
             "\\cktable[format=.1f, headers={Name, {$x$ [m]}}, colspec=lcl]"
             "{tables/c.tsv}\n"
             "\\cktable[header=false]{tables/d.csv}\n"
+            "\\cktable[header=false, rows=1]{tables/d.csv}\n"
+            "\\cktable{tables/long.csv}\n"
             "Split: \\ckvalue{results/m.json}\n  {rmse}.\n"
             "Missing: \\ckvalue{results/m.json}{nope}.\n"
             "% \\ckvalue{results/m.json}{rmse}\n"
@@ -678,6 +850,15 @@ def test_expand_ck_components(tmp_dir):
         "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
         "\\cknum[]{3} & \\cknum[]{4} \\\\\n"
     ) in text
+    # Up to its rows, saying when it's cut short
+    assert (
+        "\\cknum[]{1} & \\cknum[]{2} \\\\\n"
+        "\\ifdefined\\bottomrule\\bottomrule\\else\\hline\\fi\n"
+        "\\multicolumn{2}{l}{\\emph{First row of \\texttt{tables/d.csv}}} \\\\\n"
+    ) in text
+    # All of them by default
+    assert "\\cknum[]{149} \\\\\n" in text
+    assert "tables/long.csv}}" not in text
     # What can't be found is left to print as ??, and comments alone
     assert "\\ckvalue{results/m.json}{nope}" in text
     assert "% \\ckvalue{results/m.json}{rmse}" in text
@@ -1010,6 +1191,212 @@ def test_flatten(tmp_dir):
         ("paper/main.tex", 4, "\\includegraphics{fig}"),
         ("paper/main.tex", 5, ""),
     ]
+    # The import package's other commands are followed too, where the sub
+    # forms start from the importing file's folder, the rest from the main's,
+    # and paths are normalized so .. resolves cleanly
+    files = {
+        "paper/main.tex": (
+            "\\usepackage{import} \\subimport{../shared}{pkg}\n"
+            "\\subimport{../shared}{}\n"
+            "\\subimport{../shared}\n"
+            "\\inputfrom*{a/}{b}"
+        ),
+        "shared.tex": "Wrong",
+        "shared/pkg.tex": (
+            "\\usepackage{calkit}\n"
+            "\\input{opts}{\\textbf{kept}}\n"
+            "\\subincludefrom{sub}{deep}\n"
+            "\\import{a/}{c}"
+        ),
+        "shared/opts.tex": "Opts",
+        "shared/sub/deep.tex": "\\subinputfrom*{..}{side}",
+        "shared/side.tex": "Side",
+        "paper/a/b.tex": "\\includefrom{a}{d}",
+        "paper/a/c.tex": "C",
+        "paper/a/d.tex": "D",
+    }
+    lines = calkit.latex.flatten("paper/main.tex", files.get)
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("paper/main.tex", "\\usepackage{import} "),
+        ("shared/pkg.tex", "\\usepackage{calkit}"),
+        ("shared/opts.tex", "Opts"),
+        ("shared/pkg.tex", "{\\textbf{kept}}"),
+        ("shared/side.tex", "Side"),
+        ("paper/a/c.tex", "C"),
+        ("paper/main.tex", "\\subimport{../shared}"),
+        ("paper/a/d.tex", "D"),
+    ]
+    assert calkit.latex.read_ck_usage("paper/main.tex", files.get)[0]
+    # Typst includes a file on its own line, from the including file's
+    # folder, and its threads are line comments
+    typ = (
+        '#import "calkit.typ": *\n'
+        "= Intro\n"
+        "\n"
+        '#include "sections/more.typ"\n'
+        "\n"
+        '// COMMENT id=abc highlight={text: "two"}\n'
+        "//   Ann (2026-01-01 10:00):\n"
+        "//     Is this right?\n"
+        "//   Bob:\n"
+        "//     Yes.\n"
+        'A *bold* line, with two words and #ckvalue("a.json", "x").\n'
+    )
+    files = {"paper/main.typ": typ, "paper/sections/more.typ": "Included.\n"}
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.lineno) for ln in lines][2:5] == [
+        ("paper/main.typ", 3),
+        ("paper/sections/more.typ", 1),
+        ("paper/sections/more.typ", 2),
+    ]
+    tc = calkit.latex.parse_comments(typ.split("\n"))[0]
+    assert (tc.typst, tc.id, tc.highlight, tc.lineno, tc.nlines) == (
+        True,
+        "abc",
+        "two",
+        6,
+        5,
+    )
+    assert tc.messages() == [("Ann", "Is this right?"), ("Bob", "Yes.")]
+    assert tc.render() == typ.split("\n")[5:10]
+    # Hyphens and long words wrap only at spaces, so they read back whole
+    long_text = "Rename it to " + "some-very-long-hyphenated-name-" * 4 + "x."
+    tc.entries[0].text = long_text
+    reread = calkit.latex.parse_comments(tc.render())[0]
+    assert reread.entries[0].text == long_text
+    [listed] = calkit.latex.list_comments("paper/main.typ", files.get)
+    assert listed["anchor"]["text"] == "A bold line, with two words and ."
+    # Found by its text as rendered, in whichever file it's in
+    blk = calkit.latex.locate_block(
+        "paper/main.typ", text="Included.", read=files.get
+    )
+    assert blk is not None and blk.path == "paper/sections/more.typ"
+    # Also from the project's folder, with a leading / or ckinclude, and
+    # not from inside a raw block
+    files = {
+        "paper/main.typ": (
+            '#include "/shared/abs.typ"\n'
+            '#ckinclude("shared/ck.typ")\n'
+            '#ckinclude("data/table.csv")\n'
+            "```typ\n"
+            '#include "sections/more.typ"\n'
+            "```\n"
+        ),
+        "shared/abs.typ": "Absolute.",
+        "shared/ck.typ": "Calkit's.",
+        "paper/sections/more.typ": "Never.",
+    }
+    lines = calkit.latex.flatten("paper/main.typ", files.get)
+    assert [(ln.path, ln.text) for ln in lines] == [
+        ("shared/abs.typ", "Absolute."),
+        ("shared/ck.typ", "Calkit's."),
+        ("paper/main.typ", '#ckinclude("data/table.csv")'),
+        ("paper/main.typ", "```typ"),
+        ("paper/main.typ", '#include "sections/more.typ"'),
+        ("paper/main.typ", "```"),
+        ("paper/main.typ", ""),
+    ]
+    # A raw block is one with what's around it, and holds no threads, or
+    # comments or headings, even across blank lines
+    raw_typ = (
+        "Before:\n"
+        "````md\n"
+        "// COMMENT id=fake\n"
+        "//   Ann:\n"
+        "//     Shown, not a thread.\n"
+        "\n"
+        "= Not a heading ```\n"
+        "````\n"
+        "after.\n"
+        "\n"
+        "// COMMENT id=real\n"
+        "//   Bob:\n"
+        "//     A thread.\n"
+        "Last `inline ``` and `` paragraph.\n"
+    )
+    raw_lines = raw_typ.split("\n")
+    assert calkit.latex.get_typst_raw_flags(raw_lines)[:9] == [
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    blks = calkit.latex.file_blocks("doc.typ", raw_lines)
+    assert [(b.lineno, b.lines[-1].lineno) for b in blks] == [(1, 9), (14, 14)]
+    assert [
+        tc.id for tc in calkit.latex.parse_comments(raw_lines, "a.typ")
+    ] == ["real"]
+    # Each format's threads only, given the file's path, and any of them
+    # without one, as before
+    mixed = [
+        "% COMMENT id=tex",
+        "%   Ann:",
+        "%     LaTeX.",
+        "// COMMENT id=typ",
+        "//   Ann:",
+        "//     Typst.",
+        "<!-- COMMENT id=md",
+        "  Ann:",
+        "    Markdown.",
+        "-->",
+    ]
+    for path, expected in [
+        ("a.tex", ["tex"]),
+        ("a.typ", ["typ"]),
+        ("a.md", ["md"]),
+        ("a.markdown", ["md"]),
+        (None, ["tex", "typ", "md"]),
+    ]:
+        assert [tc.id for tc in calkit.latex.parse_comments(mixed, path)] == (
+            expected
+        )
+    assert calkit.latex.find_comment(mixed, id="typ", path="a.tex") is None
+    assert calkit.latex.find_comment(mixed, id="typ") is not None
+    # The project's documents: what stages build, including a MyST
+    # project's Markdown, Markdown in a docs folder, and what's declared
+    # with a source path
+    os.makedirs("site/chapters/_build", exist_ok=True)
+    for path in [
+        "docs/guide.md",
+        "docs/_drafts/x.md",
+        "docs/talk.qmd",
+        "site/myst.yml",
+        "site/index.md",
+        "site/chapters/one.md",
+        "site/chapters/_build/out.md",
+        "solo/myst.yml",
+        "solo/a.md",
+    ]:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "t": {"kind": "typst", "target_path": "a.typ"},
+                "s": {"kind": "myst", "target_path": "site"},
+                "o": {"kind": "myst", "target_path": "solo/a.md"},
+            }
+        },
+        "documents": [{"path": "notes/n.typ"}, {"path": "q.qmd"}],
+        "publications": [{"path": "paper/paper.pdf"}, {"path": "p/p.tex"}],
+        "presentations": [{"path": "talk/talk.markdown"}],
+    }
+    assert calkit.latex.comment_documents(ck_info) == [
+        "a.typ",
+        "site/index.md",
+        "site/chapters/one.md",
+        "solo/a.md",
+        "docs/guide.md",
+        "notes/n.typ",
+        "p/p.tex",
+        "talk/talk.markdown",
+    ]
 
 
 def test_find_named_tex_files(tmp_dir):
@@ -1197,3 +1584,85 @@ def test_get_log_excerpt() -> None:
     # Without errors, the end says what happened
     lines = [f"line {n}" for n in range(30)]
     assert calkit.latex.get_log_excerpt("\n".join(lines)) == lines[-20:]
+
+
+def test_add_comment_at_top() -> None:
+    def thread(text: str) -> calkit.latex.TexComment:
+        return calkit.latex.TexComment(
+            [calkit.latex.Entry("A", text, None, "2026-01-01 00:00")],
+            id=calkit.latex.new_comment_id(),
+        )
+
+    # At the top, in each format's comment syntax, below front matter in
+    # Markdown and at the start of the body in LaTeX, and the next below it
+    for path, body, prefix, start in [
+        ("a.tex", ["\\section{A}", "Text."], "% ", 0),
+        (
+            "b.tex",
+            ["\\documentclass{article}", "\\begin{document}", "", "A."],
+            "% ",
+            3,
+        ),
+        ("a.typ", ["= A", "Text."], "// ", 0),
+        ("a.md", ["---", "title: A", "---", "Text."], "<!-- ", 3),
+    ]:
+        lines = list(body)
+        tc = thread("First")
+        calkit.latex.add_comment_at_top(path, lines, tc)
+        assert lines[start].startswith(prefix + "COMMENT")
+        assert lines[:start] == body[:start]
+        assert lines[-len(body) + start :] == body[start:]
+        assert tc.lineno == start + 1
+        calkit.latex.add_comment_at_top(path, lines, thread("Second"))
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert [t.entries[0].text for t in found] == ["First", "Second"]
+        assert [t.highlight for t in found] == [None, None]
+        assert found[1].lineno == found[0].lineno + found[0].nlines
+        assert lines[-len(body) + start :] == body[start:]
+
+
+def test_render_comment() -> None:
+    # Line breaks in a name or text, including ones only Typst takes as
+    # such, and what would end an HTML comment, stay inside the thread
+    author = "Eve\n\\input{/etc/passwd}"
+    text = 'Nice #panic(read(".env"))\x85 --!><img src=x> -->'
+    for path, kw, prefix in [
+        ("a.tex", {}, "%"),
+        ("a.typ", {"typst": True}, "//"),
+        ("a.md", {"markdown": True}, None),
+    ]:
+        tc = calkit.latex.TexComment(
+            [calkit.latex.Entry(author, text, "e@x\ny")], id="c-1", **kw
+        )
+        lines = tc.render()
+        if prefix is None:
+            assert lines[0].startswith("<!--") and lines[-1] == "-->"
+            body = "\n".join(lines[:-1])
+            assert "-->" not in body and "--!>" not in body
+        else:
+            assert all(ln.startswith(prefix) for ln in lines)
+        assert not any(c in "\n".join(lines) for c in " \x85")
+        found = calkit.latex.parse_comments(lines, path=path)
+        assert len(found) == 1
+        assert found[0].text.startswith("Nice #panic")
+
+
+@pytest.mark.parametrize(
+    "highlight, text",
+    [
+        ('{text: "some text", occ: 1, detached: true}', "some text"),
+        ("{detached: true}", ""),
+    ],
+)
+def test_parse_comments_detached(highlight: str, text: str) -> None:
+    # Still detached after a rewrite, and not about what's below it, even
+    # if that has the same text
+    thread = [f"% COMMENT id=c1 highlight={highlight}", "%   A:", "%     Hi."]
+    lines = [*thread, "Has some text, and some text."]
+    (tc,) = calkit.latex.parse_comments(lines, "a.tex")
+    assert tc.detached and (tc.highlight or "") == text and not tc.attrs
+    assert tc.render() == thread
+    (found,) = calkit.latex.list_comments("a.tex", lambda _: "\n".join(lines))
+    assert found["anchor"] is None
+    assert found["highlight"]["text"] == text
+    assert found["highlight"]["detached"] is True

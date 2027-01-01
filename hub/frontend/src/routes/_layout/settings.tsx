@@ -24,6 +24,7 @@ import Subscription from "../../components/UserSettings/Subscription"
 import UserInformation from "../../components/UserSettings/UserInformation"
 import UserTokens from "../../components/UserSettings/UserTokens"
 import { isLoggedIn } from "../../hooks/useAuth"
+import { setPostLoginRedirect } from "../../lib/auth"
 import { pageWidthNoSidebar } from "../../lib/layout"
 
 const tabsConfig = [
@@ -48,7 +49,8 @@ const tabsConfig = [
 // authentication, so a reload or a shared link lands on the same step.
 // They're kept apart so only one code form is ever on the page.
 // `connect=google` starts connecting Google Drive, and `select_google`
-// opens Google's file picker on a file, for the CLI to link to.
+// opens Google's file picker on a file, connecting Google Drive first if it
+// isn't, for the CLI to link to.
 const tabSearchSchema = z.object({
   tab: z.string().catch(""),
   verify: z.boolean().optional().catch(undefined),
@@ -66,8 +68,11 @@ const tabSearchSchema = z.object({
 export const Route = createFileRoute("/_layout/settings")({
   component: UserSettings,
   validateSearch: (search) => tabSearchSchema.parse(search),
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     if (!isLoggedIn()) {
+      // Back here after signing in, e.g., to a link the CLI opened to
+      // connect an account or select a Google file
+      setPostLoginRedirect(location.href)
       throw redirect({
         to: "/login",
       })

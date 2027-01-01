@@ -2,12 +2,15 @@
 
 import dataclasses
 import json
+import re
+import time
 from pathlib import Path
 
 import pytest
 
 import calkit
 import calkit.myst
+from calkit.core import stamp_version
 from calkit.markdown import MarkdownParseError
 
 
@@ -56,13 +59,13 @@ def test_directives(tmp_path: Path) -> None:
             "figures/plot.svg",
             "fig-plot",
             1,
-            25,
+            100,
             True,
         ),
         ("table", "data/clean.csv", "data/clean.csv", "tbl-data", 12, 2, True),
-        ("include", "notes.md", "notes.md", "", 23, 25, False),
+        ("include", "notes.md", "notes.md", "", 23, 100, False),
         # Included, once, however files include each other
-        ("table", "inc.csv", "inc.csv", "", 1, 25, True),
+        ("table", "inc.csv", "inc.csv", "", 1, 100, True),
     ]
     # Values from roles read as Quarto's shortcodes do, with their role and
     # content, as the plugin finds them, from what's included too
@@ -146,6 +149,18 @@ def test_directives(tmp_path: Path) -> None:
     with pytest.raises(MarkdownParseError, match="names no key") as e:
         calkit.myst.extract_document("\n{ckvalue}`a.json`\n", "site/index.md")
     assert e.value.line == 2
+    # Text that would make a regex backtrack, e.g., an unclosed comment or a
+    # long run of spaces, is read in time linear in its length, as are many
+    # roles
+    start = time.perf_counter()
+    for slow in [
+        "<!--" * 100_000,
+        ":::{note}" + " " * 100_000 + "x\n:::\n",
+        ":::{ckfigure} a.png\n:a:" + " " * 100_000 + "x\n:::\n",
+        "{ckvalue}`results/fit.json x`\n" * 20_000,
+    ]:
+        calkit.myst.extract_document(slow, "site/index.md")
+    assert time.perf_counter() - start < 2
     # Documents are found as MyST finds them without a toc: in the
     # project's folder, but not what's built or installed there
     (tmp_path / "site" / "pages").mkdir(parents=True)
@@ -249,10 +264,29 @@ def test_directives(tmp_path: Path) -> None:
             },
         }
     }
+    # Saying which Calkit wrote them
     plugin_path = tmp_path / "site" / calkit.myst.PLUGIN_PATH
-    assert plugin_path.read_text(encoding="utf-8") == calkit.myst.PLUGIN_JS
+    plugin = plugin_path.read_text(encoding="utf-8")
+    assert plugin == stamp_version(calkit.myst.PLUGIN_JS)
+    assert plugin.startswith("// Written by Calkit 0.")
     css_path = tmp_path / "site" / calkit.myst.PLUGIN_CSS_PATH
-    assert css_path.read_text(encoding="utf-8") == calkit.myst.PLUGIN_CSS
+    assert css_path.read_text(encoding="utf-8") == stamp_version(
+        calkit.myst.PLUGIN_CSS
+    )
+    # A newer Calkit's is kept, and nothing's written through a link
+    newer = re.sub("Calkit [^;]+", "Calkit 99.0.0", plugin, count=1)
+    plugin_path.write_text(newer, encoding="utf-8")
+    with pytest.warns(UserWarning, match="newer Calkit"):
+        calkit.myst.write_plugin("site", wdir=str(tmp_path))
+    assert plugin_path.read_text(encoding="utf-8") == newer
+    outside = tmp_path.parent / f"{tmp_path.name}-outside.mjs"
+    outside.write_text("mine")
+    plugin_path.unlink()
+    plugin_path.symlink_to(outside)
+    calkit.myst.write_plugin("site", wdir=str(tmp_path))
+    assert outside.read_text() == "mine"
+    plugin_path.unlink()
+    calkit.myst.write_plugin("site", wdir=str(tmp_path))
     # What a build writes: the site, as myst.yml defines one, and exports
     # where they're declared, or by default, for the formats given
     (tmp_path / "book").mkdir()

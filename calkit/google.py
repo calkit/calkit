@@ -7,6 +7,7 @@ never leaves it; this machine goes through the hub.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import posixpath
@@ -14,17 +15,48 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
+
+    from calkit.latex import Entry
 
 import typer
 
 import calkit
+from calkit.presentations import (
+    TABLE_KINDS,
+    TEXT_KINDS,
+    ComponentKind,
+    ProjectRef,
+    get_component,
+    get_figure_tag,
+    get_project_ref,
+    parse_tag,
+)
 
 DRIVE_API_URL = "https://www.googleapis.com/drive/v3/files"
+# Without this, Drive says a file in a shared drive doesn't exist
+SHARED_DRIVE_PARAMS = {"supportsAllDrives": "true"}
 SLIDES_API_URL = "https://slides.googleapis.com/v1/presentations"
+DOCS_API_URL = "https://docs.googleapis.com/v1/documents"
+# How much of what a comment was on to show
+MAX_QUOTE_CHARS = 100
+# The kinds of edits syncing a document makes, and so the only ones the hub
+# makes for someone through another collaborator's Google account
+DOCUMENT_EDITS = {
+    "insertText",
+    "deleteContentRange",
+    "updateTextStyle",
+    "updateParagraphStyle",
+    "createParagraphBullets",
+    "deleteParagraphBullets",
+    "insertTableRow",
+    "deleteTableRow",
+    "insertInlineImage",
+    "replaceImage",
+}
 
 
 class FileKind(NamedTuple):
@@ -115,7 +147,7 @@ NAME_OPTION = "stage-name"
 # How long an export waits for Google to say when Calkit's own edits to a
 # presentation happened
 EDIT_WAIT_SECONDS = 10
-# What Slides can show
+# What Slides and Docs can show
 FIGURE_MIME_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -124,9 +156,6 @@ FIGURE_MIME_TYPES = {
 }
 # What a slide can be exported to as a figure
 SLIDE_EXPORT_FORMATS = {".pdf": "pdf", ".png": "png"}
-# Put in an image's alt text title to say which project figure it shows,
-# or in a slide's speaker notes to say which figure it's exported to
-FIGURE_TAG_PREFIX = "calkit:"
 EMU_PER_POINT = 12700
 CONNECT_ADVICE = (
     "Connect Google Drive in your Calkit account settings, under "
@@ -135,6 +164,10 @@ CONNECT_ADVICE = (
 NOT_FOUND_ADVICE = (
     "Calkit can only open files it created, or ones selected for it in "
     "Calkit's Google file picker."
+)
+BLOCKED_ADVICE = (
+    "If it's already selected, check that the Google account connected to "
+    "Calkit can open it. Its owner's organization may also block Calkit."
 )
 
 
@@ -206,6 +239,13 @@ def get_export_mime_type(kind: str, path: str) -> str:
     return file_kind.export_mime_types[ext]
 
 
+def get_sync_path(file_id: str) -> str:
+    """Where what a synced file and its copy in Google last had in common is
+    recorded.
+    """
+    return f".calkit/google/syncs/{file_id}.json"
+
+
 def get_edit_time_path(file_id: str) -> str:
     """Where the time a file was last edited is recorded, relative to the
     project, which a stage exporting it depends on.
@@ -261,6 +301,7 @@ def add_file(
     stage_name: str | None = None,
     figures: list[str] = [],
     presentation_kind: str | None = None,
+    comments: bool = False,
 ) -> str:
     """Add the stage exporting a Google Workspace file to ``outputs`` to a
     project's ``ck_info``, given what the hub says about it, e.g., its URL,
@@ -268,7 +309,8 @@ def add_file(
 
     A presentation's PDFs are added as presentations, and a drawing's
     exports as figures. ``figures`` are put in a presentation, so must be
-    images Slides can show.
+    images Slides can show. A document's Markdown is kept in Git, with its
+    comments if ``comments``.
 
     Raises ``ValueError`` if it can't be added, e.g., if something is
     already at one of ``outputs``.
@@ -293,9 +335,21 @@ def add_file(
     for figure in figures:
         get_figure_mime_type(figure)
     try:
-        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(
-            {"url": info["url"], "inputs": figures, "outputs": outputs}
-        )
+        spec: dict[str, Any] = {
+            "url": info["url"],
+            "inputs": figures,
+            "outputs": outputs,
+        }
+        if kind == "document":
+            spec["outputs"] = [
+                {"path": out, "storage": "git"}
+                if out.lower().endswith(".md")
+                else out
+                for out in outputs
+            ]
+            if comments and any(o.lower().endswith(".md") for o in outputs):
+                spec["comments"] = True
+        stage = GOOGLE_EXPORT_STAGES[kind].model_validate(spec)
     except Exception as e:
         raise ValueError(f"Invalid stage specification: {e}")
     stages = ck_info.setdefault("pipeline", {}).setdefault("stages", {})
@@ -378,74 +432,18 @@ def add_slides_presentation(
     )
 
 
-def get_figure_tag(path: str) -> str:
-    return FIGURE_TAG_PREFIX + posixpath.normpath(path.replace("\\", "/"))
-
-
-def get_value_tag(path: str, key: str, fmt: str | None = None) -> str:
-    """The alt text title of a text box showing a value from a results
-    file, e.g., 'calkit:results/wake.json#mean_deficit:.2f', with the same
-    path, key, and format as ``\\ckvalue`` in LaTeX.
+def get_slide_tag(path: str) -> str:
+    """What a slide's speaker notes say to name the figure it's exported
+    to, e.g., 'calkit:figures/rates.png'.
     """
-    tag = f"{get_figure_tag(path)}#{key}"
-    return f"{tag}:{fmt}" if fmt else tag
+    return "calkit:" + posixpath.normpath(path.replace("\\", "/"))
 
 
-def get_tag_parts(title: str | None) -> tuple[str, str | None, str | None]:
-    """The path, key, and format a Calkit alt text title names, e.g.,
-    ``('results/wake.json', 'mean_deficit', '.2f')``, with no key or format
-    for a figure or a table.
-
-    Raises ``ValueError`` for a title that isn't Calkit's.
-    """
-    if not title or not title.startswith(FIGURE_TAG_PREFIX):
-        raise ValueError(f"{title!r} isn't a Calkit tag")
-    rest = title[len(FIGURE_TAG_PREFIX) :].strip()
-    path, sep, key = rest.partition("#")
-    if not sep:
-        return path, None, None
-    key, sep, fmt = key.rpartition(":") if ":" in key else (key, "", "")
-    return path, key, fmt or None
-
-
-def get_value_text(path: str, key: str, fmt: str | None = None) -> str:
-    """A value from a results file as text, formatted with a Python format
-    spec, e.g., '.2f', '.2r' for significant figures without exponents, or
-    '.2m' for scientific notation written as math, in Unicode, if it's a
-    number.
-    """
-    from calkit.questions import parse_evidence_text, resolve_key
-    from calkit.results import format_with_spec
-
-    with open(path, encoding="utf-8") as f:
-        data = parse_evidence_text(f.read(), path)
-    value = resolve_key(data, key)
-    if fmt and isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format_with_spec(value, fmt, math_style="unicode")
-    return str(value)
-
-
-def get_table_rows(path: str) -> list[list[str]]:
-    """The cells of a table file, a CSV or TSV, header first."""
-    import csv
-
-    ext = posixpath.splitext(path)[1].lower()
-    if ext not in (".csv", ".tsv"):
-        raise ValueError(
-            f"A table in a presentation comes from a CSV or TSV, not {path}"
-        )
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = list(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","))
-    if not rows:
-        raise ValueError(f"{path} is empty")
-    return rows
-
-
-def get_figure_mime_type(path: str) -> str:
+def get_figure_mime_type(path: str, kind: str = "presentation") -> str:
     ext = posixpath.splitext(path)[1].lower()
     if ext not in FIGURE_MIME_TYPES:
         raise ValueError(
-            f"Google Slides can't show {path}; figures in a presentation "
+            f"{FILE_KINDS[kind].app} can't show {path}; figures in a {kind} "
             "must be PNG, JPEG, or GIF"
         )
     return FIGURE_MIME_TYPES[ext]
@@ -1067,6 +1065,280 @@ def is_same_export(old: bytes, new: bytes, path: str) -> bool:
     return False
 
 
+def add_detached_comments(
+    markdown: str, comments: list[dict] | None, known: str = ""
+) -> str:
+    """Add a document's open comment threads that aren't in ``markdown``,
+    since the text they were on is gone, which Google leaves out of what it
+    exports. They go at the top, with a detached highlight, which has the text
+    they were on, if that's known.
+
+    ``comments`` are what ``Client.get_comments`` returns, or None if they
+    couldn't be read, in which case those in ``known``, the file the document
+    is synced with, are kept as they are. One that was in it before it was
+    detached keeps its ID.
+    """
+    import hashlib
+    from datetime import datetime
+
+    from calkit.latex import Entry, TexComment, parse_comments, word_date
+
+    def get_chars(text: str) -> str:
+        # Google's exports say who it's assigned to in the text
+        text = re.sub(r"\s*\bAssigned to \S+\s*$", "", text)
+        return re.sub(r"[\W_]", "", text)
+
+    def is_same(entry: Entry, comment: dict) -> bool:
+        # Either is enough if they were made at the same time, since Google
+        # could write names or, e.g., mentions differently in the two, and
+        # taking all of them to be detached would be worse than missing one
+        if entry.author != comment["author"] and get_chars(
+            entry.text
+        ) != get_chars(comment["text"]):
+            return False
+        try:
+            times = [
+                datetime.strptime(date or "", "%Y-%m-%d %H:%M")
+                for date in (entry.date, word_date(comment["created"]))
+            ]
+        except ValueError:
+            return get_chars(entry.text) == get_chars(comment["text"])
+        # Which can be rounded differently too
+        return abs((times[0] - times[1]).total_seconds()) <= 60
+
+    in_file = parse_comments(known.split("\n"), "x.md")
+    exported = parse_comments(markdown.split("\n"), "x.md")
+    if comments is None:
+        ids = {tc.id for tc in exported}
+        threads = [tc for tc in in_file if tc.detached and tc.id not in ids]
+    else:
+        threads = []
+        for comment in comments:
+            if comment["resolved"] or any(
+                is_same(tc.entries[0], comment) for tc in exported
+            ):
+                continue
+            old = next(
+                (tc for tc in in_file if is_same(tc.entries[0], comment)), None
+            )
+            id_ = hashlib.sha256(comment["id"].encode()).hexdigest()[:8]
+            text = comment.get("quoted")
+            if old is not None:
+                id_ = old.id or id_
+                text = old.highlight or text
+            if text and len(text) > MAX_QUOTE_CHARS:
+                text = text[: MAX_QUOTE_CHARS - 3].rstrip() + "..."
+            threads.append(
+                TexComment(
+                    [
+                        Entry(
+                            c["author"],
+                            c["text"],
+                            date=word_date(c["created"]),
+                        )
+                        for c in [comment, *comment["replies"]]
+                    ],
+                    highlight=text or None,
+                    detached=True,
+                    assignee=comment.get("assignee"),
+                    id=id_,
+                    markdown=True,
+                )
+            )
+    lines = [line for tc in threads for line in tc.render()]
+    return "\n".join([*lines, markdown]) if lines else markdown
+
+
+def add_docx_comments(markdown: str, docx: bytes) -> str:
+    """Add the comments in a document's Word export to its Markdown export,
+    which has none, each as a thread above the paragraph, list, or table
+    it's about, as ``calkit comments`` reads them.
+    """
+    import bisect
+    import hashlib
+    import tempfile
+
+    import calkit.latex
+    from calkit.docx import Document, normalize
+
+    # Only what both exports have, i.e., not markup, escapes, or spacing
+    def get_chars(text: str) -> str:
+        return re.sub(r"[\W_]", "", text)
+
+    def get_block_chars(block: calkit.latex.Block) -> str:
+        text = "\n".join(ln.text for ln in block.lines)
+        # Images are links to data at the end
+        text = re.sub(r"^\[[^\]]+\]: .*$", "", text, flags=re.M)
+        text = re.sub(r"!\[[^\]]*\](\([^)]*\)|\[[^\]]*\])", "", text)
+        text = re.sub(r"\]\([^)]*\)", "", text)
+        # List numbers, which aren't text in Word
+        text = re.sub(r"^[\s>]*\d+[.)]\s", "", text, flags=re.M)
+        return get_chars(text)
+
+    def find_nearest(needle: str, start: int, end: int, near: float) -> int:
+        """Where ``needle`` is closest to ``near``, or -1 if it isn't."""
+        found = [
+            m.start() + start
+            for m in re.finditer(f"(?={re.escape(needle)})", chars[start:end])
+        ]
+        return min(found, key=lambda i: abs(i - near), default=-1)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        docx_path = os.path.join(tmp_dir, "document.docx")
+        with open(docx_path, "wb") as f:
+            f.write(docx)
+        doc = Document(docx_path)
+    comments = doc.comments
+    lines = markdown.split("\n")
+    blocks = calkit.latex.file_blocks(".md", lines)
+    if not comments or not blocks:
+        return markdown
+    # All of the Markdown's text, and where each block of it starts
+    block_chars = [get_block_chars(b) for b in blocks]
+    chars = "".join(block_chars)
+    starts = [0]
+    for c in block_chars[:-1]:
+        starts.append(starts[-1] + len(c))
+    paragraphs = doc.paragraph_texts
+    paragraph_chars = [get_chars(p) for p in paragraphs]
+    with_images = doc.paragraphs_with_images
+    # Those with only an image
+    image_blocks = [
+        k
+        for k, b in enumerate(blocks)
+        if not block_chars[k] and any("![" in ln.text for ln in b.lines)
+    ]
+    n_chars = sum(map(len, paragraph_chars))
+    # Google repeats a thread for each table row it covers
+    threads: dict[tuple, list[tuple[int, calkit.latex.TexComment]]] = {}
+    for root in comments:
+        if root.parent_id:
+            continue
+        thread = [root] + [c for c in comments if c.parent_id == root.para_id]
+        n = root.paragraph_n or 0
+        text = paragraphs[n] if n < len(paragraphs) else ""
+        # The same text can be in several places, but in the same order in
+        # both, so the closest to the same way through is the one
+        before = sum(map(len, paragraph_chars[:n]))
+        near = before * len(chars) / n_chars if n_chars else 0
+        at = (
+            find_nearest(get_chars(text), 0, len(chars), near)
+            if get_chars(text)
+            else -1
+        )
+        # An empty block has the same start as the next, which has the text
+        i = bisect.bisect_right(starts, near if at < 0 else at) - 1
+        # Except one on an image, which has none
+        if at < 0:
+            closest = min(
+                (abs(starts[k] - near) for k in image_blocks), default=0
+            )
+            beside = [
+                k for k in image_blocks if abs(starts[k] - near) == closest
+            ]
+            # Several with no text between them are in the same order in both
+            n_before = 0
+            while n - n_before > 0 and not paragraph_chars[n - n_before - 1]:
+                n_before += 1
+            rank = len(with_images & set(range(n - n_before, n)))
+            if beside:
+                i = beside[min(rank, len(beside) - 1)]
+        end = starts[i] + len(block_chars[i])
+        # Without one, it's about the whole paragraph, which may be only
+        # part of the block, e.g., a table's cell
+        highlight = root.highlight
+        if highlight is None and get_chars(text) != block_chars[i]:
+            highlight = normalize(text) or None
+        occ = 0
+        if highlight and get_chars(highlight) and at >= 0:
+            needle = get_chars(highlight)
+            hl_at = find_nearest(
+                needle,
+                starts[i],
+                end,
+                at + len(get_chars(text[: root.paragraph_offset])),
+            )
+            occ = max(
+                0,
+                sum(
+                    1
+                    for _ in re.finditer(
+                        f"(?={re.escape(needle)})",
+                        chars[starts[i] : max(hl_at, starts[i])],
+                    )
+                ),
+            )
+        # Google says who it's assigned to in the text too, and who reacted
+        # to it, e.g., "1 total reaction Ann reacted with 👍 at 12/25/2026,
+        # 12:16 AM UTC", which a sync would otherwise send back as text
+        without_reactions = [
+            re.sub(
+                r"\s*\b\d+ total reactions?\b.*\breacted with\b.*?"
+                r"\bat \d{1,2}/\d{1,2}/\d{4}, \d{1,2}:\d{2} [AP]M [A-Z]+"
+                r"(?=(?:\s+Assigned to \S+)?\Z)",
+                "",
+                comment.text,
+            )
+            or comment.text
+            for comment in thread
+        ]
+        texts = [
+            (
+                text.removesuffix(f"Assigned to {root.assignee}").rstrip()
+                if root.assignee
+                else text.rstrip()
+            )
+            or comment.text
+            for comment, text in zip(thread, without_reactions)
+        ]
+        key = tuple(
+            (c.author, c.date, text)
+            for c, text in zip(thread, without_reactions)
+        )
+        threads.setdefault(key, []).append(
+            (
+                i,
+                calkit.latex.TexComment(
+                    [
+                        calkit.latex.Entry(
+                            c.author,
+                            text,
+                            date=calkit.latex.word_date(c.date),
+                        )
+                        for c, text in zip(thread, texts)
+                    ],
+                    highlight=highlight,
+                    highlight_occ=occ,
+                    resolved=root.done,
+                    assignee=root.assignee,
+                    # The same each export, as Google's aren't
+                    id=hashlib.sha256(json.dumps(key[0]).encode()).hexdigest()[
+                        :8
+                    ],
+                    markdown=True,
+                ),
+            )
+        )
+    placed = []
+    for repeats in threads.values():
+        i, tc = repeats[0]
+        tc.assignee = next(
+            (t.assignee for _, t in repeats if t.assignee), None
+        )
+        also = [t.highlight for _, t in repeats[1:] if t.highlight]
+        if also:
+            tc.attrs["also"] = "; ".join(also)
+        placed.append((i, tc))
+    # From the bottom, so the lines above stay where they are, and in the
+    # document's order above the same block
+    for i, tc in sorted(
+        reversed(placed), key=lambda item: item[0], reverse=True
+    ):
+        at_line = blocks[i].lineno - 1
+        lines[at_line:at_line] = tc.render()
+    return "\n".join(lines)
+
+
 def get_info(file: dict) -> dict:
     """What Calkit uses about a Google Workspace file, from Drive's
     metadata for it.
@@ -1093,7 +1365,7 @@ def get_info(file: dict) -> dict:
 
 
 class Client:
-    """Google Drive and Slides, with a user's OAuth token, which needs
+    """Google Drive, Docs, and Slides, with a user's OAuth token, which needs
     only the ``drive.file`` scope.
     """
 
@@ -1141,8 +1413,7 @@ class Client:
             )
         detail = f": {message}" if message else ""
         raise GoogleError(
-            f"Failed to {action} (Google said HTTP {resp.status_code}"
-            f"{detail})",
+            f"Failed to {action} (Google said HTTP {resp.status_code}{detail})",
             resp.status_code,
         )
 
@@ -1152,7 +1423,10 @@ class Client:
         """
         resp = self.http.get(
             f"{DRIVE_API_URL}/{file_id}",
-            params={"fields": "id,name,mimeType,modifiedTime"},
+            params={
+                "fields": "id,name,mimeType,modifiedTime",
+                **SHARED_DRIVE_PARAMS,
+            },
             timeout=30,
         )
         self._check(resp, "open the file")
@@ -1186,7 +1460,7 @@ class Client:
         if resp.status_code == 403 and "exportSizeLimitExceeded" in resp.text:
             links = self.http.get(
                 f"{DRIVE_API_URL}/{file_id}",
-                params={"fields": "exportLinks"},
+                params={"fields": "exportLinks", **SHARED_DRIVE_PARAMS},
                 timeout=30,
             )
             self._check(links, "export the file")
@@ -1197,18 +1471,204 @@ class Client:
         content: bytes = resp.content
         return content
 
+    def get_document(self, document_id: str) -> dict:
+        """What's in a Google Docs document's first tab, with where it is,
+        including suggestions, how many tabs it has, and its revision, for
+        editing it.
+
+        Also how wide its text is, and each image's width and height, by ID,
+        in points.
+        """
+
+        def get_points(dim: dict | None) -> float:
+            # The Docs API only has the one unit
+            return float((dim or {}).get("magnitude", 0))
+
+        resp = self.http.get(
+            f"{DOCS_API_URL}/{document_id}",
+            params={
+                "includeTabsContent": "true",
+                # The only view whose positions can be edited at
+                "suggestionsViewMode": "SUGGESTIONS_INLINE",
+                "fields": "revisionId,tabs(childTabs(tabProperties(tabId)),"
+                "documentTab(body,documentStyle,inlineObjects))",
+            },
+            timeout=60,
+        )
+        self._check(resp, "read the document")
+        document = resp.json()
+        tabs = document.get("tabs", [])
+        tab = tabs[0]["documentTab"] if tabs else {}
+        style = tab.get("documentStyle", {})
+        # Not the images' URLs, which anyone could open them with
+        image_sizes = {}
+        for image_id, image in tab.get("inlineObjects", {}).items():
+            size = (
+                image.get("inlineObjectProperties", {})
+                .get("embeddedObject", {})
+                .get("size", {})
+            )
+            image_sizes[image_id] = [
+                get_points(size.get("width")),
+                get_points(size.get("height")),
+            ]
+        return {
+            "revision_id": document.get("revisionId"),
+            "n_tabs": sum(1 + len(t.get("childTabs", [])) for t in tabs),
+            "body": tab.get("body", {}),
+            # Zero if it has no pages
+            "text_width": max(
+                0,
+                get_points(style.get("pageSize", {}).get("width"))
+                - get_points(style.get("marginLeft"))
+                - get_points(style.get("marginRight")),
+            ),
+            "image_sizes": image_sizes,
+        }
+
+    def edit_document(
+        self,
+        document_id: str,
+        requests: list[dict],
+        revision_id: str,
+        image_urls: dict[str, str] | None = None,
+    ) -> dict:
+        """Edit a Google Docs document, all or nothing, returning what
+        ``get_file_info`` does.
+
+        It's refused, as a conflict, if someone has edited the document
+        since ``revision_id``, since the edits' positions may be off.
+
+        Edits name images by the keys of ``image_urls``, which Google copies
+        them from.
+        """
+        checked = []
+        for request in requests:
+            if len(request) != 1 or not set(request) <= DOCUMENT_EDITS:
+                raise GoogleError(
+                    "Only a document's text, styles, lists, table rows, and "
+                    "images can be edited",
+                    422,
+                )
+            [(kind, args)] = request.items()
+            if kind in ("insertInlineImage", "replaceImage"):
+                name = args.get("uri") if isinstance(args, dict) else None
+                url = (image_urls or {}).get(str(name))
+                if url is None:
+                    raise GoogleError(f"No image was sent for {name}", 422)
+                request = {kind: {**args, "uri": url}}
+            checked.append(request)
+        resp = self.http.post(
+            f"{DOCS_API_URL}/{document_id}:batchUpdate",
+            json={
+                "requests": checked,
+                "writeControl": {"requiredRevisionId": revision_id},
+            },
+            timeout=120,
+        )
+        if resp.status_code == 400:
+            # Google doesn't say which it is
+            now = self.get_document(document_id)["revision_id"]
+            if now != revision_id:
+                raise GoogleError(
+                    "The document was edited in Google Docs meanwhile", 409
+                )
+        self._check(resp, "edit the document")
+        return self.get_file_info(document_id)
+
+    def get_comments(self, file_id: str) -> list[dict]:
+        """A file's comment threads, oldest first, including those on text
+        that's since been removed, which its exports leave out.
+        """
+        fields = "author(displayName),createdTime,content,deleted"
+        comments: list[dict] = []
+        params = {
+            "fields": f"nextPageToken,comments(id,resolved,{fields},"
+            f"assigneeEmailAddress,quotedFileContent,replies({fields}))",
+            "pageSize": "100",
+        }
+        while True:
+            resp = self.http.get(
+                f"{DRIVE_API_URL}/{file_id}/comments",
+                params=params,
+                timeout=60,
+            )
+            self._check(resp, "read the comments")
+            page = resp.json()
+            comments += page.get("comments", [])
+            if not page.get("nextPageToken"):
+                break
+            params = {**params, "pageToken": page["nextPageToken"]}
+
+        def get_quoted(c: dict) -> str | None:
+            quoted = c.get("quotedFileContent", {})
+            text = str(quoted.get("value", ""))
+            if quoted.get("mimeType") == "text/html":
+                text = html.unescape(re.sub(r"<[^>]+>", "", text))
+            return " ".join(text.split()) or None
+
+        def get_message(c: dict) -> dict:
+            return {
+                "author": c.get("author", {}).get("displayName", ""),
+                "created": c.get("createdTime", ""),
+                "text": " ".join(c.get("content", "").split()),
+            }
+
+        # One that only resolves or reopens a thread has no text
+        out = [
+            {
+                "id": c["id"],
+                **get_message(c),
+                "resolved": bool(c.get("resolved")),
+                "assignee": c.get("assigneeEmailAddress"),
+                # What it's on, or was
+                "quoted": get_quoted(c),
+                "replies": [
+                    get_message(r)
+                    for r in c.get("replies", [])
+                    if not r.get("deleted") and r.get("content")
+                ],
+            }
+            for c in comments
+            if not c.get("deleted") and c.get("content")
+        ]
+        return sorted(out, key=lambda c: str(c["created"]))
+
     def put_figure(
-        self, presentation_id: str, figure_path: str, image_url: str
+        self,
+        presentation_id: str,
+        figure_path: str,
+        image_url: str,
+        project: ProjectRef | None = None,
     ) -> dict:
         """Replace every image tagged as showing a figure with its latest
         version, fetched by Slides from ``image_url``, keeping each one's
-        place and size, or, if none is, add it to the first slide, tagged,
-        for someone to move into place.
+        place and size, or, if none is, add it to the first slide, tagged
+        with a link naming ``project``, for someone to move into place.
+        Images locked to a version are left as they are.
 
         Returns how many images were replaced, whether one was added, and
         when the presentation was then last edited.
         """
-        tag = get_figure_tag(figure_path)
+        tag = get_figure_tag(figure_path, project)
+        wanted = parse_tag(tag)
+
+        n_locked = 0
+
+        def shows_figure(title: str | None) -> bool:
+            nonlocal n_locked
+            try:
+                c = parse_tag(title)
+            except ValueError:
+                return False
+            # A link naming no project is to the one the presentation is in
+            shows = (c.kind, c.path) == (wanted.kind, wanted.path) and (
+                None in (c.project, project) or c.project == project
+            )
+            if shows and c.rev is not None:
+                n_locked += 1
+                return False
+            return shows
 
         def get_tagged_ids(elements: list[dict]) -> list[str]:
             ids = []
@@ -1217,7 +1677,7 @@ class Client:
                     ids += get_tagged_ids(
                         element["elementGroup"].get("children", [])
                     )
-                elif "image" in element and element.get("title") == tag:
+                elif "image" in element and shows_figure(element.get("title")):
                     ids.append(element["objectId"])
             return ids
 
@@ -1235,6 +1695,14 @@ class Client:
             raise GoogleError(
                 "The presentation has no slides to put the figure on", 422
             )
+        # Shown already, so there's none to add
+        if n_locked and not image_ids:
+            info = self.get_file_info(presentation_id)
+            return {
+                "replaced": 0,
+                "added": False,
+                "modified_time": info["modified_time"],
+            }
         batch: list[dict[str, Any]]
         if image_ids:
             batch = [
@@ -1419,7 +1887,7 @@ class Client:
         batch = []
         for path, slide_id in tags.items():
             slide = slides.get(slide_id)
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             if slide is None or slide["notes_id"] is None:
                 continue
             if tag in slide["notes"].splitlines():
@@ -1442,12 +1910,22 @@ class Client:
             self._check(resp, "tag the slides")
         return len(batch)
 
-    def get_components(self, presentation_id: str) -> list[dict]:
-        """The project figures, values, and tables a presentation shows,
-        found by their alt text titles, e.g., 'calkit:figures/rates.png',
-        each with its kind, path, key, format, slide, and what's needed to
-        update it.
+    def get_components(
+        self,
+        presentation_id: str,
+        kinds: Iterable[str] = ("figure", "value", "table"),
+    ) -> list[dict]:
+        """The project components of ``kinds`` a presentation shows, found
+        by their alt text titles, e.g.,
+        'calkit:figures/rates.png?kind=figure',
+        each with its kind, path or name, key, format, project, the link,
+        slide, and what's needed to update it.
+
+        Names aren't looked up, nor projects checked, since the hub calling
+        this doesn't hold the project; whatever fills them in does.
+        Released CLIs ask for only the first kinds there were.
         """
+        kinds = tuple(kinds)
 
         def get_text(text: dict | None) -> str:
             # A text box always ends with a newline
@@ -1465,28 +1943,37 @@ class Client:
                     for c in get_found(child, slide_id)
                 ]
             try:
-                path, key, fmt = get_tag_parts(element.get("title"))
+                component = parse_tag(element.get("title"))
             except ValueError:
                 return []
+            if component.kind not in kinds:
+                return []
             found = {
-                "path": path,
-                "key": key,
-                "format": fmt,
+                "kind": component.kind,
+                "path": component.path,
+                "name": component.name,
+                "key": component.key,
+                "format": component.format,
+                "project": (
+                    None
+                    if component.project is None
+                    else component.project.uri
+                ),
                 "slide_id": slide_id,
                 "element_id": element["objectId"],
                 "tag": element["title"],
             }
-            if "image" in element and key is None:
-                return [dict(found, kind="figure")]
-            if "shape" in element and key is not None:
+            if "image" in element and component.kind == "figure":
+                return [found]
+            if "shape" in element and component.kind in TEXT_KINDS:
                 text = get_text(element["shape"].get("text"))
-                return [dict(found, kind="value", text=text)]
-            if "table" in element and key is None:
+                return [dict(found, text=text)]
+            if "table" in element and component.kind in TABLE_KINDS:
                 rows = [
                     [get_text(cell.get("text")) for cell in row["tableCells"]]
                     for row in element["table"].get("tableRows", [])
                 ]
-                return [dict(found, kind="table", rows=rows)]
+                return [dict(found, rows=rows)]
             return []
 
         resp = self.http.get(
@@ -1548,14 +2035,14 @@ class Client:
         batch: list[dict[str, Any]] = []
         n_values = 0
         n_tables = 0
-        for c in self.get_components(presentation_id):
-            if c["kind"] == "value" and c["tag"] in values:
+        for c in self.get_components(presentation_id, get_args(ComponentKind)):
+            if "text" in c and c["tag"] in values:
                 requests = get_text_requests(
                     {"objectId": c["element_id"]}, values[c["tag"]], c["text"]
                 )
                 n_values += bool(requests)
                 batch += requests
-            elif c["kind"] == "table" and c["tag"] in tables:
+            elif "rows" in c and c["tag"] in tables:
                 rows = tables[c["tag"]]
                 n_cols = max(len(r) for r in rows)
                 cells = c["rows"]
@@ -1645,6 +2132,7 @@ class Client:
         params: dict[str, Any] = {
             "fields": "nextPageToken,permissions(id,type,emailAddress,role)",
             "pageSize": 100,
+            **SHARED_DRIVE_PARAMS,
         }
         while True:
             resp = self.http.get(
@@ -1689,7 +2177,7 @@ class Client:
             params = {}
         resp = self.http.post(
             f"{DRIVE_API_URL}/{file_id}/permissions",
-            params=params,
+            params={**params, **SHARED_DRIVE_PARAMS},
             json=permission,
             timeout=30,
         )
@@ -1704,6 +2192,7 @@ class Client:
         """
         resp = self.http.patch(
             f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            params=SHARED_DRIVE_PARAMS,
             json={"role": role},
             timeout=30,
         )
@@ -1720,6 +2209,7 @@ class Client:
         """
         resp = self.http.delete(
             f"{DRIVE_API_URL}/{file_id}/permissions/{permission_id}",
+            params=SHARED_DRIVE_PARAMS,
             timeout=30,
         )
         if resp.status_code == 404:
@@ -1783,10 +2273,12 @@ def get_file_response(
     wdir: str | None = None,
     connect: bool = True,
     link: bool = False,
+    service: str = "files",
     **kwargs: Any,
 ) -> Any:
     """Return the hub's response to a request about a Google Workspace
-    file, e.g., ``suffix="/export"``, made of the project's route, which
+    file, e.g., ``suffix="/export"``, or ``service="docs"`` for what only a
+    Google Docs document has, made of the project's route, which
     reaches it through the Google account of whoever linked it to the
     project, or otherwise of the user's own.
 
@@ -1822,13 +2314,13 @@ def get_file_response(
     if project is not None:
         try:
             return request(
-                f"/projects/{project}/google/files/{file_id}{suffix}",
+                f"/projects/{project}/google/{service}/{file_id}{suffix}",
                 **kwargs,
             )
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code not in (403, 404):
                 raise
-    path = f"/user/google/files/{file_id}{suffix}"
+    path = f"/user/google/{service}/{file_id}{suffix}"
     if not connect:
         return link_to_project(request(path, **kwargs))
     try:
@@ -1848,7 +2340,8 @@ def get_file_response(
         webbrowser.open(url)
     except Exception:
         pass
-    deadline = time.monotonic() + 600
+    start = time.monotonic()
+    advised = False
     while True:
         try:
             calkit.hub.get(f"/user/google/files/{file_id}")
@@ -1856,8 +2349,15 @@ def get_file_response(
         except requests.HTTPError as e:
             if e.response is None or e.response.status_code != 404:
                 raise
-        if time.monotonic() > deadline:
-            raise RuntimeError("The file wasn't selected within 10 minutes")
+        elapsed = time.monotonic() - start
+        if elapsed > 600:
+            raise RuntimeError(
+                "Calkit couldn't open the file within 10 minutes. "
+                + BLOCKED_ADVICE
+            )
+        if elapsed > 30 and not advised:
+            typer.echo(f"Calkit still can't open the file. {BLOCKED_ADVICE}")
+            advised = True
         time.sleep(2)
     typer.echo("The file is selected")
     return link_to_project(request(path, **kwargs))
@@ -2019,9 +2519,11 @@ def export_file(
     inputs: list[str] = [],
     edit_time_path: str | None = None,
     components_path: str | None = None,
+    comments: bool = False,
 ) -> None:
     """Export a Google Workspace file of a kind, e.g., 'drawing', to
-    ``outputs``, by extension.
+    ``outputs``, by extension. With ``comments``, a document's are kept in
+    its Markdown.
 
     A presentation has the project's ``figures`` put in it first, and the
     values and tables from its ``inputs`` that it shows, and has figures
@@ -2032,6 +2534,7 @@ def export_file(
     import time
 
     from calkit.cli import raise_error, warn
+    from calkit.presentations import get_names, get_rows, get_text
 
     exports: dict[str, bytes] = {}
     n_requests = 0
@@ -2095,7 +2598,13 @@ def export_file(
         info = ask_hub("get", "", "check when it was last edited")
         for path in outputs:
             typer.echo(f"Exporting {path}")
-            write(path, get_export(posixpath.splitext(path)[1][1:].lower()))
+            content = get_export(posixpath.splitext(path)[1][1:].lower())
+            if comments and path.lower().endswith(".md"):
+                # Google leaves them out of Markdown, but not Word
+                content = add_docx_comments(
+                    content.decode("utf-8"), get_export("docx")
+                ).encode("utf-8")
+            write(path, content)
         write_edit_time(
             edit_time_path or get_edit_time_path(file_id),
             info["modified_time"],
@@ -2106,6 +2615,8 @@ def export_file(
         "modified_time"
     ]
     n_edits = 0
+    # Links name the project, so the presentation keeps its trail back
+    here = get_project_ref()
     for figure, mime_type in zip(figures, figure_mime_types):
         if not os.path.isfile(figure):
             raise_error(f"Figure {figure} does not exist")
@@ -2115,7 +2626,8 @@ def export_file(
             "post",
             "/figures",
             f"put {figure} in the presentation",
-            params={"path": figure},
+            params={"path": figure}
+            | ({} if here is None else {"project": here.uri}),
             files={"file": (posixpath.basename(figure), content, mime_type)},
         )
         n_edits += 1
@@ -2126,36 +2638,64 @@ def export_file(
             )
         else:
             typer.echo(f"Updated {figure} in {resp['replaced']} place(s)")
-    # Values and tables shown in text boxes and tables tagged with them,
-    # e.g., 'calkit:results/wake.json#mean_deficit:.2f'
-    components = ask_hub(
-        "get", "/components", "find what the presentation shows"
+    # Values, tables, and results shown in text boxes and tables whose alt
+    # text titles link to them, e.g.,
+    # 'calkit:results/wake.json?kind=value&key=mean_deficit&format=.2f',
+    # with names looked up here, since the hub doesn't hold the project
+    found = ask_hub(
+        "get",
+        "/components",
+        "find what the presentation shows",
+        params={"kinds": list(get_args(ComponentKind))},
     )
+    names = get_names()
+    local = [] if here is None else [here]
+    components = []
     values: dict[str, str] = {}
     tables: dict[str, list[list[str]]] = {}
     # Only files the project says the presentation shows are read, since
-    # anyone who can edit it can tag a text box with any path
+    # anyone who can edit it can link a text box to any path
     declared = {posixpath.normpath(p) for p in inputs + figures}
-    for c in components:
-        if c["kind"] == "figure" or c["tag"] in values or c["tag"] in tables:
+    for c in found:
+        # A result can be in either, so what the shape has says which it is
+        is_text = c.get("text") is not None
+        shape = (
+            "image"
+            if c["kind"] == "figure"
+            else "text box"
+            if is_text
+            else "table"
+        )
+        where = f"a {shape} linked to '{c['tag']}'"
+        try:
+            component = get_component(c["tag"], names, local)
+        except ValueError as e:
+            warn(f"Left {where} as it is: {e}")
             continue
-        where = f"a {'text box' if c['kind'] == 'value' else 'table'} tagged '{c['tag']}'"
-        if posixpath.normpath(c["path"]) not in declared:
+        if component.rev is not None:
+            typer.echo(f"Left {where} as it is: locked to {component.rev}")
+            continue
+        components.append(dict(c, path=component.path, key=component.key))
+        if c["kind"] == "figure" or c["tag"] in (
+            values if is_text else tables
+        ):
+            continue
+        if posixpath.normpath(component.path) not in declared:
             warn(
-                f"{c['path']} isn't an input of the stage exporting the "
+                f"{component.path} isn't an input of the stage exporting the "
                 f"presentation, which shows it in {where}, so it was left "
                 "as it is; add it to the stage's inputs to fill it in"
             )
             continue
         try:
-            if c["kind"] == "value":
-                values[c["tag"]] = get_value_text(
-                    c["path"], c["key"], c["format"]
-                )
+            if is_text:
+                values[c["tag"]] = get_text(component)
             else:
-                tables[c["tag"]] = get_table_rows(c["path"])
+                tables[c["tag"]] = get_rows(component)
         except KeyError:
-            raise_error(f"{c['path']} has no {c['key']}, shown in {where}")
+            raise_error(
+                f"{component.path} has no {component.key}, shown in {where}"
+            )
         except (OSError, ValueError) as e:
             raise_error(f"Failed to read what's shown in {where}: {e}")
     if values or tables:
@@ -2180,7 +2720,7 @@ def export_file(
             if slide_id in by_id:
                 continue
             # A slide copied, e.g., from a deleted one keeps its notes
-            tag = get_figure_tag(path)
+            tag = get_slide_tag(path)
             tagged = [
                 s["id"]
                 for s in layout["slides"]
@@ -2269,9 +2809,11 @@ def add_project_file(
     figures: list[str],
     presentation_kind: str | None,
     no_commit: bool,
-) -> None:
+    comments: bool = False,
+) -> str:
     """Add a Google Workspace file to the project, with the stage that
-    exports it to ``outputs``, given what the hub said about it.
+    exports it to ``outputs``, given what the hub said about it, and return
+    the stage's name.
     """
     from calkit.cli import raise_error
     from calkit.core import ryaml
@@ -2285,6 +2827,7 @@ def add_project_file(
             stage_name=stage_name,
             figures=figures,
             presentation_kind=presentation_kind,
+            comments=comments,
         )
     except ValueError as e:
         raise_error(str(e))
@@ -2309,6 +2852,7 @@ def add_project_file(
                 f"Add {outputs[0]} from {app}",
             ]
         )
+    return stage_name
 
 
 def import_file(
@@ -2319,11 +2863,15 @@ def import_file(
     figures: list[str] = [],
     presentation_kind: str | None = None,
     no_commit: bool = False,
+    no_run: bool = False,
+    comments: bool = False,
 ) -> None:
     """Add the Google Workspace file of a kind, e.g., 'drawing', at a URL
-    to the project, with the stage that exports it to ``outputs``.
+    to the project, with the stage that exports it to ``outputs``, and run
+    it unless ``no_run``.
     """
-    from calkit.cli import raise_error
+    from calkit.cli import raise_error, warn
+    from calkit.cli.main.core import run
 
     try:
         if get_file_kind(url) != file_kind:
@@ -2336,14 +2884,48 @@ def import_file(
         info = get_file_response("get", file_id)
     except Exception as e:
         raise_error(f"Failed to open the file: {e}")
-    add_project_file(
+    stage_name = add_project_file(
         info,
         outputs=outputs,
         stage_name=stage_name,
         figures=figures,
         presentation_kind=presentation_kind,
         no_commit=no_commit,
+        comments=comments,
     )
+    if no_run:
+        return
+    # What running it changes, to commit unless there were changes there
+    # already, which aren't this import's
+    run_paths = [
+        "calkit.yaml",
+        "dvc.yaml",
+        "dvc.lock",
+        ".calkit/stage-runs.json",
+        get_edit_time_path(file_id),
+        *outputs,
+        *{posixpath.join(posixpath.dirname(o), ".gitignore") for o in outputs},
+    ]
+    commit = not no_commit
+    if commit:
+        repo = calkit.git.get_repo()
+        commit = not repo.git.status("--porcelain", "--", *run_paths)
+    # Alone, since figures put in it may come from stages that take long
+    run(targets=[stage_name], single_item=True)
+    if no_commit:
+        return
+    if not commit:
+        warn("Pipeline files had uncommitted changes, so export not committed")
+        return
+    # DVC keeps the others, e.g., a PDF
+    changed = [
+        p
+        for p in run_paths
+        if os.path.exists(p) and not repo.ignored(os.path.abspath(p))
+    ]
+    repo.git.add(["--", *changed])
+    if repo.git.diff("--staged", "--name-only", "--", *changed):
+        repo.git.commit(["-m", f"Export {outputs[0]}", "--", *changed])
 
 
 def add_slide_figure_from_url(

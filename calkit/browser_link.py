@@ -121,6 +121,19 @@ CONCURRENT_REQUEST_TYPES = (
     "shell.close",
     "shells.list",
 )
+# What's done from the browser without running a command, noted for those who
+# share usage, leaving out what its pages ask for on their own
+COUNTED_REQUESTS = {
+    "draft.open",
+    "draft.run",
+    "project.addCellOutput",
+    "project.addExportStage",
+    "project.moveExternalData",
+    "project.newScript",
+    "project.openInApp",
+    "project.recordOrigin",
+    "shell.open",
+}
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
@@ -1625,6 +1638,7 @@ def get_overleaf_sync_statuses(
     pull: bool = True,
     overleaf_files: dict[str, str] | None = None,
     overleaf_texts: dict[str, str] | None = None,
+    wait: bool = True,
 ) -> list[dict]:
     """What a sync of each folder of a checkout synced with Overleaf would
     do, after pulling from Overleaf, as the hub's status reports it,
@@ -1713,7 +1727,9 @@ def get_overleaf_sync_statuses(
                 pulled = (pull and not fresh) or not os.path.isdir(
                     os.path.join(clone_path, ".git")
                 )
-                with calkit.overleaf.lock(project_id, lambda _: None):
+                with calkit.overleaf.lock(
+                    project_id, lambda _: None, wait=wait
+                ):
                     if (
                         pulled
                         and overleaf_files is not None
@@ -2948,9 +2964,21 @@ def get_stage_status(stale: list, has_run: bool) -> dict:
 def get_printed_numbers(wdir: str) -> list[dict]:
     """Numbers the pipeline's notebooks printed, by notebook and cell, from
     their saved outputs, or the copy the pipeline ran if they're saved
-    without, which a number typed into a document may have been copied from.
+    without, which a number typed into a document may have been copied
+    from, then those they set variables to, which one may repeat.
     """
     import calkit.notebooks
+
+    def read_notebook(path: str) -> dict | None:
+        fpath = os.path.join(wdir, path)
+        try:
+            if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
+                return None
+            with open(fpath, encoding="utf-8") as f:
+                nb = json.load(f)
+        except (OSError, ValueError):
+            return None
+        return nb if isinstance(nb, dict) else None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     stages = (ck_info.get("pipeline") or {}).get("stages") or {}
@@ -2968,25 +2996,23 @@ def get_printed_numbers(wdir: str) -> list[dict]:
         executed = calkit.notebooks.get_executed_notebook_path(
             stage["notebook_path"], "notebook"
         )
+        where = {"notebook": notebook, "stage": name}
         for path in (
             notebook,
             os.path.join(stage.get("wdir") or "", executed),
         ):
-            fpath = os.path.join(wdir, path)
-            try:
-                if os.path.getsize(fpath) > MAX_VALUE_FILE_BYTES * 5:
-                    continue
-                with open(fpath, encoding="utf-8") as f:
-                    printed = calkit.notebooks.find_printed_numbers(
-                        json.load(f)
-                    )
-            except (OSError, ValueError):
-                continue
+            printed = calkit.notebooks.find_printed_numbers(
+                read_notebook(path) or {}
+            )
             if printed:
-                found += [
-                    {"notebook": notebook, "stage": name} | p for p in printed
-                ]
+                found += [where | p for p in printed]
                 break
+        found += [
+            where | a
+            for a in calkit.notebooks.find_assigned_numbers(
+                read_notebook(notebook) or {}
+            )
+        ]
     return found
 
 
@@ -3401,7 +3427,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     named; otherwise it's a manual step. Without ``save`` set false, it's
     added; with it, only shown. A file the stage needs that isn't in Git
     yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git.
+    if it's too big for Git or a kind DVC stores, e.g., a slide deck.
     """
     import subprocess
 
@@ -3409,6 +3435,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     import calkit.git
     import calkit.pipeline
     import calkit.provenance
+    from calkit.core import DVC_EXTENSIONS
 
     source = get_project_path(wdir, msg.get("source"), "source")
     output = get_project_path(wdir, msg.get("output"), "output")
@@ -3465,6 +3492,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         stage["environment"] = env_name
         if env is not None:
             ck_info.setdefault("environments", {})[env_name] = env
+        exporter = calkit.export.get_slide_exporter(env_name, ck_info=ck_info)[
+            0
+        ]
     created = [path for path, by_me in files if by_me]
     if created:
         # Whoever commits here, as Git knows them
@@ -3491,24 +3521,26 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         if not repo.git.ls_files("--", path).strip()
         and not is_dvc_tracked(wdir, path)
     ]
-    too_big = [
+    # Stored as 'calkit add' would, e.g., an Office file with DVC
+    to_dvc = [
         path
         for path in untracked
         if os.path.getsize(os.path.join(wdir, path)) > FILE_GIT_MAX_BYTES
+        or os.path.splitext(path)[1].lower() in DVC_EXTENSIONS
     ]
     # Elsewhere, e.g., in CI, the stage couldn't read a file Git leaves out
     for path in untracked:
-        if path not in too_big and repo.ignored(path):
+        if path not in to_dvc and repo.ignored(path):
             raise ValueError(
                 f"'{path}' is ignored by Git, so the stage couldn't run "
                 "anywhere else; stop ignoring it first"
             )
 
     def write() -> list[str]:
-        # Too big for Git, so stored with DVC, as the hub stores an upload;
+        # Stored with DVC, as the hub stores an upload;
         # in its own process, since DVC prints, and this one's output is
         # the extension's
-        for path in too_big:
+        for path in to_dvc:
             res = subprocess.run(
                 calkit.get_calkit_cmd() + ["dvc", "add", path],
                 cwd=wdir,
@@ -3520,7 +3552,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
                     f"DVC couldn't store {path}: "
                     + (res.stderr or res.stdout).strip()
                 )
-        return [path + ".dvc" for path in too_big]
+        return [path + ".dvc" for path in to_dvc]
 
     commit_change(
         wdir,
@@ -3528,9 +3560,14 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         write,
         f"Export {output} from {source}"
         + (f" with {exporter.app}" if exporter else " manually"),
-        also_commit=[p for p in untracked if p not in too_big],
+        also_commit=[p for p in untracked if p not in to_dvc],
     )
-    return out | {"name": stage_name, "stage": stage, "saved": True}
+    return out | {
+        "name": stage_name,
+        "stage": stage,
+        "exported_by": exporter.app if exporter else None,
+        "saved": True,
+    }
 
 
 def get_pipeline(wdir: str) -> dict:
@@ -3543,6 +3580,11 @@ def get_pipeline(wdir: str) -> dict:
     """
     import calkit.dvc
     import calkit.pipeline
+
+    def detects_inputs(name: str) -> bool:
+        # The stage compiling made to detect a stage's inputs
+        parsed = calkit.pipeline.parse_generated_stage_name(name)
+        return parsed is not None and parsed[1] is None
 
     ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
     ck_stages = list((ck_info.get("pipeline") or {}).get("stages") or {})
@@ -3564,9 +3606,15 @@ def get_pipeline(wdir: str) -> dict:
     finally:
         os.chdir(prev_wdir)
     stage_statuses = {}
-    # One run per iteration is recorded as 'name@item', so each is counted
-    # toward its stage
-    locked_bases = {n.split("@")[0] for n in lock_stages}
+    # Stale stages are as shown, with an item as 'name@item', so each is
+    # counted toward its stage, and one detecting a stage's inputs is
+    # folded into it or its items already
+    ran = {
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in lock_stages
+        if not detects_inputs(n)
+    }
+    locked_bases = {n.split("@")[0] for n in ran}
     for name in ck_stages:
         stale = [
             s
@@ -3576,18 +3624,31 @@ def get_pipeline(wdir: str) -> dict:
         stage_statuses[name] = get_stage_status(
             stale, has_run=name in locked_bases
         )
-    # Keyed as the hub keys them, i.e., by each current entry in dvc.lock,
-    # with stages never run under their own names
+    # Keyed as shown, i.e., by each current entry in dvc.lock, with an
+    # item's own stage as the item, and stages never run under their own
+    # names
     live_lock_stages = calkit.pipeline.get_live_lock_stages(
         lock_stages,
         {n: s for n, s in dvc_stages.items() if isinstance(s, dict)},
     )
-    lock_stage_statuses = {
-        name: get_stage_status([], has_run=False)
-        for name in dvc_stages
-        if not name.startswith("_") and name not in locked_bases
-    }
-    for name in live_lock_stages:
+    lock_stage_statuses = {}
+    for name in dvc_stages:
+        shown_name = calkit.pipeline.get_shown_stage_name(name)
+        if (
+            not name.startswith("_")
+            and not detects_inputs(name)
+            and shown_name not in ran
+            and shown_name not in locked_bases
+        ):
+            lock_stage_statuses[shown_name] = get_stage_status(
+                [], has_run=False
+            )
+    shown_live = [
+        calkit.pipeline.get_shown_stage_name(n)
+        for n in live_lock_stages
+        if not detects_inputs(n)
+    ]
+    for name in shown_live:
         stale_stage = status.stale_stages.get(name)
         lock_stage_statuses[name] = get_stage_status(
             [stale_stage] if stale_stage is not None else [], has_run=True
@@ -3597,7 +3658,7 @@ def get_pipeline(wdir: str) -> dict:
         "stage_statuses": stage_statuses,
         "lock_stage_statuses": lock_stage_statuses,
         "frozen": sorted(
-            n for n in live_lock_stages if n.split("@")[0] in frozen_bases
+            n for n in shown_live if n.split("@")[0] in frozen_bases
         ),
         "status": "stale" if status.is_stale else "up-to-date",
         "error": "; ".join(status.errors) or None,
@@ -3834,11 +3895,20 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
         import calkit.pipeline  # noqa: F401
 
     def answer(msg: dict) -> None:
-        if msg.get("type") in CONCURRENT_REQUEST_TYPES:
+        kind = msg.get("type")
+        started = time.monotonic()
+        if kind in CONCURRENT_REQUEST_TYPES:
             reply = get_reply(msg)
         else:
             with turn_lock:
                 reply = get_reply(msg)
+        if kind in COUNTED_REQUESTS:
+            calkit.usage.record(
+                f"browser-link {kind}",
+                outcome="ok" if reply.get("ok") else "error",
+                seconds=time.monotonic() - started,
+                source="browser",
+            )
         with write_lock:
             try:
                 write_message(stdout, reply)
@@ -4310,6 +4380,9 @@ def main() -> None:
     browser, which names the extension connecting.
     """
     if sys.argv[1:2] == ["job"]:
+        # Not set while answering the browser, since an editor opened then
+        # would pass it on to its terminals
+        os.environ[calkit.usage.CLIENT_ENV_VAR] = "browser"
         run_job(sys.argv[2])
         return
     if sys.argv[1:2] == ["shell"]:

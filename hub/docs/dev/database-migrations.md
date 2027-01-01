@@ -19,3 +19,17 @@ To run the script and apply the changes, execute:
 ```sh
 docker compose exec backend alembic upgrade head
 ```
+
+<!-- TODO: needs human review -->
+
+Keep one migration per PR, amending it as the PR changes.
+A dev database that already ran the earlier version won't run it again,
+so roll it back and apply the new one with:
+
+```sh
+make redo-db-migration
+```
+
+This loses what the migration added, e.g., rows in its new tables.
+It runs the amended `downgrade`, so that has to work on what the earlier
+`upgrade` made.

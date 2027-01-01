@@ -22,7 +22,9 @@ jobs:
         || steps.docs.outputs.checked == 'true' }}
       jlab: ${{ steps.filter.outputs.jlab }}
       vscode: ${{ steps.filter.outputs.vscode }}
-      browser: ${{ steps.filter.outputs.browser }}
+      browser: >-
+        ${{ steps.filter.outputs.browser == 'true'
+        || steps.docs.outputs.shared == 'true' }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -94,6 +96,9 @@ jobs:
               - "docs/schemas/calkit.json"
               - "docs/pipeline/index.md"
               - "docs/environments.md"
+            # Cases the browser extension's tests read too
+            shared:
+              - "test/typed-numbers.json"
 
   main:
     needs: changes
@@ -139,7 +144,7 @@ jobs:
           auto-activate-base: true
           conda-remove-defaults: true
       - name: Setup Pixi
-        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           run-install: false
       - name: Install Juliaup
@@ -178,16 +183,18 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: Setup R
-        uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2
+        uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           r-version: latest
-      # For exporting slides, with fonts metric-compatible with Office's
-      - name: Install LibreOffice Impress
+      # For exporting slides, with fonts metric-compatible with Office's, and
+      # LaTeX documents to Word, whose equations need Math
+      - name: Install LibreOffice
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
-            libreoffice-impress fonts-crosextra-carlito fonts-crosextra-caladea
+            libreoffice-impress libreoffice-writer libreoffice-math \
+            fonts-crosextra-carlito fonts-crosextra-caladea
       # Like the run action, so checks get a build's digest without a push
       - name: Switch Docker to the containerd image store
         if: runner.os == 'Linux'

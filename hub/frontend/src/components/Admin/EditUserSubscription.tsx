@@ -179,6 +179,7 @@ const EditUserSubscription = ({
           </FormControl>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={onCancel}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -187,7 +188,6 @@ const EditUserSubscription = ({
           >
             Save
           </Button>
-          <Button onClick={onCancel}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

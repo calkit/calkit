@@ -83,6 +83,19 @@ class OptionalValueCommand(TyperCommand):
         return super().parse_args(ctx, new_args)
 
 
+def complete_environment_names(incomplete: str) -> list[str]:
+    """Return environment names for shell tab-completion."""
+    try:
+        import ruamel.yaml
+
+        with open("calkit.yaml", encoding="utf-8") as f:
+            info = ruamel.yaml.YAML().load(f) or {}
+        names = list(info.get("environments") or {})
+    except Exception:
+        return []
+    return [n for n in names if n.startswith(incomplete)]
+
+
 def complete_stage_names(incomplete: str) -> list[str]:
     """Return pipeline stage names for shell tab-completion."""
     if not os.path.isfile("calkit.yaml"):
@@ -112,6 +125,18 @@ def complete_stage_names(incomplete: str) -> list[str]:
         return [name for name in candidates if name.startswith(incomplete)]
     except Exception:
         return []
+
+
+def load_dotenv(verbose: bool = False) -> None:
+    """Load the project's ``.env``, unless ``CALKIT_NO_DOTENV`` is set,
+    e.g., by the hub, which runs the CLI in checkouts written by anyone who
+    can push to them.
+    """
+    import dotenv
+
+    if os.getenv("CALKIT_NO_DOTENV"):
+        return
+    dotenv.load_dotenv(dotenv_path=".env", verbose=verbose)
 
 
 def print_sep(name: str):

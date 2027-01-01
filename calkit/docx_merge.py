@@ -563,6 +563,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             highlight=root_c.highlight,
             highlight_occ=root_c.highlight_occ,
             resolved=root_c.done,
+            assignee=root_c.assignee,
         )
         blk = None
         path, lineno = "", 0
@@ -613,12 +614,13 @@ def _comment_item(
     if key in dismissed:
         item.status = "dismissed"
         return item
-    existing = _existing_thread(plan.files[blk.path], tc)
+    existing = _existing_thread(plan.files[blk.path], tc, blk.path)
     if existing is None:
         item.status = "new"
     elif (
         existing.messages() == tc.messages()
         and existing.resolved == tc.resolved
+        and tc.assignee in (None, existing.assignee)
     ):
         item.status = "unchanged"
     else:
@@ -627,12 +629,12 @@ def _comment_item(
 
 
 def _existing_thread(
-    content: list[str], tc: calkit.latex.TexComment
+    content: list[str], tc: calkit.latex.TexComment, path: str
 ) -> calkit.latex.TexComment | None:
     return next(
         (
             e
-            for e in calkit.latex.parse_comments(content)
+            for e in calkit.latex.parse_comments(content, path)
             if e.author == tc.author and e.text == tc.text
         ),
         None,
@@ -735,8 +737,9 @@ def apply(
     ):
         content = files[blk.path]
         at = blk.lineno
-        existing = _existing_thread(content, tc)
+        existing = _existing_thread(content, tc, blk.path)
         if existing is not None:
+            tc.assignee = tc.assignee or existing.assignee
             # Word can't carry these, so they come from the source
             tc.id, tc.issue, tc.attrs = (
                 existing.id,

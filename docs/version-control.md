@@ -185,26 +185,46 @@ Options:
 
 ### `sync`
 
-`calkit sync` is a group of commands for syncing with different systems.
-The available targets are:
+<!-- TODO: needs human review -->
+
+`calkit sync` makes the project the same everywhere it can be edited:
+on Git and DVC remotes, in [Google Docs](google-workspace.md#editing-a-document-in-the-project-too),
+and on [Overleaf](overleaf.md).
+It:
+
+1. Commits edits to files synced with Google Docs.
+2. Pulls from Git and DVC.
+3. Merges in edits made in Google Docs and on Overleaf,
+   and sends them the project's.
+4. Pushes to Git and DVC.
+
+What isn't set up is skipped.
+It doesn't update results,
+so a document that shows out-of-date ones isn't sent.
+A paper changed on Overleaf is rebuilt, though, so its PDF matches.
+[Imports](provenance.md) aren't updated either;
+they only change when asked to, with `calkit sync import`.
+
+To only sync one file or folder, give its path:
+
+```sh
+calkit sync docs/methods.md
+```
+
+To see which synced documents and folders have edits first:
+
+```sh
+calkit status -c syncs
+```
+
+`calkit status` shows this too, but only checks for new edits on Google Docs
+and Overleaf every five minutes.
+
+One system can also be synced on its own:
 
 - `calkit sync git`: sync files stored in Git by pulling and then pushing.
 - `calkit sync dvc`: sync files stored in DVC by pulling and then pushing.
 - `calkit sync overleaf`: sync folders linked to Overleaf projects.
-- `calkit sync all`: sync all registered systems,
-  reporting any that are not set up.
-
-For example, to sync the Git repository only:
-
-```sh
-calkit sync git
-```
-
-To sync every configured system at once:
-
-```sh
-calkit sync all
-```
 
 ### `add`
 
@@ -241,6 +261,54 @@ Options:
   Only compatible when adding one path.
 - `--push`: Push to the Git or DVC remote after committing.
 
+<!-- TODO: needs human review -->
+
+### `rename path`
+
+`calkit rename path`, or `calkit mv` for short,
+moves or renames a file or folder,
+along with everything in the project that refers to it.
+It's moved with Git or DVC if either tracks it,
+and its paths are updated in `calkit.yaml`,
+e.g., in stages' scripts, inputs, and outputs,
+figures, datasets, publications, and the showcase,
+and in the LaTeX documents stages build,
+e.g., in `\ckfigure`, `\ckvalue`, `\includegraphics`, and `\input`.
+For example, to rename a paper:
+
+```sh
+calkit mv paper/paper.tex paper/main.tex
+```
+
+This also moves `paper/paper.pdf` to `paper/main.pdf`,
+since that's where the paper is built now.
+The changes are committed, unless `--no-commit` is passed.
+
+Code that refers to it isn't changed,
+e.g., a script that reads it, or a stage's command,
+so Calkit says where it found the path, to check by hand,
+as it does for other files that mention it, e.g., docs.
+A stage's own outputs are written by its code,
+so moving one takes `--force`,
+and changing the code to write it where it's moved.
+
+Stages that use what moved run again the next time the pipeline runs.
+
+A [subproject](subprojects.md#renaming-a-subproject) is renamed by moving
+its folder, or with `calkit rename subproject`.
+
+Options:
+
+- `--dry-run`: Show what would change without changing anything.
+- `--force`, `-f`: Move it even if a stage writes it; its code must be
+  changed by hand.
+- `--no-commit`: Don't commit the changes.
+
+Stages and environments can be renamed too,
+with `calkit rename stage` and `calkit rename environment`;
+see [Renaming a stage](pipeline/index.md#renaming-a-stage)
+and [Renaming an environment](environments.md#renaming-an-environment).
+
 ## Merging branches
 
 Calkit keeps a record of each pipeline stage's last run,
@@ -274,6 +342,13 @@ If a stage's inputs changed on both sides,
 e.g., you both edited its script,
 the merged inputs match neither run,
 so it will rerun either way.
+
+<!-- TODO: needs human review -->
+
+For a stage that [detects its inputs](pipeline/index.md#detecting-inputs),
+what it found isn't asked about or left in conflict:
+if it changed on both sides,
+the next `calkit run` detects again from the merged files.
 
 Choices can also be given up front:
 

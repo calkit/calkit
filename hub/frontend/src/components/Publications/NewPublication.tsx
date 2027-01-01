@@ -319,6 +319,7 @@ const NewPublication = ({ isOpen, onClose, variant }: NewPublicationProps) => {
             )}
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -326,7 +327,6 @@ const NewPublication = ({ isOpen, onClose, variant }: NewPublicationProps) => {
             >
               Save
             </Button>
-            <Button onClick={onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

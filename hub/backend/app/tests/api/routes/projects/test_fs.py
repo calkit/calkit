@@ -22,6 +22,7 @@ def _fake_project() -> SimpleNamespace:
         dvc_storage=None,
         dvc_storage_id=None,
         storage_history=[],
+        superproject_id=None,
     )
     project.root = project
     return project

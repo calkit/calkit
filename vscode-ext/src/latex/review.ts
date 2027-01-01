@@ -87,7 +87,7 @@ export class PdfReviewProvider implements vscode.CustomReadonlyEditorProvider {
   ) {
     // Comments are in the source, so any change to it can change them
     const texWatcher = vscode.workspace.createFileSystemWatcher(
-      "**/*.{tex,md,markdown}",
+      "**/*.{tex,typ,md,markdown}",
     );
     let debounce: ReturnType<typeof setTimeout> | undefined;
     const refresh = (): void => {
@@ -183,9 +183,9 @@ export class PdfReviewProvider implements vscode.CustomReadonlyEditorProvider {
       const stem = v.pdf.replace(/\.pdf$/i, "");
       v.tex =
         documentStageSource(this.deps.getStages(v.pdf), v.pdf) ??
-        (fs.existsSync(path.join(this.root(), `${stem}.tex`))
-          ? `${stem}.tex`
-          : undefined);
+        [`${stem}.tex`, `${stem}.typ`].find((f) =>
+          fs.existsSync(path.join(this.root(), f)),
+        );
     }
     return v.tex;
   }
@@ -417,7 +417,8 @@ export class PdfReviewProvider implements vscode.CustomReadonlyEditorProvider {
     const views: ThreadView[] = threads.map((t) => {
       const key = t.id ?? `${t.path}:${t.line}`;
       const tag = s ? synctexTag(s, t.path) : undefined;
-      if (!s || tag === undefined || t.review) {
+      // A detached thread isn't about what's below it, so it has no place
+      if (!s || tag === undefined || t.review || t.highlight?.detached) {
         return { ...t, key };
       }
       const { toBefore } = this.lines(v, t.path);
@@ -1171,7 +1172,7 @@ async function draw() {
     pin.textContent = t.review ? String(t.number ?? t.id) : String(t.messages.length);
     pin.title = (t.review ? (t.section ? t.section + " " : "") + (t.number ?? t.id) + ": " : t.messages[0]?.author + ": ") +
       t.messages[0]?.text;
-    if (t.highlight) {
+    if (t.highlight && !t.highlight.detached) {
       const last = t.end ?? t.start;
       const found = await occurrences(t.highlight.text, t.start, {
         page: last.page, y: last.y + last.height,
@@ -1231,7 +1232,7 @@ function renderPanel() {
       '<div class="meta">' + (t.resolved ? '<span class="badge">Resolved</span>' : "") +
       (t.issue ? '<a data-act="issue" title="' + esc(t.issue) + '">Issue</a>' : "") +
       (!t.unplaced ? "" : '<span title="Its paragraph was not found in the PDF">Not placed</span>') + "</div>" +
-      (t.highlight ? '<div class="quote">' + esc(t.highlight.text) + "</div>" : "") + msgs +
+      (t.highlight?.text ? '<div class="quote">' + esc(t.highlight.text) + (t.highlight.detached ? " (removed)" : "") + "</div>" : "") + msgs +
       '<div class="actions"><textarea placeholder="Reply"></textarea>' +
       '<button class="primary" data-act="reply">Reply</button>' +
       '<button data-act="resolve">' + (t.resolved ? "Reopen" : "Resolve") + "</button>" +

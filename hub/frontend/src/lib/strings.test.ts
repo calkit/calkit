@@ -37,6 +37,11 @@ describe("trimForSave", () => {
     )
     // With no original, everything is trimmed as before
     expect(trimForSave("one  \ntwo  \n")).toBe("one\ntwo\n")
+    // Markdown keeps a new hard break, but not stray spaces or tabs
+    const md = { markdown: true }
+    expect(trimForSave("one  \ntwo \nthree\t\n  \n", "", md)).toBe(
+      "one  \ntwo\nthree\n",
+    )
   })
 })
 
@@ -75,6 +80,16 @@ describe("removeLeadingHeading", () => {
     expect(removeLeadingHeading(centered)).toBe(centered)
     expect(removeLeadingHeading("Body only")).toBe("Body only")
     expect(removeLeadingHeading("")).toBe("")
+    // One under blank lines or HTML comments, which don't show, goes too
+    expect(
+      removeLeadingHeading("<!-- TODO: review -->\n\n# Project\n\nBody"),
+    ).toBe("<!-- TODO: review -->\n\n\nBody")
+    expect(removeLeadingHeading("\n<!--\nnote\n-->\nProject\n===\nBody")).toBe(
+      "\n<!--\nnote\n-->\nBody",
+    )
+    // But not one after anything that shows
+    const shown = "<!-- a --> Intro\n# Project"
+    expect(removeLeadingHeading(shown)).toBe(shown)
   })
 
   it("recognizes every leading H1 form", () => {

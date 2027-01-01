@@ -36,8 +36,9 @@ The hub's `/terms` page, which everyone agrees to when signing in,
 shows the terms for calkit.io, which don't apply to your instance.
 Replace them in
 [`hub/frontend/src/content/terms.md`](https://github.com/calkit/calkit/blob/main/hub/frontend/src/content/terms.md),
-and the privacy policy it links to, `privacyPolicyUrl` in
-`hub/frontend/src/lib/analytics.ts`.
+and the privacy policy it links to, the hub's `/privacy` page, in
+`hub/frontend/src/content/privacy.md`, removing the `calkit include`
+comments there so it's no longer filled from Calkit's own policy.
 
 ## The GitHub App
 
@@ -58,7 +59,7 @@ Grant these permissions:
 | Repository: Administration | Read & write | Creating project repos, and adding and removing collaborators  |
 | Repository: Contents       | Read & write | Reading and writing project files, branches, commits, releases |
 | Repository: Issues         | Read & write | Project discussions, which are kept as issues and comments     |
-| Repository: Pull requests  | Read-only    | Showing the state of a project's pull requests                 |
+| Repository: Pull requests  | Read & write | Showing project pull requests, and submitting editor sessions  |
 | Repository: Packages       | Read & write | Pushing and pulling Docker environment images to GHCR          |
 | Organization: Members      | Read-only    | Checking which orgs a user belongs to                          |
 | Account: Email addresses   | Read-only    | Matching a GitHub account to a hub user                        |

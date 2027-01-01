@@ -21,7 +21,7 @@ from typing_extensions import Annotated
 
 import calkit
 import calkit.latex
-from calkit.cli import raise_error, warn
+from calkit.cli import load_dotenv, raise_error, warn
 
 latex_app = typer.Typer(no_args_is_help=True)
 
@@ -88,13 +88,6 @@ def from_json(
     import arithmetic_eval
     import json2latex
 
-    def tokens_from_format_string(fmt: str):
-        return [
-            field.strip()
-            for _, field, _, _ in string.Formatter().parse(fmt)
-            if field
-        ]
-
     # Validate some stuff
     if fmt_json is not None:
         try:
@@ -150,16 +143,50 @@ def from_json(
     for tex_var_name, fmt_string in fmt_dict.items():
         fmt_string = str(fmt_string)
         data_for_formatting = deepcopy(data)
-        # Do any relevant evals and add them to the data for formatting
-        tokens = tokens_from_format_string(fmt_string)
-        for t in tokens:
+        # Evaluate fields separately so dots in expressions aren't parsed as
+        # attribute access by str.format.
+        format_parts = []
+        tokens_with_none_values = []
+        for i, (literal, field, format_spec, conversion) in enumerate(
+            string.Formatter().parse(fmt_string)
+        ):
+            format_parts.append(literal.replace("{", "{{").replace("}", "}}"))
+            if field is None:
+                continue
+            token = field.strip()
             try:
-                data_for_formatting[t] = arithmetic_eval.evaluate(t, data)
+                value = arithmetic_eval.evaluate(token, data)
+                data_for_formatting[f"_calkit_format_{i}"] = value
+                if value is None:
+                    tokens_with_none_values.append(token)
             except Exception:
                 raise_error(
-                    f"Error evaluating expression '{t}' for formatting"
+                    f"Error evaluating expression '{token}' for formatting"
                 )
-        formatted[tex_var_name] = fmt_string.format(**data_for_formatting)
+            field_string = f"_calkit_format_{i}"
+            if conversion is not None:
+                field_string += f"!{conversion}"
+            if format_spec:
+                field_string += f":{format_spec}"
+            format_parts.append(f"{{{field_string}}}")
+        try:
+            formatted[tex_var_name] = "".join(format_parts).format(
+                **data_for_formatting
+            )
+        except TypeError as e:
+            none_msg = (
+                "unsupported format string passed to NoneType.__format__"
+            )
+            if none_msg in str(e):
+                if tokens_with_none_values:
+                    raise_error(
+                        f"Expression(s) '{tokens_with_none_values}' for formatting is None."
+                        " Check for a null value in the input json file."
+                    )
+                else:
+                    raise e
+            else:
+                raise e
     for out_path in output_fpaths:
         # If no command is provided, use the output file name without extension
         if command_name is None:
@@ -278,8 +305,9 @@ def from_markdown(
 ) -> None:
     """Build a Markdown file into a PDF with pandoc and LaTeX.
 
-    Value markers are filled from their results files, which keeps the
-    Markdown itself current too, and each value links to the question on
+    Includes are filled from the files they name and value markers from
+    their results files, which keeps the Markdown itself current too, and
+    each value links to the question on
     the project's hub whose evidence cites it. The template gets the Calkit
     version and the project's URL as the ``calkit-version``,
     ``project-url``, and ``project`` variables.
@@ -335,6 +363,10 @@ def from_markdown(
             subprocess.check_call(cmd)
         except subprocess.CalledProcessError:
             raise_error(f"Pandoc failed to convert {md_path}")
+        with open(tex_path, encoding="utf-8") as f:
+            tex = f.read()
+        with open(tex_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(calkit.markdown.declare_unicode(tex))
 
     for output in outputs:
         if not output.endswith((".pdf", ".tex")):
@@ -356,14 +388,12 @@ def from_markdown(
     with open(md_path, encoding="utf-8") as f:
         text = f.read()
     try:
-        text, changed = calkit.markdown.set_values(
-            text, md_path, results=results
-        )
+        new_text = calkit.markdown.fill(text, md_path, results=results)
     except calkit.markdown.MarkdownParseError as e:
         raise_error(str(e))
-    if changed:
-        with open(md_path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
+    if new_text != text:
+        calkit.markdown.write_filled(new_text, md_path)
+    text = new_text
     for output in outputs:
         if output.endswith(".tex"):
             to_latex(output)
@@ -461,8 +491,6 @@ def _get_texlive_env(
     variables are set first, since a switch can pick by them, and a
     switch's machine lock is checked.
     """
-    import dotenv
-
     from calkit.environments import SWITCH_KIND, get_env
     from calkit.environments import texlive as env_texlive
 
@@ -474,7 +502,7 @@ def _get_texlive_env(
             dict(env_texlive.DEFAULT_ENVIRONMENT),
         )
     ck_info = calkit.load_calkit_info()
-    dotenv.load_dotenv(dotenv_path=".env")
+    load_dotenv()
     calkit.set_env_vars(ck_info=ck_info)
     texlive_env = env_texlive.get_selected_env(environment)
     envs = ck_info.get("environments", {})
@@ -4119,7 +4147,7 @@ def to_docx(
     threads, anchors, highlights, resolved = [], [], [], []
     for path in sorted({ln.path for ln in lines}):
         file_lines = Path(path).read_text(encoding="utf-8").split("\n")
-        for tc in calkit.latex.parse_comments(file_lines):
+        for tc in calkit.latex.parse_comments(file_lines, path):
             after = tc.lineno + tc.nlines
             blk = next(
                 (b for b in blks if b.path == path and b.lineno >= after), None
@@ -4128,7 +4156,9 @@ def to_docx(
                 threads.append(tc.messages())
                 anchors.append(para_for_block[id(blk)])
                 highlights.append(
-                    (tc.highlight, tc.highlight_occ) if tc.highlight else None
+                    (tc.highlight, tc.highlight_occ)
+                    if tc.highlight and not tc.detached
+                    else None
                 )
                 resolved.append(tc.resolved)
     doc.add_comments(threads, anchors, highlights, resolved)
@@ -4312,7 +4342,7 @@ comments_app = typer.Typer(no_args_is_help=True)
 latex_app.add_typer(
     comments_app,
     name="comments",
-    help="Work with review comments in LaTeX or Markdown source.",
+    help="Work with review comments in LaTeX, Typst, or Markdown source.",
     hidden=True,
 )
 
@@ -4362,7 +4392,7 @@ def edit_comment(
     if not os.path.isfile(path):
         raise_error(f"{path} does not exist")
     lines = Path(path).read_text(encoding="utf-8").split("\n")
-    tc = calkit.latex.find_comment(lines, id=id, lineno=line)
+    tc = calkit.latex.find_comment(lines, id=id, lineno=line, path=path)
     if tc is None:
         raise_error(f"No comment thread in {path} at {id or line}")
     if edit is None:

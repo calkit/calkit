@@ -190,18 +190,13 @@ def test_review_round_trip(
         # The bytes are fetched from storage when the checkout lacks them
         os.remove(wdir / "reviews/PI-comments.docx")
         md5 = next(iter(stored))
-        with (
-            patch(
-                "app.api.routes.projects.reviews.get_object_fs",
-                return_value=SimpleNamespace(
-                    open=lambda fpath, mode: open(tmp_path / "blob", mode)
-                ),
+        with patch(
+            "app.api.routes.projects.reviews.app.projects.find_out_object",
+            return_value=(
+                SimpleNamespace(fs=SimpleNamespace(open=open)),
+                str(tmp_path / "blob"),
             ),
-            patch(
-                "app.api.routes.projects.reviews.get_data_fpath_for_md5",
-                return_value=str(tmp_path / "blob"),
-            ),
-        ):
+        ) as find_out_object:
             (tmp_path / "blob").write_bytes(stored[md5])
             resp = client.get(
                 f"{URL}/reviews/PI-comments.docx",
@@ -209,6 +204,9 @@ def test_review_round_trip(
             )
             assert resp.status_code == 200, resp.text
             assert (wdir / "reviews/PI-comments.docx").read_bytes() == data
+            # Looked up as the person asking, by the pointer's hash
+            assert find_out_object.call_args.args[1]["md5"] == md5
+            assert find_out_object.call_args.kwargs["current_user"].id
 
 
 def test_review_paths_are_checked(

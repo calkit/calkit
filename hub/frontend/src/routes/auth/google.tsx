@@ -9,7 +9,11 @@ import { UsersService } from "../../client"
 import useAuth, { isLoggedIn } from "../../hooks/useAuth"
 import useCustomToast from "../../hooks/useCustomToast"
 import { handleError } from "../../lib/errors"
-import { consumeGoogleOAuthState, getGoogleRedirectUri } from "../../lib/google"
+import {
+  consumeGoogleFileToSelect,
+  consumeGoogleOAuthState,
+  getGoogleRedirectUri,
+} from "../../lib/google"
 
 const authParamsSchema = z.object({
   code: z.string(),
@@ -40,12 +44,38 @@ function GoogleAuth() {
           redirect_uri: getGoogleRedirectUri(),
         },
       }).then((response) => response.data),
-    onSuccess: () => {
-      showToast("Success!", "Google account connected successfully.", "success")
+    onSuccess: async () => {
+      let fileId = consumeGoogleFileToSelect()
+      let driveMissing = false
+      // Someone can sign in without giving Calkit access to Google Drive,
+      // and shouldn't be sent straight back to Google to select a file
+      if (fileId) {
+        const connected = await UsersService.getUserConnectedAccounts()
+          .then((response) => response.data.google)
+          .catch(() => false)
+        if (!connected) fileId = undefined
+        driveMissing = !connected
+      }
+      if (driveMissing) {
+        showToast(
+          "Can't open Google Drive",
+          "Connect Google again, and allow Calkit to access files in Google Drive.",
+          "error",
+        )
+      } else {
+        showToast(
+          "Success!",
+          "Google account connected successfully.",
+          "success",
+        )
+      }
       queryClient.invalidateQueries({
         queryKey: ["user", "connected-accounts"],
       })
-      navigate({ to: "/settings", search: { tab: "connected-accounts" } })
+      navigate({
+        to: "/settings",
+        search: { tab: "connected-accounts", select_google: fileId },
+      })
     },
     onError: (err: AxiosError) => {
       handleError(err, showToast)

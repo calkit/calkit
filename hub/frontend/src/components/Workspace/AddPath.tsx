@@ -115,6 +115,7 @@ const AddPath = ({ path, request, onDone }: AddPathProps) => {
             </Flex>
           </ModalBody>
           <ModalFooter gap={3}>
+            <Button onClick={modalDisclosure.onClose}>Cancel</Button>
             <Button
               variant="primary"
               type="submit"
@@ -122,7 +123,6 @@ const AddPath = ({ path, request, onDone }: AddPathProps) => {
             >
               Save
             </Button>
-            <Button onClick={modalDisclosure.onClose}>Cancel</Button>
           </ModalFooter>
         </ModalContent>
       </Modal>

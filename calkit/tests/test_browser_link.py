@@ -1299,6 +1299,28 @@ def test_get_pipeline(tmp_path):
     assert status["make-a"]["status"] == "stale"
     assert status["make-a"]["modified_command"]
     assert status["make-b"]["status"] == "up-to-date"
+    # A stage detecting its inputs is stale when detecting them is, and the
+    # stage detecting them isn't listed
+    (project / "helper.py").write_text("VALUE = 1\n")
+    (project / "use.py").write_text("import helper\n")
+    stages["use"] = {
+        "kind": "python-script",
+        "script_path": "use.py",
+        "environment": "_system",
+        "detect_inputs": True,
+        "iterate_over": [{"arg_name": "n", "values": ["x"]}],
+    }
+    with open(project / "calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"pipeline": {"stages": stages}}, f)
+    subprocess.check_call(["calkit", "run"], cwd=project)
+    (project / "helper.py").write_text("VALUE = 2\n")
+    res = get_pipeline(str(project))
+    assert res["stage_statuses"]["use"]["status"] == "stale"
+    assert "helper.py" in res["stage_statuses"]["use"]["modified_inputs"]
+    assert res["lock_stage_statuses"]["use@x"]["status"] == "stale"
+    assert not any(
+        "/" in name or "[" in name for name in res["lock_stage_statuses"]
+    )
 
 
 def test_get_provenance(tmp_path, monkeypatch):
@@ -1744,11 +1766,17 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     # The same figure can't be exported twice
     with pytest.raises(ValueError, match="is made by stage 'export-setup'"):
         add_export_stage(str(project), msg)
-    # Slides export with what's installed here, e.g., LibreOffice
+    # Slides export with what's installed here, PowerPoint over
+    # LibreOffice, which is the app the stage and its commit say, and the
+    # deck is stored with DVC, as Office files are
     monkeypatch.setattr(
         calkit.export.Exporter,
         "find_executable",
-        lambda self: "/bin/soffice" if self.name == "libreoffice" else None,
+        lambda self: (
+            f"/bin/{self.name}"
+            if self.name in ("libreoffice", "powerpoint")
+            else None
+        ),
     )
     (project / "drawings" / "setup.pptx").write_bytes(b"pptx")
     res = add_export_stage(
@@ -1763,8 +1791,13 @@ def test_record_origin_and_add_export_stage(tmp_path, monkeypatch):
     env_name = ck_info["pipeline"]["stages"][res["name"]]["environment"]
     assert ck_info["environments"][env_name] == {
         "kind": "system",
-        "requirements": ["libreoffice"],
+        "requirements": ["powerpoint"],
     }
+    assert res["exported_by"] == "PowerPoint"
+    assert repo.head.commit.message.strip().endswith("with PowerPoint")
+    committed = repo.git.show("--name-only", "--format=", "HEAD").split()
+    assert "drawings/setup.pptx.dvc" in committed
+    assert "drawings/setup.pptx" not in committed
     # One too big for Git is stored with DVC
     (project / "drawings" / "big.psd").write_bytes(b"0" * 1_000_001)
     res = add_export_stage(
@@ -2156,9 +2189,13 @@ def test_get_printed_numbers(tmp_path):
         "numbers": ["0.0309"],
         "variables": ["k"],
     }
+    # What each sets a variable to follows what it printed
+    assigned = found | {"assigned": True}
     assert get_printed_numbers(str(tmp_path)) == [
         {"notebook": "fit.ipynb", "stage": "fit"} | found,
+        {"notebook": "fit.ipynb", "stage": "fit"} | assigned,
         {"notebook": "clean.ipynb", "stage": "clean"} | found,
+        {"notebook": "clean.ipynb", "stage": "clean"} | assigned,
     ]
 
 

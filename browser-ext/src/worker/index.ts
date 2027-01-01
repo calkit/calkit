@@ -20,6 +20,7 @@ import {
   type LocalJob,
 } from "../core/local";
 import {
+  HUBS,
   isLoopbackHost,
   resolveHubByWebUrl,
   visibleHubs,
@@ -254,10 +255,19 @@ async function handle(
     case "hubs.get": {
       const current = await getCurrentHub();
       const settings = await getSettingsView();
+      // A failed check hides a development hub, not the whole picker
+      const permitted = await Promise.all(
+        Object.values(HUBS).map((hub) =>
+          chrome.permissions
+            .contains({ origins: [`${hub.apiUrl}/*`] })
+            .catch(() => false),
+        ),
+      );
       return {
         hubs: visibleHubs(
           await getKnownEmail(current.apiUrl),
           settings.hubName,
+          Object.keys(HUBS).filter((_, i) => permitted[i]),
         ),
         current,
       };

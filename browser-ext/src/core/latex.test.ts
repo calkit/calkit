@@ -28,6 +28,8 @@ import {
   isIgnored,
 } from "./latex";
 import type { StageStatus } from "./types";
+// Cases the Python check's finder of typed numbers is tested against too
+import typedNumberCases from "../../../test/typed-numbers.json";
 
 describe("latexDiffPath", () => {
   test("mirrors the document's own path under the comparison", () => {
@@ -449,7 +451,7 @@ describe("getShownValue", () => {
     expect(getShownValue(Number.MAX_VALUE, ",.2r")).toBe(
       `180${",000".repeat(102)}`,
     );
-    expect(getShownValue(-0, ".2r")).toBe("-0.0");
+    expect(getShownValue(-0, ".2r")).toBe("\u22120.0");
     expect(getShownValue(0, ".2r")).toBe("0");
     expect(getShownValue(Infinity, ".2r")).toBe("inf");
     expect(getShownValue(-Infinity, ".2r")).toBe("-inf");
@@ -460,10 +462,26 @@ describe("getShownValue", () => {
     expect(getShownValue(1, "m")).toBe("1.000000 × 10⁰");
     expect(getShownValue(1.5e17, ".1m")).toBe("1.5 × 10¹⁷");
     expect(getShownValue(-Infinity, ".2m")).toBe("-inf");
+    // A percentage written as LaTeX needs it, and a sign for positive
+    // numbers, as calkit.sty prints them
+    expect(getShownValue(0.30868, ".0\\%")).toBe("31%");
+    expect(getShownValue(0.30868, "+.0\\%")).toBe("+31%");
+    expect(getShownValue(1234.5, ",.0\\%")).toBe("123,450%");
+    expect(getShownValue(1234.5, "+,.0\\%")).toBe("+123,450%");
+    expect(getShownValue(-0.141, "+.3f")).toBe("\u22120.141");
+    expect(getShownValue(-0.141, ".1\\%")).toBe("\u221214.1%");
+    expect(getShownValue(0.13, "+.3f")).toBe("+0.130");
+    expect(getShownValue(868.37, "+.2m")).toBe("+8.68 × 10²");
+    expect(getShownValue(1.5, "+")).toBe("+1.5");
+    expect(getShownValue(0.13, "-.2f")).toBe("0.13");
+    // A negative number that rounds to zero keeps its minus, as in Python
+    expect(getShownValue(-0.0004, "+.2f")).toBe("\u22120.00");
+    expect(getShownValue(-0.001, "+.0\\%")).toBe("\u22120%");
   });
   test("falls back to six significant figures", () => {
     expect(getShownValue(0.4075738095238095, "")).toBe("0.407574");
     expect(getShownValue(0.4075738095238095, "{:>10}")).toBe("0.407574");
+    expect(getShownValue(1.5, "+.2q")).toBe("1.5");
     expect(getShownValue("text", ".2f")).toBe("text");
     expect(getShownValue([1, 2], "")).toBe("[1,2]");
   });
@@ -499,6 +517,23 @@ describe("typedNumbersIn", () => {
     expect(match.end).toBe(14);
   });
 
+  test("gives whole numbers that may repeat a setting when asked", () => {
+    const line =
+      "Absorbance at 620~nm in 5~mL, over 3 runs of 15 min, in Figure 2, " +
+      "to 1e3 and 0.5";
+    expect(texts(line)).toEqual(["0.5"]);
+    const found = typedNumbersIn(line, true);
+    expect(found.map((m) => m.number.text)).toEqual(["620", "5", "15", "0.5"]);
+    expect(found.map((m) => m.number.whole ?? false)).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    // Not where a number isn't text
+    expect(typedNumbersIn("\\vspace{12pt} \\ref{fig:20}", true)).toEqual([]);
+  });
+
   test("skips numbers that aren't results", () => {
     // Whole numbers, versions, names, and lengths
     expect(texts("In 2024, Figure 3 shows 4 runs")).toEqual([]);
@@ -525,6 +560,19 @@ describe("typedNumbersIn", () => {
 });
 
 describe("typedNumbersInDocument", () => {
+  test("gives whole numbers outside tables", () => {
+    const { numbers, tables } = typedNumbersInDocument([
+      "Absorbance at 620~nm.",
+      "\\begin{tabular}{cc}",
+      "25 & 0.03 \\\\",
+      "\\end{tabular}",
+    ]);
+    expect(numbers.map(({ line, match }) => [line, match.number.text])).toEqual(
+      [[0, "620"]],
+    );
+    expect(tables[0].numbers.map((n) => n.text)).toEqual(["0.03"]);
+  });
+
   test("only looks in the body, outside code and the bibliography", () => {
     const { numbers, tables } = typedNumbersInDocument([
       "\\documentclass{article}",
@@ -553,6 +601,20 @@ describe("typedNumbersInDocument", () => {
     expect(
       typedNumbersInDocument(["A 0.3 drop.", "% 0.4"]).numbers,
     ).toHaveLength(1);
+  });
+
+  test("finds what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.numbers) {
+      const { numbers, tables } = typedNumbersInDocument(item.tex.split("\n"));
+      // A whole number only counts where a notebook sets a variable to it
+      const found = [
+        ...numbers.map(({ match }) => match.number),
+        ...tables.flatMap((table) => table.numbers),
+      ]
+        .filter((number) => !number.whole)
+        .map((number) => number.text);
+      expect(found, item.tex).toEqual(item.both ?? item.extension);
+    }
   });
 
   test("keeps a table's numbers together", () => {
@@ -707,6 +769,17 @@ describe("typedNumberMatches", () => {
   });
   const number = (line: string) => typedNumbersIn(line)[0].number;
 
+  test("matches what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.matches) {
+      const { exact } = typedNumberMatches(number(`It was ${item.typed}.`), [
+        { path: "results.json", key: "value", value: item.value },
+      ]);
+      expect(exact.length > 0, `${item.typed} to ${item.value}`).toBe(
+        item.both ?? item.extension,
+      );
+    }
+  });
+
   test("reads every number in a results file by its dotted key", () => {
     expect(values.map((v) => v.key)).toEqual([
       "mean_deficit",
@@ -760,7 +833,7 @@ describe("typedNumberMatches", () => {
       message: "Matches mean_deficit in results/wake.json",
       path: "results/wake.json",
     });
-    expect(getTypedNumberProblem(number("was 0.48"), values).severity).toBe(
+    expect(getTypedNumberProblem(number("was 0.48"), values)?.severity).toBe(
       "warning",
     );
     expect(roundedLike(number("was 0.48"), 0.5030064751108918)).toBe("0.50");
@@ -809,5 +882,64 @@ describe("printedNumberMatches", () => {
       ),
     ).toEqual(["b"]);
     expect(printedNumberMatches(number("or 0.5"), printed)).toEqual([]);
+  });
+
+  test("finds variables a notebook sets to a typed number", () => {
+    const whole = (line: string) => typedNumbersIn(line, true)[0].number;
+    const set: PrintedNumbers[] = [
+      ...printed,
+      {
+        notebook: "fit.ipynb",
+        stage: "fit",
+        cell: "c",
+        cell_index: 1,
+        numbers: ["620"],
+        variables: ["wavelength_nm"],
+        assigned: true,
+      },
+      {
+        notebook: "fit.ipynb",
+        stage: "fit",
+        cell: "c",
+        cell_index: 1,
+        numbers: ["0.031"],
+        variables: ["k_guess"],
+        assigned: true,
+      },
+    ];
+    // A whole number is only one a variable is set to, exactly
+    expect(
+      printedNumberMatches(whole("at 620~nm"), set).map((m) => m.variables),
+    ).toEqual([["wavelength_nm"]]);
+    expect(printedNumberMatches(whole("at 62~nm"), set)).toEqual([]);
+    expect(printedNumberMatches(whole("at 620~nm"), printed)).toEqual([]);
+    // What sets a number comes before what printed one rounding to it
+    expect(
+      printedNumberMatches(number("k was 0.031"), set).map((m) => m.cell),
+    ).toEqual(["c"]);
+    const values = [
+      { path: "fit.ipynb", key: "wavelength_nm", value: 620 },
+      { path: "fit.ipynb", key: "n_points", value: 620 },
+      { path: "results/other.json", key: "wavelength_nm", value: 620 },
+    ];
+    // Repeating a setting is a suggestion, and nothing where none is set
+    expect(getTypedNumberProblem(whole("at 620~nm"), [], set)).toEqual({
+      severity: "link",
+      kind: "typed",
+      message: "Also set in fit.ipynb",
+      path: "fit.ipynb",
+    });
+    expect(getTypedNumberProblem(whole("at 620~nm"), values)).toBeNull();
+    expect(getTypedNumberProblem(whole("at 62~nm"), values, set)).toBeNull();
+    expect(getTypedNumberProblem(number("k was 0.031"), [], set)?.message).toBe(
+      "Also set in fit.ipynb",
+    );
+    // Once the variable's saved, only its value is the whole number's
+    expect(typedNumberMatches(whole("at 620~nm"), values, set).exact).toEqual([
+      values[0],
+    ]);
+    expect(
+      getTypedNumberProblem(whole("at 620~nm"), values, set)?.message,
+    ).toBe("Matches wavelength_nm in fit.ipynb");
   });
 });

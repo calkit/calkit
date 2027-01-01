@@ -89,6 +89,12 @@ project in a plain folder.
   the .tex source following the Calkit LaTeX comment schema,
   which also shows up on the Calkit Hub and can sync to GitHub issues.
 
+<!-- TODO: needs human review -->
+
+- See the same comment threads in the editor for LaTeX, Typst, Quarto, and
+  Markdown source, and start, reply to, resolve, or delete them there,
+  with each format's own comment schema written into the source.
+
 ## Figures & artifacts
 
 - Browse figures in a gallery and carousel, including interactive Plotly

@@ -403,7 +403,9 @@ class _ThreadLocalYAMLProxy:
 
         A ``Path`` is only written once the dump has succeeded, so a
         failure can't leave the file empty, as opening it with ``"w"``
-        first would.
+        first would, and with the line endings it has, or else those Git
+        checks it out with, rather than the platform's, which on Windows
+        would turn every line of an LF checkout into CRLF.
         """
         import io
         from pathlib import Path
@@ -431,7 +433,7 @@ class _ThreadLocalYAMLProxy:
             except Exception:
                 pass
         if isinstance(stream, Path):
-            stream.write_text(text, encoding="utf-8")
+            write_text(stream, text)
         else:
             stream.write(text)
         return None
@@ -1125,7 +1127,9 @@ def in_project(wdir: str) -> Iterator[None]:
         dotenv.load_dotenv(dotenv_path=".env")
         yield
     finally:
-        os.chdir(prev_wdir)
+        # Gone if it was moved, e.g., by renaming the subproject it was in
+        with contextlib.suppress(FileNotFoundError):
+            os.chdir(prev_wdir)
 
 
 def save_calkit_info(
@@ -1150,6 +1154,312 @@ def load_calkit_info_object(wdir: str | None = None) -> ProjectInfo:
     from calkit.models import ProjectInfo
 
     return ProjectInfo.model_validate(load_calkit_info(wdir=wdir))
+
+
+def get_moved_path(path: str, src: str, dst: str) -> str | None:
+    """Where a project path is after ``src`` moves to ``dst``, or None if
+    it's neither ``src`` nor under it.
+
+    All three are POSIX paths in the same frame, e.g., relative to the
+    project.
+    """
+    src = src.rstrip("/")
+    if path.rstrip("/") == src:
+        return dst
+    if path.startswith(src + "/"):
+        return dst.rstrip("/") + path[len(src) :]
+    return None
+
+
+@dataclass(frozen=True)
+class MovedReference:
+    """A path in ``calkit.yaml`` changed by moving what it points to."""
+
+    # Where it is, e.g., 'pipeline.stages.build-paper.target_path'
+    location: str
+    old: str
+    new: str
+
+
+def move_path_references(
+    ck_info: dict,
+    src: str,
+    dst: str,
+    project: tuple[str, str] = ("", ""),
+) -> list[MovedReference]:
+    """Point the paths in a project's ``calkit.yaml`` info that are ``src``,
+    or under it, to where they are after it moves to ``dst``, in place.
+
+    A stage's paths are relative to its ``wdir``, and an Overleaf push path
+    to its synced folder, as they're written, so moving either changes the
+    paths outside it too, e.g., ``../data.csv``. A templated path, e.g., an
+    iterated stage's ``results/{n}.csv``, matches only by what's written
+    literally, e.g., when ``results`` moves.
+
+    What doesn't name a path in the project as it is now is left alone,
+    e.g., releases, where something was imported from, evidence pinned to a
+    Git ref, a stage's command and ``iterate_over`` values, and an output's
+    ``ignore`` patterns, which are relative to it. So is a stage's arg
+    without a folder or extension in it, e.g., ``data``, which could just
+    as well be something other than a path.
+
+    Parameters
+    ----------
+    ck_info : dict
+        The project's info, as loaded with ``load_calkit_info``, so it's
+        written back with its formatting.
+    src : str
+        The path being moved, as a POSIX path relative to the project.
+    dst : str
+        Where it's moved to, in the same frame.
+    project : tuple[str, str]
+        The folder of the project the info is of, before and after the move,
+        in the same frame, e.g., a subproject's, whose own paths are relative
+        to it.
+
+    Returns
+    -------
+    list[MovedReference]
+        Each path changed, in the order found.
+    """
+    from ruamel.yaml.scalarstring import (
+        DoubleQuotedScalarString,
+        ScalarString,
+    )
+
+    changes: list[MovedReference] = []
+    # What's been looked at, since YAML can use one list in many places
+    seen: set[tuple[int, Any]] = set()
+    stage_path_keys = {
+        "path",
+        "inputs",
+        "outputs",
+        "args",
+        "src",
+        "dest",
+        "output_dir",
+        "aux_dir",
+        "detect_inputs",
+    }
+    stage_skip_keys = {
+        "wdir",
+        "iterate_over",
+        "requirements",
+        "ignore",
+        "description",
+        "command",
+        "setup",
+        "environment",
+        "env_add_path",
+        "diffs",
+        "latexmk_args",
+        "latexdiff_args",
+    }
+
+    def get_new_path(value: Any, base: str, new_base: str) -> str | None:
+        if not isinstance(value, str) or not value.strip() or "://" in value:
+            return None
+        raw = value.replace("\\", "/")
+        if raw.startswith("/"):
+            return None
+        full = posixpath.normpath(posixpath.join(base, raw))
+        moved = get_moved_path(full, src, dst)
+        # What didn't move is still where it was, so is written from where
+        # it's relative to now, e.g., '../data.csv' from a moved wdir
+        if moved is None and new_base == base:
+            return None
+        moved = full if moved is None else moved
+        new = posixpath.relpath(moved, new_base) if new_base else moved
+        # Only how it's written would change, e.g., in an arg that isn't a
+        # path, or one that moved along with what it's relative to
+        if new == posixpath.normpath(raw):
+            return None
+        if raw.endswith("/") and not new.endswith("/"):
+            new += "/"
+        if raw.startswith("./") and not new.startswith("."):
+            new = "./" + new
+        return new
+
+    def set_path(
+        node: Any, key: Any, location: str, base: str, new_base: str
+    ) -> None:
+        if (id(node), key) in seen:
+            return
+        seen.add((id(node), key))
+        value = node[key]
+        new = get_new_path(value, base, new_base)
+        if new is None or new == value:
+            return
+        # Keep how it was quoted
+        if isinstance(value, DoubleQuotedScalarString):
+            node[key] = DoubleQuotedScalarString(new)
+        elif isinstance(value, ScalarString):
+            node[key] = type(value)(new)
+        else:
+            node[key] = new
+        changes.append(MovedReference(location, value, new))
+
+    def walk(
+        node: Any,
+        location: str,
+        path_keys: set[str],
+        skip_keys: set[str],
+        base: str = project[0],
+        new_base: str = project[1],
+        path_suffixes: tuple[str, ...] = (),
+    ) -> None:
+        args = (path_keys, skip_keys, base, new_base, path_suffixes)
+        if isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, f"{location}[{i}]", *args)
+            return
+        if not isinstance(node, dict):
+            return
+        for key in list(node):
+            loc = f"{location}.{key}" if location else str(key)
+            if key in skip_keys:
+                continue
+            value = node[key]
+            if key not in path_keys and not (
+                isinstance(key, str) and key.endswith(path_suffixes)
+            ):
+                walk(value, loc, *args)
+            elif isinstance(value, str):
+                set_path(node, key, loc, base, new_base)
+            elif isinstance(value, (list, dict)):
+                # A list of paths, or a mapping of names to them, e.g., a
+                # reference collection's files
+                keys = range(len(value)) if isinstance(value, list) else value
+                for k in list(keys):
+                    item_loc = (
+                        f"{loc}[{k}]"
+                        if isinstance(value, list)
+                        else f"{loc}.{k}"
+                    )
+                    item = value[k]
+                    # An arg is only taken for a path if it looks like one,
+                    # e.g., not 'data' in '--mode data'
+                    if key == "args" and not (
+                        isinstance(item, str)
+                        and ("/" in item or posixpath.splitext(item)[1])
+                    ):
+                        continue
+                    if isinstance(item, str):
+                        set_path(value, k, item_loc, base, new_base)
+                    else:
+                        walk(item, item_loc, *args)
+
+    def join_folders(base: str, folder: str) -> str:
+        joined = posixpath.normpath(posixpath.join(base, folder))
+        return "" if joined == "." else joined
+
+    # Stages, whose paths are relative to their working directories
+    stages = (ck_info.get("pipeline") or {}).get("stages") or {}
+    for name, stage in stages.items():
+        if not isinstance(stage, dict):
+            continue
+        loc = f"pipeline.stages.{name}"
+        base, new_base = project
+        if isinstance(stage.get("wdir"), str):
+            base = join_folders(base, stage["wdir"])
+            set_path(stage, "wdir", f"{loc}.wdir", *project)
+            new_base = join_folders(new_base, str(stage["wdir"]))
+        walk(
+            stage,
+            loc,
+            stage_path_keys,
+            stage_skip_keys,
+            base,
+            new_base,
+            ("_path", "_paths"),
+        )
+    # Environments, but not folders on other machines, e.g., a Docker
+    # container's working directory
+    for name, env in (ck_info.get("environments") or {}).items():
+        walk(
+            env,
+            f"environments.{name}",
+            {"path", "inputs", "add_path", "prefix"},
+            {"requirements", "wdir", "lock", "description"},
+        )
+    # Artifacts
+    for key in [
+        "datasets",
+        "figures",
+        "results",
+        "documents",
+        "publications",
+        "presentations",
+        "tables",
+        "references",
+        "misc",
+        "software",
+        "notebooks",
+        "subprojects",
+        "syncs",
+    ]:
+        items = ck_info.get(key)
+        if not isinstance(items, list):
+            continue
+        for i, item in enumerate(items):
+            if isinstance(item, str):
+                set_path(items, i, f"{key}[{i}]", *project)
+            else:
+                walk(
+                    item,
+                    f"{key}[{i}]",
+                    {"path", "files"},
+                    {"imported_from", "overleaf", "description", "title"},
+                )
+    for key in ["apps", "procedures"]:
+        walk(ck_info.get(key), key, {"path"}, {"description"})
+    walk(
+        ck_info.get("showcase"),
+        "showcase",
+        {"figure", "publication", "notebook", "markdown_file", "yaml_file"},
+        set(),
+    )
+    # Evidence, unless it's pinned to a Git ref, i.e., to what was at the
+    # path then
+    for i, question in enumerate(ck_info.get("questions") or []):
+        if not isinstance(question, dict):
+            continue
+        for j, evidence in enumerate(question.get("evidence") or []):
+            if isinstance(evidence, dict) and not evidence.get("git_ref"):
+                walk(
+                    evidence,
+                    f"questions[{i}].evidence[{j}]",
+                    {"path"},
+                    set(),
+                )
+    # Overleaf sync config is keyed by the synced folder, and its push paths
+    # are relative to that
+    overleaf_sync = ck_info.get("overleaf_sync")
+    if isinstance(overleaf_sync, dict):
+        for i, synced_dir in enumerate(list(overleaf_sync)):
+            info = overleaf_sync[synced_dir]
+            base = join_folders(project[0], str(synced_dir))
+            new_dir = get_new_path(synced_dir, *project)
+            new_base = join_folders(project[1], new_dir or str(synced_dir))
+            walk(
+                info,
+                f"overleaf_sync.{synced_dir}",
+                {"push_paths", "sync_paths"},
+                set(),
+                base,
+                new_base,
+            )
+            if new_dir is None or new_dir == synced_dir:
+                continue
+            del overleaf_sync[synced_dir]
+            if hasattr(overleaf_sync, "insert"):
+                overleaf_sync.insert(i, new_dir, info)
+            else:
+                overleaf_sync[new_dir] = info
+            changes.append(
+                MovedReference("overleaf_sync", str(synced_dir), new_dir)
+            )
+    return changes
 
 
 def utcnow(remove_tz=True) -> datetime:
@@ -1184,6 +1494,97 @@ def get_calkit_cmd(module: str = "calkit") -> list[str]:
     ]
 
 
+def is_path_within(path: str, base: str) -> bool:
+    """Whether a path is a base path or inside it, both given resolved,
+    e.g., by ``os.path.realpath``."""
+    try:
+        return os.path.commonpath([path, base]) == base
+    except ValueError:
+        return False
+
+
+# Calkit's version, at the top of a file it writes into projects, e.g.,
+# "// Written by Calkit 0.56.0; ...", so an older Calkit leaves it alone
+_WRITTEN_BY_RE = re.compile(
+    r"^(?P<prefix>\W*Written by Calkit)(?: (?P<version>[^\s;]+))?;", re.M
+)
+
+
+def stamp_version(text: str) -> str:
+    """A generated file's text with this Calkit's version after the "Written
+    by Calkit" near its top, replacing any there, without a development
+    build's suffix, so the file doesn't change with each commit.
+    """
+    from packaging.version import Version
+
+    version = Version(calkit.__version__).base_version
+    return _WRITTEN_BY_RE.sub(
+        lambda m: f"{m.group('prefix')} {version};", text, count=1
+    )
+
+
+def written_by_newer(text: str) -> bool:
+    """Whether a generated file was written by a newer Calkit than this one,
+    which must leave it alone, so no one is held back by a collaborator's
+    older version.
+    """
+    from packaging.version import InvalidVersion, Version
+
+    match = _WRITTEN_BY_RE.search(text, 0, 1000)
+    if match is None or match.group("version") is None:
+        return False
+    try:
+        return Version(match.group("version")) > Version(
+            Version(calkit.__version__).base_version
+        )
+    except InvalidVersion:
+        return False
+
+
+def write_generated(
+    path: str, content: str, project_dir: str = ".", keep_others: bool = False
+) -> bool:
+    """Write a file Calkit generates into a project, e.g., Calkit's Typst
+    library, with this Calkit's version, returning whether Calkit's is
+    there.
+
+    It's never written through a link, which could point outside the
+    project, e.g., one committed to Git, nor over a newer Calkit's, which is
+    warned about, nor, with ``keep_others``, over a file Calkit didn't
+    write. It's left alone if only the version that wrote it differs, so
+    its timestamp doesn't change.
+    """
+    content = stamp_version(content)
+    if os.path.islink(path) or not is_path_within(
+        os.path.realpath(os.path.dirname(path) or "."),
+        os.path.realpath(project_dir),
+    ):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            existing: str | None = f.read()
+    except FileNotFoundError:
+        existing = None
+    except (OSError, UnicodeDecodeError):
+        if keep_others:
+            return False
+        existing = None
+    if existing is not None:
+        if keep_others and _WRITTEN_BY_RE.search(existing, 0, 1000) is None:
+            return False
+        if written_by_newer(existing):
+            warnings.warn(
+                f"{path} was written by a newer Calkit; run 'calkit upgrade'"
+            )
+            return True
+        if stamp_version(existing) == content:
+            return True
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return True
+
+
 def get_user_home() -> str:
     """The home directory Calkit keeps its own files in."""
     return os.environ.get(USER_HOME_ENV_VAR) or os.path.expanduser("~")
@@ -1204,6 +1605,8 @@ def get_env_suffix(sep: str = "-") -> str:
 
 
 LOCAL_DIR = ".calkit/local"
+# Where stages detecting another's inputs record what they found
+DETECTED_INPUTS_DIR = ".calkit/detected-inputs"
 
 
 def ensure_local_dir(wdir: str | None = None) -> str:

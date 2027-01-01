@@ -134,7 +134,14 @@ def test_get_templates(client: TestClient) -> None:
         "description": calkit.templates.find_template(
             "latex/article"
         ).description,
+        "document_kinds": calkit.templates.find_template(
+            "latex/article"
+        ).get_document_kinds(),
+        "subdir": None,
     }
+    # What a template starts, so slides only offer slides' templates
+    beamer = next(t for t in latex if t["name"] == "latex/beamer")
+    assert beamer["document_kinds"] == ["slides"]
     assert all(t["kind"] == "latex" and t["title"] for t in latex)
     # A project template is named the way a hub names a project, since that
     # is what gets sent back to create one -- not `project/example-r`
@@ -144,6 +151,11 @@ def test_get_templates(client: TestClient) -> None:
     assert projects[0]["name"] == "calkit/example-basic"
     assert {t["kind"] for t in projects} == {"project"}
     assert all(t["title"] and t["description"] for t in projects)
+    assert all(t["document_kinds"] is None for t in projects)
+    # An example that lives in a folder of a bigger repo says which
+    quarto = next(t for t in projects if t["name"].endswith("example-quarto"))
+    assert quarto["subdir"] == "examples/quarto"
+    assert projects[0]["subdir"] is None
     # Registry order, so the list is offered in the order it was written
     assert [t["name"] for t in projects] == [
         t.ref for t in calkit.templates.get_templates(kind="project")
@@ -429,6 +441,10 @@ def test_get_hub_stats(
         midnight = datetime.combine(day, datetime.min.time(), UTC)
         return midnight.timestamp() + 3600 + minute * 60
 
+    def days_ago_iso(days_ago: int) -> str:
+        day = datetime.now(UTC).date() - timedelta(days=days_ago)
+        return day.isoformat()
+
     pageview = "$mp_web_page_view"
     anonymous = {
         "anonymous": True,
@@ -558,6 +574,42 @@ def test_get_hub_stats(
             )
             for minute in (0, 1)
         ],
+        # CLI users who share usage are counted apart, by the day the CLI
+        # was used, however much later that was sent
+        *[
+            (
+                "Used CLI",
+                {
+                    "distinct_id": "cli:0",
+                    "client": "cli",
+                    "day": days_ago_iso(2),
+                    "time": at(2, minute),
+                },
+            )
+            for minute in (0, 1)
+        ],
+        (
+            "Used CLI",
+            {
+                "distinct_id": "cli:1",
+                "client": "cli",
+                "day": days_ago_iso(40),
+                "time": now_ts - 60,
+            },
+        ),
+        (
+            "Used CLI",
+            {"distinct_id": "cli:2", "client": "cli", "time": now_ts - 60},
+        ),
+        # Another client's isn't a CLI user or someone using the hub
+        (
+            "Used browser-ext",
+            {
+                "distinct_id": "browser-ext:0",
+                "client": "browser-ext",
+                "time": now_ts - 60,
+            },
+        ),
         (
             "Clicked",
             {"distinct_id": "$device:old", "time": now_ts - 40 * 86400},
@@ -663,6 +715,11 @@ def test_get_hub_stats(
                 "last_7_days": 1,
                 "last_30_days": 1,
             },
+            "active_cli_users": {
+                "last_day": 1,
+                "last_7_days": 2,
+                "last_30_days": 2,
+            },
         }
         # Once they are, they count, with their earlier device folded in
         db.add(
@@ -699,6 +756,11 @@ def test_get_hub_stats(
                 "last_day": 1,
                 "last_7_days": 1,
                 "last_30_days": 1,
+            },
+            "active_cli_users": {
+                "last_day": 1,
+                "last_7_days": 2,
+                "last_30_days": 2,
             },
         }
         # Excluded accounts are left out here too, and superusers come back

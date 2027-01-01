@@ -223,13 +223,22 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         iterate_over=[{"arg_name": "app", "values": ["a", "b"]}],
         requirements=["{app}"],
     )
-    info = {**ck_info, "pipeline": {"stages": {"skipped": iterated}}}
-    for skip, expected in [
-        (["skipped@a", "skipped@b"], []),
-        (["skipped@a"], ["py2"]),
+    for skip, requirements, expected in [
+        (["skipped@a", "skipped@b"], ["{app}"], []),
+        (["skipped@a"], ["{app}"], ["py2"]),
+        (["skipped@a", "skipped@b"], [], []),
+        (["skipped@a"], [], ["py2"]),
     ]:
+        iterated["requirements"] = requirements
+        info = {**ck_info, "pipeline": {"stages": {"skipped": iterated}}}
         names, _, _ = calkit.environments.get_pipeline_env_names(
             info, skip_stages=skip
+        )
+        assert names == expected
+    # Or whose items named are
+    for item, expected in [("a", []), ("b", ["py2"])]:
+        names, _, _ = calkit.environments.get_pipeline_env_names(
+            info, targets=[f"skipped@{item}"], skip_stages=["skipped@a"]
         )
         assert names == expected
 
@@ -1495,7 +1504,7 @@ def test_system_env_lock(tmp_dir):
     from typing import get_args
 
     import calkit.environments.core as envs
-    from calkit.models.core import SystemLockProperty
+    from calkit.models.environments import SystemLockProperty
 
     # The literals offered in the schema and the table that resolves them
     # must not drift apart, and every one must name a key the system info
@@ -2176,7 +2185,7 @@ def test_env_inputs_must_be_inside_the_project():
     from pydantic import ValidationError
 
     import calkit.environments.core as envs
-    from calkit.models.core import (
+    from calkit.models.environments import (
         DockerEnvironment,
         PBSEnvironment,
         SlurmEnvironment,

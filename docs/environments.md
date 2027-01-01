@@ -196,6 +196,33 @@ relock the environment, which resolves and rebuilds it from the spec:
 calkit update env --name {env-name} --lock
 ```
 
+<!-- TODO: needs human review -->
+
+## Renaming an environment
+
+To rename an environment, use `calkit rename environment`,
+or `calkit mv env` for short, e.g.:
+
+```sh
+calkit rename env py analysis
+```
+
+This updates what refers to it in `calkit.yaml`,
+i.e., the stages using it, including as part of another,
+e.g., `cluster:py`, other environments, and notebooks.
+Its lock is moved, and the runs of the stages using it are updated in
+`dvc.lock` and `.calkit/stage-runs.json`,
+so they don't run again, unless they use a switch with the environment
+as an option, or use its name for something else,
+e.g., in an output's path.
+If the pipeline wouldn't work afterward,
+e.g., since the environment is named in `parameters` or in a Markdown
+file's code blocks, nothing is changed.
+A Docker image named after the environment keeps its name,
+by setting `image` to it, so it isn't built again.
+The changes are committed, unless `--no-commit` is passed,
+and `--dry-run` shows what would change without changing anything.
+
 ## Inspecting environment paths
 
 To see where an environment's specification and lock file live, use:
@@ -1541,6 +1568,20 @@ version of Calkit may change the next time it's locked.
 To drop packages a document no longer needs, delete the lock;
 the next build adds back the ones it still uses.
 
+<!-- TODO: needs human review -->
+
+For Markdown built into a PDF, e.g., a Markdown stage's `pdf`,
+add `pandoc: true` to the environment for Calkit's default version,
+or a version in quotes, e.g., `pandoc: "3.12"`,
+since YAML reads `3.10` as the number 3.1.
+`calkit new texlive-env --pandoc 3.12` writes one out.
+Calkit downloads that pandoc release once into `~/.calkit/texlive`,
+checks it against the SHA-256 the lock pins,
+and puts it among the environment's programs,
+so neither pandoc nor TeX has to be installed on your machine.
+`calkit new markdown-stage --pdf`, and Add PDF export on the hub,
+add pandoc to the project's TeX Live environment, or create one with it.
+
 Run any TeX program in it with `calkit xenv`, e.g.:
 
 ```sh
@@ -1847,8 +1888,7 @@ These settings decide what happens where:
   Changing the spec relocks every platform, and a machine updates its
   environment to match its lock the next time it's checked.
   Which spec the locks came from is recorded in
-  `.calkit/env-spec-hashes.json`, which is committed along with them.
-  <!-- TODO: needs human review -->
+  `.calkit/env-spec-hashes.json`, which is committed along with them. <!-- TODO: needs human review -->
   So `calkit status` reports stages using the environment as stale when
   its spec changed since, even with `--no-env-check`.
   Comments, blank lines, and line endings aren't changes, but reordering
@@ -2244,6 +2284,7 @@ Model class: `TexLiveEnvironment`
 | packages       | list[str]                | no       | TeX Live packages to install, beyond the base set every TeX Live environment has (pdfLaTeX, LuaLaTeX, and latexmk). What they depend on comes with them, and packages a build finds missing are added to the lock, not here. |
 | platforms      | list[str]                | no       | TeX Live platforms to lock for. Defaults to macOS, Windows, and Linux on x86_64 and ARM.                                                                                                                                     |
 | repository_url | str                      | no       | TeX Live repository URL to install from instead of the one for 'release', e.g., a local mirror.                                                                                                                              |
+| pandoc         | str \| bool              | no       | Pandoc to include, for Markdown built into PDFs: a version, e.g., '3.12', or true for Calkit's default. Downloaded from pandoc's releases and pinned in the lock.                                                            |
 | description    | str                      | no       | A description of the environment.                                                                                                                                                                                            |
 
 #### `uv`

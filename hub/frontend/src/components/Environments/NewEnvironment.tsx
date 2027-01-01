@@ -394,6 +394,7 @@ const NewEnvironment = ({
           </Text>
         </ModalBody>
         <ModalFooter gap={3}>
+          <Button onClick={close}>Cancel</Button>
           <Button
             variant="primary"
             type="submit"
@@ -401,7 +402,6 @@ const NewEnvironment = ({
           >
             Create
           </Button>
-          <Button onClick={close}>Cancel</Button>
         </ModalFooter>
       </ModalContent>
     </Modal>

@@ -28,10 +28,12 @@ export class PptxPreviewProvider
     const { uri } = document;
     const { webview } = panel;
     const media = vscode.Uri.joinPath(this.extensionUri, "media");
-    const modules = vscode.Uri.joinPath(this.extensionUri, "node_modules");
+    const [unzip, library] = ["jszip", "pptx-preview"].map((name) =>
+      vscode.Uri.joinPath(this.extensionUri, "node_modules", name, "dist"),
+    );
     webview.options = {
       enableScripts: true,
-      localResourceRoots: [media, modules],
+      localResourceRoots: [media, unzip, library],
     };
     // Sent as bytes, rather than fetched by the page, so a file in Git
     // history or linked outside the project shows too
@@ -85,8 +87,8 @@ export class PptxPreviewProvider
       webview.cspSource,
       getUri(media, "pptx.css"),
       [
-        getUri(modules, "jszip", "dist", "jszip.min.js"),
-        getUri(modules, "pptx-preview", "dist", "pptx-preview.umd.js"),
+        getUri(unzip, "jszip.min.js"),
+        getUri(library, "pptx-preview.umd.js"),
         getUri(media, "pptx.js"),
       ],
       isOnThisMachine(uri),

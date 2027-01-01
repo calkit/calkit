@@ -755,15 +755,16 @@ def list_releases(
     ] = False,
 ):
     """List releases."""
-    objs = calkit.load_calkit_info().get("releases", {})
+    ck_info = calkit.load_calkit_info()
+    objs = ck_info.get("releases", {})
     result = {}
     for name, obj in objs.items():
         # Figure out if the release is published. Internal releases are never
         # uploaded to an archival service, so skip the lookup for them.
         published = None
         if obj.get("publisher") == "github":
-            # Made as a draft, and published once its files are uploaded
-            published = True
+            # Its record says, since one drafted for GitHub is only that
+            published = not obj.get("draft")
         elif not obj.get("internal"):
             try:
                 published = calkit.invenio.get(

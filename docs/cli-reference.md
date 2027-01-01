@@ -2256,7 +2256,7 @@ Options:
 | `--internal`                            | boolean   | no       | False   | Create an internal release that is not published to an archival service. Still creates a Git tag and release record in calkit.yaml, but does not upload files or create a GitHub release.                                                           |
 | `--no-github`                           | boolean   | no       | False   | Do not create a GitHub release.                                                                                                                                                                                                                     |
 | `--to`                                  | str       | no       |         | Where to release to: an archival service (zenodo or caltechdata), or github, for a GitHub release with the paths as its files and no DOI; ignored for --internal releases. If not specified, default_archival_service from the config will be used. |
-| `--draft`                               | boolean   | no       | False   | Create draft record with reserved DOI but do not publish.                                                                                                                                                                                           |
+| `--draft`                               | boolean   | no       | False   | Do not publish: reserve DOI on archival service, or only record GitHub release, to publish with 'calkit update release --publish'.                                                                                                                  |
 | `--github-latest`, `--no-github-latest` | boolean   | no       |         | With --to github, whether to mark the release as the repo's latest. By default, only a project release is.                                                                                                                                          |
 | `--license`                             | list[str] | no       |         | License ID (from https://spdx.org/licenses). Multiple can be specified. Will try to infer from LICENSE file, if present.                                                                                                                            |
 | `--verbose`, `-v`                       | boolean   | no       | False   | Print verbose output.                                                                                                                                                                                                                               |
@@ -4439,15 +4439,18 @@ calkit update release [OPTIONS]
 
 Options:
 
-| Option           | Type    | Required | Default | Description                                |
-| ---------------- | ------- | -------- | ------- | ------------------------------------------ |
-| `--name`, `-n`   | str     | no       |         | Release name.                              |
-| `--latest`       | boolean | no       | False   | Update latest release.                     |
-| `--delete`       | boolean | no       | False   | Delete release.                            |
-| `--publish`      | boolean | no       | False   | Publish the release.                       |
-| `--reupload`     | boolean | no       | False   | Reupload files.                            |
-| `--no-github`    | boolean | no       | False   | Do not create a release on GitHub.         |
-| `--no-push-tags` | boolean | no       | False   | Do not push Git tags to remote repository. |
+| Option                                  | Type    | Required | Default | Description                                                                                                                            |
+| --------------------------------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name`, `-n`                          | str     | no       |         | Release name.                                                                                                                          |
+| `--latest`                              | boolean | no       | False   | Update latest release.                                                                                                                 |
+| `--delete`                              | boolean | no       | False   | Delete release.                                                                                                                        |
+| `--publish`                             | boolean | no       | False   | Publish the release.                                                                                                                   |
+| `--reupload`                            | boolean | no       | False   | Reupload files.                                                                                                                        |
+| `--no-github`                           | boolean | no       | False   | Do not create a release on GitHub.                                                                                                     |
+| `--no-push-tags`                        | boolean | no       | False   | Do not push Git tags to remote repository.                                                                                             |
+| `--publish-drafts`                      | boolean | no       | False   | Publish every release drafted with 'calkit new release --to github --draft', e.g., after merging their records. Takes no release name. |
+| `--github-latest`, `--no-github-latest` | boolean | no       |         | Whether GitHub draft is published as repo's latest release, in place of what it was drafted with. Only project release is by default.  |
+| `--verbose`, `-v`                       | boolean | no       | False   | Print verbose output when publishing.                                                                                                  |
 
 <a id="subcommand-update-vscode-config"></a>
 

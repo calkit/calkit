@@ -12721,6 +12721,11 @@
           "default": null,
           "title": "Doi"
         },
+        "draft": {
+          "default": false,
+          "title": "Draft",
+          "type": "boolean"
+        },
         "git_rev": {
           "anyOf": [
             {
@@ -12734,6 +12739,23 @@
           "deprecated": true,
           "description": "Deprecated; recorded in .calkit/imports.json instead, with the other things a fetch resolves to.",
           "title": "Git Rev"
+        },
+        "github_latest": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Github Latest"
+        },
+        "includes_kit": {
+          "default": false,
+          "title": "Includes Kit",
+          "type": "boolean"
         },
         "includes_pipeline": {
           "default": false,

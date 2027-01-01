@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 import calkit
 import calkit.docker
 import calkit.environments.docker
+import calkit.releases
 import calkit.resources
 from calkit.cli.update import update_app
 
@@ -1914,6 +1915,270 @@ def test_update_hub_in_a_repo_folder(tmp_dir, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "already exists" in result.output
     assert calkit.load_calkit_info()["name"] == "demo"
+
+
+def test_update_release_github_draft(
+    kit_project, monkeypatch, httpserver, tmp_path
+):
+    import calkit.kits
+    from calkit.cli.main import app
+
+    def get_requests(method: str) -> list:
+        return [req for req, _ in httpserver.log if req.method == method]
+
+    def get_remote_refs() -> str:
+        return subprocess.check_output(
+            ["git", "ls-remote", remote_dir], text=True
+        )
+
+    def get_head_sha() -> str:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip()
+
+    def draft(*args: str):
+        return runner.invoke(
+            app, ["new", "release", "--to", "github", "--draft", *args]
+        )
+
+    def publish(*args: str):
+        return runner.invoke(app, ["update", "release", "--publish", *args])
+
+    def publish_drafts(*args: str):
+        return runner.invoke(
+            app, ["update", "release", "--publish-drafts", *args]
+        )
+
+    def get_listed() -> dict:
+        res = runner.invoke(app, ["list", "releases", "--json"])
+        assert res.exit_code == 0, res.stdout
+        return json.loads(res.stdout)
+
+    # A local repo stands in for the one on GitHub
+    remote_dir = str(tmp_path / "remote.git")
+    github_url = "https://github.com/test-owner/test-project"
+    for cmd in [
+        ["git", "init", "-q", "--bare", remote_dir],
+        ["git", "remote", "set-url", "origin", github_url],
+        ["git", "config", f"url.{remote_dir}.insteadOf", github_url],
+    ]:
+        subprocess.check_call(cmd)
+    monkeypatch.setenv(
+        "CALKIT_GITHUB_API_URL", httpserver.url_for("").rstrip("/")
+    )
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(
+        calkit.releases, "check_project_release_archive", lambda *a, **k: None
+    )
+    releases_path = "/repos/test-owner/test-project/releases"
+    httpserver.expect_request(releases_path, method="POST").respond_with_json(
+        {
+            "id": 7,
+            "upload_url": httpserver.url_for("/upload") + "{?name,label}",
+        }
+    )
+    httpserver.expect_request(
+        f"{releases_path}/7", method="PATCH"
+    ).respond_with_json({"html_url": f"{github_url}/releases/tag/some-tag"})
+    httpserver.expect_request(
+        f"{releases_path}/7", method="DELETE"
+    ).respond_with_data("", status=204)
+    httpserver.expect_request("/upload", method="POST").respond_with_json(
+        {"state": "uploaded"}, status=201
+    )
+    # A draft is only a record, committed here, with nothing on GitHub and
+    # no commit of its own, since it's published from whichever merges it
+    res = draft(
+        "-n",
+        "review/1",
+        "--description",
+        "For review.",
+        "figures/fig.pdf",
+        "scripts/make.py",
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "calkit update release -n review/1 --publish" in res.stdout
+    assert not httpserver.log
+    repo = git.Repo()
+    assert not repo.tags
+    assert not repo.is_dirty()
+    assert repo.head.commit.message.strip() == "Draft release review/1"
+    assert get_remote_refs() == ""
+    release = calkit.load_calkit_info()["releases"]["review/1"]
+    assert release["publisher"] == "github"
+    assert release["path"] == ["figures/fig.pdf", "scripts/make.py"]
+    assert release["draft"] is True
+    assert release["git_rev"] is None
+    assert release["url"] is None
+    assert get_listed()["review/1"]["published"] is False
+    # What it holds can't have changes that aren't committed
+    branch = repo.active_branch.name
+    subprocess.check_call(["git", "push", "-q", "origin", branch])
+    with open("scripts/make.py") as f:
+        make_py = f.read()
+    with open("scripts/make.py", "w") as f:
+        f.write(make_py + "\n# Not committed\n")
+    res = publish("-n", "review/1")
+    assert res.exit_code != 0
+    assert "Uncommitted changes" in res.stdout + res.stderr
+    assert not httpserver.log
+    with open("scripts/make.py", "w") as f:
+        f.write(make_py)
+    # Once its record is merged, publishing fetches what's missing, tags
+    # that commit, and sends the files, then records where it went in a
+    # commit after the one tagged
+    fetched = []
+    fetch_missing_paths = calkit.releases.fetch_missing_paths
+    monkeypatch.setattr(
+        calkit.releases,
+        "fetch_missing_paths",
+        lambda *args: fetched.append(args) or fetch_missing_paths(*args),
+    )
+    head_sha = get_head_sha()
+    res = publish("-n", "review/1")
+    assert res.exit_code == 0, res.stdout
+    assert fetched[0][0] == ["figures/fig.pdf", "scripts/make.py"]
+    created, *uploads = get_requests("POST")
+    assert created.json["tag_name"] == "review/1"
+    assert created.json["name"] == "review/1"
+    assert created.json["body"] == "For review."
+    assert [req.args["name"] for req in uploads] == ["fig.pdf", "make.py"]
+    with open("figures/fig.pdf", "rb") as f:
+        assert uploads[0].data == f.read()
+    patched = get_requests("PATCH")[0].json
+    assert patched == {"draft": False, "make_latest": "false"}
+    assert f"{head_sha}\trefs/tags/review/1^{{}}" in get_remote_refs()
+    repo = git.Repo()
+    assert not repo.is_dirty()
+    assert repo.head.commit.message.strip() == "Publish release review/1"
+    assert repo.head.commit.parents[0].hexsha == head_sha
+    assert f"{get_head_sha()}\trefs/heads/{branch}" in get_remote_refs()
+    release = calkit.load_calkit_info()["releases"]["review/1"]
+    assert release["draft"] is False
+    assert release["git_rev"] == head_sha
+    assert release["url"] == f"{github_url}/releases/tag/some-tag"
+    assert get_listed()["review/1"]["published"] is True
+    # It's published once, which its record says without asking the remote
+    httpserver.clear_log()
+    res = publish("-n", "review/1")
+    assert res.exit_code != 0
+    assert "already published" in res.stdout + res.stderr
+    assert not httpserver.log
+    # A record with nothing saying it's published isn't a draft, e.g., one
+    # brought in from GitHub, whose tag may not be on the remote
+    ck_info = calkit.load_calkit_info()
+    ck_info["releases"]["imported"] = {
+        "kind": "project",
+        "path": ".",
+        "publisher": "github",
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["git", "commit", "-qam", "Import release"])
+    assert calkit.releases.get_github_draft_names(ck_info) == []
+    assert get_listed()["imported"]["published"] is True
+    res = publish("-n", "imported")
+    assert res.exit_code != 0
+    assert "already published" in res.stdout + res.stderr
+    # Every draft can be published at once, e.g., by a workflow that runs
+    # when they're merged, each as it was drafted, and one that can't be
+    # doesn't keep the rest from it
+    assert draft("-n", "v1", "--no-github-latest", ".").exit_code == 0
+    res = draft("-n", "v2", "--kit", "--github-latest", "figures/fig.png")
+    assert res.exit_code == 0, res.stdout
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["releases"]["v1"]["github_latest"] is False
+    assert ck_info["releases"]["v2"]["github_latest"] is True
+    ck_info["releases"]["gone"] = ck_info["releases"]["v2"] | {
+        "path": "figures/gone.png"
+    }
+    ck_info["releases"] = {
+        name: ck_info["releases"][name]
+        for name in ["review/1", "imported", "gone", "v1", "v2"]
+    }
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["git", "commit", "-qam", "Draft another"])
+    subprocess.check_call(["git", "push", "-q", "origin", branch])
+    for args in [["-n", "v1"], ["--publish"], ["--github-latest"]]:
+        res = publish_drafts(*args)
+        assert res.exit_code != 0
+    res = publish_drafts()
+    assert res.exit_code != 0
+    assert "Couldn't publish: gone" in res.stdout + res.stderr
+    created = [r for r in get_requests("POST") if r.path == releases_path]
+    assert [r.json["name"] for r in created] == ["Kit test v1", "v2"]
+    latest = [r.json["make_latest"] for r in get_requests("PATCH")]
+    assert latest == ["false", "true"]
+    uploads = [r for r in get_requests("POST") if r.path == "/upload"]
+    assert [r.args["name"] for r in uploads] == ["kit-test-v1.zip", "fig.png"]
+    with open(tmp_path / "fig.png", "wb") as f:
+        f.write(uploads[1].data)
+    assert calkit.kits.read(str(tmp_path / "fig.png")) is not None
+    for name in ["v1", "v2"]:
+        assert f"refs/tags/{name}" in get_remote_refs()
+    assert "refs/tags/imported" not in get_remote_refs()
+    assert f"{get_head_sha()}\trefs/heads/{branch}" in get_remote_refs()
+    assert calkit.releases.get_github_draft_names(
+        calkit.load_calkit_info()
+    ) == ["gone"]
+    res = runner.invoke(app, ["delete", "release", "gone"])
+    assert res.exit_code == 0, res.stdout
+    httpserver.clear_log()
+    res = publish_drafts()
+    assert res.exit_code == 0, res.stdout
+    assert "No draft releases" in res.stdout
+    assert not httpserver.log
+    # A draft is checked again when it's published, since what it releases
+    # can change before then
+    for name in ["v3", "v4"]:
+        assert draft("-n", name, "figures/fig.pdf").exit_code == 0
+    with open("scripts/make.py", "a") as f:
+        f.write("\n# Changed\n")
+    subprocess.check_call(["git", "commit", "-qam", "Change script"])
+    res = publish("-n", "v3")
+    assert res.exit_code != 0
+    assert "not up-to-date" in res.stdout + res.stderr
+    assert not httpserver.log
+    assert "refs/tags/v3" not in get_remote_refs()
+    assert "v3" not in [t.name for t in git.Repo().tags]
+    # One whose tag is on the remote was published without its record
+    # saying so, e.g., where the branch couldn't be pushed to, so it's
+    # recorded and not published again, as it is in a clone without tags
+    subprocess.check_call(["git", "tag", "-a", "v3", "-m", "Release v3"])
+    v3_sha = get_head_sha()
+    subprocess.check_call(["git", "push", "-q", "origin", "refs/tags/v3"])
+    subprocess.check_call(["git", "tag", "-d", "v3"])
+    httpserver.expect_oneshot_request(
+        f"{releases_path}/tags/v3", method="GET"
+    ).respond_with_json({"message": "Not Found"}, status=404)
+    res = publish("-n", "v3")
+    assert res.exit_code != 0
+    assert "no release published for it" in res.stdout + res.stderr
+    assert calkit.load_calkit_info()["releases"]["v3"]["draft"] is True
+    httpserver.expect_request(
+        f"{releases_path}/tags/v3", method="GET"
+    ).respond_with_json({"html_url": f"{github_url}/releases/tag/v3"})
+    httpserver.clear_log()
+    res = publish("-n", "v3")
+    assert res.exit_code == 0, res.stdout
+    assert not get_requests("POST")
+    release = calkit.load_calkit_info()["releases"]["v3"]
+    assert release["draft"] is False
+    assert release["git_rev"] == v3_sha
+    assert release["url"] == f"{github_url}/releases/tag/v3"
+    assert not git.Repo().is_dirty()
+    # Only a draft can be deleted
+    res = runner.invoke(app, ["delete", "release", "v1"])
+    assert res.exit_code != 0
+    assert "published on GitHub" in res.stdout + res.stderr
+    res = runner.invoke(app, ["delete", "release", "v4"])
+    assert res.exit_code == 0, res.stdout
+    assert set(calkit.load_calkit_info()["releases"]) == {
+        "review/1",
+        "imported",
+        "v1",
+        "v2",
+        "v3",
+    }
 
 
 def test_update_stage_mark_repro(tmp_dir):

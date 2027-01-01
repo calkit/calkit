@@ -1670,16 +1670,16 @@ class Client:
                 return False
             return shows
 
-        def get_tagged_ids(elements: list[dict]) -> list[str]:
-            ids = []
+        def get_tagged_images(elements: list[dict]) -> list[dict]:
+            images = []
             for element in elements:
                 if "elementGroup" in element:
-                    ids += get_tagged_ids(
+                    images += get_tagged_images(
                         element["elementGroup"].get("children", [])
                     )
                 elif "image" in element and shows_figure(element.get("title")):
-                    ids.append(element["objectId"])
-            return ids
+                    images.append(element)
+            return images
 
         resp = self.http.get(
             f"{SLIDES_API_URL}/{presentation_id}",
@@ -1688,9 +1688,10 @@ class Client:
         )
         self._check(resp, "read the presentation")
         slides = resp.json().get("slides", [])
-        image_ids = []
+        images = []
         for slide in slides:
-            image_ids += get_tagged_ids(slide.get("pageElements", []))
+            images += get_tagged_images(slide.get("pageElements", []))
+        image_ids = [image["objectId"] for image in images]
         if not image_ids and not slides:
             raise GoogleError(
                 "The presentation has no slides to put the figure on", 422
@@ -1705,16 +1706,26 @@ class Client:
             }
         batch: list[dict[str, Any]]
         if image_ids:
-            batch = [
-                {
-                    "replaceImage": {
-                        "imageObjectId": image_id,
-                        "url": image_url,
-                        "imageReplaceMethod": "CENTER_INSIDE",
-                    }
-                }
-                for image_id in image_ids
-            ]
+            batch = []
+            for image in images:
+                batch += [
+                    {
+                        "replaceImage": {
+                            "imageObjectId": image["objectId"],
+                            "url": image_url,
+                            "imageReplaceMethod": "CENTER_INSIDE",
+                        }
+                    },
+                    # Tagged again, since Slides can drop an image's alt
+                    # text when it's replaced, and without its tag the next
+                    # run adds the figure a second time
+                    {
+                        "updatePageElementAltText": {
+                            "objectId": image["objectId"],
+                            "title": image["title"],
+                        }
+                    },
+                ]
         else:
             object_id = f"calkit_{uuid.uuid4().hex}"
             batch = [

@@ -282,10 +282,11 @@ def test_client(tmp_path, monkeypatch):
         pid, "figures/a.png", "https://signed/a.png", here
     )
     assert resp == {"replaced": 2, "added": False, "modified_time": "t1"}
-    assert [r["replaceImage"]["imageObjectId"] for r in batches[-1]] == [
-        "img1",
-        "img3",
-    ]
+    assert [
+        r["replaceImage"]["imageObjectId"]
+        for r in batches[-1]
+        if "replaceImage" in r
+    ] == ["img1", "img3"]
     assert batches[-1][0] == {
         "replaceImage": {
             "imageObjectId": "img1",
@@ -293,6 +294,18 @@ def test_client(tmp_path, monkeypatch):
             "imageReplaceMethod": "CENTER_INSIDE",
         }
     }
+    # Each keeps its link, which replacing its image can drop
+    assert [
+        r["updatePageElementAltText"]
+        for r in batches[-1]
+        if "updatePageElementAltText" in r
+    ] == [
+        {"objectId": "img1", "title": tag},
+        {
+            "objectId": "img3",
+            "title": "calkit://calkit.io/alice/wake/figures/a.png?kind=figure",
+        },
+    ]
     # Shown only by a locked image, it's not added again
     n_batches = len(batches)
     resp = client.put_figure(

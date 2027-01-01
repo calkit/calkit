@@ -1,6 +1,7 @@
 """Tests for syncing files with copies edited elsewhere."""
 
 import base64
+import copy
 import io
 import json
 import os
@@ -39,6 +40,8 @@ class FakeHub:
         self.fail = {}
         # Run right before the next request for each route
         self.before = {}
+        # Every thread, or None for a hub that can't get them
+        self.comments = None
         # Google says it was edited this much later than it was
         self.delay = 0
 
@@ -81,6 +84,12 @@ class FakeHub:
                     if k in document
                 },
             }
+        if suffix == "/docs/comments":
+            if self.comments is None:
+                raise requests.HTTPError(
+                    "Not found", response=SimpleNamespace(status_code=404)
+                )
+            return copy.deepcopy(self.comments)
         assert (kind, suffix) == ("post", "/docs/edits")
         body = json.loads(json.dumps(kwargs["json"]))
         for request in body["requests"]:
@@ -339,6 +348,51 @@ def test_sync_google_docs_removed_comment(hub, case):
         assert 'it\'s dealt with (Ian: "Why?")' in out
 
 
+@pytest.mark.parametrize("edited_here", [False, True])
+def test_sync_google_docs_detached_comment(hub, edited_here):
+    """A comment on text that's gone goes to the top of the file, whichever
+    side took it out, and still gets replies, until it's resolved.
+    """
+    message = {"author": "Ian", "created": "2026-12-22T10:00:30Z"}
+    comment = {"id": "x", **message, "text": "Why?", "resolved": False}
+    hub.comments = [{**comment, "replies": []}]
+    run("new", "google-docs-sync", URL, PATH)
+    # While it's on text it's only there
+    assert read().count("COMMENT") == 1
+    assert THREAD + "Four five." in read()
+    if edited_here:
+        write(read().replace("Four five.", "Something else."))
+        out = " ".join(run("sync").split())
+        assert "now at the top of docs/methods.md" in out
+        assert '(Ian: "Why?")' in out
+    else:
+        hub.doc.blocks[2].chars = [(c, {}) for c in "Something else."]
+        hub.doc.revision += 1
+        run("sync")
+    detached = THREAD.replace("id=c1", "id=c1 highlight={detached: true}")
+    assert read().startswith(detached + "# Methods\n")
+    assert read().count("COMMENT") == 1
+    assert "\nSomething else.\n" in read()
+    out = run("sync")
+    assert "already up to date" in out and "Warning" not in out
+    # A reply there comes in, though nothing else changed
+    reply = {"author": "Pete", "created": "2026-12-23T08:00:00Z"}
+    hub.comments[0]["replies"] = [{**reply, "text": "Because."}]
+    assert "brought in edits" in run("sync")
+    assert "  Pete (2026-12-23 08:00):\n    Because.\n-->\n# M" in read()
+    # It isn't lost if comments can't be read for a while
+    comments, hub.comments = hub.comments, None
+    before = read()
+    run("sync")
+    assert read() == before
+    hub.comments = comments
+    hub.comments[0]["resolved"] = True
+    out = " ".join(run("sync").split())
+    assert "was taken out of the file" in out and "Because." in out
+    assert "COMMENT" not in read()
+    assert "already up to date" in run("sync")
+
+
 def test_sync_google_docs_deleted_comment(hub, monkeypatch):
     """One that's gone from the document isn't taken out without saying what
     it was.
@@ -349,7 +403,7 @@ def test_sync_google_docs_deleted_comment(hub, monkeypatch):
     )
     hub.doc.revision += 1
     out = " ".join(run("sync").split())
-    assert 'no longer in the document was taken out of the file (Ian: "' in out
+    assert 'was taken out of the file (Ian: "Why?")' in out
     assert "COMMENT" not in read()
 
 

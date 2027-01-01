@@ -416,6 +416,27 @@ Other stages can depend on the outputs of every item,
 or of one, as in
 [depending on another stage's outputs](#depending-on-another-stages-outputs).
 
+<!-- TODO: needs human review -->
+
+## Renaming a stage
+
+To rename a stage, use `calkit rename stage`, or `calkit mv stage` for
+short, e.g.:
+
+```sh
+calkit rename stage collect-data collect
+```
+
+This updates what refers to it in `calkit.yaml`,
+e.g., inputs with `from_stage_outputs`,
+and the figures, datasets, and publications it makes.
+Its runs are renamed in `dvc.lock` and `.calkit/stage-runs.json`,
+and the files Calkit keeps for it are moved,
+e.g., its logs from a job scheduler,
+so it doesn't run again.
+The changes are committed, unless `--no-commit` is passed,
+and `--dry-run` shows what would change without changing anything.
+
 ## Stage types and unique attributes
 
 All stage declarations require a `kind` and an `environment`,

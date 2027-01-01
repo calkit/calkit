@@ -150,6 +150,8 @@ _DVC_FILE_ROUTE = (
     "/projects/{owner_name}/{project_name}/dvc/files/md5/{idx}/{md5}"
 )
 REPO_BOUND_TOKEN_ROUTES = {
+    # Says only who it is, for checking that a run is signed in
+    ("GET", "/user"),
     ("GET", "/projects/{owner_name}/{project_name}"),
     ("POST", "/projects/{owner_name}/{project_name}/events/push"),
     ("POST", "/projects/{owner_name}/{project_name}/fs/ops"),
@@ -178,13 +180,17 @@ def check_repo_bound_token(
     refused = RepoBoundTokenRefused(
         403,
         "Token only works for pulling and pushing projects in "
-        f"{payload['github_repo']}",
+        f"{payload['github_repo']}; give the run a saved Calkit token for "
+        "others",
     )
     if request is None:
         raise refused
     route_path = getattr(request.scope.get("route"), "path", None)
     if (request.method, route_path) not in REPO_BOUND_TOKEN_ROUTES:
         raise refused
+    request.state.repo_bound_token = True
+    if route_path == "/user":
+        return
     project = find_project(
         session,
         request.path_params["owner_name"],
@@ -198,6 +204,11 @@ def check_repo_bound_token(
         if project.path is None:
             raise refused
         project = project.superproject
+    # Anyone can pull from a public one, but this route needs a sign-in
+    if (request.method, route_path) == ("GET", _DVC_FILE_ROUTE) and (
+        project.is_public
+    ):
+        return
     if str(project.id) not in payload.get("project_ids", []):
         raise refused
 

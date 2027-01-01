@@ -5,6 +5,7 @@ import json
 import os
 import random
 import subprocess
+import uuid
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -290,8 +291,24 @@ def test_project_in_repo_subfolder(tmp_path):
         assert sorted(tree.listdir(None)) == ["calkit.yaml", "dvc.yaml"]
         assert tree.read_text("calkit.yaml") == "name: demo\n"
         assert not tree.exists("notes.txt")
+    # One whose folder isn't there, e.g., a project added on a branch that
+    # hasn't merged, reads as empty from the checkout, with nothing to list
+    tree = app.git.get_repo_tree_for_ref(repo, None, path="missing")
+    assert not tree.is_dir(None)
+    assert not tree.exists("calkit.yaml")
+    with pytest.raises(HTTPException) as e:
+        tree.listdir(None)
+    assert e.value.status_code == 404
+    assert e.value.detail == "Project folder not found on default branch"
+    # A commit without it isn't read at all
     with pytest.raises(HTTPException) as e:
         app.git.get_repo_tree_for_ref(repo, sha, path="missing")
+    assert e.value.status_code == 404
+    assert "'missing' not found" in e.value.detail
+    # Nor is a folder that's gone from one that's there
+    tree = app.git.get_repo_tree_for_ref(repo, None, path=path)
+    with pytest.raises(HTTPException) as e:
+        tree.listdir("gone")
     assert e.value.status_code == 404
     # A folder that's a symlink, committed by whoever pushed, could point
     # anywhere on the server, e.g., another project's checkout, so it isn't
@@ -443,6 +460,7 @@ class _StubProject:
         self.is_public = True
         self.id = None
         self.path: str | None = None
+        self.former_locations: list[object] = []
 
 
 def test_get_repo_requires_a_completed_clone(tmp_path, monkeypatch):
@@ -1267,6 +1285,83 @@ def test_push_and_expire_updates_the_shared_checkout(tmp_path) -> None:
     assert (shared_base / "updated.txt").stat().st_mtime > 0
 
 
+def test_get_repo_discards_another_projects_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from app.config import settings
+    from app.core import utcnow
+
+    monkeypatch.setattr(settings, "CLONE_ROOT", str(tmp_path / "clones"))
+    monkeypatch.setattr(app.git, "record_project_update", lambda *a, **k: None)
+    origins = {}
+    for name in ["first", "second"]:
+        origin = git.Repo.init(tmp_path / name)
+        _identify(origin)
+        _commit(origin, "notes.txt", name)
+        origins[name] = f"file://{tmp_path / name}/.git"
+
+    def make_project(origin: str, days_old: int = 0) -> Any:
+        project: Any = _StubProject("reused-name")
+        project.id = uuid.uuid4()
+        project.created = utcnow() - timedelta(days=days_old, seconds=5)
+        project.git_repo_url = origins[origin]
+        return project
+
+    def read(project: Any) -> str:
+        session: Any = None
+        repo = app.git.get_repo(
+            project=project,
+            user=None,
+            session=session,
+            ttl=600,
+            read_only=True,
+        )
+        return (Path(repo.working_dir) / "notes.txt").read_text()
+
+    first = make_project("first", days_old=2)
+    assert read(first) == "first"
+    base_dir = Path(app.git.shared_read_clone_dir(first))
+    kept = base_dir / "repo" / "kept.txt"
+    kept.write_text("")
+    # Its own is kept, including from before checkouts were marked
+    assert read(first) == "first"
+    (base_dir / "project.txt").unlink()
+    assert read(first) == "first"
+    assert kept.exists()
+    # Another project with the same owner and name gets its own
+    second = make_project("second")
+    assert read(second) == "second"
+    assert not kept.exists()
+    # Unless it's claimed again while waiting to clone
+    third = make_project("first")
+    claim = app.git._claim_checkout_dir
+
+    def claim_then_lose(project: Any, base_dir: str) -> None:
+        claim(project, base_dir)
+        claim(second, base_dir)
+
+    with monkeypatch.context() as m:
+        m.setattr(app.git, "_claim_checkout_dir", claim_then_lose)
+        with pytest.raises(HTTPException) as e:
+            read(third)
+    assert e.value.status_code == 503
+    assert read(second) == "second"
+    # What's there without a checkout, e.g., an Overleaf project, is kept
+    (base_dir / "project.txt").unlink()
+    (base_dir / "updated.txt").unlink()
+    (base_dir / "repo").rename(tmp_path / "moved")
+    (base_dir / "overleaf").mkdir()
+    assert read(second) == "second"
+    assert (base_dir / "overleaf").is_dir()
+    # It also gets its own if an unmarked one is older than it
+    (base_dir / "project.txt").unlink()
+    description = base_dir / "repo" / ".git" / "description"
+    os.utime(description, (0, 0))
+    assert read(make_project("first")) == "first"
+
+
 def test_seed_shared_read_clone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1682,6 +1777,7 @@ def test_expire_shared_read_clone_records_a_known_head(tmp_path) -> None:
     from app.git import expire_shared_read_clone
 
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         owner_github_name="o",
         address="p",

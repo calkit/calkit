@@ -14,16 +14,17 @@ import threading
 import time
 import zipfile
 from abc import ABC, abstractmethod
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextlib import contextmanager
 from datetime import timezone
 from functools import partial
 from typing import Any, Callable, Iterator
 
+import cachetools
 import git
 from fastapi import HTTPException
 from filelock import FileLock, Timeout
-from git.exc import GitCommandError
+from git.exc import GitCommandError, ODBError
 from ruamel.yaml import YAMLError
 from sqlmodel import Session, select
 from TexSoup import TexSoup
@@ -243,6 +244,64 @@ def shared_read_clone_dir(project: Project) -> str:
     )
 
 
+def _get_checkout_project_id(base_dir: str) -> str | None:
+    """The ID of the project whose checkout *base_dir* was last claimed for."""
+    try:
+        with open(os.path.join(base_dir, "project.txt")) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _claim_checkout_dir(project: Project, base_dir: str) -> None:
+    """Empty *base_dir* if what's in it is from another project, since it's
+    named for the project's owner and name, which can both be reused.
+
+    Raises ``Timeout`` if another request has it locked.
+    """
+    if project.id is None:
+        return
+    project_id = str(project.id)
+    marker = os.path.join(base_dir, "project.txt")
+    lock_name = "updating.lock"
+    if _get_checkout_project_id(base_dir) == project_id:
+        return
+    with FileLock(os.path.join(base_dir, lock_name), timeout=5):
+        claimed_by = _get_checkout_project_id(base_dir)
+        if claimed_by == project_id:
+            return
+        repo_dir = os.path.join(base_dir, "repo")
+        # There may only be a clone from Overleaf in it, which is fine
+        is_ours = claimed_by is None and not os.path.isdir(repo_dir)
+        if claimed_by is None and not is_ours:
+            # From before these were marked, so go by whether it was cloned,
+            # which is when Git writes this file, after the project was made
+            try:
+                cloned = os.path.getmtime(
+                    os.path.join(repo_dir, ".git", "description")
+                )
+                is_ours = (
+                    project.created is None
+                    or cloned
+                    >= project.created.replace(tzinfo=timezone.utc).timestamp()
+                )
+            except FileNotFoundError:
+                pass
+        if not is_ours:
+            # The file that says there's a complete checkout goes first
+            names = sorted(
+                os.listdir(base_dir), key=lambda n: n != "updated.txt"
+            )
+            for name in names:
+                path = os.path.join(base_dir, name)
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                elif name != lock_name:
+                    os.remove(path)
+        with open(marker, "w") as f:
+            f.write(project_id)
+
+
 def expire_shared_read_clone(
     project: Project, branch: str | None = None, head: str | None = None
 ) -> None:
@@ -409,6 +468,14 @@ def get_repo(
     lock_fpath = os.path.join(base_dir, "updating.lock")
     lock = FileLock(lock_fpath, timeout=5)
     os.makedirs(base_dir, exist_ok=True)
+    try:
+        _claim_checkout_dir(project, base_dir)
+    except Timeout:
+        raise HTTPException(
+            503,
+            "This project is still being prepared. Try again in a moment.",
+            headers={"Retry-After": "5"},
+        )
     if fresh and os.path.isdir(repo_dir):
         logger.info("Deleting repo directory to clone a fresh copy")
         shutil.rmtree(repo_dir, ignore_errors=True)
@@ -515,6 +582,16 @@ def get_repo(
                 # Whoever holds the lock owns this directory, so re-check
                 # inside it: another worker may have finished the clone while
                 # we waited, in which case there is nothing left to do.
+                # Or claimed it for another project with the same name.
+                if project.id is not None and _get_checkout_project_id(
+                    base_dir
+                ) != str(project.id):
+                    raise HTTPException(
+                        503,
+                        "This project is still being prepared. Try again in "
+                        "a moment.",
+                        headers={"Retry-After": "5"},
+                    )
                 if not os.path.isfile(updated_fpath):
                     # Clone alongside the destination and move it into place
                     # only once git says it finished. `repo_dir` then either
@@ -852,6 +929,9 @@ def push_to_shared_read_clone(
         return True
     label = f"{project.owner_github_name}/{project.address}"
     try:
+        _claim_checkout_dir(project, base_dir)
+        if not os.path.isfile(updated_fpath):
+            return True
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             shared = git.Repo(repo_dir)
             # ``updateInstead`` only applies to the branch that checkout has
@@ -901,6 +981,7 @@ def seed_shared_read_clone(project: Project, repo: git.Repo) -> None:
         git_plain_url += ".git"
     try:
         os.makedirs(base_dir, exist_ok=True)
+        _claim_checkout_dir(project, base_dir)
         with FileLock(os.path.join(base_dir, "updating.lock"), timeout=5):
             try:
                 # A project made seconds ago has no checkout worth keeping;
@@ -1015,8 +1096,8 @@ def commit_to_branch(
 
     refuse_if_shared(repo)
     # Paths in *files* are relative to the project, which may be a folder of
-    # the repo
-    prefix = (project.path or "").strip("/")
+    # the repo, and another one on a branch from before it was moved
+    prefix = (get_path_at_ref(project, repo, base) or "").strip("/")
     in_repo: dict[str, str] = {}
     for path, content in files.items():
         rel = posixpath.normpath(path)
@@ -1355,10 +1436,16 @@ def get_overleaf_repo(
         return repo
 
     owner_name, project_name = project.owner_github_name, project.address
-    base_dir = (
+    project_dir = (
         f"{settings.CLONE_ROOT}/{user.github_username}/{owner_name}/"
-        f"{project_name}/overleaf/{overleaf_project_id}"
+        f"{project_name}"
     )
+    os.makedirs(project_dir, exist_ok=True)
+    try:
+        _claim_checkout_dir(project, project_dir)
+    except Timeout:
+        raise HTTPException(409, "Project is busy; try again in a moment")
+    base_dir = f"{project_dir}/overleaf/{overleaf_project_id}"
     repo_dir = os.path.join(base_dir, "repo")
     os.makedirs(base_dir, exist_ok=True)
     if overleaf_auth is None:
@@ -2244,6 +2331,10 @@ class RepoTree(ABC):
     requires subclassing here--callers need not change.
     """
 
+    # The folder of the repo it's rooted at, which with the commit says what's
+    # in it
+    folder: str | None = None
+
     @abstractmethod
     def exists(self, path: str) -> bool: ...
 
@@ -2382,7 +2473,17 @@ class WorkingTree(RepoTree):
         # out as `..`, and a listing names what's there
         if fpath is None or (path and not self.is_safe_symlink(path)):
             raise HTTPException(404)
-        return os.listdir(fpath)
+        try:
+            return os.listdir(fpath)
+        except FileNotFoundError:
+            # A project can be on the hub before its folder is on the default
+            # branch, e.g., one added in a pull request, for its storage
+            raise HTTPException(
+                404,
+                f"Folder '{path}' not found"
+                if path
+                else "Project folder not found on default branch",
+            )
 
 
 _ODB_LOCK_ATTR = "_calkit_odb_lock"
@@ -2638,6 +2739,194 @@ def iter_blobs(
             yield item.path[len(prefix) :], item
 
 
+def list_blobs(repo: git.Repo, rev: str) -> dict[str, str]:
+    """Return the blob SHA of each file at the commit *rev*, by path."""
+    blobs = {}
+    for line in repo.git.ls_tree("-r", "-z", rev).split("\0"):
+        if line:
+            meta, path = line.split("\t", 1)
+            blobs[path] = meta.split()[2]
+    return blobs
+
+
+def have_same_files(
+    repo: git.Repo,
+    before: dict[str, str],
+    old: str,
+    after: dict[str, str],
+    new: str,
+) -> bool:
+    """Whether most of the files in the folder *old* at one commit are in the
+    folder *new* at another, so they hold the same project, given each
+    commit's files from ``list_blobs``.
+
+    Projects nested in the folder don't count, since they can be moved apart
+    from it, nor do files the rest of the repo has too, e.g., from a
+    template, since they say nothing about which project it is.
+    """
+
+    def get_files(blobs: dict[str, str], folder: str) -> dict[str, str]:
+        # Each file in the folder, by its path there
+        prefix = folder + "/"
+        files = {
+            path[len(prefix) :]: blob
+            for path, blob in blobs.items()
+            if path.startswith(prefix)
+        }
+        nested = tuple(
+            posixpath.dirname(path) + "/"
+            for path in files
+            if path.endswith("/calkit.yaml")
+        )
+        return {p: b for p, b in files.items() if not p.startswith(nested)}
+
+    old_files = get_files(before, old)
+    new_files = get_files(after, new)
+    if "calkit.yaml" not in old_files or "calkit.yaml" not in new_files:
+        return False
+    elsewhere = {
+        blob for path, blob in before.items() if not path.startswith(old + "/")
+    }
+    own = {
+        path: blob
+        for path, blob in old_files.items()
+        if path != "calkit.yaml" and blob not in elsewhere
+    }
+    # calkit.yaml counts as one more, if it's similar, since moving a project
+    # changes it, e.g., its name and its paths to files outside it, but it's
+    # only read if that matters
+    n_same = sum(new_files.get(path) == blob for path, blob in own.items())
+    n_needed = (len(own) + 1) // 2 + 1
+    if own and n_same != n_needed - 1:
+        return n_same >= n_needed
+    old_text, new_text = (
+        repo.git.cat_file("blob", files["calkit.yaml"])
+        for files in (old_files, new_files)
+    )
+    if not own:
+        # It takes more than a name to say it's the same one
+        try:
+            old_info, new_info = (
+                {k: v for k, v in load_yaml_fast(text).items() if k != "name"}
+                for text in (old_text, new_text)
+            )
+        except Exception:
+            return False
+        return bool(old_info and old_info == new_info)
+    old_lines, new_lines = (
+        Counter(text.splitlines()) for text in (old_text, new_text)
+    )
+    n_lines = old_lines.total() + new_lines.total()
+    return 4 * (old_lines & new_lines).total() >= n_lines
+
+
+# Whether each commit is from before a move, by both and the folders moved
+# between, which never changes
+_before_move: cachetools.LRUCache[tuple[str, str, str, str], bool] = (
+    cachetools.LRUCache(maxsize=4096)
+)
+_before_move_lock = threading.Lock()
+
+
+def _is_before_move(
+    repo: git.Repo, commit: git.Commit, move_sha: str, old: str, new: str
+) -> bool:
+    """Whether the project the commit *move_sha* moved from the folder *old*
+    to *new* is still in *old* at *commit*.
+
+    It is if *commit* doesn't have that one, unless it's on a branch that
+    made the same move itself, e.g., one that was squashed into that one.
+    """
+
+    def has_project(rev: git.Commit, folder: str) -> bool:
+        try:
+            rev.tree[f"{folder}/calkit.yaml"]
+        except KeyError:
+            return False
+        return True
+
+    def moved_on_branch(move: git.Commit) -> bool:
+        if not has_project(commit, new) or not move.parents:
+            return False
+        bases = repo.merge_base(commit, move.parents[0])
+        if not bases or bases[0] == commit or not has_project(bases[0], old):
+            return False
+        if not has_project(commit, old):
+            return True
+        # Another project may be in the old folder by now, or there may have
+        # been one in the new folder already
+        base_sha = bases[0].hexsha
+        before = list_blobs(repo, base_sha)
+        after = list_blobs(repo, commit.hexsha)
+        stayed, moved = (
+            have_same_files(repo, before, old, after, folder)
+            for folder in (old, new)
+        )
+        if stayed != moved:
+            return moved
+        return bool(
+            repo.git.log(
+                "-1",
+                "--no-renames",
+                "--diff-filter=D",
+                "--format=%H",
+                f"{base_sha}..{commit.hexsha}",
+                "--",
+                f":(literal){old}/calkit.yaml",
+            )
+        )
+
+    key = (commit.hexsha, move_sha, old, new)
+    with _before_move_lock:
+        if key in _before_move:
+            return _before_move[key]
+    try:
+        move = repo.commit(move_sha)
+    except (ODBError, ValueError):
+        # History was rewritten since, so this clone doesn't have the move,
+        # and whether the new folder's there is all there is to go by
+        return not has_project(commit, new)
+    before = not repo.is_ancestor(move, commit) and not moved_on_branch(move)
+    with _before_move_lock:
+        _before_move[key] = before
+    return before
+
+
+def get_path_at_ref(
+    project: Project, repo: git.Repo, ref: str | None
+) -> str | None:
+    """Return the folder *project* is in at *ref*, which for a commit from
+    before it was moved is the one it was in then.
+
+    That's worked out from the commits that moved it rather than from what's
+    in its folders, since another project may have been in one of them, or be
+    in one now.
+    """
+    path = project.path
+    if ref is None or not project.former_locations:
+        return path
+    moves = sorted(
+        (x for x in project.former_locations if x.commit_sha),
+        key=lambda x: x.created,
+        reverse=True,
+    )
+    if not moves:
+        return path
+    with odb_lock(repo):
+        try:
+            commit = _resolve_commit(repo, ref)
+        except HTTPException:
+            # Left for whatever reads it, which may only want a link
+            return path
+        for x in moves:
+            if not _is_before_move(
+                repo, commit, str(x.commit_sha), x.path, str(path)
+            ):
+                break
+            path = x.path
+    return path
+
+
 def get_repo_tree_for_ref(
     repo: git.Repo, ref: str | None, path: str | None = None
 ) -> RepoTree:
@@ -2648,8 +2937,14 @@ def get_repo_tree_for_ref(
     value returns a ``GitTree`` that reads straight from the object database
     with no filesystem extraction.
     """
+    tree: RepoTree
     if ref is None:
-        return WorkingTree(get_project_dir(repo, path))
-    if not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00"):
+        tree = WorkingTree(get_project_dir(repo, path))
+    elif (
+        not ref or ref.startswith("-") or any(c in ref for c in " \t\n\r\x00")
+    ):
         raise HTTPException(400, f"Invalid Git ref: {ref!r}")
-    return GitTree(repo, ref, path=path)
+    else:
+        tree = GitTree(repo, ref, path=path)
+    tree.folder = path
+    return tree

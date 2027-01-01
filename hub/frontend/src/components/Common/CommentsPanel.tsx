@@ -42,6 +42,8 @@ export interface PanelComment {
   hasHighlight?: boolean
   // Pre-extracted highlight text to quote in the card, if any.
   highlightText?: string | null
+  // Whether that text is gone, so it's only quoted, not looked for
+  detached?: boolean
   // Shown under the author, e.g., where the comment is kept
   note?: string | null
 }
@@ -292,6 +294,8 @@ export default function CommentsPanel({
               color="gray.500"
               fontStyle="italic"
               noOfLines={2}
+              textDecoration={c.detached ? "line-through" : undefined}
+              title={c.detached ? "This text was removed" : undefined}
             >
               {c.highlightText}
             </Box>

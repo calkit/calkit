@@ -738,6 +738,7 @@ def test_machines(
     for path in [
         "/user/github-token",
         "/user/zenodo-token",
+        "/user/caltechdata-token",
         "/user/overleaf-token",
     ]:
         r = client.get(path, headers=session_headers)

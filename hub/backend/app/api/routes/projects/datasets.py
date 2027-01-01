@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 import app.projects
 from app.api.deps import CurrentUserOptional, SessionDep
-from app.git import get_repo, get_repo_tree_for_ref
+from app.git import get_path_at_ref, get_repo, get_repo_tree_for_ref
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +211,9 @@ def get_project_dataset_csv(
     )
     data = app.projects.read_project_file(
         project,
-        get_repo_tree_for_ref(repo, ref, path=project.path),
+        get_repo_tree_for_ref(
+            repo, ref, path=get_path_at_ref(project, repo, ref)
+        ),
         path,
         MAX_TABLE_BYTES,
         session=session,
@@ -370,7 +372,9 @@ def get_project_dataset_hdf5(
     )
     data = app.projects.read_project_file(
         project,
-        get_repo_tree_for_ref(repo, ref, path=project.path),
+        get_repo_tree_for_ref(
+            repo, ref, path=get_path_at_ref(project, repo, ref)
+        ),
         path,
         MAX_TABLE_BYTES,
         session=session,

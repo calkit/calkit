@@ -6,13 +6,16 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 import typer
 
 import calkit
+import calkit.docx
 import calkit.file_parts
 import calkit.git
 import calkit.pipeline
@@ -177,6 +180,45 @@ def test_from_json(tmp_dir):
         )
         assert out.returncode != 0
         assert "not valid base64" in out.stderr
+    with open("null.json", "w") as f:
+        json.dump({"value": None, "unused": None}, f)
+    subprocess.run(
+        [
+            "calkit",
+            "latex",
+            "from-json",
+            "null.json",
+            "-o",
+            "null.tex",
+            "--format-json",
+            json.dumps({"plain": "{value}", "padded": "{value!s:>8}"}),
+        ],
+        check=True,
+    )
+    with open("null.tex") as f:
+        tex = f.read()
+    assert get_value(tex, "plain") == "None"
+    assert get_value(tex, "padded") == "None"
+    out = subprocess.run(
+        [
+            "calkit",
+            "latex",
+            "from-json",
+            "null.json",
+            "-o",
+            "null.tex",
+            "--format",
+            "numeric={value:.2f}",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert out.returncode != 0
+    assert "Expression(s) '['value']' for formatting is None." in out.stderr
+    assert "Check for a null value in the input json file." in out.stderr
+    assert "Traceback" not in out.stderr
+    assert "Error evaluating expression" not in out.stderr
 
 
 def test_from_json_keys(tmp_dir):
@@ -403,6 +445,7 @@ def test_build_ck_components(tmp_dir):
             "Neg signed percent: \\ckvalue[+.0\\%]{results/metrics.json}{neg}.\n"
             "Dip: \\ckvalue[+.2f]{results/metrics.json}{dip}.\n"
             "Dip percent: \\ckvalue[+.0\\%]{results/metrics.json}{dip}.\n"
+            "Neg math: \\ckvalue[.1m]{results/metrics.json}{neg}.\n"
             "\\section{RMSE of \\ckvalue[.2f]{results/metrics.json}{rmse}}\n"
             "\\ckfigure[width=1cm]{figures/plot}\n"
             # Where a figure is exported from, which a URL's # and an
@@ -522,6 +565,8 @@ def test_build_ck_components(tmp_dir):
     assert "Neg signed percent: \u221214%." in text
     assert "Dip: \u22120.00." in text
     assert "Dip percent: \u22120%." in text
+    # A real times sign (U+00D7) and minus signs, on the exponent too
+    assert "Neg math: \u22121.4 \u00d7 10\u22121" in text
     # An underscore comes back from the PDF as a space
     assert "Label: run a." in text
     # Fixed notation, though the value is written in exponent form
@@ -677,6 +722,154 @@ def test_build_ck_components(tmp_dir):
     ]
     assert urls["own"] == urls["asked"]
     assert urls["captions"] == urls["asked"]
+    # Numbers are as wide as typed ones in the text around them, so in its
+    # font, with math's minus, unless in math or asked to be math, and two
+    # PDF figures with page groups on a page aren't warned about
+    with open("paper/group.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n"
+            "\\pdfpageattr{/Group <</S /Transparency /CS /DeviceRGB>>}\n"
+            "\\begin{document}\\rule{1cm}{1cm}\\end{document}\n"
+        )
+    cases = {
+        "grouped": (
+            "\\texttt{\\ckvalue[,d]{results/metrics.json}{big}}",
+            "\\texttt{1,234,567}",
+        ),
+        "bold": (
+            "\\textbf{\\ckvalue[.2f]{results/metrics.json}{rmse}}",
+            "\\textbf{0.12}",
+        ),
+        "italic": (
+            "\\itshape\\ckvalue[.2f]{results/metrics.json}{rmse}",
+            "\\itshape 0.12",
+        ),
+        "unformatted": (
+            "\\texttt{\\ckvalue{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
+        ),
+        "unknown": (
+            "\\texttt{\\ckvalue[.2q]{results/metrics.json}{half}}",
+            "\\texttt{0.5}",
+        ),
+        "negative": (
+            "\\texttt{\\ckvalue[.2f]{results/metrics.json}{neg}}",
+            "\\texttt{$-$0.14}",
+        ),
+        "surround": (
+            "\\mathsurround=4pt\\ckvalue[.1m]{results/metrics.json}{neg}",
+            "\\ckvalue[.1m]{results/metrics.json}{neg}",
+        ),
+        "math": (
+            "\\texttt{$\\ckvalue[.2f]{results/metrics.json}{neg}$}",
+            "$-0.14$",
+        ),
+        "option": (
+            "\\texttt{\\ckvalue[mode=math]{results/metrics.json}{half}}",
+            "$0.5$",
+        ),
+    }
+    with open("paper/fonts.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\usepackage{calkit}\n"
+            "\\begin{document}\n"
+            + "".join(
+                f"\\setbox0\\hbox{{{shown}}}\\setbox2\\hbox{{{typed}}}\n"
+                f"\\typeout{{Width {name}: \\the\\wd0/\\the\\wd2}}\n"
+                for name, (shown, typed) in cases.items()
+            )
+            + "\\ckfigure[width=1cm]{figures/a.pdf}\n"
+            "\\ckfigure[width=1cm]{figures/b.pdf}\n"
+            "\\end{document}\n"
+        )
+    # Some siunitx settings only work in math, and siunitx's version 2 lacks
+    # the options to match text
+    for name, preamble, shown in [
+        (
+            "mathfont",
+            "\\usepackage{calkit}\n"
+            "\\sisetup{exponent-product=\\mathbin{\\cdot}}\n",
+            "$\\ckvalue[.1m]{results/metrics.json}{neg}$",
+        ),
+        (
+            "siunitx2",
+            "\\usepackage{siunitx}[=v2]\n\\usepackage{calkit}\n",
+            "\\ckvalue{results/metrics.json}{neg}",
+        ),
+    ]:
+        with open(f"paper/{name}.tex", "w") as f:
+            f.write(
+                f"\\documentclass{{article}}\n{preamble}"
+                f"\\begin{{document}}\n\\setbox0\\hbox{{\\texttt{{{shown}}}}}\n"
+                "\\setbox2\\hbox{$-1.4\\cdot10^{-1}$}\n"
+                "\\typeout{Width all: \\the\\wd0/\\the\\wd2}\nText.\n"
+                "\\end{document}\n"
+            )
+    for name in ["group", "fonts", "mathfont", "siunitx2"]:
+        out = subprocess.run(
+            ["calkit", "latex", "build", f"paper/{name}.tex"],
+            capture_output=True,
+            text=True,
+        )
+        assert out.returncode == 0, out.stderr
+        if name == "group":
+            shutil.copy("paper/group.pdf", "figures/a.pdf")
+            shutil.copy("paper/group.pdf", "figures/b.pdf")
+    with open("paper/fonts.log", errors="replace") as f:
+        log = f.read()
+    widths = {
+        name: (shown, typed)
+        for name, shown, typed in re.findall(
+            r"Width (\w+): ([\d.]+pt)/([\d.]+pt)", log
+        )
+    }
+    assert widths.keys() == cases.keys()
+    for name, (shown, typed) in widths.items():
+        assert shown == typed, name
+    assert "_calkit/figures/b.pdf" in log
+    # TeX wraps its log's lines
+    assert "multiple pdfs with page group" not in log.replace("\n", "")
+    with open("paper/mathfont.log", errors="replace") as f:
+        m = re.search(r"Width all: (\S+)/(\S+)", f.read())
+    assert m is not None and m.group(1) == m.group(2)
+    # A Word copy has the same signs, as text, and its figure, though the
+    # document leaves loading graphicx to calkit, and inputs a document of
+    # its own
+    soffice = calkit.docx.find_soffice()
+    if soffice and calkit.docx.libreoffice_has_math(soffice):
+        with open("paper/word.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{standalone}\n"
+                "\\usepackage{calkit}\n\\begin{document}\n\\input{child}\n"
+                "Signs: \\ckvalue[.1m]{results/metrics.json}{neg}.\n\n"
+                "\\ckfigure[width=1cm]{figures/plot.png}\n"
+                "\\end{document}\n"
+            )
+        with open("paper/child.tex", "w") as f:
+            f.write(
+                "\\documentclass{standalone}\n\\begin{document}\nChild.\n"
+                "\\end{document}\n"
+            )
+        for args in [
+            ["build", "paper/word.tex"],
+            [
+                "to-docx",
+                "--engine=libreoffice",
+                "--output=word.docx",
+                "paper/word.tex",
+            ],
+        ]:
+            out = subprocess.run(
+                ["calkit", "latex", *args], capture_output=True, text=True
+            )
+            assert out.returncode == 0, out.stdout + out.stderr
+        with zipfile.ZipFile("word.docx") as z:
+            assert any(n.startswith("word/media/") for n in z.namelist())
+            xml = z.read("word/document.xml").decode()
+        shown = "".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", xml))
+        assert "".join(shown.split()) == (
+            "Child.Signs:\u22121.4\u00d710\u22121."
+        )
 
 
 @skipif_windows_default_tex

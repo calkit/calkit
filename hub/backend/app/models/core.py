@@ -64,6 +64,11 @@ class Account(SQLModel, table=True):
     # owners must still have a github_name until git hosting is decoupled from
     # GitHub; collaborators need not.
     github_name: str | None = Field(default=None)
+    # Of a user's GitHub account, which keeps it when it's renamed; null until
+    # it's known
+    github_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger, index=True
+    )
     # Relationships
     owned_projects: list["Project"] = Relationship(
         back_populates="owner_account",
@@ -891,6 +896,10 @@ class Project(ProjectBase, table=True):
         ),
     )
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    # Which the repo keeps when it's renamed; null until it's known
+    github_repo_id: int | None = Field(
+        default=None, sa_type=sqlalchemy.BigInteger
+    )
     # None for a subproject, which has a subproject_name instead
     name: str | None = Field(  # type: ignore[assignment]
         default=None, min_length=3, max_length=255
@@ -942,6 +951,12 @@ class Project(ProjectBase, table=True):
     )
     storage_history: list["ProjectStorageHistory"] = Relationship(
         back_populates="project", cascade_delete=True
+    )
+    former_locations: list["ProjectFormerLocation"] = Relationship(
+        cascade_delete=True,
+        sa_relationship_kwargs={
+            "foreign_keys": "[ProjectFormerLocation.project_id]"
+        },
     )
     user_access_records: list["UserProjectAccess"] = Relationship(
         back_populates="project", cascade_delete=True
@@ -1344,6 +1359,30 @@ class ProjectStorageHistory(SQLModel, table=True):
     # Relationships
     project: "Project" = Relationship(back_populates="storage_history")
     storage_resource: StorageResource = Relationship()
+
+
+class ProjectFormerLocation(SQLModel, table=True):
+    """Where a project was before it was moved or renamed in its repo.
+
+    Links to its old address lead to it as long as nothing else has that
+    address, and commits from before the move are read in its old folder.
+    """
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    # The project it was nested in and its name there, or None for a project
+    # of its own, which keeps its name when its folder moves
+    superproject_id: uuid.UUID | None = Field(
+        default=None, foreign_key="project.id", index=True, ondelete="CASCADE"
+    )
+    subproject_name: str | None = Field(default=None, max_length=255)
+    path: str = Field(max_length=512)
+    # The commit on the default branch that took it out of that folder, or
+    # None if it was only renamed, or its move was undone by a force push
+    commit_sha: str | None = Field(default=None, max_length=64)
+    created: datetime = Field(default_factory=utcnow)
 
 
 class ProjectPipelineRun(SQLModel, table=True):
@@ -2780,6 +2819,24 @@ class GoogleDocument(BaseModel):
     # points
     text_width: float = 0
     image_sizes: dict[str, list[float]] = {}
+
+
+class GoogleDocumentReply(BaseModel):
+    author: str
+    created: str
+    text: str
+
+
+class GoogleDocumentComment(GoogleDocumentReply):
+    """A comment thread on a Google Docs document."""
+
+    id: str
+    resolved: bool
+    # By email
+    assignee: str | None = None
+    # What it's on, or was
+    quoted: str | None = None
+    replies: list[GoogleDocumentReply] = []
 
 
 class GoogleDocumentEditsPost(BaseModel):

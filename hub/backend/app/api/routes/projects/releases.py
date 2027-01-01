@@ -41,6 +41,7 @@ from app.api.deps import CurrentUser, CurrentUserOptional, SessionDep
 from app.config import settings
 from app.core import ryaml, utcnow, web_url_or_none
 from app.git import (
+    get_path_at_ref,
     get_repo,
     get_repo_tree_for_ref,
     push_and_expire,
@@ -362,7 +363,9 @@ def _store_internal_release_copy(
     path = (release_in.path or ".").strip()
     if not path or path == ".":
         return None
-    tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, git_rev, path=get_path_at_ref(project, repo, git_rev)
+    )
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
@@ -545,7 +548,9 @@ def post_project_release(
             _ = repo.commit(git_rev).tree / release_in.path
         except Exception:
             try:
-                tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
+                tree = get_repo_tree_for_ref(
+                    repo, git_rev, path=get_path_at_ref(project, repo, git_rev)
+                )
                 (
                     ck_info,
                     dvc_lock_outs,
@@ -561,6 +566,7 @@ def post_project_release(
                     ck_info=ck_info,
                     dvc_lock_outs=dvc_lock_outs,
                     zip_path_map=zip_path_map,
+                    current_user=current_user,
                 )
             except Exception:
                 raise HTTPException(
@@ -632,7 +638,7 @@ def post_project_release(
             storage_locations=app.projects.get_storage_locations_for_project(
                 project
             ),
-            project_path=project.path,
+            project_path=get_path_at_ref(project, repo, git_rev),
         )
         if not staleness.up_to_date:
             raise HTTPException(
@@ -830,7 +836,9 @@ def post_github_release(
             400, f"Could not resolve Git ref '{release_in.git_ref}'"
         )
     # Each file as it was at that commit, from Git or the project's storage
-    tree = get_repo_tree_for_ref(repo, git_rev, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, git_rev, path=get_path_at_ref(project, repo, git_rev)
+    )
     (
         tree_ck_info,
         dvc_lock_outs,
@@ -847,6 +855,7 @@ def post_github_release(
                 ck_info=tree_ck_info,
                 dvc_lock_outs=dvc_lock_outs,
                 zip_path_map=zip_path_map,
+                current_user=current_user,
             )
         except Exception:
             raise HTTPException(
@@ -888,7 +897,7 @@ def post_github_release(
                 storage_locations=(
                     app.projects.get_storage_locations_for_project(project)
                 ),
-                project_path=project.path,
+                project_path=get_path_at_ref(project, repo, git_rev),
             )
             if not staleness.up_to_date:
                 raise HTTPException(
@@ -1663,7 +1672,7 @@ def get_release_staleness(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
-        project_path=project.path,
+        project_path=get_path_at_ref(project, repo, git_rev),
     )
 
 
@@ -2058,6 +2067,8 @@ def get_release_content(
     release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if not release.path or release.path == ".":
         raise HTTPException(
             400, "This release does not point at a single file"
@@ -2071,7 +2082,11 @@ def get_release_content(
         ttl=None,
         ref=release.git_rev,
     )
-    tree = get_repo_tree_for_ref(repo, release.git_rev, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo,
+        release.git_rev,
+        path=get_path_at_ref(project, repo, release.git_rev),
+    )
     (
         ck_info,
         dvc_lock_outs,
@@ -2085,6 +2100,7 @@ def get_release_content(
         ck_info=ck_info,
         dvc_lock_outs=dvc_lock_outs,
         zip_path_map=zip_path_map,
+        current_user=share.created_by if share is not None else current_user,
     )
     return item
 
@@ -2111,6 +2127,8 @@ def get_release_contents(
     release, _permission, _share = _authorize_release(
         session, owner_name, project_name, release_name, token, current_user
     )
+    # A link shows what whoever made it can read, to project members too
+    share = _get_valid_share_token(session, release, token)
     if release.path and release.path != ".":
         raise HTTPException(
             403, "This release shares a single artifact, not the whole project"
@@ -2128,6 +2146,7 @@ def get_release_contents(
         repo=repo,
         path=path,
         ref=release.git_rev,
+        current_user=share.created_by if share is not None else current_user,
     )
 
 

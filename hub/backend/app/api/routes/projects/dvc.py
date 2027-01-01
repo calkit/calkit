@@ -18,6 +18,7 @@ from app.models import Message, ProjectDvcPush, User
 from app.storage import (
     get_data_prefix,
     get_object_fs,
+    get_own_folder_name,
     get_storage_usage,
     invalidate_storage_usage_cache,
     make_data_fpath,
@@ -73,6 +74,7 @@ async def post_project_dvc_file(
         raise HTTPException(400, "Project owner subscription not configured")
     storage_limit_gb = owner.subscription.storage_limit
     project_id = project.id
+    folder = get_own_folder_name(project)
     session.close()
     # Create bucket if it doesn't exist -- only necessary with MinIO
     if settings.ENVIRONMENT == "local" and not fs.exists(get_data_prefix()):
@@ -87,7 +89,11 @@ async def post_project_dvc_file(
         mixpanel.user_out_of_storage(user=current_user)
         raise HTTPException(400, "Storage limit exceeded")
     fpath = make_data_fpath(
-        owner_name=owner_name, project_name=project_name, idx=idx, md5=md5
+        owner_name=owner_name,
+        project_name=project_name,
+        idx=idx,
+        md5=md5,
+        folder=folder,
     )
     # Use a pending path during upload so we can rename after
     sig = hashlib.md5()
@@ -199,6 +205,7 @@ async def get_project_dvc_file(
     if project.dvc_storage_id is not None:
         raise HTTPException(400, EXTERNAL_STORAGE_MESSAGE)
     used_external_storage = bool(project.storage_history)
+    folder = get_own_folder_name(project)
     # Release the DB connection before streaming: FastAPI finalizes the
     # session dependency only after the response body is fully sent, so an
     # open session would pin a pool connection (idle in transaction) for the
@@ -207,8 +214,17 @@ async def get_project_dvc_file(
     # If file doesn't exist, return 404
     fs = get_object_fs()
     fpath = make_data_fpath(
-        owner_name=owner_name, project_name=project_name, idx=idx, md5=md5
+        owner_name=owner_name,
+        project_name=project_name,
+        idx=idx,
+        md5=md5,
+        folder=folder,
     )
+    # Pushed before the project had its own folder
+    if folder is not None and not fs.exists(fpath):
+        fpath = make_data_fpath(
+            owner_name=owner_name, project_name=project_name, idx=idx, md5=md5
+        )
     logger.info(f"Checking for {fpath}")
     if not fs.exists(fpath):
         logger.info(f"{fpath} does not exist")

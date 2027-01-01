@@ -2531,15 +2531,14 @@ def test_markdown_pdf_depends_on_includes(tmp_path, monkeypatch):
 
 
 def test_markdown_includes_stage(tmp_path, monkeypatch):
-    from calkit.markdown import get_included_text
+    from calkit.file_parts import get_path
     from calkit.pipeline import translate_run_targets
 
     def compile_stage(name: str = "readme") -> dict:
         return calkit.pipeline.to_dvc(ck_info=ck_info, write=True)[name]
 
-    def read_part(section: str) -> str:
-        path = f".calkit/local/file-parts/a.md/{section}.json"
-        return (tmp_path / path).read_text()
+    def read_part(path: str, part: str) -> str:
+        return (tmp_path / get_path(path, part)).read_text()
 
     monkeypatch.chdir(tmp_path)
     subprocess.check_call(["git", "init", "-q"])
@@ -2572,24 +2571,70 @@ def test_markdown_includes_stage(tmp_path, monkeypatch):
     assert not stage.get("outs")
     # It depends on only the part it includes, or the whole of a file another
     # stage writes, so it runs after that
-    part = ".calkit/local/file-parts/a.md/section%3Done.json"
-    assert stage["deps"] == [part, "made/b.md"]
-    before = read_part("section%3Done")
+    assert stage["deps"] == [
+        get_path("a.md", "section=one"),
+        "made/b.md",
+    ]
+    before = read_part("a.md", "section=one")
     assert "## One" in before
     assert "Two" not in before
     # Neither another section nor a value's text changes that part
     (tmp_path / "a.md").write_text(source.format(1).replace("Two.", "Three."))
     compile_stage()
-    assert read_part("section%3Done") == before
+    assert read_part("a.md", "section=one") == before
     (tmp_path / "a.md").write_text(source.format(1).replace("Is", "Was"))
     compile_stage()
-    assert "Was" in read_part("section%3Done")
-    # One that isn't there is for filling it in to say
-    (tmp_path / "a.md").write_text("# A\n")
+    assert "Was" in read_part("a.md", "section=one")
+    # What a part includes itself is another part, so the copy of it there
+    # doesn't matter
+    nested = (
+        "# A\n\n## One\n\n"
+        "<!-- calkit include path=c.md heading='How, exactly?' -->\n{}"
+        "<!-- /calkit include -->\n"
+    )
+    (tmp_path / "a.md").write_text(nested.format(""))
+    (tmp_path / "c.md").write_text(
+        "<!-- calkit include path=a.md -->\n<!-- /calkit include -->\n\n"
+        "# How, exactly?\n\nLike so.\n"
+    )
+    assert compile_stage()["deps"] == [
+        get_path("a.md", "section=one"),
+        get_path("c.md", 'heading="How, exactly?"'),
+        "made/b.md",
+    ]
+    before = read_part("a.md", "section=one")
+    assert "Like so." in read_part("c.md", 'heading="How, exactly?"')
+    (tmp_path / "a.md").write_text(nested.format("\nLike so.\n\n"))
     compile_stage()
-    assert read_part("section%3Done") == "null\n"
-    assert get_included_text("a.md", "all") == "\n# A\n\n"
-    assert get_included_text("missing.md", "fragment=x") is None
+    assert read_part("a.md", "section=one") == before
+    # A section that isn't there is an error naming the stage, and a file
+    # that isn't is a missing input
+    (tmp_path / "a.md").write_text("# A\n")
+    with pytest.raises(
+        ValueError,
+        match=r"'a.md' has no section 'one' \(sections: a\), for stage 'readme'",
+    ):
+        compile_stage()
+    (tmp_path / "a.md").unlink()
+    compile_stage()
+    assert not (tmp_path / get_path("a.md", "section=one")).exists()
+    # Two that differ only by case are the same file on some machines, and a
+    # long heading can't name one, so all of each file is an input
+    (tmp_path / "a.md").write_text(
+        "<!-- calkit fragment name=x -->\n<!-- /calkit fragment -->\n"
+        "<!-- calkit fragment name=X -->\n<!-- /calkit fragment -->\n"
+    )
+    (tmp_path / "README.md").write_text(
+        "".join(
+            f"<!-- calkit include {attrs} -->\n<!-- /calkit include -->\n"
+            for attrs in [
+                "path=a.md fragment=x",
+                "path=a.md fragment=X",
+                f"path=c.md heading='{'Long ' * 50}'",
+            ]
+        )
+    )
+    assert compile_stage()["deps"] == ["a.md", "c.md"]
 
 
 def test_section_includes(tmp_path, monkeypatch):

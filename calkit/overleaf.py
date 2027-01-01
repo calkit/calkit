@@ -1634,7 +1634,10 @@ class OverleafSyncPaths:
             would find it, since it can be named without its extension.
             """
             return any(
-                calkit.latex.component_path(c, lambda p: p == rel)[0] == rel
+                calkit.latex.component_path(
+                    c, lambda p: calkit.latex.get_copy_path(c, p) == rel
+                )[0]
+                is not None
                 for c in included
             )
 

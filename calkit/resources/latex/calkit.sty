@@ -4,7 +4,7 @@
 %% anywhere, including Overleaf. Written by Calkit, and kept out of Git, since
 %% Calkit writes it again before running or checking the pipeline.
 \NeedsTeXFormat{LaTeX2e}
-\ProvidesPackage{calkit}[2026/12/28 v0.5 Calkit project components]
+\ProvidesPackage{calkit}[2027/01/01 v0.6 Calkit project components]
 % Components link to the project on its hub only when asked, since a PDF can
 % go where the project shouldn't be seen, e.g., to a journal
 \newif\ifck@links \ck@linksfalse
@@ -589,6 +589,24 @@
       \let\ck@captionlink\ck@savedcaptionlink
     \fi}%
     {\ck@missing{#2}}}
+% Inputs a fragment of a file, which Calkit writes to a file of its own, in
+% a group, as it's in where it's from. The space TeX reads at the end of a
+% file is dropped, since a fragment can be part of a sentence.
+\newcommand\ck@includefragment[1]{%
+  \edef\ck@p{\ck@path{#1}}%
+  \edef\ck@copy{fragments/\ck@p/\ck@fragment.tex}%
+  \IfFileExists{\ck@dir/\ck@copy}%
+    {\ifdefined\@captype\ck@markcaption{files?path=\ck@p}\fi
+      \begingroup
+      \ifdefined\@captype\else\edef\ck@captionlink{files?path=\ck@p}\fi
+      \input{\ck@dir/\ck@copy}%
+      \ck@endfragment
+      \expandafter\endgroup\if@ignore\@ignorefalse\ignorespaces\fi}%
+    {\ck@missing{fragment \ck@fragment\space of \ck@p}}}
+% Drops the space at a fragment's end, or after it if there's nothing before
+% it on the line, i.e., after display math, which skips the space itself
+\newcommand\ck@endfragment{%
+  \ifhmode\ifnum\lastnodetype=-1 \ignorespacesafterend\else\unskip\fi\fi}
 % \cktable[options]{path}: a table a stage generated, as TeX, or as a CSV
 % or TSV file, which is laid out with the options: format=<format> for
 % every number, as \ckvalue's, formats={<format>, ...} for each column's,
@@ -602,5 +620,15 @@
     {\ifdefined\@captype\ck@markcaption{tables?path=#2}\fi
       \ck@table{#1}{#2}}%
     {\ck@include{tables}{#2}}}
-% \ckinclude{path}: any other TeX a stage generated
-\newcommand\ckinclude[1]{\ck@include{files}{#1}}
+% \ckinclude[fragment=<name>]{path}: any other TeX in the project, e.g., that
+% a stage generated, or only a fragment of it
+\define@key{ck@include}{fragment}{\def\ck@fragment{#1}}
+\newcommand\ckinclude[2][]{%
+  \let\ck@fragment\@empty
+  \setkeys{ck@include}{#1}%
+  \ifx\ck@fragment\@empty\expandafter\@firstoftwo
+  \else\expandafter\@secondoftwo\fi
+    {\ck@include{files}{#2}}{\ck@includefragment{#2}}}
+% \begin{ckfragment}{name}: a fragment another document, or this one, can
+% include, which prints as it would without being marked
+\newenvironment{ckfragment}[1]{\ignorespaces}{\ck@endfragment}

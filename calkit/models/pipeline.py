@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import base64
+import functools
+import itertools
 import json
 import os
 import posixpath
 import re
 import shlex
+import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar, Literal
@@ -31,12 +35,17 @@ import calkit.google
 import calkit.latex
 from calkit.models.base import Model
 from calkit.models.io import (
+    PART_INPUTS,
     EnvVarInput,
+    FilePartInput,
+    FragmentInput,
     GoogleSlideOutput,
     InputsFromStageOutputs,
     ListFile,
+    MarkdownIncludeInput,
     PathInput,
     PathOutput,
+    PythonObjectInput,
     ScheduleInput,
     SlideOutput,
 )
@@ -47,6 +56,7 @@ from calkit.models.iteration import (
     ParametersType,
     RangeIteration,
     TableRow,
+    fill_item_values,
     format_dates,
     get_date_range_state_dir,
 )
@@ -61,9 +71,17 @@ StageInput = (
     str
     | EnvVarInput
     | ScheduleInput
+    | FilePartInput
+    | PythonObjectInput
+    | FragmentInput
+    | SkipJsonSchema[MarkdownIncludeInput]
     | ListFile
     | PathInput
     | InputsFromStageOutputs
+)
+# Those that are parts of files
+PartInput = (
+    FilePartInput | PythonObjectInput | FragmentInput | MarkdownIncludeInput
 )
 # What a stage's 'outputs' can list
 StageOutput = str | PathOutput | ListFile
@@ -643,8 +661,11 @@ class Stage(Model):
         "they change. Normally plain path strings; an object carrying a "
         "'path' is also accepted, an 'env-var' entry makes the stage "
         "depend on an environment variable's value, a 'schedule' entry "
-        "makes it run once per period, e.g., once a day, and a 'list-file' "
-        "entry names a file listing more of them.",
+        "makes it run once per period, e.g., once a day, a 'file-part' "
+        "entry makes it depend on part of a file, a 'python-object' entry "
+        "on a function, class, or variable in a Python file, a 'fragment' "
+        "entry on lines marked in a text file, and a 'list-file' entry names "
+        "a file listing more of them.",
         json_schema_extra=_allow_null,
     )
     # TODO: Support database outputs
@@ -985,6 +1006,59 @@ class Stage(Model):
         return []
 
     @property
+    def part_inputs(self) -> list[PartInput]:
+        """The parts of files among its inputs, including any found when it's
+        preprocessed."""
+        return [i for i in self.inputs if isinstance(i, PART_INPUTS)]
+
+    def get_input_parts(
+        self, is_output: Callable[[str], bool], items: list[dict]
+    ) -> dict[str, list[str]]:
+        """The dependencies for the parts of files among the stage's inputs,
+        relative to the project, each with the parts to write for it, i.e.,
+        one for each of an iterated stage's ``items``, its values filled in.
+
+        One depends on the whole file, with none to write, if a stage makes
+        it, if an item's value is written differently in a part's path, or if
+        its path would be longer than file systems allow.
+        """
+        import calkit.file_parts as file_parts
+
+        deps: dict[str, list[str]] = {}
+        for i in self.part_inputs:
+            source = posixpath.normpath(
+                posixpath.join(self.wdir or "", i.path)
+            )
+            for key in i.keys:
+                section = file_parts.get_input_section(source, key)
+                dep = file_parts.get_path(source, section)
+                for name in re.findall(r"\{[\w.]+\}", source + key):
+                    dep = dep.replace(urllib.parse.quote(name, safe=""), name)
+                parts: list[str] = []
+                for values in items:
+                    item_source = fill_item_values(source, values)
+                    part = file_parts.get_path(
+                        item_source, fill_item_values(section, values)
+                    )
+                    # It, or a folder it's in
+                    paths = itertools.accumulate(
+                        item_source.split("/"), posixpath.join
+                    )
+                    if (
+                        part != fill_item_values(dep, values)
+                        or any(
+                            len(name) > file_parts.MAX_NAME_LENGTH
+                            for name in part.split("/")
+                        )
+                        or any(is_output(p) for p in paths)
+                    ):
+                        dep, parts = source, []
+                        break
+                    parts.append(part)
+                deps[dep] = parts
+        return deps
+
+    @property
     def env_var_file_path(self) -> str | None:
         """Where hashes of the env vars this stage depends on are written.
 
@@ -1046,7 +1120,13 @@ class Stage(Model):
             # stage depends on, are filled in as paths before compiling
             if isinstance(
                 i,
-                (InputsFromStageOutputs, EnvVarInput, ScheduleInput, ListFile),
+                (
+                    InputsFromStageOutputs,
+                    EnvVarInput,
+                    ScheduleInput,
+                    ListFile,
+                    *PART_INPUTS,
+                ),
             ):
                 continue
             path = i if isinstance(i, str) else i.path
@@ -1980,6 +2060,9 @@ class LatexStage(Stage):
     # preprocess
     _component_paths: list[str] = PrivateAttr(default_factory=list)
     _copied_paths: list[str] = PrivateAttr(default_factory=list)
+    # The fragments of files kept in Git it includes, which it depends on
+    # rather than the whole files
+    _fragments: list[FragmentInput] = PrivateAttr(default_factory=list)
     _loads_calkit: bool = PrivateAttr(default=False)
 
     def preprocess(
@@ -2031,6 +2114,7 @@ class LatexStage(Stage):
             )
         paths = []
         copied = []
+        self._fragments = []
         for c in components:
             named, _ = calkit.latex.component_path(c, lambda p: True)
             if named is None:
@@ -2042,14 +2126,33 @@ class LatexStage(Stage):
             rel, _ = calkit.latex.component_path(c, is_input)
             if rel is None:
                 continue
-            paths.append(rel)
-            if (
-                c.kind != "value"
-                and exists(rel)
-                and not exists(rel + ".dvc")
-                and not is_output(rel)
+            in_git = (
+                exists(rel) and not exists(rel + ".dvc") and not is_output(rel)
+            )
+            copy_path = calkit.latex.get_copy_path(c, rel)
+            if c.fragment is None or not in_git:
+                paths.append(rel)
+            elif calkit.latex.has_fragment(
+                os.path.join(project_dir or "", rel), c.fragment
             ):
-                copied.append(rel)
+                # Not brought in, as from outside the project
+                if not calkit.latex.is_in_project(rel, project_dir):
+                    continue
+                self._fragments.append(
+                    FragmentInput(
+                        kind="fragment",
+                        path=self.path_from_wdir(rel),
+                        name=c.fragment,
+                    )
+                )
+            # One that isn't there, or can't be read, prints as ??, so the
+            # stage depends on the whole file, or it would look up to date
+            # with what the fragment held before
+            else:
+                paths.append(rel)
+                continue
+            if c.kind != "value" and in_git:
+                copied.append(copy_path)
         # What it includes plainly, e.g., with \includegraphics, is as much
         # an input, e.g., a figure a stage exports, except the component
         # copies, which come after, so the order doesn't depend on whether
@@ -2084,6 +2187,10 @@ class LatexStage(Stage):
         return calkit.latex.find_google_figures(
             posixpath.join(self.wdir or "", self.target_path), wdir=project_dir
         )
+
+    @property
+    def part_inputs(self) -> list[PartInput]:
+        return super().part_inputs + self._fragments
 
     @property
     def component_copies(self) -> list[str]:
@@ -5105,22 +5212,6 @@ class _MarkdownIncludesStage(Stage):
         path = shlex.quote(self.target_path)
         return f"calkit update markdown {path} --allow-missing"
 
-    def get_file_parts(
-        self, ck_info: dict, project_dir: str | None = None
-    ) -> list[str]:
-        import calkit.file_parts
-        import calkit.markdown
-
-        # A file another stage writes is an input as a whole
-        return [
-            calkit.file_parts.get_path(path, part)
-            for path, part in calkit.markdown.get_included_parts(
-                os.path.join(project_dir or ".", self.target_path),
-                self.target_path,
-            )
-            if path not in self.inputs
-        ]
-
 
 class _MarkdownPdfStage(Stage):
     """A Markdown file built into a PDF with pandoc and LaTeX: what a
@@ -5345,6 +5436,9 @@ class Pipeline(Model):
     )
     # Do not allow extra keys
     model_config = ConfigDict(extra="forbid")
+    # The first stage using each part of a file, set by the pipeline
+    # compiler, for saying which one names a part that isn't there
+    _part_stages: dict[str, str] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def set_stage_names(self) -> Pipeline:
@@ -5698,21 +5792,15 @@ class Pipeline(Model):
                 elif "period.json" in filenames:
                     _remove_period_file(dirpath, stop=root_path)
 
-    def preprocess_stages(
-        self, project_dir: str | None, write_files: bool = False
-    ) -> None:
-        """Let each stage work out what it depends on from the project,
-        telling it where the project is and what stages make.
-
-        An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
-        which match whatever each iteration makes.
-        """
+    def get_output_checks(
+        self,
+    ) -> tuple[Callable[[str], bool], Callable[[str], bool]]:
+        """Functions saying whether a stage makes a project path, the first
+        including by matching an iterated stage's output pattern, e.g.,
+        ``plot-{n}.png``, and the second only as declared."""
         outputs: set[str] = set()
         patterns: list[re.Pattern[str]] = []
         for stage in self.stages.values():
-            # What a MyST stage builds is worked out from its project
-            if isinstance(stage, MystStage):
-                stage.set_built_paths(project_dir)
             try:
                 dvc_outs = stage.dvc_outs
             except Exception:
@@ -5736,12 +5824,28 @@ class Pipeline(Model):
         def is_output(path: str) -> bool:
             return path in outputs or any(p.match(path) for p in patterns)
 
+        return is_output, outputs.__contains__
+
+    def preprocess_stages(
+        self, project_dir: str | None, write_files: bool = False
+    ) -> None:
+        """Let each stage work out what it depends on from the project,
+        telling it where the project is and what stages make.
+
+        An iterated stage's outputs are patterns, e.g., ``plot-{n}.png``,
+        which match whatever each iteration makes.
+        """
+        for stage in self.stages.values():
+            # What a MyST stage builds is worked out from its project
+            if isinstance(stage, MystStage):
+                stage.set_built_paths(project_dir)
+        is_output, is_exact_output = self.get_output_checks()
         for stage in self.stages.values():
             stage.preprocess(
                 project_dir,
                 is_output,
                 write_files=write_files,
-                is_exact_output=outputs.__contains__,
+                is_exact_output=is_exact_output,
             )
         # A Quarto document embedding a notebook another stage executes waits
         # for that stage, which writes outputs into it without declaring it
@@ -5774,13 +5878,56 @@ class Pipeline(Model):
     ) -> list[str]:
         """Work out the parts of files each stage reads, returning them
         all, each once."""
-        parts: list[str] = []
-        for stage in self.stages.values():
+        import calkit.file_parts as file_parts
+        from calkit.pipeline import get_iteration_items, get_other_output_check
+
+        is_output: Callable[[str], bool] | None = None
+        parts: dict[str, None] = {}
+        input_parts: list[tuple[Stage, dict[str, list[str]]]] = []
+        self._part_stages = {}
+        for name, stage in self.stages.items():
             stage._file_parts = stage.get_file_parts(
                 ck_info, project_dir=project_dir
             )
-            parts += [p for p in stage._file_parts if p not in parts]
-        return parts
+            parts |= dict.fromkeys(stage._file_parts)
+            if not stage.part_inputs:
+                continue
+            if is_output is None:
+                checks = [
+                    self.get_output_checks()[0],
+                    get_other_output_check(project_dir),
+                ]
+                is_output = functools.cache(
+                    lambda path: any(check(path) for check in checks)
+                )
+            items: list[dict] = [{}]
+            if stage.iterate_over:
+                items = list(
+                    get_iteration_items(
+                        {"iterate_over": stage.iterate_over},
+                        params=ck_info.get("parameters"),
+                    ).values()
+                )
+            deps = stage.get_input_parts(is_output, items)
+            input_parts.append((stage, deps))
+            for part in itertools.chain.from_iterable(deps.values()):
+                self._part_stages.setdefault(part, name)
+        # Parts whose paths only differ by case, e.g., for 't' and 'T', are
+        # the same file on some machines, so their stages depend on the whole
+        # of what they're from on all of them
+        every = set(parts)
+        for _, deps in input_parts:
+            every.update(*deps.values())
+        counts = Counter(p.casefold() for p in every)
+        for with_parts, deps in input_parts:
+            for dep, made in deps.items():
+                if any(counts[p.casefold()] > 1 for p in made):
+                    dep, _, _ = file_parts.parse_path(dep) or (dep, "", "")
+                    made = []
+                if dep not in with_parts._file_parts:
+                    with_parts._file_parts.append(dep)
+                parts |= dict.fromkeys(made)
+        return list(parts)
 
     def resolve_procedure_paths(self, procedures: dict) -> None:
         """Tell procedure stages where their procedure is written down.

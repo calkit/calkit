@@ -547,6 +547,172 @@ def test_ck_components(tmp_dir):
     assert os.path.isfile("more/calkit.sty")
 
 
+def test_ck_fragments(tmp_dir):
+    os.makedirs("results")
+    os.makedirs("paper")
+    os.makedirs("poster")
+    with open("calkit.yaml", "w") as f:
+        f.write("name: test\n")
+    with open("results/m.json", "w") as f:
+        json.dump({"x": 1.5, "y": 2}, f)
+    with open("results/fig.png", "wb") as f:
+        f.write(b"png")
+
+    def write_paper(abstract: str, rest: str = "") -> None:
+        with open("paper/main.tex", "w") as f:
+            f.write(
+                "\\documentclass{article}\n\\usepackage{calkit}\n"
+                "\\begin{document}\n\\begin{ckfragment}{abs}\n"
+                f"{abstract}\n\\end{{ckfragment}}\n{rest}\\end{{document}}\n"
+            )
+
+    abstract = (
+        "Is \\ckvalue[.1f]{results/m.json}{x}.\n"
+        "\\ckfigure{results/fig}\n"
+        "\\ckinclude[fragment={more}]{paper/more}"
+    )
+    write_paper(abstract)
+    with open("paper/more.tex", "w") as f:
+        f.write(
+            "\\begin{ckfragment}{more}\nAnd \\ckvalue{results/m.json}{y}.\n"
+            "\\end{ckfragment}\n\\begin{ckfragment}{loop}\n"
+            "\\ckinclude[fragment=loop]{paper/more.tex}\n\\end{ckfragment}\n"
+        )
+    poster = (
+        "\\documentclass{article}\n\\usepackage{calkit}\n"
+        "\\begin{document}\n\\ckinclude[fragment=abs]{paper/main.tex}\n"
+        "\\ckinclude[fragment=nope]{paper/main.tex}\n"
+        "\\ckinclude[fragment=loop]{paper/more.tex}\n\\end{document}\n"
+    )
+    with open("poster/main.tex", "w") as f:
+        f.write(poster)
+    # What a fragment includes comes with it
+    _, components = calkit.latex.read_ck_usage("poster/main.tex")
+    assert [(c.kind, c.path, c.fragment, c.key) for c in components] == [
+        ("include", "paper/main.tex", "abs", None),
+        ("include", "paper/main.tex", "nope", None),
+        ("include", "paper/more.tex", "loop", None),
+        ("value", "results/m.json", None, "x"),
+        ("figure", "results/fig", None, None),
+        ("include", "paper/more", "more", None),
+        ("value", "results/m.json", None, "y"),
+    ]
+    problems = calkit.latex.map_ck_components("poster/main.tex")
+    assert problems == [
+        "paper/main.tex has no fragment 'nope' (fragments: abs)",
+        "Fragment 'loop' of paper/more.tex includes itself",
+    ]
+    copy = "poster/_calkit/fragments/paper/main.tex/abs.tex"
+    with open(copy) as f:
+        assert f.read() == abstract + "\n"
+    assert os.path.isfile("poster/_calkit/fragments/paper/more.tex/more.tex")
+    assert os.path.isfile("poster/_calkit/results/fig.png")
+    assert not os.path.exists("poster/_calkit/paper")
+    with open("poster/_calkit/values.tex") as f:
+        values = f.read()
+    assert "{results/m.json}{x}{n}{1.5}" in values
+    assert "{results/m.json}{y}{n}{2}" in values
+    # The stage depends on the fragments, not the files they're in, unless
+    # one isn't there
+    with open("poster/main.tex", "w") as f:
+        f.write(
+            poster.replace("\\ckinclude[fragment=nope]{paper/main.tex}", "")
+        )
+    subprocess.run(["git", "init", "-q"], check=True)
+    ck_info = {
+        "environments": {"tex": {"kind": "docker", "image": "tex"}},
+        "pipeline": {
+            "stages": {
+                "poster": {
+                    "kind": "latex",
+                    "environment": "tex",
+                    "target_path": "poster/main.tex",
+                }
+            }
+        },
+    }
+
+    def get_deps() -> dict[str, str]:
+        stages = calkit.pipeline.to_dvc(
+            ck_info=ck_info, write=True, preprocess_stages=True
+        )
+        found = {}
+        for dep in stages["poster"]["deps"]:
+            if os.path.isfile(dep) and "env-locks" not in dep:
+                with open(dep, errors="replace") as f:
+                    found[dep] = f.read()
+        return found
+
+    deps = get_deps()
+    part = calkit.file_parts.get_path("paper/main.tex", "*fragment:abs")
+    assert part in deps
+    assert copy in deps
+    assert "results/m.json" in deps
+    assert "paper/main.tex" not in deps
+    write_paper(abstract, rest="More.\n")
+    assert get_deps() == deps
+    write_paper(abstract.replace("Is", "Was"))
+    changed = get_deps()
+    assert {d for d in deps if deps[d] != changed[d]} == {part, copy}
+    # What it reads without Calkit's commands is found too
+    with open("poster/note.tex", "w") as f:
+        f.write("Note.\n")
+    write_paper(abstract + "\n\\input{note}")
+    assert "poster/note.tex" in get_deps()
+    # Nothing's wrongly up to date if the fragment can't be found or read
+    # anymore, since the stage then depends on the whole file
+    write_paper(abstract, rest="\\begin{ckfragment}{fig:one}\\end{ckfragment}")
+    deps = get_deps()
+    assert "paper/main.tex" in deps
+    assert part not in deps
+    assert not os.path.exists(copy)
+    write_paper(abstract)
+    with open("paper/main.tex", "ab") as f:
+        f.write(b"% caf\xe9\n")
+    assert "paper/main.tex" in get_deps()
+    assert any(
+        p.startswith("Can't read paper/main.tex as text")
+        for p in calkit.latex.map_ck_components("poster/main.tex")
+    )
+    write_paper(abstract)
+    # Everything the stage depends on is written, even for one that includes
+    # itself
+    loop_copy = "poster/_calkit/fragments/paper/more.tex/loop.tex"
+    assert "??" in get_deps()[loop_copy]
+    # With the file gone, e.g., not pulled, what the copy includes is kept
+    shutil.move("paper/main.tex", "main.tex")
+    calkit.latex.map_ck_components(
+        "poster/main.tex", is_tracked=lambda p: p == "paper/main.tex"
+    )
+    assert os.path.isfile(copy)
+    assert os.path.isfile("poster/_calkit/results/fig.png")
+    with open("poster/_calkit/values.tex") as f:
+        assert f.read() == values
+    shutil.move("main.tex", "paper/main.tex")
+    # A file a stage writes is depended on whole, since it has to run first
+    ck_info["pipeline"]["stages"]["write"] = {
+        "kind": "shell-command",
+        "command": "true",
+        "environment": "_system",
+        "outputs": ["paper/main.tex"],
+    }
+    deps = get_deps()
+    assert "paper/main.tex" in deps
+    assert part not in deps
+    # Expanded in place to mark up a diff
+    os.makedirs("src")
+    with open("src/poster.tex", "w") as f:
+        f.write("So: \\ckinclude[fragment=more]{paper/more.tex}\n")
+    calkit.latex.expand_ck_components("src", ".", "poster.tex")
+    with open("src/poster.tex") as f:
+        assert f.read() == "So: And \\cknum[]{2}.\n"
+    # One that's no longer included goes
+    with open("poster/main.tex", "w") as f:
+        f.write(poster.replace("[fragment=abs]", "[fragment=other]"))
+    calkit.latex.map_ck_components("poster/main.tex")
+    assert not os.path.exists(os.path.dirname(copy))
+
+
 def test_move_references():
     text = r"""\documentclass{article}
 \usepackage{calkit}
@@ -1112,6 +1278,8 @@ def test_prepare_for_pandoc() -> None:
 
 
 def test_detex() -> None:
+    marked = "So \\begin{ckfragment}{a}\nit is\n\\end{ckfragment}."
+    assert calkit.latex.detex(marked) == "So it is."
     macros = {"ppt": r"\text{\textperthousand}\xspace"}
     # Symbols print as themselves, a command word skipping the space after
     # it, and \xspace adding none before punctuation

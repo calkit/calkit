@@ -117,8 +117,8 @@ stages:
       size: 221
     - path: paper/calkit.sty
       hash: md5
-      md5: 911e67a5dd86bd69226395f651ae1ce5
-      size: 25404
+      md5: ed59d270768150c02c09a963f5b7d02f
+      size: 26849
     - path: paper/main.tex
       hash: md5
       md5: 3bb4925374ba9f56f03dab874155ed02

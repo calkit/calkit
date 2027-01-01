@@ -6773,6 +6773,14 @@ export const LatexComponentsSchema = {
       title: "Copies",
       default: [],
     },
+    fragments: {
+      additionalProperties: {
+        type: "string",
+      },
+      type: "object",
+      title: "Fragments",
+      default: {},
+    },
     problems: {
       items: {
         type: "string",

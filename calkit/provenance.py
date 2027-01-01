@@ -1933,6 +1933,7 @@ def get_path_provenance(
     import calkit.environments
     import calkit.environments.inline
     import calkit.export
+    import calkit.file_parts
     import calkit.notebooks
     import calkit.pipeline
     import calkit.questions
@@ -2282,10 +2283,13 @@ def get_path_provenance(
                 posixpath.join(posixpath.dirname(spec), ".python-version")
             )
     dep_paths = [
-        posixpath.normpath(posixpath.join(dvc_wdir, dep))
+        calkit.file_parts.to_source(
+            posixpath.normpath(posixpath.join(dvc_wdir, dep))
+        )
         for dep in deps
         if isinstance(dep, str)
     ]
+    dep_paths = list(dict.fromkeys(dep_paths))
     # A script's own environment: its lock, beside it, and the
     # .python-version uv picks its interpreter with
     if calkit.environments.inline.get_stage_script_path(ck_stage or {}):

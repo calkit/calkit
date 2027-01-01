@@ -2418,6 +2418,7 @@ def get_provenance_records(
     import hashlib
 
     import calkit.dvc
+    import calkit.file_parts
     import calkit.pipeline
     from calkit.notebooks import get_notebook_of_values_path
     from calkit.provenance import (
@@ -2483,8 +2484,9 @@ def get_provenance_records(
             if isinstance(item, dict):
                 item = item.get("path") or next(iter(item), None)
             if isinstance(item, str) and "${" not in item:
-                out.append(posixpath.normpath(posixpath.join(wdir, item)))
-        return out
+                path = posixpath.normpath(posixpath.join(wdir, item))
+                out.append(calkit.file_parts.to_source(path))
+        return list(dict.fromkeys(out))
 
     def exists(path: str) -> bool:
         return is_file(path) or is_dir(path)

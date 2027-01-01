@@ -699,6 +699,29 @@ def test_post_project_latex_components(
         )
         assert "{results/m.json}{y}{n}{2}" in body["values"]
         assert "{results/m.json}{x}" not in body["values"]
+        assert body["fragments"] == {}
+        # A fragment of a file comes as its text, with the values it uses,
+        # as the editor has it if that's where it is
+        body = post(
+            {
+                "paper/main.tex": main_tex.replace(
+                    "\\input{sections/results}",
+                    "\\ckinclude[fragment=x]{paper/sections/results}",
+                ),
+                "paper/sections/results.tex": (
+                    "\\begin{ckfragment}{x}\n"
+                    "Is \\ckvalue{results/m.json}{y}.\n"
+                    "\\end{ckfragment}\n"
+                ),
+            }
+        )
+        assert body["fragments"] == {
+            "fragments/paper/sections/results.tex/x.tex": (
+                "Is \\ckvalue{results/m.json}{y}.\n"
+            )
+        }
+        assert "{results/m.json}{y}{n}{2}" in body["values"]
+        assert "paper/sections/results.tex" not in body["copies"]
         # And a document that doesn't load calkit.sty needs nothing
         body = post({"paper/main.tex": "\\documentclass{article}\n"})
         assert body == {
@@ -706,6 +729,7 @@ def test_post_project_latex_components(
             "style": None,
             "values": None,
             "copies": [],
+            "fragments": {},
             "problems": [],
         }
 

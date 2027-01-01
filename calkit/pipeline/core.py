@@ -3654,7 +3654,8 @@ def get_current_expansions(
 def get_stage_inputs_and_outputs(
     dvc_yaml: dict, dvc_lock: dict
 ) -> dict[str, tuple[list[str], list[str]]]:
-    """Each stage's inputs and outputs, relative to the project.
+    """Each stage's inputs and outputs, relative to the project, with a
+    file for any of its parts.
 
     Stages are read from ``dvc.lock`` where they've run, and from
     ``dvc.yaml`` where they haven't, except for matrix stages, whose
@@ -3667,7 +3668,10 @@ def get_stage_inputs_and_outputs(
             if isinstance(item, dict):
                 item = item.get("path") or next(iter(item), None)
             if isinstance(item, str) and "${" not in item:
-                out.append(posixpath.normpath(posixpath.join(wdir, item)))
+                path = posixpath.normpath(posixpath.join(wdir, item))
+                path = calkit.file_parts.to_source(path)
+                if path not in out:
+                    out.append(path)
         return out
 
     yaml_stages = dvc_yaml.get("stages") or {}
@@ -4499,7 +4503,8 @@ def _stage_revision_key(
     wdir: str | None, stage: Stage
 ) -> Callable[[str], str] | None:
     """A revision key over what this stage reads."""
-    paths = [p for p in stage.dvc_deps if not p.startswith(".calkit/")]
+    paths = [calkit.file_parts.to_source(p) for p in stage.dvc_deps]
+    paths = [p for p in paths if not p.startswith(".calkit/")]
     return _revision_key(wdir, paths)
 
 
@@ -4768,6 +4773,16 @@ def get_list_files(stage: dict, field: str) -> list[dict]:
     return [e for e in stage.get(field) or [] if is_list_file(e)]
 
 
+def is_file_part(entry: Any) -> bool:
+    """Whether one of a stage's inputs is part of a file, not all of it."""
+    return isinstance(entry, dict) and entry.get("kind") in (
+        "file-part",
+        "python-object",
+        "fragment",
+        "markdown-include",
+    )
+
+
 def get_own_paths(stage: dict, field: str) -> list[str]:
     """Return the paths among a stage's ``inputs`` or ``outputs``, apart
     from the files listing more.
@@ -4944,6 +4959,117 @@ def get_made_paths(ck_info: dict, wdir: str | None = None) -> set[str]:
             for path in get_own_paths(item, "outputs"):
                 made.add(posixpath.normpath(posixpath.join(stage_wdir, path)))
     return made
+
+
+def _matches(regex: re.Pattern[str], text: str) -> bool:
+    return regex.fullmatch(text) is not None
+
+
+def get_other_output_check(wdir: str | None = None) -> Callable[[str], bool]:
+    """A function saying whether a stage outside a project's ``calkit.yaml``
+    makes a path, relative to the project, i.e., one of another project in
+    the same Git repo that's run along with it, or one written by hand in a
+    ``dvc.yaml``.
+    """
+    import calkit.git
+    import calkit.markdown
+
+    project_dir = os.path.abspath(wdir or ".")
+    checks: list[tuple[str, Callable[[str], bool]]] = []
+    dvc_yaml_paths = {os.path.join(project_dir, "dvc.yaml")}
+    top_project_dir = project_dir
+    try:
+        repo = calkit.git.get_repo(project_dir)
+        repo_dir = os.path.realpath(str(repo.working_tree_dir))
+        listed = repo.git.ls_files(
+            "-z", "-co", "--exclude-standard", "--", "dvc.yaml", "**/dvc.yaml"
+        )
+    except Exception:
+        repo_dir = None
+        listed = ""
+    if repo_dir is not None:
+        # Git's paths have any links followed
+        project_dir = os.path.realpath(project_dir)
+        dvc_yaml_paths = {os.path.join(project_dir, "dvc.yaml")} | {
+            os.path.join(repo_dir, p) for p in listed.split("\0") if p
+        }
+        folder = top_project_dir = project_dir
+        while folder != repo_dir and folder != os.path.dirname(folder):
+            folder = os.path.dirname(folder)
+            if os.path.isfile(os.path.join(folder, "calkit.yaml")):
+                top_project_dir = folder
+    for other_dir, info in calkit.iter_projects(wdir=top_project_dir):
+        other_dir = os.path.realpath(other_dir)
+        if other_dir == os.path.realpath(project_dir):
+            continue
+        made: set[str] = set()
+        try:
+            info = calkit.markdown.expand_ck_info(info, wdir=other_dir).ck_info
+            made = get_made_paths(info, wdir=other_dir)
+            is_made, _ = Pipeline.model_validate(
+                info.get("pipeline") or {}
+            ).get_output_checks()
+            checks.append((other_dir, is_made))
+        except Exception:
+            # Compiling that project says what's wrong with it
+            pass
+        checks.append((other_dir, made.__contains__))
+    for path in sorted(dvc_yaml_paths):
+        try:
+            with open(path, encoding="utf-8") as f:
+                stages = (calkit.ryaml.load(f) or {}).get("stages") or {}
+        except Exception:
+            continue
+        for stage in stages.values() if isinstance(stages, dict) else []:
+            if not isinstance(stage, dict):
+                continue
+            stage = stage.get("do") or stage
+            if str(stage.get("desc") or "").startswith(
+                "Automatically generated"
+            ):
+                continue
+            patterns = []
+            for field in ("outs", "metrics", "plots"):
+                for out in stage.get(field) or []:
+                    out = next(iter(out)) if isinstance(out, dict) else out
+                    if not isinstance(out, str):
+                        continue
+                    # A value filled in can be anything
+                    patterns.append(
+                        "[^/]+".join(
+                            re.escape(text)
+                            for text in re.split(
+                                r"\$\{[^}]*\}", posixpath.normpath(out)
+                            )
+                        )
+                    )
+            if patterns:
+                checks.append(
+                    (
+                        os.path.normpath(
+                            os.path.join(
+                                os.path.dirname(path), stage.get("wdir") or ""
+                            )
+                        ),
+                        functools.partial(
+                            _matches, re.compile("|".join(patterns))
+                        ),
+                    )
+                )
+
+    def is_output(path: str) -> bool:
+        full = os.path.join(project_dir, path)
+        for folder, check in checks:
+            try:
+                rel = os.path.relpath(full, folder)
+            except ValueError:
+                # On another drive
+                continue
+            if check(Path(rel).as_posix()):
+                return True
+        return False
+
+    return is_output
 
 
 def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
@@ -5126,18 +5252,32 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
             posixpath.normpath(p)
             for p in get_own_paths({"outputs": outputs}, "outputs")
         ]
+        own_inputs = list(stage.get("inputs") or [])
         new_inputs = [f["path"] for f in get_list_files(stage, "inputs")]
         new_inputs += [f["path"] for f in get_list_files(stage, "outputs")]
-        new_inputs += [
-            e if isinstance(e, str) else e["path"]
-            for e in read_listed(stage, "inputs", name)
-        ]
+        for entry in read_listed(stage, "inputs", name):
+            if not is_file_part(entry):
+                new_inputs.append(
+                    entry if isinstance(entry, str) else entry["path"]
+                )
+            elif entry not in own_inputs:
+                own_inputs.append(entry)
+        # Saying which part of a file a stage uses holds over detecting that
+        # it reads the file, but not over listing all of it
+        part_paths = {
+            posixpath.normpath(p)
+            for p in get_own_paths(
+                {"inputs": [e for e in own_inputs if is_file_part(e)]},
+                "inputs",
+            )
+        }
         if json_path is not None:
             new_inputs.append(json_path)
             new_inputs += [
                 p
                 for p in read_found(json_path, stage_wdir)
                 if is_there(p, stage_wdir)
+                and posixpath.normpath(p) not in part_paths
                 and not any(
                     posixpath.normpath(p) == o
                     or posixpath.normpath(p).startswith(o + "/")
@@ -5145,10 +5285,14 @@ def expand_found_paths(ck_info: dict, wdir: str | None = None) -> dict:
                 )
             ]
         declared = {
-            posixpath.normpath(p) for p in get_own_paths(stage, "inputs")
+            posixpath.normpath(p)
+            for p in get_own_paths(
+                {"inputs": [e for e in own_inputs if not is_file_part(e)]},
+                "inputs",
+            )
         }
         return stage | {
-            "inputs": list(stage.get("inputs") or [])
+            "inputs": own_inputs
             + [
                 p
                 for p in dict.fromkeys(new_inputs)
@@ -5775,29 +5919,32 @@ def to_dvc(
                 marker="calkit stage env vars",
                 lines=["/.calkit/env-vars/"],
             )
-        # The parts stages read, of calkit.yaml or of a Markdown file another
-        # includes, except the values quoted from references,
+        # The parts stages read, except the values quoted from references,
         # which are written above for documents to read, then any left from
         # stages that no longer read them
         written: set[str] = set()
+        from_sources = []
         for part in parts_read:
             parsed = calkit.file_parts.parse_path(part)
-            if (
-                parsed is None
-                or parsed[1] == calkit.file_parts.REFERENCE_VALUES
-            ):
+            if parsed is None:
                 continue
-            source, section, item = parsed
-            calkit.file_parts.write(
-                part,
-                calkit.file_parts.get_calkit_yaml_data(ck_info, section, item)
-                if source == calkit.file_parts.CALKIT_YAML
-                else calkit.markdown.get_included_text(
-                    source, section, wdir=wdir
-                ),
-                wdir=wdir,
-            )
+            source, section, part_item = parsed
+            if calkit.file_parts.is_from_source(source, section):
+                from_sources.append(part)
+            elif section == calkit.file_parts.REFERENCE_VALUES:
+                continue
+            else:
+                calkit.file_parts.write(
+                    part,
+                    calkit.file_parts.get_calkit_yaml_data(
+                        ck_info, section, part_item
+                    ),
+                    wdir=wdir,
+                )
             written.add(part)
+        calkit.file_parts.write_from_sources(
+            from_sources, wdir=wdir, stages=pipeline._part_stages
+        )
         calkit.file_parts.remove_unused(written, wdir=wdir)
         # The current period of each schedule a stage runs on, so the stage
         # goes out of date when the next period starts
@@ -6968,6 +7115,28 @@ def artifact_status_at_ref(
                 continue
             if not recorded or recorded.endswith(".dir"):
                 unverifiable += 1
+                continue
+            parsed = calkit.file_parts.parse_path(dep_path)
+            if parsed is not None and calkit.file_parts.is_from_source(
+                *parsed[:2]
+            ):
+                # Never committed, but its file can be
+                source, section, _ = parsed
+                blob = calkit.git.read_at_ref(
+                    repo, ref, posixpath.normpath(source)
+                )
+                if blob is None:
+                    unverifiable += 1
+                    continue
+                try:
+                    md5 = calkit.file_parts.get_md5(
+                        calkit.file_parts.read_source(blob, source), section
+                    )
+                except ValueError:
+                    md5 = None
+                if recorded != md5:
+                    shown = calkit.file_parts.describe([dep_path])[0]
+                    reasons.append(f"{name}: {shown} changed after it ran")
                 continue
             committed = blob_md5s(dep_path)
             if committed is None:

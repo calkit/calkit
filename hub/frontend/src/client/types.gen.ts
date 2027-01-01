@@ -4005,6 +4005,12 @@ export type LatexComponents = {
    */
   copies?: Array<string>
   /**
+   * Fragments
+   */
+  fragments?: {
+    [key: string]: string
+  }
+  /**
    * Problems
    */
   problems?: Array<string>

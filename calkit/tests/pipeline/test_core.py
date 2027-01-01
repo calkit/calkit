@@ -7142,6 +7142,35 @@ def test_artifact_status_at_ref(tmp_dir):
     assert state["status"] == "up to date"
     state = calkit.pipeline.artifact_status_at_ref("notes.csv", "HEAD")
     assert state["status"] == "not from the pipeline"
+    # Part of a file is worked out from the file at that commit
+    with open("config.yaml", "w") as f:
+        f.write("a: 1\nb: 1\n")
+    get_part = calkit.file_parts.read_source(b"a: 1\n", "config.yaml")
+    lock["stages"]["part"] = {
+        "cmd": "x",
+        "deps": [
+            {
+                "path": calkit.file_parts.get_path("config.yaml", "a"),
+                "md5": calkit.file_parts.get_md5(get_part, "a"),
+            }
+        ],
+        "outs": [{"path": "part.csv", "md5": md5("1\n")}],
+    }
+    with open("dvc.lock", "w") as f:
+        calkit.ryaml.dump(lock, f)
+    reasons = {
+        "a: 1\nb: 2\n": [],
+        "a: 2\nb: 2\n": ["part: config.yaml (a) changed after it ran"],
+        "b: 2\n": ["part: config.yaml (a) changed after it ran"],
+    }
+    for text, expected in reasons.items():
+        with open("config.yaml", "w") as f:
+            f.write(text)
+        repo.git.add(all=True)
+        repo.git.commit("-m", "Edit the config")
+        state = calkit.pipeline.artifact_status_at_ref("part.csv", "HEAD")
+        assert state["reasons"] == expected
+        assert state["unverifiable"] == 0
     # A path two stages record as an output is current if it matches
     # either of them, since only one of them is its producer here
     pipeline["stages"]["export"]["cmd"] = "python scripts/export.py"
@@ -8625,3 +8654,437 @@ def test_expand_found_paths(tmp_dir):
                 }
             }
         )
+
+
+def test_file_part_inputs(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    get_path = calkit.file_parts.get_path
+    os.makedirs("code")
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {tilt: 6}\ncases: {a: 1, b: 2}\nplot: {dpi: 100}\n")
+    with open("code/helpers.py", "w") as f:
+        f.write("SCALE = 2\ndef load():\n    return SCALE\nOTHER = 1\n")
+    gain = "% calkit fragment name=gain\ngain = {};\n% /calkit fragment\n"
+    with open("code/run.m", "w") as f:
+        f.write("% Run\ntilt = 6;\nyaw = 0;\n" + gain.format(1))
+    for case in ["a", "b"]:
+        with open(f"code/{case}.json", "w") as f:
+            f.write('{"u": 1}')
+    ck_info = {
+        "parameters": {"dt": 0.1, "unused": 1},
+        "pipeline": {
+            "stages": {
+                "sim": {
+                    "kind": "shell-command",
+                    "command": "echo {case} > {case}.txt",
+                    "environment": "_system",
+                    "wdir": "code",
+                    "iterate_over": [
+                        {"arg_name": "case", "values": ["a", "b"]}
+                    ],
+                    "inputs": [
+                        {
+                            "kind": "file-part",
+                            "path": "../config.yaml",
+                            "key": ["turbine.tilt", "cases.{case}"],
+                        },
+                        {
+                            "kind": "python-object",
+                            "path": "helpers.py",
+                            "name": "load",
+                        },
+                        {"kind": "file-part", "path": "{case}.json"},
+                        {"kind": "file-part", "path": "run.m", "lines": 2},
+                        {"kind": "fragment", "path": "run.m", "name": "gain"},
+                        {
+                            "kind": "file-part",
+                            "path": "../calkit.yaml",
+                            "key": "parameters.dt",
+                        },
+                    ],
+                    "outputs": [{"path": "{case}.txt", "storage": "git"}],
+                },
+                "make-config": {
+                    "kind": "shell-command",
+                    "command": "echo 'a: 1' > made.yaml",
+                    "environment": "_system",
+                    "outputs": [{"path": "made.yaml", "storage": "git"}],
+                },
+                "use-made": {
+                    "kind": "shell-command",
+                    "command": "cp made.yaml used.yaml",
+                    "environment": "_system",
+                    "inputs": [
+                        {"kind": "file-part", "path": "made.yaml", "key": "a"}
+                    ],
+                    "outputs": [{"path": "used.yaml", "storage": "git"}],
+                },
+            }
+        },
+    }
+
+    def write_ck_info() -> None:
+        with open("calkit.yaml", "w") as f:
+            calkit.ryaml.dump(ck_info, f)
+
+    def get_stale() -> dict[str, list[str]]:
+        status = calkit.pipeline.get_status()
+        assert status.errors == []
+        return {
+            name: calkit.file_parts.describe(stage.modified_inputs)
+            for name, stage in status.stale_stages.items()
+        }
+
+    write_ck_info()
+    subprocess.check_call(["calkit", "run"])
+    with open("dvc.yaml") as f:
+        stages = calkit.ryaml.load(f)["stages"]
+    assert set(stages["sim"]["deps"]) == {
+        "../" + get_path("config.yaml", "turbine.tilt"),
+        "../"
+        + get_path("config.yaml", "cases.").replace(
+            ".json", "${item.case}.json"
+        ),
+        "../" + get_path("code/helpers.py", "load"),
+        "../" + get_path("code/X.json", "*").replace("X", "${item.case}"),
+        "../" + get_path("calkit.yaml", "*key:parameters.dt"),
+        "../" + get_path("code/run.m", "*lines:2"),
+        "../" + get_path("code/run.m", "*fragment:gain"),
+    }
+    # One another stage makes is depended on whole, since it's made later
+    assert stages["use-made"]["deps"] == ["made.yaml"]
+    assert get_stale() == {}
+    # Comments, formatting, and parts no stage uses don't matter
+    with open("config.yaml", "w") as f:
+        f.write(
+            "# Settings\nturbine:\n  tilt: 6 # deg\n"
+            "cases:\n  a: 1\n  b: 2\nplot: {dpi: 300}\n"
+        )
+    with open("code/helpers.py", "w") as f:
+        f.write(
+            "OTHER = 2\nSCALE = 2  # m\n\n\ndef load():\n"
+            '    """Load it."""\n    return SCALE\n'
+        )
+    with open("code/run.m", "w") as f:
+        f.write("% Run it\ntilt = 6;\nyaw = 5;\n% New\n\n" + gain.format(1))
+    ck_info["parameters"]["unused"] = 2
+    write_ck_info()
+    assert get_stale() == {}
+    # One item's part only matters to that item
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {tilt: 6}\ncases: {a: 1, b: 3}\n")
+    assert get_stale() == {"sim@b": ["config.yaml (cases.b)"]}
+    # What's shared, and what a function uses, matters to all of them
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {tilt: 0}\ncases: {a: 1, b: 2}\n")
+    with open("code/helpers.py", "w") as f:
+        f.write("SCALE = 3\ndef load():\n    return SCALE\n")
+    with open("code/run.m", "w") as f:
+        f.write("% Run it\ntilt = 0;\nyaw = 5;\n" + gain.format(2))
+    ck_info["parameters"]["dt"] = 0.2
+    write_ck_info()
+    changed = [
+        "config.yaml (turbine.tilt)",
+        "code/helpers.py (load)",
+        "calkit.yaml (parameters.dt)",
+        "code/run.m (line 2; fragment=gain)",
+    ]
+    stale = get_stale()
+    assert set(stale) == {"sim@a", "sim@b"}
+    assert sorted(stale["sim@a"]) == sorted(changed)
+    subprocess.check_call(["calkit", "run"])
+    assert get_stale() == {}
+    # What made a result leads back to the files, not their parts
+    with open("dvc.lock") as f:
+        dvc_lock = calkit.ryaml.load(f)
+    deps, _ = calkit.pipeline.get_stage_inputs_and_outputs(
+        {"stages": stages}, dvc_lock
+    )["sim@a"]
+    assert {
+        "config.yaml",
+        "code/helpers.py",
+        "code/a.json",
+        "code/run.m",
+    } <= set(deps)
+    # A missing file is a missing input, and a missing key is an error that
+    # says what's wrong
+    os.rename("code/a.json", "code/gone.json")
+    assert get_stale() == {"sim@a": ["code/a.json"]}
+    os.rename("code/gone.json", "code/a.json")
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {}\n")
+    status = calkit.pipeline.get_status()
+    assert (
+        "config.yaml doesn't have key 'turbine.tilt', for stage 'sim'"
+        in status.errors[0]
+    )
+    with open("config.yaml", "w") as f:
+        f.write("turbine: {tilt: 0}\ncases: {a: 1, b: 2}\n")
+    inputs = ck_info["pipeline"]["stages"]["sim"]["inputs"]
+    inputs[5]["key"] = "parameters.nope"
+    with pytest.raises(ValueError, match="calkit.yaml doesn't have key"):
+        calkit.pipeline.to_dvc(ck_info, write=True)
+    # A value written differently in a path can't name a part in DVC's
+    # matrix, so the stage depends on the file, or one for each item
+    stage = {
+        "kind": "shell-command",
+        "command": "true",
+        "environment": "_system",
+        "iterate_over": [{"arg_name": "case", "values": ["a b"]}],
+        "inputs": [
+            {"kind": "file-part", "path": "config.yaml", "key": "{case}"},
+            {"kind": "file-part", "path": "{case}.yaml", "key": "x"},
+        ],
+    }
+    stages = calkit.pipeline.to_dvc(
+        {"pipeline": {"stages": {"s": stage}}}, write=False
+    )
+    assert stages["s"]["deps"] == ["config.yaml", "${item.case}.yaml"]
+    # Only files that have keys can be taken part of that way, and a
+    # Python file's objects are their own kind of input
+    for inputs, message in [
+        (
+            [{"kind": "file-part", "path": "x.csv", "key": "a"}],
+            "can't take a key of x.csv",
+        ),
+        (
+            [{"kind": "file-part", "path": "m.py", "key": "f"}],
+            "use a 'python-object' input",
+        ),
+        (
+            [{"kind": "file-part", "path": "a.yaml", "key": "*x"}],
+            "can't start with",
+        ),
+        (
+            [{"kind": "file-part", "path": "a.m", "key": "a", "lines": 1}],
+            "a key or lines, not both",
+        ),
+        ([{"kind": "file-part", "path": "a.m", "lines": "3-1"}], "lines"),
+        ([{"kind": "file-part", "path": "a.m", "lines": []}], "empty"),
+        (
+            [{"kind": "file-part", "path": "calkit.yaml", "lines": 1}],
+            "not lines",
+        ),
+        (
+            [{"kind": "python-object", "path": "m.yaml", "name": "f"}],
+            "isn't a Python file",
+        ),
+        (
+            [{"kind": "python-object", "path": "m.py", "name": "a.b"}],
+            "isn't a Python name",
+        ),
+        ([{"kind": "python-object", "path": "m.py", "name": []}], "empty"),
+        ([{"kind": "fragment", "path": "a.m", "name": ""}], "empty"),
+        ([{"kind": "fragment", "path": "a.m", "name": []}], "empty"),
+        ([{"kind": "fragment", "path": "a.m"}], "name"),
+    ]:
+        stage["inputs"] = inputs
+        with pytest.raises(ValueError, match=message):
+            calkit.pipeline.to_dvc(
+                {"pipeline": {"stages": {"s": stage}}}, write=False
+            )
+    stage["inputs"] = [
+        {"kind": "python-object", "path": "{case}.py", "name": "f_{case}"},
+        {"kind": "file-part", "path": "notes.txt", "lines": ["1-2", 5]},
+        {"kind": "fragment", "path": "run.m", "name": "fit-{case}"},
+    ]
+    stage["iterate_over"] = [{"arg_name": "case", "values": ["a"]}]
+    stages = calkit.pipeline.to_dvc(
+        {"pipeline": {"stages": {"s": stage}}}, write=False
+    )
+    assert stages["s"]["deps"] == [
+        get_path("X.py", "f_X").replace("X", "${item.case}"),
+        get_path("notes.txt", "*lines:1-2"),
+        get_path("notes.txt", "*lines:5"),
+        get_path("run.m", "*fragment:fit-X").replace("X", "${item.case}"),
+    ]
+    # Neither can one whose path would be too long for file systems, nor two
+    # that only differ by case, which are the same file on some
+    del stage["iterate_over"]
+    stage["inputs"] = [
+        {"kind": "file-part", "path": "a.yaml", "key": ["t", "T", "u"]},
+        {"kind": "file-part", "path": "b.yaml", "key": ["k" * 300]},
+    ]
+    stages = calkit.pipeline.to_dvc(
+        {"pipeline": {"stages": {"s": stage}}}, write=False
+    )
+    assert stages["s"]["deps"] == [
+        "a.yaml",
+        get_path("a.yaml", "u"),
+        "b.yaml",
+    ]
+    stage["inputs"] = [{"kind": "file-part", "path": "a.yaml", "key": []}]
+    with pytest.raises(ValueError, match="key can't be empty"):
+        calkit.pipeline.to_dvc(
+            {"pipeline": {"stages": {"s": stage}}}, write=False
+        )
+
+
+def test_file_part_inputs_made_elsewhere(tmp_dir):
+    git.Repo.init()
+    for folder in ["sub", "other", "raw", "loose"]:
+        os.makedirs(folder)
+
+    def get_stage(*paths: str, **kwargs) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": "true",
+            "environment": "_system",
+            "inputs": [
+                {"kind": "file-part", "path": path, "key": "a"}
+                for path in paths
+            ],
+        } | kwargs
+
+    infos = {
+        ".": {
+            "subprojects": [{"path": "sub"}, {"path": "other"}],
+            "pipeline": {
+                "stages": {
+                    "use": get_stage(
+                        "sub/made.json",
+                        "sub/x-1.json",
+                        "sub/folder/a.json",
+                        "sub/own.json",
+                        "hand.json",
+                        "raw/out-3.json",
+                    ),
+                    "make": get_stage(outputs=["top.json"]),
+                }
+            },
+        },
+        "sub": {
+            "pipeline": {
+                "stages": {
+                    "make": get_stage(outputs=["made.json", "folder"]),
+                    "each": get_stage(
+                        outputs=["x-{n}.json"],
+                        iterate_over=[{"arg_name": "n", "values": [1, 2]}],
+                    ),
+                    "use": get_stage(
+                        "../top.json", "../other/o.json", "own.json"
+                    ),
+                }
+            }
+        },
+        "other": {
+            "pipeline": {"stages": {"make": get_stage(outputs=["o.json"])}}
+        },
+    }
+    for folder, info in infos.items():
+        with open(f"{folder}/calkit.yaml", "w") as f:
+            calkit.ryaml.dump(info, f)
+    # Written by hand, one in a folder that isn't a Calkit project
+    with open("dvc.yaml", "w") as f:
+        f.write("stages:\n  hand: {cmd: 'true', outs: [hand.json]}\n")
+    with open("raw/dvc.yaml", "w") as f:
+        f.write(
+            "stages:\n  each:\n    matrix: {n: [3]}\n    cmd: 'true'\n"
+            "    outs: ['out-${item.n}.json': {cache: false}]\n"
+        )
+    # What a project makes is depended on whole, from any other, so DVC
+    # knows which has to run first
+    part = calkit.file_parts.get_path
+    for path in ["sub/own.json", "sub/unmade.json"]:
+        with open(path, "w") as f:
+            f.write('{"a": 1}')
+    for _ in range(2):
+        stages = calkit.pipeline.to_dvc(write=True)
+        assert stages["use"]["deps"] == [
+            "sub/made.json",
+            "sub/x-1.json",
+            "sub/folder/a.json",
+            part("sub/own.json", "a"),
+            "hand.json",
+            "raw/out-3.json",
+        ]
+        with open("sub/dvc.yaml") as f:
+            sub_stages = calkit.ryaml.load(f)["stages"]
+        assert sub_stages["use"]["deps"] == [
+            "../top.json",
+            "../other/o.json",
+            part("own.json", "a"),
+        ]
+    # Nothing outside a Git repo, or with a project that isn't valid, is
+    # an error here
+    with open("other/calkit.yaml", "w") as f:
+        f.write("pipeline: {stages: {bad: {kind: nope}}}\n")
+    is_output = calkit.pipeline.get_other_output_check("sub")
+    assert is_output("../top.json")
+    assert not is_output("../sub/own.json")
+
+
+def test_file_part_inputs_with_found_paths(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    get_path = calkit.file_parts.get_path
+    helper = {"kind": "python-object", "path": "helpers.py", "name": "f"}
+    fragment = {"kind": "fragment", "path": "other.py", "name": "x"}
+    parts = {
+        case: {"kind": "file-part", "path": "config.yaml", "key": case}
+        for case in ["a", "b"]
+    }
+    for path, text in [
+        ("run.py", "import helpers\nimport other\n"),
+        ("helpers.py", "def f():\n    return 1\n"),
+        ("other.py", "# calkit fragment name=x\nX = 1\n# /calkit fragment\n"),
+        ("config.yaml", "a: 1\nb: 2\n"),
+        ("a.json", json.dumps([parts["a"], helper, fragment, "listed.csv"])),
+        ("b.json", json.dumps([parts["b"], "./helpers.py"])),
+        ("listed.csv", ""),
+    ]:
+        with open(path, "w") as f:
+            f.write(text)
+    os.makedirs(".calkit/detected-inputs/fit")
+    for case in ["a", "b"]:
+        with open(f".calkit/detected-inputs/fit/{case}.json", "w") as f:
+            json.dump({"inputs": ["config.yaml", "helpers.py", "other.py"]}, f)
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "fit": {
+                    "kind": "python-script",
+                    "script_path": "run.py",
+                    "environment": "_system",
+                    "detect_inputs": True,
+                    "iterate_over": [
+                        {"arg_name": "case", "values": ["a", "b"]}
+                    ],
+                    "inputs": [
+                        helper,
+                        {"kind": "list-file", "path": "{case}.json"},
+                    ],
+                }
+            }
+        }
+    }
+    stages = calkit.pipeline.to_dvc(ck_info, write=True)
+    # Detecting that a stage reads a file doesn't make it depend on all of
+    # it when it says which part it uses, itself or in a list
+    helper_part = get_path("helpers.py", "f")
+    assert sorted(stages["fit[a]"]["deps"]) == sorted(
+        [
+            "run.py",
+            "a.json",
+            ".calkit/detected-inputs/fit/a.json",
+            helper_part,
+            get_path("config.yaml", "a"),
+            "listed.csv",
+            get_path("other.py", "*fragment:x"),
+        ]
+    )
+    # But listing all of the file does
+    assert sorted(stages["fit[b]"]["deps"]) == sorted(
+        [
+            "run.py",
+            "b.json",
+            ".calkit/detected-inputs/fit/b.json",
+            helper_part,
+            get_path("config.yaml", "b"),
+            "./helpers.py",
+            "other.py",
+        ]
+    )
+    for path in [helper_part, get_path("config.yaml", "b")]:
+        assert os.path.isfile(path)
+    # What's detected from is still the whole file
+    assert "helpers.py" in stages["fit/detect-inputs"]["deps"]

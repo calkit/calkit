@@ -243,6 +243,7 @@ describe("loadCalkitComponents", () => {
         style: "% calkit.sty",
         values: "\\cksetvalue{results/m.json}{x}{n}{1.5}\n",
         copies: ["figures/x-vs-y.png"],
+        fragments: { "fragments/paper/notes.tex/a.tex": "Noted.\n" },
         problems: ["figures/later.png is not in the project yet"],
       },
     })
@@ -310,6 +311,9 @@ describe("loadCalkitComponents", () => {
     const byPath = Object.fromEntries(files.map((f) => [f.path, f]))
     expect(byPath["paper/calkit.sty"]?.text).toBe("% calkit.sty")
     expect(byPath["paper/_calkit/values.tex"]?.text).toContain("{1.5}")
+    const fragment = byPath["paper/_calkit/fragments/paper/notes.tex/a.tex"]
+    expect(fragment?.text).toBe("Noted.\n")
+    expect(fragment?.generated).toBe(true)
     // Read from the figure's own path, and not editable
     const copy = byPath["paper/_calkit/figures/x-vs-y.png"]
     expect(copy?.kind).toBe("binary")

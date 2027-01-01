@@ -5438,6 +5438,35 @@ def run(
                 except Exception as e:
                     os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
                     raise_error(f"Pipeline compilation failed: {e}")
+            to_pull = []
+            if pull and not dry:
+                for project_dir, _ in calkit.iter_projects(ck_info=ck_info):
+                    # One with its own DVC repo pulls for itself
+                    if project_dir == "." or not os.path.isdir(
+                        os.path.join(project_dir, ".dvc")
+                    ):
+                        to_pull += [
+                            posixpath.normpath(
+                                posixpath.join(
+                                    Path(project_dir).as_posix(), source
+                                )
+                            )
+                            for source in calkit.file_parts.get_sources_to_pull(
+                                project_dir
+                            )
+                        ]
+            if to_pull:
+                try:
+                    calkit.dvc.run_dvc_command(["pull", *to_pull])
+                    dvc_stages = calkit.pipeline.to_dvc(
+                        ck_info=ck_info,
+                        write=True,
+                        for_run=True,
+                        preprocess_stages=True,
+                    )
+                except Exception as e:
+                    os.environ.pop("CALKIT_PIPELINE_RUNNING", None)
+                    raise_error(f"Pipeline compilation failed: {e}")
             _warn_rewritten_line_endings()
         # Initialize DVC repo if necessary
         from dvc.exceptions import NotDvcRepoError
@@ -5644,8 +5673,10 @@ def run(
         for dvc_stage_name, dvc_stage in dvc_stages.items():
             stage_deps = dvc_stage.get("deps", [])
             for stage_dep in stage_deps:
-                # Check absolute path equality
-                abs_stage_dep = os.path.abspath(stage_dep)
+                # Check absolute path equality, by its file for part of one
+                abs_stage_dep = os.path.abspath(
+                    calkit.file_parts.to_source(stage_dep, True)
+                )
                 if abs_stage_dep in input_abs_paths:
                     if dvc_stage_name not in targets:
                         typer.echo(
@@ -5901,8 +5932,11 @@ def run(
             original_dir = os.getcwd()
             try:
                 os.chdir(sp_path)
-                with calkit.dvc.dvc_lock_timeout(
-                    calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT
+                with (
+                    calkit.dvc.dvc_lock_timeout(
+                        calkit.dvc.DEFAULT_RUN_LOCK_TIMEOUT
+                    ),
+                    calkit.dvc.skip_stages({}),
                 ):
                     sp_res = _run_dvc_repro(["repro"] + sp_args)
             finally:
@@ -8540,7 +8574,13 @@ def call_dvc(
                 f"{os.path.relpath(needs_repo_dir)} has no DVC repo of its "
                 "own; run 'calkit init' there"
             )
-    result = calkit.dvc.run_dvc_command(args)
+    # Which checks stages' parts of files, e.g., for a subproject's stages
+    with (
+        calkit.dvc.skip_stages({})
+        if args[:1] == ["repro"]
+        else contextlib.nullcontext()
+    ):
+        result = calkit.dvc.run_dvc_command(args)
     if result != 0 and args[:1] == ["add"]:
         typer.secho(
             "Hint: If DVC failed because a .dvc pointer file is git-ignored, "

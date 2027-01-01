@@ -287,7 +287,8 @@ def dvc_lock_timeout(seconds: float):
 def skip_stages(
     reasons: dict[str, str], skipped: dict[str, str] | None = None
 ) -> Iterator[None]:
-    """Skip these stages in ``dvc repro`` while active, keeping their outputs.
+    """Skip these stages in ``dvc repro`` while active, keeping their outputs,
+    and check what any other needs before it runs.
 
     Keyed by Calkit stage name, which also covers the ``<name>@<item>``
     stages DVC makes from an iterated one and the stages generated from
@@ -306,11 +307,20 @@ def skip_stages(
     in ``reasons`` already, but not all inputs are known until now, e.g.,
     those only DVC's stages have, those detected during the run, or a file
     in a folder that's there without it.
+
+    A stage depending on part of a file has that part written again before
+    it runs, since the file can have changed since the pipeline was
+    compiled. It fails if the file isn't there, again before DVC deletes its
+    outputs, since DVC doesn't know the stage needs it.
     """
+    from dvc.exceptions import DvcException
     from dvc.stage import Stage
     from dvc.stage.loader import StageLoader
 
+    import calkit.file_parts
     import calkit.pipeline
+
+    part_updater = calkit.file_parts.PartUpdater()
 
     def reason_for(stage: Any) -> str | None:
         name = getattr(stage, "name", None)
@@ -357,7 +367,9 @@ def skip_stages(
         for dep in stage.deps:
             if dep.protocol != "local" or dep.exists:
                 continue
-            path = Path(dep.fs_path).as_posix()
+            path = Path(
+                calkit.file_parts.to_source(dep.fs_path, True)
+            ).as_posix()
             for out, upstream in skipped_outs.items():
                 # It, a folder it's in, or something in it
                 if f"{path}/".startswith(f"{out}/") or out.startswith(
@@ -390,8 +402,26 @@ def skip_stages(
             add_outs(stage)
         return stage
 
+    def update_parts(stage: Any) -> list[str]:
+        """Write the parts of files a stage needs again, returning any files
+        that aren't there."""
+        missing = []
+        for dep in stage.deps:
+            if dep.protocol != "local":
+                continue
+            try:
+                source = part_updater.update(dep.fs_path)
+            except ValueError as e:
+                raise DvcException(str(e)) from e
+            if source is not None and source not in missing:
+                missing.append(source)
+        return missing
+
     def reproduce(self: Any, *args: Any, **kwargs: Any) -> Any:
         reason = reason_for(self)
+        missing = []
+        if reason is None and not self.frozen and not kwargs.get("dry"):
+            missing = update_parts(self)
         # With --pull, DVC gets what it can itself
         if reason is None and not kwargs.get("pull"):
             lost_reason = find_lost_input(self)
@@ -410,6 +440,21 @@ def skip_stages(
                     skipped[self.addressing] = lost_reason
                 add_outs(self)
                 return None
+        if missing and (
+            kwargs.get("force")
+            or self.changed(
+                kwargs.get("allow_missing", False), kwargs.get("upstream")
+            )
+        ):
+            files = ", ".join(
+                Path(os.path.relpath(p)).as_posix() for p in missing
+            )
+            if any(calkit.file_parts.is_tracked(p) for p in missing):
+                raise DvcException(
+                    f"it needs {files}, which isn't on this machine; "
+                    "'calkit pull' gets it"
+                )
+            raise DvcException(f"it needs {files}, which doesn't exist")
         if reason is None:
             result = original_reproduce(self, *args, **kwargs)
             if result is not None and skipped is not None:
@@ -439,9 +484,6 @@ def skip_stages(
             skipped[self.addressing] = reason
         return None
 
-    if not reasons:
-        yield
-        return
     setattr(StageLoader, "load_stage", classmethod(load_stage))
     setattr(Stage, "reproduce", reproduce)
     try:

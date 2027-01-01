@@ -8928,3 +8928,185 @@ def test_run_with_stderr_discarded(tmp_dir):
             shown = subprocess.run(cmd, capture_output=True, text=True)
             raise AssertionError(p.stdout + shown.stdout + shown.stderr)
     assert os.path.isfile("out.txt")
+
+
+def test_run_file_part_of_dvc_tracked(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("data")
+    with open("data/config.yaml", "w") as f:
+        f.write("a: 1\nb: 2\n")
+    subprocess.check_call(["calkit", "dvc", "add", "data"])
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                "uses-data": {
+                    "kind": "shell-command",
+                    "command": "cp data/config.yaml out.txt",
+                    "environment": "_system",
+                    "inputs": [
+                        {
+                            "kind": "file-part",
+                            "path": "data/config.yaml",
+                            "key": "a",
+                        }
+                    ],
+                    "outputs": [{"path": "out.txt", "storage": "git"}],
+                },
+                "after": {
+                    "kind": "shell-command",
+                    "command": "cp out.txt after.txt",
+                    "environment": "_system",
+                    "inputs": ["out.txt"],
+                    "outputs": [{"path": "after.txt", "storage": "git"}],
+                },
+                "other": {
+                    "kind": "shell-command",
+                    "command": "echo hi > other.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "other.txt", "storage": "git"}],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    # As in a clone, where the data hasn't been pulled
+    shutil.rmtree("data")
+    res = subprocess.run(["calkit", "run"], capture_output=True, text=True)
+    assert res.returncode != 0
+    assert "needs data/config.yaml, which isn't on this machine" in res.stderr
+    assert os.path.isfile("out.txt")
+    # Nor are the outputs of a stage DVC runs first for another, or one it
+    # carries on after
+    for args in [["after"], ["--keep-going"]]:
+        res = subprocess.run(
+            ["calkit", "run", *args], capture_output=True, text=True
+        )
+        assert res.returncode != 0
+        assert os.path.isfile("out.txt")
+        assert os.path.isfile("after.txt")
+    # A stage that doesn't need it can still run, and one skipped or left
+    # unchanged doesn't stop the rest
+    subprocess.check_call(["calkit", "run", "other"])
+    subprocess.check_call(["calkit", "run", "--skip", "uses-data"])
+    subprocess.check_call(["calkit", "run", "--allow-missing"])
+    assert os.path.isfile("out.txt")
+    subprocess.check_call(["calkit", "run", "--pull"])
+    assert os.path.isfile("data/config.yaml")
+    assert os.path.isfile("out.txt")
+    assert calkit.pipeline.get_status().stale_stages == {}
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_run_subproject_file_parts(tmp_dir, isolated):
+    subprocess.check_call(["calkit", "init"])
+    os.makedirs("sub")
+    if isolated:
+        subprocess.check_call(["calkit", "dvc", "init", "--subdir"], cwd="sub")
+
+    def get_stage(command: str, output: str, part: str) -> dict:
+        return {
+            "kind": "shell-command",
+            "command": command,
+            "environment": "_system",
+            "inputs": [{"kind": "file-part", "path": part, "key": "a"}],
+            "outputs": [{"path": output, "storage": "git"}],
+        }
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["calkit", "run", *args], capture_output=True, text=True
+        )
+
+    for folder, info in {
+        ".": {
+            "subprojects": [{"path": "sub"}],
+            "pipeline": {
+                "stages": {
+                    "use": get_stage(
+                        "cp sub/made.json used.json",
+                        "used.json",
+                        "sub/made.json",
+                    )
+                }
+            },
+        },
+        "sub": {
+            "pipeline": {
+                "stages": {
+                    "make": get_stage(
+                        "cp source.json made.json", "made.json", "source.json"
+                    )
+                }
+            }
+        },
+    }.items():
+        with open(f"{folder}/calkit.yaml", "w") as f:
+            calkit.ryaml.dump(info, f)
+    # What the subproject makes is made first, each time
+    for value in [1, 2]:
+        with open("sub/source.json", "w") as f:
+            json.dump({"a": value}, f)
+        res = run()
+        assert res.returncode == 0, res.stdout + res.stderr
+        with open("used.json") as f:
+            assert json.load(f) == {"a": value}
+    # Without what it reads, nothing is lost however it's run
+    os.rename("sub/source.json", "gone.json")
+    for args in [[], ["sub:make"], ["--keep-going"]]:
+        res = run(*args)
+        assert res.returncode != 0
+        assert "source.json, which doesn't exist" in res.stdout + res.stderr
+        assert os.path.isfile("sub/made.json")
+        assert os.path.isfile("used.json")
+
+
+def test_run_file_part_edited_during_run(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    with open("config.yaml", "w") as f:
+        f.write("a: 1\n")
+    ck_info = {
+        "pipeline": {
+            "stages": {
+                # Someone edits the file while another stage runs
+                "first": {
+                    "kind": "shell-command",
+                    "command": "echo 'a: 2' > config.yaml; echo x > first.txt",
+                    "environment": "_system",
+                    "outputs": [{"path": "first.txt", "storage": "git"}],
+                },
+                "use": {
+                    "kind": "shell-command",
+                    "command": "cp config.yaml used.yaml",
+                    "environment": "_system",
+                    "inputs": [
+                        "first.txt",
+                        {
+                            "kind": "file-part",
+                            "path": "config.yaml",
+                            "key": "a",
+                        },
+                    ],
+                    "outputs": [{"path": "used.yaml", "storage": "git"}],
+                },
+            }
+        }
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    subprocess.check_call(["calkit", "run"])
+    with open("used.yaml") as f:
+        assert f.read() == "a: 2\n"
+    # What the stage ran with is what's recorded, so changing it back counts
+    assert calkit.pipeline.get_status().stale_stages == {}
+    with open("config.yaml", "w") as f:
+        f.write("a: 1\n")
+    assert list(calkit.pipeline.get_status().stale_stages) == ["use"]
+    # A stage using part of a file can be found by the file
+    res = subprocess.run(
+        ["calkit", "run", "--input", "config.yaml"],
+        capture_output=True,
+        text=True,
+    )
+    assert "Detected stage target use from input" in res.stdout

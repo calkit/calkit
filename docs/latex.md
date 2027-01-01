@@ -188,6 +188,8 @@ The error falls to \ckvalue[.2f]{results/metrics.json}{rmse}.
   (see [below](#tables-from-csv-files)).
 - `\ckinclude{path}` includes any other LaTeX a stage writes,
   e.g., a sentence that reports several results.
+  `\ckinclude[fragment=name]{path}` includes only part of a file
+  (see [below](#including-part-of-another-document)).
 
 Paths are relative to the project, not the document's working directory,
 so nothing needs copying into the document's folder,
@@ -232,6 +234,48 @@ A value quoted from a reference rather than computed by the pipeline is
 written `\ckrefval[format]{citation key}{name}`, from what `calkit.yaml`
 records for the reference.
 See [quoting values from references](references.md#quoting-values-from-references).
+
+### Including part of another document
+
+<!-- TODO: needs human review -->
+
+Text that belongs in more than one document, e.g., an abstract in both a
+paper and a poster, can be written in one of them and included in the other.
+Mark it as a fragment where it's written:
+
+```latex
+\begin{ckfragment}{abstract}
+We find an error of \ckvalue[.2f]{results/metrics.json}{rmse}.
+\end{ckfragment}
+```
+
+It prints as it would without being marked.
+Then include it by name, with the path from the project's folder:
+
+```latex
+\ckinclude[fragment=abstract]{paper/main.tex}
+```
+
+The including document's stage depends on the fragment,
+not the rest of the file, so only a change to the fragment rebuilds it,
+unless another stage writes the file or it's stored with DVC.
+The values, figures, and tables the fragment shows with Calkit's commands
+come along, and so do the fragments it includes.
+Anything else it uses, e.g., a file it names with `\includegraphics`,
+a package, a macro, or a citation, has to work in both documents.
+A path in one of those is from the folder of the document being built.
+
+A fragment can be part of a sentence or many paragraphs, and can hold others.
+Its name can have letters, digits, `.`, `_`, and `-`,
+and must be unique in a file, which must be UTF-8.
+Like any LaTeX environment, it can't cross the ends of another,
+and a macro defined or font changed in it only applies within it.
+Write the environment out where it's used, rather than in a macro of your own,
+since Calkit finds fragments by reading the file.
+
+If there's no such fragment, or the file's fragments can't be read,
+e.g., because one isn't ended, it prints as **??**,
+and the build says what's wrong.
 
 ### Tables from CSV files
 

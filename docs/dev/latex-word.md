@@ -370,7 +370,7 @@ the lead's end, and nothing of it lives only in the hub:
   `reviews/` is a convention rather than a schema; the document
   identifies its own export, so listing is a scan for `.docx` under
   that directory.
-- The merge is split into a plan and an apply step in `calkit.docx_merge`,
+- The merge is split into a plan and an apply step in `calkit.docx.merge`,
   shared by `merge-docx` and the hub.
   The plan is a list of per-paragraph edits, edits to each piece of
   inline math and each equation, and per-thread comments,

@@ -28,7 +28,7 @@ import calkit.docx
 import calkit.latex
 from calkit.models.docx import LatexDocxExport, LatexDocxMerge
 
-FIXTURES = Path(__file__).parent.parent.parent / "test" / "docx"
+FIXTURES = Path(__file__).parent.parent.parent.parent / "test" / "docx"
 
 
 @pytest.fixture

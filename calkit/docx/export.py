@@ -1,6 +1,6 @@
 """Saving a Word copy of a document for review, with what merging it back
 needs: the text as sent, by where it came from, and the version of the
-source. The counterpart of ``calkit.docx_merge``, which reads it.
+source. The counterpart of ``calkit.docx.merge``, which reads it.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def identify(
 ) -> Sent:
     """Bookmark each paragraph and equation of a document or deck Quarto
     rendered with the line of ``source`` it's from."""
-    from calkit.docx_merge import UNTYPED_BOOKMARK
+    from calkit.docx.merge import UNTYPED_BOOKMARK
 
     lines = calkit.quarto.flatten(source)
     blks = calkit.quarto.blocks(lines)
@@ -258,7 +258,7 @@ def save(
     the record of what was sent, which is also kept on this machine, and in
     the project with ``log``.
     """
-    from calkit.docx_merge import get_records_dir
+    from calkit.docx.merge import get_records_dir
     from calkit.models.docx import LatexDocxExport
 
     lines, blks = sent.lines, sent.blks

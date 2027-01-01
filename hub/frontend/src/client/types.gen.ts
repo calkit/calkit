@@ -561,6 +561,24 @@ export type BodyProjectsPostProjectDatasetUpload = {
 }
 
 /**
+ * Body_projects-post_project_docx_review
+ */
+export type BodyProjectsPostProjectDocxReview = {
+  /**
+   * File
+   */
+  file: Blob | File
+  /**
+   * Path
+   */
+  path?: string | null
+  /**
+   * Message
+   */
+  message?: string | null
+}
+
+/**
  * Body_projects-post_project_figure
  */
 export type BodyProjectsPostProjectFigure = {
@@ -606,24 +624,6 @@ export type BodyProjectsPostProjectGoogleFileFigure = {
    * File
    */
   file: Blob | File
-}
-
-/**
- * Body_projects-post_project_latex_review
- */
-export type BodyProjectsPostProjectLatexReview = {
-  /**
-   * File
-   */
-  file: Blob | File
-  /**
-   * Path
-   */
-  path?: string | null
-  /**
-   * Message
-   */
-  message?: string | null
 }
 
 /**
@@ -1919,6 +1919,216 @@ export type DocumentPost = {
    * Template
    */
   template?: string | null
+}
+
+/**
+ * DocxReview
+ *
+ * A reviewed Word document in the project, and where it stands.
+ */
+export type DocxReview = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Export Id
+   */
+  export_id: string
+  /**
+   * Source
+   *
+   * Main source file it was exported from.
+   */
+  source: string
+  /**
+   * Rev
+   *
+   * Commit it was exported at.
+   */
+  rev: string | null
+  /**
+   * Dirty
+   *
+   * Whether the source had uncommitted edits.
+   */
+  dirty?: boolean
+  /**
+   * Size
+   */
+  size: number
+  /**
+   * Storage
+   *
+   * 'git' or 'dvc'.
+   */
+  storage: string
+  /**
+   * Last Modified By
+   */
+  last_modified_by: string | null
+  /**
+   * Authors
+   */
+  authors: Array<string>
+  /**
+   * Open Edits
+   */
+  open_edits: number
+  /**
+   * Open Comments
+   */
+  open_comments: number
+  /**
+   * Unplaced
+   */
+  unplaced: number
+  /**
+   * Media Changed
+   */
+  media_changed?: Array<string>
+  /**
+   * Last Merged
+   */
+  last_merged?: string | null
+  /**
+   * Warnings
+   *
+   * What couldn't be read from the document.
+   */
+  warnings?: Array<string>
+}
+
+/**
+ * DocxReviewMergePost
+ */
+export type DocxReviewMergePost = {
+  /**
+   * Accept
+   *
+   * Edit keys to apply.
+   */
+  accept?: Array<string>
+  /**
+   * Reject
+   *
+   * Edit keys to decline for good.
+   */
+  reject?: Array<string>
+  /**
+   * Dismiss
+   *
+   * Comment thread keys to keep out.
+   */
+  dismiss?: Array<string>
+  /**
+   * Comments
+   *
+   * Comment thread keys to write to the source.
+   */
+  comments?: Array<string>
+  /**
+   * Message
+   */
+  message?: string | null
+}
+
+/**
+ * DocxReviewMergeResult
+ */
+export type DocxReviewMergeResult = {
+  record: LatexDocxMerge
+  /**
+   * Commit
+   *
+   * The commit made, or None when nothing changed.
+   */
+  commit: string | null
+  review: DocxReview
+}
+
+/**
+ * DocxReviewPlan
+ */
+export type DocxReviewPlan = {
+  /**
+   * Path
+   */
+  path: string
+  /**
+   * Export Id
+   */
+  export_id: string
+  /**
+   * Source
+   *
+   * Main source file it was exported from.
+   */
+  source: string
+  /**
+   * Rev
+   *
+   * Commit it was exported at.
+   */
+  rev: string | null
+  /**
+   * Dirty
+   *
+   * Whether the source had uncommitted edits.
+   */
+  dirty?: boolean
+  /**
+   * Size
+   */
+  size: number
+  /**
+   * Storage
+   *
+   * 'git' or 'dvc'.
+   */
+  storage: string
+  /**
+   * Last Modified By
+   */
+  last_modified_by: string | null
+  /**
+   * Authors
+   */
+  authors: Array<string>
+  /**
+   * Open Edits
+   */
+  open_edits: number
+  /**
+   * Open Comments
+   */
+  open_comments: number
+  /**
+   * Unplaced
+   */
+  unplaced: number
+  /**
+   * Media Changed
+   */
+  media_changed?: Array<string>
+  /**
+   * Last Merged
+   */
+  last_merged?: string | null
+  /**
+   * Warnings
+   *
+   * What couldn't be read from the document.
+   */
+  warnings?: Array<string>
+  /**
+   * Edits
+   */
+  edits: Array<LatexDocxEdit>
+  /**
+   * Comments
+   */
+  comments: Array<LatexDocxComment>
 }
 
 /**
@@ -4335,216 +4545,6 @@ export type LatexDocxMergeComment = {
    * Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.
    */
   figures_changed?: Array<string>
-}
-
-/**
- * LatexReview
- *
- * A reviewed Word document in the project, and where it stands.
- */
-export type LatexReview = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Export Id
-   */
-  export_id: string
-  /**
-   * Source
-   *
-   * Main source file it was exported from.
-   */
-  source: string
-  /**
-   * Rev
-   *
-   * Commit it was exported at.
-   */
-  rev: string | null
-  /**
-   * Dirty
-   *
-   * Whether the source had uncommitted edits.
-   */
-  dirty?: boolean
-  /**
-   * Size
-   */
-  size: number
-  /**
-   * Storage
-   *
-   * 'git' or 'dvc'.
-   */
-  storage: string
-  /**
-   * Last Modified By
-   */
-  last_modified_by: string | null
-  /**
-   * Authors
-   */
-  authors: Array<string>
-  /**
-   * Open Edits
-   */
-  open_edits: number
-  /**
-   * Open Comments
-   */
-  open_comments: number
-  /**
-   * Unplaced
-   */
-  unplaced: number
-  /**
-   * Media Changed
-   */
-  media_changed?: Array<string>
-  /**
-   * Last Merged
-   */
-  last_merged?: string | null
-  /**
-   * Warnings
-   *
-   * What couldn't be read from the document.
-   */
-  warnings?: Array<string>
-}
-
-/**
- * LatexReviewMergePost
- */
-export type LatexReviewMergePost = {
-  /**
-   * Accept
-   *
-   * Edit keys to apply.
-   */
-  accept?: Array<string>
-  /**
-   * Reject
-   *
-   * Edit keys to decline for good.
-   */
-  reject?: Array<string>
-  /**
-   * Dismiss
-   *
-   * Comment thread keys to keep out.
-   */
-  dismiss?: Array<string>
-  /**
-   * Comments
-   *
-   * Comment thread keys to write to the source.
-   */
-  comments?: Array<string>
-  /**
-   * Message
-   */
-  message?: string | null
-}
-
-/**
- * LatexReviewMergeResult
- */
-export type LatexReviewMergeResult = {
-  record: LatexDocxMerge
-  /**
-   * Commit
-   *
-   * The commit made, or None when nothing changed.
-   */
-  commit: string | null
-  review: LatexReview
-}
-
-/**
- * LatexReviewPlan
- */
-export type LatexReviewPlan = {
-  /**
-   * Path
-   */
-  path: string
-  /**
-   * Export Id
-   */
-  export_id: string
-  /**
-   * Source
-   *
-   * Main source file it was exported from.
-   */
-  source: string
-  /**
-   * Rev
-   *
-   * Commit it was exported at.
-   */
-  rev: string | null
-  /**
-   * Dirty
-   *
-   * Whether the source had uncommitted edits.
-   */
-  dirty?: boolean
-  /**
-   * Size
-   */
-  size: number
-  /**
-   * Storage
-   *
-   * 'git' or 'dvc'.
-   */
-  storage: string
-  /**
-   * Last Modified By
-   */
-  last_modified_by: string | null
-  /**
-   * Authors
-   */
-  authors: Array<string>
-  /**
-   * Open Edits
-   */
-  open_edits: number
-  /**
-   * Open Comments
-   */
-  open_comments: number
-  /**
-   * Unplaced
-   */
-  unplaced: number
-  /**
-   * Media Changed
-   */
-  media_changed?: Array<string>
-  /**
-   * Last Merged
-   */
-  last_merged?: string | null
-  /**
-   * Warnings
-   *
-   * What couldn't be read from the document.
-   */
-  warnings?: Array<string>
-  /**
-   * Edits
-   */
-  edits: Array<LatexDocxEdit>
-  /**
-   * Comments
-   */
-  comments: Array<LatexDocxComment>
 }
 
 /**
@@ -20694,7 +20694,7 @@ export type GetProjectActivityResponses = {
 export type GetProjectActivityResponse =
   GetProjectActivityResponses[keyof GetProjectActivityResponses]
 
-export type GetProjectLatexReviewsData = {
+export type GetProjectDocxReviewsData = {
   body?: never
   path: {
     /**
@@ -20712,33 +20712,33 @@ export type GetProjectLatexReviewsData = {
      */
     source?: string | null
   }
-  url: "/projects/{owner_name}/{project_name}/latex-reviews"
+  url: "/projects/{owner_name}/{project_name}/docx-reviews"
 }
 
-export type GetProjectLatexReviewsErrors = {
+export type GetProjectDocxReviewsErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectLatexReviewsError =
-  GetProjectLatexReviewsErrors[keyof GetProjectLatexReviewsErrors]
+export type GetProjectDocxReviewsError =
+  GetProjectDocxReviewsErrors[keyof GetProjectDocxReviewsErrors]
 
-export type GetProjectLatexReviewsResponses = {
+export type GetProjectDocxReviewsResponses = {
   /**
-   * Response Projects-Get Project Latex Reviews
+   * Response Projects-Get Project Docx Reviews
    *
    * Successful Response
    */
-  200: Array<LatexReview>
+  200: Array<DocxReview>
 }
 
-export type GetProjectLatexReviewsResponse =
-  GetProjectLatexReviewsResponses[keyof GetProjectLatexReviewsResponses]
+export type GetProjectDocxReviewsResponse =
+  GetProjectDocxReviewsResponses[keyof GetProjectDocxReviewsResponses]
 
-export type PostProjectLatexReviewData = {
-  body: BodyProjectsPostProjectLatexReview
+export type PostProjectDocxReviewData = {
+  body: BodyProjectsPostProjectDocxReview
   path: {
     /**
      * Owner Name
@@ -20750,30 +20750,30 @@ export type PostProjectLatexReviewData = {
     project_name: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/latex-reviews"
+  url: "/projects/{owner_name}/{project_name}/docx-reviews"
 }
 
-export type PostProjectLatexReviewErrors = {
+export type PostProjectDocxReviewErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectLatexReviewError =
-  PostProjectLatexReviewErrors[keyof PostProjectLatexReviewErrors]
+export type PostProjectDocxReviewError =
+  PostProjectDocxReviewErrors[keyof PostProjectDocxReviewErrors]
 
-export type PostProjectLatexReviewResponses = {
+export type PostProjectDocxReviewResponses = {
   /**
    * Successful Response
    */
-  200: LatexReviewPlan
+  200: DocxReviewPlan
 }
 
-export type PostProjectLatexReviewResponse =
-  PostProjectLatexReviewResponses[keyof PostProjectLatexReviewResponses]
+export type PostProjectDocxReviewResponse =
+  PostProjectDocxReviewResponses[keyof PostProjectDocxReviewResponses]
 
-export type GetProjectLatexReviewData = {
+export type GetProjectDocxReviewData = {
   body?: never
   path: {
     /**
@@ -20790,31 +20790,31 @@ export type GetProjectLatexReviewData = {
     path: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/latex-reviews/{path}"
+  url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}"
 }
 
-export type GetProjectLatexReviewErrors = {
+export type GetProjectDocxReviewErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type GetProjectLatexReviewError =
-  GetProjectLatexReviewErrors[keyof GetProjectLatexReviewErrors]
+export type GetProjectDocxReviewError =
+  GetProjectDocxReviewErrors[keyof GetProjectDocxReviewErrors]
 
-export type GetProjectLatexReviewResponses = {
+export type GetProjectDocxReviewResponses = {
   /**
    * Successful Response
    */
-  200: LatexReviewPlan
+  200: DocxReviewPlan
 }
 
-export type GetProjectLatexReviewResponse =
-  GetProjectLatexReviewResponses[keyof GetProjectLatexReviewResponses]
+export type GetProjectDocxReviewResponse =
+  GetProjectDocxReviewResponses[keyof GetProjectDocxReviewResponses]
 
-export type PostProjectLatexReviewMergeData = {
-  body: LatexReviewMergePost
+export type PostProjectDocxReviewMergeData = {
+  body: DocxReviewMergePost
   path: {
     /**
      * Owner Name
@@ -20830,28 +20830,28 @@ export type PostProjectLatexReviewMergeData = {
     path: string
   }
   query?: never
-  url: "/projects/{owner_name}/{project_name}/latex-reviews/{path}/merge"
+  url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}/merge"
 }
 
-export type PostProjectLatexReviewMergeErrors = {
+export type PostProjectDocxReviewMergeErrors = {
   /**
    * Validation Error
    */
   422: HttpValidationError
 }
 
-export type PostProjectLatexReviewMergeError =
-  PostProjectLatexReviewMergeErrors[keyof PostProjectLatexReviewMergeErrors]
+export type PostProjectDocxReviewMergeError =
+  PostProjectDocxReviewMergeErrors[keyof PostProjectDocxReviewMergeErrors]
 
-export type PostProjectLatexReviewMergeResponses = {
+export type PostProjectDocxReviewMergeResponses = {
   /**
    * Successful Response
    */
-  200: LatexReviewMergeResult
+  200: DocxReviewMergeResult
 }
 
-export type PostProjectLatexReviewMergeResponse =
-  PostProjectLatexReviewMergeResponses[keyof PostProjectLatexReviewMergeResponses]
+export type PostProjectDocxReviewMergeResponse =
+  PostProjectDocxReviewMergeResponses[keyof PostProjectDocxReviewMergeResponses]
 
 export type DeleteProjectLatexCommentData = {
   body?: never

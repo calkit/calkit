@@ -20,9 +20,9 @@ import type {
   AppApiRoutesUsersOAuthCodeExchange,
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
+  BodyProjectsPostProjectDocxReview,
   BodyProjectsPostProjectFigure,
   BodyProjectsPostProjectGoogleFileFigure,
-  BodyProjectsPostProjectLatexReview,
   BodyProjectsPostProjectOverleafPublication,
   BodyProjectsPostProjectPublication,
   BodyProjectsPostProjectUpload,
@@ -106,6 +106,7 @@ import type {
   DocumentLabelPost,
   DocumentPdfExportPost,
   DocumentPost,
+  DocxReviewMergePost,
   EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
@@ -192,6 +193,10 @@ import type {
   GetProjectDatasetsResponses,
   GetProjectDocumentsErrors,
   GetProjectDocumentsResponses,
+  GetProjectDocxReviewErrors,
+  GetProjectDocxReviewResponses,
+  GetProjectDocxReviewsErrors,
+  GetProjectDocxReviewsResponses,
   GetProjectDvcFileErrors,
   GetProjectDvcFileResponses,
   GetProjectDvcOutputsErrors,
@@ -239,10 +244,6 @@ import type {
   GetProjectIssuesResponses,
   GetProjectLatexCommentsErrors,
   GetProjectLatexCommentsResponses,
-  GetProjectLatexReviewErrors,
-  GetProjectLatexReviewResponses,
-  GetProjectLatexReviewsErrors,
-  GetProjectLatexReviewsResponses,
   GetProjectNotebooksErrors,
   GetProjectNotebooksResponses,
   GetProjectOverleafSyncStatusErrors,
@@ -404,7 +405,6 @@ import type {
   LatexCommentReplyPost,
   LatexCommentsMove,
   LatexComponentsRequest,
-  LatexReviewMergePost,
   ListReleaseSharesErrors,
   ListReleaseSharesResponses,
   LoginAccessTokenErrors,
@@ -530,6 +530,10 @@ import type {
   PostProjectDocumentPdfExportErrors,
   PostProjectDocumentPdfExportResponses,
   PostProjectDocumentResponses,
+  PostProjectDocxReviewErrors,
+  PostProjectDocxReviewMergeErrors,
+  PostProjectDocxReviewMergeResponses,
+  PostProjectDocxReviewResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
   PostProjectEnvironmentErrors,
@@ -573,10 +577,6 @@ import type {
   PostProjectLatexCommentsMoveResponses,
   PostProjectLatexComponentsErrors,
   PostProjectLatexComponentsResponses,
-  PostProjectLatexReviewErrors,
-  PostProjectLatexReviewMergeErrors,
-  PostProjectLatexReviewMergeResponses,
-  PostProjectLatexReviewResponses,
   PostProjectMapPathsErrors,
   PostProjectMapPathsResponses,
   PostProjectMiscErrors,
@@ -10792,14 +10792,14 @@ export class ProjectsService {
   }
 
   /**
-   * Get Project Latex Reviews
+   * Get Project Docx Reviews
    *
    * Reviewed documents in the project, optionally for one source file.
    *
    * Documents that can't be read as Calkit exports, or whose source is
    * gone, are left out rather than failing the whole list.
    */
-  public static getProjectLatexReviews<ThrowOnError extends boolean = true>(
+  public static getProjectDocxReviews<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
@@ -10807,8 +10807,8 @@ export class ProjectsService {
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectLatexReviewsResponses,
-    GetProjectLatexReviewsErrors,
+    GetProjectDocxReviewsResponses,
+    GetProjectDocxReviewsErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10824,20 +10824,20 @@ export class ProjectsService {
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectLatexReviewsResponses,
-      GetProjectLatexReviewsErrors,
+      GetProjectDocxReviewsResponses,
+      GetProjectDocxReviewsErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/latex-reviews",
+      url: "/projects/{owner_name}/{project_name}/docx-reviews",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Latex Review
+   * Post Project Docx Review
    *
    * Add a reviewed document to the project.
    *
@@ -10845,16 +10845,16 @@ export class ProjectsService {
    * the review happened without carrying the binary, and comes back with
    * what merging it would do.
    */
-  public static postProjectLatexReview<ThrowOnError extends boolean = true>(
+  public static postProjectDocxReview<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
-      bodyProjectsPostProjectLatexReview: BodyProjectsPostProjectLatexReview
+      bodyProjectsPostProjectDocxReview: BodyProjectsPostProjectDocxReview
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectLatexReviewResponses,
-    PostProjectLatexReviewErrors,
+    PostProjectDocxReviewResponses,
+    PostProjectDocxReviewErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10864,20 +10864,20 @@ export class ProjectsService {
           args: [
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
-            { key: "bodyProjectsPostProjectLatexReview", map: "body" },
+            { key: "bodyProjectsPostProjectDocxReview", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectLatexReviewResponses,
-      PostProjectLatexReviewErrors,
+      PostProjectDocxReviewResponses,
+      PostProjectDocxReviewErrors,
       ThrowOnError
     >({
       ...formDataBodySerializer,
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/latex-reviews",
+      url: "/projects/{owner_name}/{project_name}/docx-reviews",
       ...options,
       ...params,
       headers: {
@@ -10889,11 +10889,11 @@ export class ProjectsService {
   }
 
   /**
-   * Get Project Latex Review
+   * Get Project Docx Review
    *
    * What merging a reviewed document would do to the source now.
    */
-  public static getProjectLatexReview<ThrowOnError extends boolean = true>(
+  public static getProjectDocxReview<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
@@ -10901,8 +10901,8 @@ export class ProjectsService {
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    GetProjectLatexReviewResponses,
-    GetProjectLatexReviewErrors,
+    GetProjectDocxReviewResponses,
+    GetProjectDocxReviewErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10918,20 +10918,20 @@ export class ProjectsService {
       ],
     )
     return (options?.client ?? client).get<
-      GetProjectLatexReviewResponses,
-      GetProjectLatexReviewErrors,
+      GetProjectDocxReviewResponses,
+      GetProjectDocxReviewErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/latex-reviews/{path}",
+      url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}",
       ...options,
       ...params,
     })
   }
 
   /**
-   * Post Project Latex Review Merge
+   * Post Project Docx Review Merge
    *
    * Write the lead's decisions into the source and commit them.
    *
@@ -10939,19 +10939,17 @@ export class ProjectsService {
    * pass, here or with the CLI. Rejected and dismissed items are recorded
    * in the merge record so they aren't offered again.
    */
-  public static postProjectLatexReviewMerge<
-    ThrowOnError extends boolean = true,
-  >(
+  public static postProjectDocxReviewMerge<ThrowOnError extends boolean = true>(
     parameters: {
       owner_name: string
       project_name: string
       path: string
-      latexReviewMergePost: LatexReviewMergePost
+      docxReviewMergePost: DocxReviewMergePost
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<
-    PostProjectLatexReviewMergeResponses,
-    PostProjectLatexReviewMergeErrors,
+    PostProjectDocxReviewMergeResponses,
+    PostProjectDocxReviewMergeErrors,
     ThrowOnError
   > {
     const params = buildClientParams(
@@ -10962,19 +10960,19 @@ export class ProjectsService {
             { in: "path", key: "owner_name" },
             { in: "path", key: "project_name" },
             { in: "path", key: "path" },
-            { key: "latexReviewMergePost", map: "body" },
+            { key: "docxReviewMergePost", map: "body" },
           ],
         },
       ],
     )
     return (options?.client ?? client).post<
-      PostProjectLatexReviewMergeResponses,
-      PostProjectLatexReviewMergeErrors,
+      PostProjectDocxReviewMergeResponses,
+      PostProjectDocxReviewMergeErrors,
       ThrowOnError
     >({
       responseType: "json",
       security: [{ scheme: "bearer", type: "http" }],
-      url: "/projects/{owner_name}/{project_name}/latex-reviews/{path}/merge",
+      url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}/merge",
       ...options,
       ...params,
       headers: {

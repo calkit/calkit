@@ -163,10 +163,10 @@ def render(
             target_path, project_dir, quarto_args or [], since=started
         )
         if outputs:
-            import calkit.docx_export
+            import calkit.docx.export
 
             os.chdir(project_dir)
-            calkit.docx_export.mark_outputs(source, outputs)
+            calkit.docx.export.mark_outputs(source, outputs)
     except Exception as e:
         warn(
             f"Couldn't record the source in {', '.join(outputs) or 'outputs'}, "
@@ -384,8 +384,8 @@ def to_docx(
 
     import calkit
     import calkit.docx
-    import calkit.docx_export
-    import calkit.docx_merge
+    import calkit.docx.export
+    import calkit.docx.merge
     import calkit.latex
     import calkit.pipeline
     import calkit.quarto
@@ -472,8 +472,8 @@ def to_docx(
     finally:
         os.remove(bare)
     doc.path = Path(os.path.relpath(output)).as_posix()
-    sent = calkit.docx_export.identify(doc, source)
-    record = calkit.docx_export.save(
+    sent = calkit.docx.export.identify(doc, source)
+    record = calkit.docx.export.save(
         doc,
         source=source,
         sent=sent,

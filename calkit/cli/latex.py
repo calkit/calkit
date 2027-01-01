@@ -2455,7 +2455,7 @@ def to_docx(
     from typing import Any
 
     import calkit.docx
-    import calkit.docx_export
+    import calkit.docx.export
     import calkit.office
     import calkit.pipeline
     from calkit.models.pipeline import LatexStage
@@ -4145,10 +4145,10 @@ def to_docx(
         for f in calkit.latex.find_shown_figures(lines, source, os.path.isfile)
         for p in f.paths
     }
-    record = calkit.docx_export.save(
+    record = calkit.docx.export.save(
         doc,
         source=source,
-        sent=calkit.docx_export.Sent(
+        sent=calkit.docx.export.Sent(
             lines=lines,
             blks=blks,
             para_for_block=para_for_block,
@@ -4214,13 +4214,13 @@ def merge_docx(
 def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
     """Merge what a reviewed Word document settles into its source, saying
     what was merged and what wasn't."""
-    import calkit.docx_merge
+    import calkit.docx.merge
     from calkit.cli.core import warn
     from calkit.models.docx import LatexDocxComment, LatexDocxEdit
 
     try:
-        plan = calkit.docx_merge.plan(docx_path)
-    except (calkit.docx_merge.NotAnExportError, FileNotFoundError) as e:
+        plan = calkit.docx.merge.plan(docx_path)
+    except (calkit.docx.merge.NotAnExportError, FileNotFoundError) as e:
         raise_error(str(e))
     if plan.media_changed:
         app_name = "PowerPoint" if docx_path.endswith(".pptx") else "Word"
@@ -4259,7 +4259,7 @@ def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
                 f"{kind} at {item.path}:{item.lineno} is about a figure "
                 f"changed since export: {', '.join(item.figures_changed)}"
             )
-    record = calkit.docx_merge.apply(plan, write_comments=not no_comments)
+    record = calkit.docx.merge.apply(plan, write_comments=not no_comments)
     for warning in plan.warnings[n_warned:]:
         warn(warning)
     kinds = {e.key: e.kind for e in plan.edits}
@@ -4272,9 +4272,9 @@ def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
             )
     dirs = [calkit.latex.LOCAL_DOCX_MERGES_DIR]
     if log:
-        dirs.append(calkit.docx_merge.get_records_dir(plan.source))
-    calkit.docx_merge.write_record(record, dirs=dirs)
-    typer.echo(calkit.docx_merge.summary(record))
+        dirs.append(calkit.docx.merge.get_records_dir(plan.source))
+    calkit.docx.merge.write_record(record, dirs=dirs)
+    typer.echo(calkit.docx.merge.summary(record))
 
 
 comments_app = typer.Typer(no_args_is_help=True)

@@ -5,9 +5,9 @@ stages:
     deps:
       - scripts/latex-word-round-trip.py
       - calkit/cli/latex.py
-      - calkit/docx.py
-      - calkit/docx_export.py
-      - calkit/docx_merge.py
+      - calkit/docx/core.py
+      - calkit/docx/export.py
+      - calkit/docx/merge.py
       - calkit/latex.py
       - examples/latex-word/calkit.yaml
       - examples/latex-word/paper/main.tex

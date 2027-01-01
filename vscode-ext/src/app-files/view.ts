@@ -55,7 +55,11 @@ export async function openInApp(uri: vscode.Uri): Promise<void> {
         5000,
       );
     }
-    await vscode.env.openExternal(uri);
+    // As a string, which VS Code takes though its types don't say so, since
+    // it encodes a Uri twice, so a name with # or ? in it isn't found.
+    // Windows needs the drive's colon as is.
+    const url = uri.toString().replace(/^(file:\/\/\/[a-z])%3A/i, "$1:");
+    await vscode.env.openExternal(url as unknown as vscode.Uri);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(

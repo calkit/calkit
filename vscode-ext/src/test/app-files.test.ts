@@ -4,6 +4,7 @@ import * as Module from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import test, { after, beforeEach } from "node:test";
+import { pathToFileURL } from "node:url";
 
 // What the extension asked of VS Code
 let opened: string[] = [];
@@ -14,8 +15,8 @@ const vscodeStub = {
   env: {
     remoteName: undefined as string | undefined,
     uiKind: 1,
-    openExternal: async (uri: { fsPath: string }) => {
-      opened.push(uri.fsPath);
+    openExternal: async (url: string) => {
+      opened.push(url);
       return true;
     },
   },
@@ -205,14 +206,27 @@ test("getUnsafeReason", () => {
 
 test("openInApp", async () => {
   const { object, deck } = makeProject("open");
-  const uri = { scheme: "file", fsPath: deck } as never;
+  const makeUri = (fsPath: string) =>
+    ({
+      scheme: "file",
+      fsPath,
+      toString: () => pathToFileURL(fsPath).href,
+    }) as never;
+  const uri = makeUri(deck);
   await openInApp(uri);
   assert.deepEqual([opened, errors], [[], ["deck.pptx not found"]]);
   fs.symlinkSync(object, deck);
   await openInApp(uri);
-  assert.deepEqual(opened, [deck]);
   assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
-  // On a server, where this machine's apps can't reach it
+  // A string, since VS Code encodes the name in a Uri twice
+  assert.deepEqual(opened, [pathToFileURL(deck).href]);
+  // Windows needs its drive's colon as is
+  await openInApp({
+    scheme: "file",
+    fsPath: deck,
+    toString: () => "file:///c%3A/a%20b/%231.pptx",
+  } as never);
+  assert.equal(opened[1], "file:///c:/a%20b/%231.pptx");
   // Neither a script nor a document that leads to one runs
   opened = [];
   errors = [];
@@ -220,13 +234,15 @@ test("openInApp", async () => {
   const paper = path.join(path.dirname(deck), "paper.pdf");
   fs.writeFileSync(script, "");
   fs.symlinkSync(script, paper);
-  await openInApp({ scheme: "file", fsPath: script } as never);
-  await openInApp({ scheme: "file", fsPath: paper } as never);
+  await openInApp(makeUri(script));
+  await openInApp(makeUri(paper));
   assert.deepEqual(opened, []);
   assert.equal(errors.length, 2);
+  // On a server, where this machine's apps can't reach it
+  errors = [];
   vscodeStub.env.remoteName = "ssh-remote";
   await openInApp(uri);
   assert.deepEqual(opened, []);
-  assert.match(errors[2], /isn't on this machine/);
+  assert.match(errors[0], /isn't on this machine/);
   assert.deepEqual(commands, [["revealInExplorer", uri]]);
 });

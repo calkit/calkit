@@ -1670,16 +1670,16 @@ class Client:
                 return False
             return shows
 
-        def get_tagged_ids(elements: list[dict]) -> list[str]:
-            ids = []
+        def get_tagged_images(elements: list[dict]) -> list[dict]:
+            images = []
             for element in elements:
                 if "elementGroup" in element:
-                    ids += get_tagged_ids(
+                    images += get_tagged_images(
                         element["elementGroup"].get("children", [])
                     )
                 elif "image" in element and shows_figure(element.get("title")):
-                    ids.append(element["objectId"])
-            return ids
+                    images.append(element)
+            return images
 
         resp = self.http.get(
             f"{SLIDES_API_URL}/{presentation_id}",
@@ -1688,9 +1688,10 @@ class Client:
         )
         self._check(resp, "read the presentation")
         slides = resp.json().get("slides", [])
-        image_ids = []
+        images = []
         for slide in slides:
-            image_ids += get_tagged_ids(slide.get("pageElements", []))
+            images += get_tagged_images(slide.get("pageElements", []))
+        image_ids = [image["objectId"] for image in images]
         if not image_ids and not slides:
             raise GoogleError(
                 "The presentation has no slides to put the figure on", 422
@@ -1705,16 +1706,26 @@ class Client:
             }
         batch: list[dict[str, Any]]
         if image_ids:
-            batch = [
-                {
-                    "replaceImage": {
-                        "imageObjectId": image_id,
-                        "url": image_url,
-                        "imageReplaceMethod": "CENTER_INSIDE",
-                    }
-                }
-                for image_id in image_ids
-            ]
+            batch = []
+            for image in images:
+                batch += [
+                    {
+                        "replaceImage": {
+                            "imageObjectId": image["objectId"],
+                            "url": image_url,
+                            "imageReplaceMethod": "CENTER_INSIDE",
+                        }
+                    },
+                    # Tagged again, since Slides can drop an image's alt
+                    # text when it's replaced, and without its tag the next
+                    # run adds the figure a second time
+                    {
+                        "updatePageElementAltText": {
+                            "objectId": image["objectId"],
+                            "title": image["title"],
+                        }
+                    },
+                ]
         else:
             object_id = f"calkit_{uuid.uuid4().hex}"
             batch = [
@@ -2323,16 +2334,23 @@ def get_file_response(
     path = f"/user/google/{service}/{file_id}{suffix}"
     if not connect:
         return link_to_project(request(path, **kwargs))
-    try:
-        return link_to_project(get_hub_response(kind, path, **kwargs))
-    except requests.HTTPError as e:
-        if e.response is None or e.response.status_code != 404 or not is_tty():
-            raise
     # Calkit can only open files it made or that were selected for it
     url = (
         calkit.hub.get_hub_url().rstrip("/")
         + f"/settings?tab=connected-accounts&select_google={file_id}"
     )
+    try:
+        return link_to_project(get_hub_response(kind, path, **kwargs))
+    except requests.HTTPError as e:
+        if e.response is None or e.response.status_code != 404:
+            raise
+        # Nobody's here to wait for, e.g., an agent or a CI job, so whoever
+        # reads this is told where to select it
+        if not is_tty():
+            raise requests.HTTPError(
+                f"{e}; select the file for Calkit at {url}",
+                response=e.response,
+            ) from e
     typer.echo("Select the file for Calkit by opening this URL:")
     typer.echo(url)
     typer.echo("Waiting for it to be selected (Ctrl+C to stop)")
@@ -2407,7 +2425,7 @@ def record_edit_times(
     a ``RuntimeError``. With ``connect``, someone in a terminal is asked to
     log in, connect their Google account, or select a file, as needed.
     ``stage_names`` limits the project's own stages to those, e.g., the
-    ones a run can reach.
+    ones a run can reach. A frozen stage's file isn't checked.
     """
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -2445,6 +2463,10 @@ def record_edit_times(
             if wdir == "." and stage_names is not None:
                 if name not in stage_names:
                     continue
+            # A frozen stage doesn't rerun for an edit, so one isn't looked
+            # for, which would only change its record in every checkout
+            if stage.get("frozen"):
+                continue
             file_id = get_file_id(stage["url"])
             label = name if wdir == "." else f"{wdir}/dvc.yaml:{name}"
             exporters.setdefault(file_id, {}).setdefault(wdir, []).append(
@@ -2903,6 +2925,7 @@ def import_file(
         "dvc.lock",
         ".calkit/stage-runs.json",
         get_edit_time_path(file_id),
+        get_components_path(file_id),
         *outputs,
         *{posixpath.join(posixpath.dirname(o), ".gitignore") for o in outputs},
     ]

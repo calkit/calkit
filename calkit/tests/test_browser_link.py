@@ -876,10 +876,12 @@ def test_start_job(tmp_path, monkeypatch):
     restoring = start_job(
         {"kind": "run", "project": "me/proj", "restore": request}
     )
-    date = calkit.git.get_repo(project).commit(then).authored_datetime
+    repo = calkit.git.get_repo(project)
+    date = repo.commit(then).authored_datetime.date().isoformat()
+    short_sha = repo.git.rev_parse("--short", then)
     assert restoring["cmd"] == calkit_cmd + [
         *["run", "--save", "--overleaf"],
-        *["-m", f"Restore results.json from {date.date().isoformat()}"],
+        *["-m", f"Restore results.json from {short_sha} ({date})"],
     ]
     assert json.loads((project / "results.json").read_text())["n"] == 4
     os.remove(calkit.browser_link.get_job_path(restoring["id"]))

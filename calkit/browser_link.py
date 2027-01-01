@@ -2769,11 +2769,12 @@ def start_job(msg: dict) -> dict:
         )
         rev = get_git_rev(restore.get("rev"))
         calkit.history.restore(restored_path, rev, wdir=wdir)
-        date = calkit.history.get_git_output(
-            ["show", "-s", "--format=%as", rev], wdir
+        # Named by the commit gone back to, and when it was made
+        then = calkit.history.get_git_output(
+            ["show", "-s", "--format=%h (%as)", rev], wdir
         ).decode()
         if msg.get("sync", True):
-            cmd += ["-m", f"Restore {restored_path} from {date.strip()}"]
+            cmd += ["-m", f"Restore {restored_path} from {then.strip()}"]
     job_id = uuid.uuid4().hex
     repo_info: dict[str, Any] = {"git_rev": None, "branch": None}
     if kind not in ("clone", "create", "install-editor"):

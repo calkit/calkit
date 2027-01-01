@@ -12,6 +12,10 @@
     svg: "image/svg+xml",
     webp: "image/webp",
   };
+  // Most a file can unpack to before this page would run out of memory,
+  // with less for its XML, which takes many times its size to read
+  const MAX_SIZE = 1e9;
+  const MAX_XML_SIZE = 50e6;
   const PARTS = "application/vnd.openxmlformats-officedocument";
   const NS = {
     content: "http://schemas.openxmlformats.org/package/2006/content-types",
@@ -125,6 +129,18 @@
     const read = async (path) => parseXml(await zip.file(path).async("string"));
     const write = (path, doc) =>
       zip.file(path, serializer.serializeToString(doc));
+    // Nothing is unpacked until it's known to fit
+    let size = 0;
+    let xmlSize = 0;
+    zip.forEach((path, file) => {
+      const fileSize = file.dir ? 0 : file._data.uncompressedSize;
+      size += fileSize;
+      xmlSize += /\.(xml|rels)$/i.test(path) ? fileSize : 0;
+    });
+    // Written so a size that's missing counts as too large
+    if (!(size <= MAX_SIZE && xmlSize <= MAX_XML_SIZE)) {
+      throw makeError("File too large to preview");
+    }
     // It only reads pictures named as PowerPoint names them, e.g., not the
     // figures Calkit puts in linked decks, and no SVGs, so it's given them all
     const images = { [BLANK_IMAGE_ID]: BLANK_IMAGE };

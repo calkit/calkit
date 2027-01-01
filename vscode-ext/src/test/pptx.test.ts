@@ -290,6 +290,10 @@ test("the page says what of a deck it can't show", async () => {
   );
   assert.equal(await page.send(strict), "Can't preview Strict Open XML files");
   assert.equal(await page.send(Buffer.from("partial")), "Couldn't show file");
+  const huge = await makeDeck(async (zip) => {
+    zip.file("ppt/big.xml", new Uint8Array(51e6));
+  });
+  assert.equal(await page.send(huge), "File too large to preview");
   assert.deepEqual(page.getTexts(), ["Slide 2", "Slide 3"]);
   assert.equal(page.getPosition(), "1 / 2");
   // A tag left open doesn't hang it

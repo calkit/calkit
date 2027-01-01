@@ -42,6 +42,7 @@ DRIVER_CMD = (
     "else git merge-file -L ours -L base -L theirs %A %O %B; fi"
 )
 LOCK_FNAME = "dvc.lock"
+DVC_YAML_FNAME = "dvc.yaml"
 STAGE_RUNS_FNAME = posixpath.join(".calkit", "stage-runs.json")
 # Matching at any depth, for subprojects too
 ATTRIBUTES_LINES = [
@@ -524,7 +525,7 @@ def get_unmerged_message(kinds: dict[str, str], finish: str) -> str:
 def is_merged_file(path: str) -> bool:
     """Whether Calkit merges this file, given relative to the repo root."""
     return (
-        posixpath.basename(path) == LOCK_FNAME
+        posixpath.basename(path) in (LOCK_FNAME, DVC_YAML_FNAME)
         or path == STAGE_RUNS_FNAME
         or path.endswith("/" + STAGE_RUNS_FNAME)
         or is_derived_file(path)
@@ -539,16 +540,19 @@ def resolve_conflicts(
 ) -> dict:
     """Resolve the conflicts Git left in the files Calkit merges.
 
-    Each lock directory with either file in conflict is merged again from
-    the three commits, so how Git or the driver left its files doesn't
-    matter. A stage changed on both sides takes its choice from
+    When ``dvc.lock`` is in conflict, its lock directory is merged again
+    from the three commits, so how Git or the driver left its files doesn't
+    matter. When only ``.calkit/stage-runs.json`` is in conflict, the
+    already-resolved ``dvc.lock`` is kept and stage run records are matched
+    to its entries. A stage changed on both sides takes its choice from
     ``choices``, by its name as 'calkit check stage-runs' gives it from
     here, then ``prefer``, then ``choose``, which is passed the stage's name
     and a description of each side. One detecting a stage's inputs isn't
     asked about, but decided by ``decide_generated``. The stages' Git-tracked
     outputs are checked out from the side each was chosen from, apart from
-    detected inputs, which keep ours, a ``dvc.yaml`` is compiled again from
-    its merged ``calkit.yaml``, and everything resolved is staged.
+    detected inputs, which keep ours, a conflicted ``dvc.yaml`` is compiled
+    again from its resolved ``calkit.yaml``, and everything resolved is
+    staged.
 
     Returns the operation, the choices made, the files resolved, and the
     paths still in conflict.
@@ -665,84 +669,138 @@ def resolve_conflicts(
             s: load(_load_lock, ref, lock_path) for s, ref in refs.items()
         }
         runs = {s: load(_load_runs, ref, runs_path) for s, ref in refs.items()}
-        bases = [load(_load_lock, ref, lock_path) for ref in base_refs]
         runs["base"] = load(_load_runs, base_refs[0], runs_path)
         stages = {s: locks[s].get("stages") or {} for s in locks}
-        base_stages = [b.get("stages") or {} for b in bases]
-        # With more than one merge base, e.g., after merging each branch
-        # into the other, a stage is only merged on its own if every base
-        # agrees how
-        results = [
-            merge_stages(b, stages[OURS], stages[THEIRS], choices={})
-            for b in base_stages
-        ]
-        merged, sides, conflicts = results[0]
-        conflicts = list(conflicts)
-        for _, other_sides, other_conflicts in results[1:]:
-            for stage in list(other_conflicts) + [
-                s for s in sides if other_sides.get(s) != sides[s]
-            ]:
-                if stage not in conflicts:
-                    conflicts.append(stage)
-        local = {}
-        generated = [
-            s
-            for s in decide_generated(conflicts)
-            if qualified(lock_dir, s) not in choices
-        ]
-        for stage in conflicts:
-            if stage in generated:
-                continue
-            # As it's shown, e.g., an item's own stage as the item
-            q = qualified(
-                lock_dir, calkit.pipeline.get_shown_stage_name(stage)
-            )
-            choice = choices.get(
-                q, choices.get(qualified(lock_dir, stage), prefer)
-            )
-            if choice is None and choose is not None:
-                choice = choose(
-                    q,
-                    describe(
-                        stage,
-                        stages[OURS].get(stage),
-                        stages[THEIRS].get(stage),
-                        runs,
-                    ),
+        files = []
+        if lock_path in unmerged:
+            bases = [load(_load_lock, ref, lock_path) for ref in base_refs]
+            base_stages = [b.get("stages") or {} for b in bases]
+            # With more than one merge base, e.g., after merging each branch
+            # into the other, a stage is only merged on its own if every base
+            # agrees how
+            results = [
+                merge_stages(b, stages[OURS], stages[THEIRS], choices={})
+                for b in base_stages
+            ]
+            merged, sides, conflicts = results[0]
+            conflicts = list(conflicts)
+            for _, other_sides, other_conflicts in results[1:]:
+                for stage in list(other_conflicts) + [
+                    s for s in sides if other_sides.get(s) != sides[s]
+                ]:
+                    if stage not in conflicts:
+                        conflicts.append(stage)
+            local = {}
+            generated = [
+                s
+                for s in decide_generated(conflicts)
+                if qualified(lock_dir, s) not in choices
+            ]
+            for stage in conflicts:
+                if stage in generated:
+                    continue
+                # As it's shown, e.g., an item's own stage as the item
+                q = qualified(
+                    lock_dir, calkit.pipeline.get_shown_stage_name(stage)
                 )
-            if choice is None:
-                raise MergeError(
-                    f"Stage '{q}' changed on both sides; choose ours, "
-                    "theirs, or rerun"
+                choice = choices.get(
+                    q, choices.get(qualified(lock_dir, stage), prefer)
                 )
-            made[q] = local[stage] = choice
-        local |= decide_generated(generated)
-        for stage, choice in local.items():
-            sides[stage] = choice
-            entry = {OURS: stages[OURS], THEIRS: stages[THEIRS]}.get(
-                choice, {}
-            ).get(stage)
-            if entry is None:
-                merged.pop(stage, None)
+                if choice is None and choose is not None:
+                    choice = choose(
+                        q,
+                        describe(
+                            stage,
+                            stages[OURS].get(stage),
+                            stages[THEIRS].get(stage),
+                            runs,
+                        ),
+                    )
+                if choice is None:
+                    raise MergeError(
+                        f"Stage '{q}' changed on both sides; choose ours, "
+                        "theirs, or rerun"
+                    )
+                made[q] = local[stage] = choice
+            local |= decide_generated(generated)
+            for stage, choice in local.items():
+                sides[stage] = choice
+                entry = {OURS: stages[OURS], THEIRS: stages[THEIRS]}.get(
+                    choice, {}
+                ).get(stage)
+                if entry is None:
+                    merged.pop(stage, None)
+                else:
+                    merged[stage] = entry
+            meta = {
+                k: v
+                for k, v in (locks[THEIRS] | locks[OURS]).items()
+                if k != "stages"
+            }
+            if (
+                stages[OURS]
+                or stages[THEIRS]
+                or os.path.isfile(os.path.join(root, lock_path))
+            ):
+                with open(os.path.join(root, lock_path), "w") as f:
+                    f.write(dump_lock(meta, merged))
+                files.append(lock_path)
+            # Each stage's Git-tracked outputs from the side its entry came
+            # from, so they're what the entry says they are
+            for side, ref in refs.items():
+                dvc_yaml = load(
+                    _load_lock, ref, posixpath.join(lock_dir, DVC_YAML_FNAME)
+                )
+                for stage, entry in stages[side].items():
+                    # A stage to rerun keeps ours until it's rerun
+                    if sides.get(stage) != side and not (
+                        side == OURS and sides.get(stage) == RERUN
+                    ):
+                        continue
+                    dvc_stage = (dvc_yaml.get("stages") or {}).get(
+                        stage.split("@")[0]
+                    )
+                    wdir = (
+                        dvc_stage.get("wdir") or ""
+                        if isinstance(dvc_stage, dict)
+                        else ""
+                    )
+                    for out in entry.get("outs") or []:
+                        if isinstance(out, dict) and out.get("path"):
+                            outputs[side].append(
+                                posixpath.normpath(
+                                    posixpath.join(lock_dir, wdir, out["path"])
+                                )
+                            )
+        else:
+            # dvc.lock is already resolved, so keep its stage entries and
+            # match stage-runs.json to them
+            lock_full_path = os.path.join(root, lock_path)
+            if os.path.isfile(lock_full_path):
+                try:
+                    with open(lock_full_path, encoding="utf-8") as f:
+                        merged = _load_lock(f.read()).get("stages") or {}
+                except Exception as e:
+                    raise MergeError(f"Can't read {lock_path}: {e}")
             else:
-                merged[stage] = entry
-        meta = {
-            k: v
-            for k, v in (locks[THEIRS] | locks[OURS]).items()
-            if k != "stages"
-        }
+                merged = {}
+            sides = {}
+            for stage in set(stages[OURS]) | set(stages[THEIRS]) | set(merged):
+                hm = _lock_hash(merged.get(stage))
+                ho = _lock_hash(stages[OURS].get(stage))
+                ht = _lock_hash(stages[THEIRS].get(stage))
+                if hm is None:
+                    if ho is not None or ht is not None:
+                        sides[stage] = RERUN
+                elif hm == ho == ht:
+                    sides[stage] = BOTH
+                elif hm == ho:
+                    sides[stage] = OURS
+                elif hm == ht:
+                    sides[stage] = THEIRS
         merged_runs, _ = merge_runs(
             runs["base"], runs[OURS], runs[THEIRS], merged, sides
         )
-        files = []
-        if (
-            stages[OURS]
-            or stages[THEIRS]
-            or os.path.isfile(os.path.join(root, lock_path))
-        ):
-            with open(os.path.join(root, lock_path), "w") as f:
-                f.write(dump_lock(meta, merged))
-            files.append(lock_path)
         if merged_runs or os.path.isfile(os.path.join(root, runs_path)):
             os.makedirs(
                 os.path.dirname(os.path.join(root, runs_path)), exist_ok=True
@@ -750,33 +808,9 @@ def resolve_conflicts(
             with open(os.path.join(root, runs_path), "w") as f:
                 f.write(dump_runs(merged_runs))
             files.append(runs_path)
-        # Each stage's Git-tracked outputs from the side its entry came
-        # from, so they're what the entry says they are
-        for side, ref in refs.items():
-            dvc_yaml = load(
-                _load_lock, ref, posixpath.join(lock_dir, "dvc.yaml")
-            )
-            for stage, entry in stages[side].items():
-                # A stage to rerun keeps ours until it's rerun
-                if sides.get(stage) != side and not (
-                    side == OURS and sides.get(stage) == RERUN
-                ):
-                    continue
-                dvc_stage = (dvc_yaml.get("stages") or {}).get(
-                    stage.split("@")[0]
-                )
-                wdir = (
-                    dvc_stage.get("wdir") or ""
-                    if isinstance(dvc_stage, dict)
-                    else ""
-                )
-                for out in entry.get("outs") or []:
-                    if isinstance(out, dict) and out.get("path"):
-                        outputs[side].append(
-                            posixpath.normpath(
-                                posixpath.join(lock_dir, wdir, out["path"])
-                            )
-                        )
+        elif runs_path in unmerged:
+            repo.git.rm("-q", "--cached", "--ignore-unmatch", "--", runs_path)
+            resolved_files.append(runs_path)
         if files:
             repo.git.add("--", *files)
         resolved_files += files
@@ -808,22 +842,41 @@ def resolve_conflicts(
             )
             resolved_files += [p for p in differing if p in unmerged]
     # A dvc.yaml is compiled from its calkit.yaml and what stages found, e.g.,
-    # each item's detected inputs, so it's compiled again once they merged
-    for path in unmerged:
+    # each item's detected inputs, so it's compiled again once they merged.
+    # Compile deepest subprojects first so a parent's recursive compile sees
+    # their resolved dvc.yaml rather than conflict markers.
+    dvc_yaml_paths = [
+        p
+        for p in sorted(unmerged, key=lambda p: (-p.count("/"), p))
+        if posixpath.basename(p) == DVC_YAML_FNAME
+    ]
+    unmerged_ck = [
+        ck_path
+        for p in dvc_yaml_paths
+        if (ck_path := posixpath.join(posixpath.dirname(p), "calkit.yaml"))
+        in unmerged
+    ]
+    ck_kinds = get_unmerged_kinds(repo, unmerged_ck) if unmerged_ck else {}
+    marked_ck = (
+        set(get_paths_with_markers(repo, unmerged_ck))
+        if unmerged_ck
+        else set()
+    )
+    for path in dvc_yaml_paths:
         project_dir = posixpath.dirname(path)
         ck_path = posixpath.join(project_dir, "calkit.yaml")
         if (
-            posixpath.basename(path) != "dvc.yaml"
-            or ck_path in unmerged
-            or not os.path.isfile(os.path.join(root, ck_path))
-        ):
+            ck_path in unmerged_ck
+            and (ck_kinds.get(ck_path) != "text" or ck_path in marked_ck)
+        ) or not os.path.isfile(os.path.join(root, ck_path)):
             continue
+        full_path = os.path.join(root, path)
         project_path = os.path.join(root, project_dir)
-        # From ours, since compiling reads what it replaces
-        with open(
-            os.path.join(root, path), "w", encoding="utf-8", newline="\n"
-        ) as f:
-            f.write(show(refs[OURS], path) or "")
+        conflicted = None
+        if os.path.isfile(full_path):
+            with open(full_path, "rb") as f:
+                conflicted = f.read()
+            os.remove(full_path)
         try:
             calkit.pipeline.to_dvc(
                 ck_info=calkit.load_calkit_info(wdir=project_path),
@@ -832,8 +885,14 @@ def resolve_conflicts(
                 manage_gitignore=False,
             )
         except Exception:
+            if conflicted is not None:
+                with open(full_path, "wb") as f:
+                    f.write(conflicted)
             continue
-        repo.git.add("--", path)
+        if os.path.isfile(full_path):
+            repo.git.add("--", path)
+        else:
+            repo.git.rm("-q", "--cached", "--ignore-unmatch", "--", path)
         resolved_files.append(path)
     return {
         "operation": name,

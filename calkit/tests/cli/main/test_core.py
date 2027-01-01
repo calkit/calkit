@@ -28,6 +28,7 @@ from git.exc import InvalidGitRepositoryError
 
 import calkit
 import calkit.cli.main
+import calkit.merge
 import calkit.schema
 import calkit.windows
 from calkit.cli.core import complete_stage_names
@@ -8005,6 +8006,106 @@ def test_merge(tmp_dir):
     assert res.returncode == 0, res.stdout + res.stderr
     with open("fig.png", "rb") as f:
         assert f.read() == b"\x89PNG\0theirs"
+    # A dvc.yaml conflict with a clean calkit.yaml merge is resolved by
+    # recompiling dvc.yaml
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["a"] = {
+        "kind": "shell-command",
+        "command": "cat a1.in a2.in > a.txt",
+        "description": "Write a",
+        "environment": "_system",
+        "outputs": [{"path": "a.txt", "storage": "git"}],
+    }
+    calkit.save_calkit_info(ck_info)
+    commit("Base for dvc.yaml merge")
+    subprocess.check_call(["git", "checkout", "-qb", "dvc_yaml"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["a"]["command"] = "cat a2.in a1.in > a.txt"
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-qm", "Change stage a command"])
+    subprocess.check_call(["git", "checkout", "-q", "-"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["a"]["inputs"] = ["a1.in", "a2.in"]
+    calkit.save_calkit_info(ck_info)
+    commit("Add stage a inputs")
+    res = merge("dvc_yaml", "--prefer", "theirs")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(git.Repo().head.commit.parents) == 2
+    assert not git.Repo().is_dirty()
+    with open("dvc.yaml") as f:
+        assert yaml.safe_load(f)["stages"] == calkit.pipeline.to_dvc(
+            write=False
+        )
+    # Resolving calkit.yaml on --continue recompiles dvc.yaml, and failed
+    # compilation restores dvc.yaml conflict markers
+    subprocess.check_call(["git", "checkout", "-qb", "ck_conflict"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["a"]["command"] = "cat a1.in > a.txt"
+    ck_info["pipeline"]["stages"]["a"]["description"] = "Theirs"
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-qm", "Theirs calkit.yaml"])
+    subprocess.check_call(["git", "checkout", "-q", "-"])
+    ck_info = calkit.load_calkit_info()
+    ck_info["pipeline"]["stages"]["a"]["command"] = "cat a2.in > a.txt"
+    ck_info["pipeline"]["stages"]["a"]["description"] = "Ours"
+    calkit.save_calkit_info(ck_info)
+    subprocess.check_call(["calkit", "check", "pipeline", "--compile"])
+    subprocess.check_call(["git", "add", "-A"])
+    subprocess.check_call(["git", "commit", "-qm", "Ours calkit.yaml"])
+    res = merge("ck_conflict")
+    assert res.returncode != 0
+    with open("dvc.yaml") as f:
+        assert "<<<<<<<" in f.read()
+    # Invalid calkit.yaml causes compilation to fail and restores markers
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {"pipeline": {"stages": {"a": {"kind": "invalid-kind"}}}}, f
+        )
+    res = merge("--continue")
+    assert res.returncode != 0
+    assert "calkit.yaml" in calkit.merge.get_unmerged_paths(git.Repo())
+    with open("dvc.yaml") as f:
+        assert "<<<<<<<" in f.read()
+    # Fixing calkit.yaml and re-running --continue without aborting commits
+    # the fixed calkit.yaml and recompiles dvc.yaml cleanly
+    ck_info["pipeline"]["stages"]["a"]["command"] = "cat a1.in a2.in > a.txt"
+    ck_info["pipeline"]["stages"]["a"]["description"] = "Both"
+    calkit.save_calkit_info(ck_info)
+    res = merge("--continue")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(git.Repo().head.commit.parents) == 2
+    assert not git.Repo().is_dirty()
+    committed_ck = yaml.safe_load(git.Repo().git.show("HEAD:calkit.yaml"))
+    assert (
+        committed_ck["pipeline"]["stages"]["a"]["command"]
+        == "cat a1.in a2.in > a.txt"
+    )
+    with open("dvc.yaml") as f:
+        assert yaml.safe_load(f)["stages"] == calkit.pipeline.to_dvc(
+            write=False
+        )
+    # Resolving dvc.lock manually leaves stage-runs.json to auto-resolve on
+    # --continue without needing a stage choice
+    subprocess.check_call(["git", "checkout", "-qb", "runs_only"])
+    write("a2.in", "2 runs theirs")
+    commit("Runs theirs")
+    subprocess.check_call(["git", "checkout", "-q", "-"])
+    write("a1.in", "1 runs ours")
+    commit("Runs ours")
+    res = merge("runs_only")
+    assert res.returncode != 0
+    subprocess.check_call(
+        ["git", "checkout", "--theirs", "--", "dvc.lock", "a.txt"]
+    )
+    subprocess.check_call(["git", "add", "dvc.lock", "a.txt"])
+    res = merge("--continue")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert len(git.Repo().head.commit.parents) == 2
+    subprocess.check_call(["calkit", "check", "stage-runs"])
 
 
 def test_save_merges_remote_changes(tmp_dir, tmp_path_factory):

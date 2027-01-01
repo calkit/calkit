@@ -8400,31 +8400,28 @@ def merge(
             if branch is not None
             else "No merge is in progress"
         )
-    if any(
-        calkit.merge.is_merged_file(p)
-        for p in calkit.merge.get_unmerged_paths(repo)
-    ):
+    unmerged = calkit.merge.get_unmerged_paths(repo)
+    if any(calkit.merge.is_merged_file(p) for p in unmerged):
         result = resolve_merge_conflicts(
             ours=ours, theirs=theirs, rerun=rerun, prefer=prefer
         )
         unmerged = result["unmerged"]
-    else:
-        unmerged = calkit.merge.get_unmerged_paths(repo)
     kinds = calkit.merge.get_unmerged_kinds(repo, unmerged)
     # A text file with no marks left is resolved, as 'git add' would say,
     # but a binary one or one deleted on a side never had any
+    resolved: list[str] = []
     if cont and unmerged:
         marked = calkit.merge.get_paths_with_markers(repo, unmerged)
         resolved = [
             p for p in unmerged if kinds[p] == "text" and p not in marked
         ]
-        if resolved:
-            repo.git.add("-A", "--", *resolved)
         kinds = {p: k for p, k in kinds.items() if p not in resolved}
     if kinds:
         raise_error(
             calkit.merge.get_unmerged_message(kinds, "calkit merge --continue")
         )
+    if resolved:
+        repo.git.add("-A", "--", *resolved)
     commit()
 
 

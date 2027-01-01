@@ -1956,9 +1956,9 @@ def get_versions(wdir: str, path: str, key: Any = None) -> list[dict]:
 
     if key is not None and not isinstance(key, str):
         raise ValueError("A key must be a string")
-    versions = calkit.history.get_versions(
-        get_values_path(path, key), wdir=wdir
-    )
+    # A notebook's values are in a file beside it, which is what's read
+    path = get_values_path(path, key)
+    versions = calkit.history.get_versions(path, wdir=wdir)
     if key is None:
         return versions
     changed: list[dict] = []
@@ -1967,7 +1967,7 @@ def get_versions(wdir: str, path: str, key: Any = None) -> list[dict]:
     for version in reversed(versions):
         try:
             content = calkit.history.read_version(
-                get_values_path(path, key), version["git_rev"], wdir
+                path, version["git_rev"], wdir
             )
             value = calkit.questions.resolve_key(
                 calkit.questions.parse_evidence_text(

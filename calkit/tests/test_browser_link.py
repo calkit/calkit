@@ -847,6 +847,23 @@ def test_start_job(tmp_path, monkeypatch):
         {"type": "project.versions", "project": "me/proj", "path": "a.json"}
     )
     assert reply["result"] == []
+    # A notebook's value is read from the values saved beside it
+    values_dir = project / ".calkit" / "notebooks" / "outputs" / "fit.ipynb"
+    values_dir.mkdir(parents=True)
+    (values_dir / "values.json").write_text('{"rates": {"25": 0.03}}')
+    git("add", "-A", cwd=project)
+    git("commit", "-q", "-m", "Run notebook", cwd=project)
+    reply = get_reply(
+        {
+            "type": "project.versions",
+            "project": "me/proj",
+            "path": "fit.ipynb",
+            "key": "rates.25",
+        }
+    )
+    assert [(v["message"], v["value"]) for v in reply["result"]] == [
+        ("Run notebook", 0.03)
+    ]
     request = {"project": "me/proj", "path": "results.json", "rev": then}
     reply = get_reply({"type": "project.version", **request})
     assert reply["result"]["paths"] == ["results.json"]

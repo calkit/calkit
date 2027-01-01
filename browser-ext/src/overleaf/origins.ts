@@ -1787,6 +1787,7 @@ export function renderProvenance(
       link.local_path
         ? el("a", {
             text: "History",
+            href: "#",
             title: "See its versions, and restore one",
             style: { marginRight: "10px" },
             onClick: (event) => {

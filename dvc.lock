@@ -552,7 +552,7 @@ stages:
     deps:
     - path: .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ.json
       hash: md5
-      md5: f9af8a95bbb2f2a19dfdbd9e2203018f
+      md5: 2c0668c26863a4a0e6382b1b4d36d1e7
       size: 50
     - path: docs/tutorials/img/overleaf-connection-diagram.png
       hash: md5
@@ -562,13 +562,13 @@ stages:
     - path: 
         .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ-components.json
       hash: md5
-      md5: 3e9a3f3caeab417a360052e68114cae0
-      size: 218
+      md5: 58e0494c51d30eb3494f7c9198986bb9
+      size: 3
     - path: training/caltech-2026/slides.pdf
       hash: md5
-      md5: c372bd45ba36aa69e33f9728d795caaa
-      size: 1073461
+      md5: 52146363231234466916b8296aab2e49
+      size: 1076348
     - path: training/caltech-2026/slides.pptx
       hash: md5
-      md5: c39258fcbde7b9c662e9e6d43b3a1a1e
-      size: 1329440
+      md5: b3d743dec8381753296c88be6d5e27f2
+      size: 1335265

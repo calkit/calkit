@@ -645,7 +645,13 @@ def test_post_project_latex_components(
         "paper/main.tex": main_tex.encode(),
         "paper/sections/results.tex": b"\\ckvalue[.1f]{results/m.json}{x}\n",
     }
-    repo, _ = _make_repo(tmp_path, files, {"name": "p"})
+    ck_info: dict[str, Any] = {
+        "name": "p",
+        "references": [{"path": "references.bib"}],
+        "releases": {"v1": {"kind": "project", "doi": "10.0000/a"}},
+    }
+    files["references.bib"] = b"@misc{Doe2026_1,\n  doi = {10.0000/a},\n}\n"
+    repo, _ = _make_repo(tmp_path, files, ck_info)
     fake_project = SimpleNamespace(
         former_locations=[],
         path=None,
@@ -699,6 +705,13 @@ def test_post_project_latex_components(
         )
         assert "{results/m.json}{y}{n}{2}" in body["values"]
         assert "{results/m.json}{x}" not in body["values"]
+        # A release is cited by its entry in the references, only where
+        # the document cites one
+        assert "cksetrelease" not in body["values"]
+        cited = main_tex.replace("\\end{doc", "\\ckrelease\n\\end{doc")
+        body = post({"paper/main.tex": cited})
+        assert "\\cksetrelease{}{Doe2026_1}\n" in body["values"]
+        assert len(body["problems"]) == 1
         # And a document that doesn't load calkit.sty needs nothing
         body = post({"paper/main.tex": "\\documentclass{article}\n"})
         assert body == {

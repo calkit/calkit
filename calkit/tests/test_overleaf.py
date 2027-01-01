@@ -270,6 +270,40 @@ def test_sync_ck_components(tmp_dir):
     _commit_all(repo, "Drop figure")
     deletes = [f["path"] for f in status()["files_to_delete"]]
     assert deletes == ["_calkit/figures/plot.png"]
+    # A release cited on Overleaf before it's made prints as missing, and
+    # is cited by its entry in the references once it's recorded
+    sync()
+    with open(os.path.join(overleaf_dir, "main.tex")) as f:
+        synced_tex = f.read()
+    with open(os.path.join(overleaf_dir, "main.tex"), "w") as f:
+        f.write(
+            synced_tex.replace(
+                "\\end{doc",
+                "\\ckrelease\n\\bibliography{references}\n\\end{doc",
+            )
+        )
+    _commit_all(overleaf_repo, "Update on Overleaf.")
+    assert sync()["component_problems"] == [
+        "The project has no release with a DOI to cite"
+    ]
+    with open(overleaf_dir / "_calkit" / "values.tex") as f:
+        assert "cksetrelease" not in f.read()
+    ck_info = calkit.load_calkit_info()
+    ck_info["references"] = [{"path": "paper/references.bib"}]
+    ck_info["releases"] = {
+        "v1": {"kind": "project", "date": "2026-12-01", "doi": "10.0000/a"}
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open(os.path.join("paper", "references.bib"), "w") as f:
+        f.write("@misc{Doe2026_1,\n  doi = {10.0000/a},\n}\n")
+    _commit_all(repo, "Create new project release v1")
+    pushes = {f["path"] for f in status()["files_to_push"]}
+    assert pushes == {"_calkit/values.tex", "references.bib"}
+    assert sync()["component_problems"] == []
+    with open(overleaf_dir / "_calkit" / "values.tex") as f:
+        assert "\\cksetrelease{}{Doe2026_1}\n" in f.read()
+    assert status()["in_sync"]
 
 
 def test_record_home(tmp_dir):

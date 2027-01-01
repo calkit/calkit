@@ -1993,7 +1993,11 @@ def sync(
     changes staged). See the ``--no-commit`` handling near the end of this
     function.
     """
-    from calkit.latex import STYLE_FNAME, map_ck_components
+    from calkit.latex import (
+        STYLE_FNAME,
+        get_problem_warning,
+        map_ck_components,
+    )
 
     # Holds a mix of commits, paths, patches, and flags, so it's annotated
     # rather than inferred from whatever lands in it first.
@@ -2251,7 +2255,7 @@ def sync(
         previous_values=_overleaf_values(overleaf_repo),
     )
     for problem in res["component_problems"]:
-        print_info(f"Warning: {problem}; it will print as ?? on Overleaf")
+        print_info(f"Warning: {get_problem_warning(problem)} on Overleaf")
     paths = OverleafSyncPaths(
         main_repo=main_repo,
         overleaf_repo=overleaf_repo,

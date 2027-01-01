@@ -2388,6 +2388,61 @@ def test_new_release(tmp_dir, monkeypatch, httpserver):
     ]
     assert metadata_sent[0]["resource_type"] == {"id": "dataset"}
     assert metadata_sent[0]["title"] == "Field notes"
+    # In a project that declares no references, the entry goes to the one
+    # file its documents read, e.g., beside a paper linked from Overleaf,
+    # which is declared, so the paper can cite the release
+    ck_info.pop("references")
+    ck_info["overleaf_sync"] = {
+        "paper": {"url": "https://www.overleaf.com/project/abc123"}
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    os.makedirs("paper")
+    with open("paper/main.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\begin{document}\nHi\n"
+            "\\bibliography{references}\n\\end{document}\n"
+        )
+    paper_entry = "@article{liu2025, title={Orbits}}\n"
+    with open("paper/references.bib", "w") as f:
+        f.write(paper_entry)
+    root_references = (tmp_dir / "references.bib").read_text()
+    subprocess.check_call(["git", "add", "calkit.yaml", "paper"])
+    subprocess.check_call(["git", "commit", "-m", "Link paper"])
+    release_cmd = ["calkit", "new", "release", "notes.txt", "--name"]
+    release_opts = ["--kind", "dataset", "--draft", "--no-github"]
+    out = subprocess.check_output(
+        release_cmd + ["notes-v3", "--dry-run"] + release_opts, text=True
+    )
+    assert "Would write updated references to paper/references.bib" in out
+    assert (tmp_dir / "paper" / "references.bib").read_text() == paper_entry
+    assert "references" not in calkit.load_calkit_info()
+    subprocess.check_call(release_cmd + ["notes-v3"] + release_opts)
+    ck_info = calkit.load_calkit_info()
+    assert ck_info["references"] == [{"path": "paper/references.bib"}]
+    paper_references = (tmp_dir / "paper" / "references.bib").read_text()
+    assert paper_references.startswith(paper_entry)
+    assert ck_info["releases"]["notes-v3"]["doi"] in paper_references
+    assert (tmp_dir / "references.bib").read_text() == root_references
+    assert not repo.git.status(["--porcelain"])
+    # Documents reading different files don't say where it goes, so it
+    # goes where it always has
+    ck_info.pop("references")
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(ck_info, f)
+    with open("paper/talk.tex", "w") as f:
+        f.write(
+            "\\documentclass{article}\n\\begin{document}\nHi\n"
+            "\\bibliography{talk}\n\\end{document}\n"
+        )
+    with open("paper/talk.bib", "w") as f:
+        f.write(paper_entry)
+    subprocess.check_call(["git", "add", "calkit.yaml", "paper"])
+    subprocess.check_call(["git", "commit", "-m", "Add talk"])
+    out = subprocess.check_output(
+        release_cmd + ["notes-v4", "--dry-run"] + release_opts, text=True
+    )
+    assert "Would write updated references to references.bib" in out
 
 
 def test_new_internal_release(tmp_dir):

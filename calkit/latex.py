@@ -1018,6 +1018,30 @@ _CK_REFVAL_RE = re.compile(
 _PACKAGE_RE = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}"
 )
+# \ckrelease, \ckrelease*, and either with [name], which cites a release's
+# entry in the references, and takes no {...} argument, so space after it
+# is only its own before a * or [
+# As TeX reads it: spaces and one line end after the command's name are
+# skipped, so a blank line ends it, and a name comes right after the star
+_CK_RELEASE_RE = re.compile(
+    r"\\ckrelease(?![A-Za-z@])"
+    r"(?:[ \t]*(?:\r?\n)?[ \t]*(?P<star>\*))?"
+    r"(?:(?(star)|[ \t]*(?:\r?\n)?[ \t]*)\[(?P<name>[^\]]*)\])?"
+)
+# What \ckrelease prints before the citation, as calkit.sty words it
+RELEASE_STATEMENT = (
+    "All the code and data to reproduce these results is available from"
+)
+# The bibliographies a document names, for BibTeX or biblatex
+_BIBLIOGRAPHY_RE = re.compile(
+    r"\\(?:(?:no)?bibliography|add(?:bibresource|globalbib|sectionbib))"
+    r"\s*(?:\[[^\]]*\])*\s*\{([^}]*)\}"
+)
+# Where a BibTeX entry starts, e.g., @misc{key, and one with its key
+_BIBTEX_START_RE = re.compile(r"@\w+\s*[{(]")
+_BIBTEX_ENTRY_RE = re.compile(r"@\w+\s*[{(]\s*([^\s,{}()]+)\s*,")
+# How a problem with a release ends when it has an entry TeX won't read
+_UNNAMED_BIBLIOGRAPHY = "which the document doesn't name as a bibliography"
 _TEX_SPECIALS = {
     "\\": r"\textbackslash{}",
     "&": r"\&",
@@ -1082,19 +1106,11 @@ def _read_leniently(path: str) -> str | None:
     return p.read_text(encoding="utf-8", errors="replace")
 
 
-def read_ck_usage(
-    document: str, read: Callable[[str], str | None] = _read_leniently
-) -> tuple[bool, list[CkComponent]]:
-    """Whether a document loads calkit.sty, and the components it includes
-    with its commands, including in the files it inputs, in order and
-    without repeats.
-
-    Files are read with ``read``, e.g., from the hub's copy of a repo.
-
-    Commands in a document that doesn't load calkit.sty can't compile, so
-    they aren't components. Nor are commands in a macro's definition, whose
-    arguments are its parameters, e.g., ``#1``, until used, which can't be
-    followed.
+def _read_usage(
+    document: str, read: Callable[[str], str | None]
+) -> tuple[bool, list[CkComponent], list[str], list[str]]:
+    """What ``read_ck_usage`` and ``find_release_names`` return, and the
+    bibliographies the document names, as written, from reading it once.
     """
     lines = flatten(document, read=read)
     text = "\n".join(_strip_comments(line.text) for line in lines)
@@ -1103,7 +1119,7 @@ def read_ck_usage(
         for m in _PACKAGE_RE.finditer(text)
     )
     if not loads:
-        return False, []
+        return False, [], [], []
     found: list[tuple[int, CkComponent]] = []
     for match in _CK_COMMAND_RE.finditer(text):
         kind, option, first = match.group("kind", "option", "first")
@@ -1130,7 +1146,180 @@ def read_ck_usage(
             )
         )
     found.sort(key=lambda item: item[0])
-    return True, list(dict.fromkeys(c for _, c in found))
+    release_names = [
+        (m.group("name") or "").strip()
+        for m in _CK_RELEASE_RE.finditer(text)
+        if "#" not in (m.group("name") or "")
+    ]
+    bibliography_names = [
+        name.strip()
+        for m in _BIBLIOGRAPHY_RE.finditer(text)
+        for name in m.group(1).split(",")
+        if name.strip()
+    ]
+    return (
+        True,
+        list(dict.fromkeys(c for _, c in found)),
+        list(dict.fromkeys(release_names)),
+        list(dict.fromkeys(bibliography_names)),
+    )
+
+
+def read_ck_usage(
+    document: str, read: Callable[[str], str | None] = _read_leniently
+) -> tuple[bool, list[CkComponent]]:
+    """Whether a document loads calkit.sty, and the components it includes
+    with its commands, including in the files it inputs, in order and
+    without repeats.
+
+    Files are read with ``read``, e.g., from the hub's copy of a repo.
+
+    Commands in a document that doesn't load calkit.sty can't compile, so
+    they aren't components. Nor are commands in a macro's definition, whose
+    arguments are its parameters, e.g., ``#1``, until used, which can't be
+    followed.
+    """
+    loads, components, _, _ = _read_usage(document, read)
+    return loads, components
+
+
+def find_release_names(
+    document: str, read: Callable[[str], str | None] = _read_leniently
+) -> list[str]:
+    """The releases a document that loads calkit.sty cites with
+    ``\\ckrelease``, including in the files it inputs, by name, in order
+    and without repeats, where an empty name is the project's latest.
+    """
+    return _read_usage(document, read)[2]
+
+
+def find_release_citation_key(
+    name: str,
+    ck_info: dict,
+    read_text: Callable[[str], str],
+    bibliography_paths: list[str] | None = None,
+) -> tuple[str | None, str | None]:
+    """The citation key of a release's entry in the project's references,
+    and what's wrong, if anything: without a key, e.g., that there's no
+    release yet, or with one, that its entry is in a file that isn't among
+    ``bibliography_paths``, those the documents citing it name, if given.
+
+    An empty name is the project's latest release: of those of the whole
+    project with a DOI, which a draft has too, the one with the latest
+    date, or the one recorded last among any made the same day. A
+    release's entry is the one with its DOI, as ``calkit new release``
+    writes it, so its key can be renamed. It's searched for rather than
+    every entry being parsed, since this runs whenever the pipeline is
+    checked. ``read_text`` reads a project file.
+    """
+    releases = ck_info.get("releases")
+    # By name as a document gives it, which YAML may have read as a number
+    releases = (
+        {str(n): r for n, r in releases.items()}
+        if isinstance(releases, dict)
+        else {}
+    )
+    if name:
+        release = releases.get(name)
+        if not isinstance(release, dict):
+            return None, f"Release '{name}' is not in calkit.yaml"
+        release_label = f"Release '{name}'"
+    else:
+        # Dates are compared by their numbers, so one written without a
+        # leading zero is still in order
+        citable = [
+            (
+                tuple(int(d) for d in re.findall(r"\d+", str(r.get("date")))),
+                n,
+                release_name,
+            )
+            for n, (release_name, r) in enumerate(releases.items())
+            if isinstance(r, dict)
+            and r.get("kind") == "project"
+            and r.get("doi")
+            and not r.get("internal")
+        ]
+        if not citable:
+            return None, "The project has no release with a DOI to cite"
+        name = max(citable)[2]
+        release = releases[name]
+        release_label = f"The project's latest release, '{name}',"
+    doi = str(release.get("doi") or "").strip()
+    if not doi:
+        return None, f"{release_label} has no DOI to cite"
+    # As a field's whole value, however it's delimited, or as a URL
+    doi_re = re.compile(
+        r"(?<![\w-])doi\s*=\s*[{\"]\s*(?:https?://(?:dx\.)?doi\.org/)?"
+        + re.escape(doi)
+        + r"\s*[}\"]",
+        re.I,
+    )
+    collections = ck_info.get("references")
+    paths = [
+        collection.get("path") if isinstance(collection, dict) else collection
+        for collection in (
+            collections if isinstance(collections, list) else []
+        )
+    ]
+    # A document can read a copy of the references instead, e.g., one a
+    # map-paths stage puts beside it
+    paths += bibliography_paths or []
+    # An entry in a file the documents don't name, kept in case no other
+    # file has one, and a file that couldn't be searched
+    unnamed_entry: tuple[str, str] | None = None
+    undecoded_path = None
+    for path in dict.fromkeys(p for p in paths if isinstance(p, str) and p):
+        try:
+            text = read_text(path)
+        except UnicodeDecodeError:
+            undecoded_path = undecoded_path or path
+            continue
+        except Exception:
+            continue
+        match = doi_re.search(text)
+        if match is None:
+            continue
+        # Its entry starts at the last @ before it that starts one, whose
+        # key is the only one that can be its own
+        at = match.start()
+        while (at := text.rfind("@", 0, at)) >= 0:
+            if _BIBTEX_START_RE.match(text, at):
+                break
+        entry = _BIBTEX_ENTRY_RE.match(text, at) if at >= 0 else None
+        if entry is None:
+            continue
+        key = entry.group(1)
+        if re.search(r"[\\%#~^&$]", key):
+            return None, f"{release_label} has a citation key TeX can't read"
+        if (
+            bibliography_paths is None
+            or posixpath.normpath(path) in bibliography_paths
+        ):
+            return key, None
+        unnamed_entry = unnamed_entry or (key, path)
+    if unnamed_entry is not None:
+        return unnamed_entry[0], (
+            f"{release_label} has its entry in {unnamed_entry[1]}, "
+            + _UNNAMED_BIBLIOGRAPHY
+        )
+    if undecoded_path is not None:
+        return None, (
+            f"{release_label} can't be looked up in {undecoded_path}, "
+            "which isn't UTF-8"
+        )
+    return None, (
+        f"{release_label} has no entry with its DOI, {doi}, in the project's "
+        "references"
+    )
+
+
+def get_problem_warning(problem: str) -> str:
+    """A problem mapping a document's components, with what the document
+    prints in its place.
+    """
+    # A release with an entry is cited, only from a file TeX doesn't read
+    printed = "[?]" if problem.endswith(_UNNAMED_BIBLIOGRAPHY) else "??"
+    return f"{problem}; it will print as {printed}"
 
 
 def split_options(option: str) -> list[str]:
@@ -1610,6 +1799,7 @@ def load_package(document: str) -> bool:
     if loads or (
         _CK_COMMAND_RE.search(text) is None
         and _CK_REFVAL_RE.search(text) is None
+        and _CK_RELEASE_RE.search(text) is None
     ):
         return False
     # Read as written, so its line endings are kept, and left alone if it
@@ -1878,6 +2068,9 @@ def plan_ck_components(
     is_outside: Callable[[str], bool] | None = None,
     previous_values: str = "",
     link_base: str | None = None,
+    release_names: list[str] | None = None,
+    ck_info: dict | None = None,
+    bibliography_paths: list[str] | None = None,
 ) -> CkMapping:
     """Work out what goes in ``_calkit`` for some components, reading the
     project only through the functions given, so it works wherever its
@@ -1888,8 +2081,14 @@ def plan_ck_components(
     through a link out of the project. ``is_tracked`` and
     ``previous_values`` are as for ``map_ck_components``. ``link_base`` is
     the project's URL on its hub, which components link to in the PDF.
+    ``release_names`` are the releases documents cite, as
+    ``find_release_names`` gives them, found in ``ck_info``, the project's
+    ``calkit.yaml``, which is read if not given. ``bibliography_paths`` are
+    the project files those documents name as bibliographies, if known, so
+    a release whose entry is in none of them is reported.
     """
     import calkit.tables
+    from calkit import ryaml
     from calkit.questions import parse_evidence_text, resolve_key
 
     def find(c: CkComponent) -> tuple[str | None, str | None, bool]:
@@ -1907,6 +2106,14 @@ def plan_ck_components(
             if tracked is not None:
                 return tracked, None, False
         return rel, problem, rel is not None
+
+    def read_inside(rel: str) -> str:
+        """A project file's text, unless it's reached through a link out of
+        the project.
+        """
+        if is_outside is not None and is_outside(rel):
+            raise ValueError(f"{rel} links outside the project")
+        return read_text(rel)
 
     files: dict[str, bool] = {}
     problems: list[str] = []
@@ -2022,6 +2229,29 @@ def plan_ck_components(
         lines.append(
             f"\\cksetvalue{{{name}}}{{{c.key}}}{{{kind}}}{{{text}}}\n"
         )
+    # Releases are cited by the keys of their entries in the references,
+    # which only documents citing one are given, so another's values.tex is
+    # the same as before there was a command for it
+    if release_names and ck_info is None:
+        try:
+            ck_info = ryaml.load(read_text("calkit.yaml"))
+        except Exception:
+            ck_info = None
+    if not isinstance(ck_info, dict):
+        ck_info = {}
+    for release_name in release_names or []:
+        if re.search(r"[\\{}%]", release_name):
+            problems.append(
+                f"Release '{release_name}' has a name TeX can't read"
+            )
+            continue
+        key, problem = find_release_citation_key(
+            release_name, ck_info, read_inside, bibliography_paths
+        )
+        if problem is not None:
+            problems.append(problem)
+        if key is not None:
+            lines.append(f"\\cksetrelease{{{release_name}}}{{{key}}}\n")
     return CkMapping(files=files, values="".join(lines), problems=problems)
 
 
@@ -2066,8 +2296,13 @@ def map_ck_components(
             if os.path.isfile(d)
         )
     )
-    usage = [read_ck_usage(doc) for doc in docs]
-    components = list(dict.fromkeys(c for _, found in usage for c in found))
+    usage = [_read_usage(doc, _read_leniently) for doc in docs]
+    components = list(
+        dict.fromkeys(c for _, found, _, _ in usage for c in found)
+    )
+    release_names = list(
+        dict.fromkeys(name for _, _, names, _ in usage for name in names)
+    )
     out = os.path.join(folder, COMPONENTS_DIR)
     style_path = os.path.join(folder, STYLE_FNAME)
     # Nothing is written, changed, or removed through a link, e.g., one
@@ -2088,7 +2323,7 @@ def map_ck_components(
             os.remove(dest)
         return True
 
-    if not any(loads for loads, _ in usage):
+    if not any(loads for loads, _, _, _ in usage):
         if os.path.isdir(out):
             for dirpath, _, filenames in os.walk(out):
                 for name in filenames:
@@ -2158,6 +2393,25 @@ def map_ck_components(
                 previous_values = f.read()
         except (OSError, UnicodeDecodeError):
             previous_values = ""
+    # The files the documents citing a release name as bibliographies, with
+    # and without the extension TeX adds, found from the folder they build
+    # in, or unknown if a name is built from a macro
+    doc_dir = Path(os.path.relpath(os.path.abspath(folder or "."), root))
+    cited_from = [
+        name
+        for _, _, names, bibliography_names in usage
+        if names
+        for name in bibliography_names
+    ]
+    bibliography_paths = (
+        None
+        if any("\\" in name or "#" in name for name in cited_from)
+        else [
+            posixpath.normpath((doc_dir / (name + ext)).as_posix())
+            for name in cited_from
+            for ext in ("", ".bib")
+        ]
+    )
     plan = plan_ck_components(
         components,
         is_file=lambda rel: os.path.isfile(os.path.join(root, rel)),
@@ -2168,6 +2422,9 @@ def map_ck_components(
         ),
         previous_values=previous_values,
         link_base=link_base,
+        release_names=release_names,
+        ck_info=ck_info,
+        bibliography_paths=bibliography_paths,
     )
     problems = list(plan.problems)
     kept = set(_CALKIT_OWN_FILES) | set(plan.files)
@@ -2246,11 +2503,14 @@ def expand_ck_components(
     The sources are rewritten under ``source_root``, e.g., a checkout of a
     revision, and ``document`` is relative to it. A figure becomes an
     ``\\includegraphics`` of its file and a table its contents, and a value
-    a ``\\cknum`` of the number, which calkit.sty formats. A command whose
-    component can't be found is left alone, to print as ``??``.
+    a ``\\cknum`` of the number, which calkit.sty formats. A release cited
+    with ``\\ckrelease`` becomes its sentence and a ``\\cite`` of its entry
+    in the references. A command whose component can't be found is left
+    alone, to print as ``??``.
     """
     import calkit.google
     import calkit.tables
+    from calkit import ryaml
     from calkit.questions import read_evidence_file, resolve_key
 
     doc_dir = os.path.dirname(document)
@@ -2306,6 +2566,30 @@ def expand_ck_components(
             return text
         return f"\\cknum[{(option or '').strip()}]{{{text}}}"
 
+    def read_data(rel: str) -> str:
+        path = os.path.join(data_root, rel)
+        if not _within_project(path, data_root):
+            raise ValueError(f"{rel} links outside the project")
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def replace_release(match: re.Match[str]) -> str:
+        name = (match.group("name") or "").strip()
+        if "#" in name:
+            return match.group(0)
+        key, _ = find_release_citation_key(name, ck_info, read_data)
+        if key is None:
+            return match.group(0)
+        if match.group("star"):
+            return f"\\cite{{{key}}}"
+        return f"{RELEASE_STATEMENT}~\\cite{{{key}}}."
+
+    # The releases the revision records, for any the document cites
+    try:
+        loaded_info = ryaml.load(read_data("calkit.yaml"))
+    except Exception:
+        loaded_info = None
+    ck_info: dict = loaded_info if isinstance(loaded_info, dict) else {}
     sources = [document] + [
         path
         for path in detect_inputs(document, wdir=source_root)
@@ -2330,7 +2614,10 @@ def expand_ck_components(
         new_text = re.sub(
             "\0(\\d+)\0",
             lambda m: comments[int(m.group(1))],
-            _CK_COMMAND_RE.sub(replace, "\n".join(code_lines)),
+            _CK_RELEASE_RE.sub(
+                replace_release,
+                _CK_COMMAND_RE.sub(replace, "\n".join(code_lines)),
+            ),
         )
         if new_text != text:
             path.write_text(new_text, encoding="utf-8")
@@ -3805,7 +4092,7 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
     ow, nw = old.split(), new.split()
     sm = difflib.SequenceMatcher(a=ow, b=nw, autojunk=False)
     src = "\n".join(ln.text for ln in block.lines)
-    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE):
+    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE, _CK_RELEASE_RE):
         src = command_re.sub(set_aside, src)
     for tag, i1, i2, j1, j2 in reversed(sm.get_opcodes()):
         if tag == "equal":

@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as Module from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
+import test, { after, beforeEach } from "node:test";
+
+// What the extension asked of VS Code
+let opened: string[] = [];
+let errors: string[] = [];
+let commands: unknown[][] = [];
+const vscodeStub = {
+  UIKind: { Desktop: 1, Web: 2 },
+  env: {
+    remoteName: undefined as string | undefined,
+    uiKind: 1,
+    openExternal: async (uri: { fsPath: string }) => {
+      opened.push(uri.fsPath);
+      return true;
+    },
+  },
+  window: {
+    showErrorMessage: async (message: string, ...choices: string[]) => {
+      errors.push(message);
+      return choices[0];
+    },
+    setStatusBarMessage: () => undefined,
+  },
+  commands: {
+    executeCommand: async (...args: unknown[]) => {
+      commands.push(args);
+    },
+  },
+};
+const originalRequire = (Module as any).prototype.require;
+(Module as any).prototype.require = function (id: string) {
+  return id === "vscode" ? vscodeStub : originalRequire.apply(this, arguments);
+};
+
+import {
+  copyOutOfDvcCache,
+  getMissingReason,
+  isAppFile,
+} from "../app-files/core";
+import { openInApp } from "../app-files/view";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "calkit-app-files-"));
+after(() => {
+  (Module as any).prototype.require = originalRequire;
+  fs.rmSync(root, { recursive: true, force: true });
+});
+beforeEach(() => {
+  opened = [];
+  errors = [];
+  commands = [];
+  vscodeStub.env.remoteName = undefined;
+});
+
+const HASH = "cdef0123456789abcdef0123456789";
+
+// A project with a deck DVC keeps in its cache, linked as `cache.type` says
+function makeProject(name: string, objectDir = "files/md5/ab") {
+  const cacheDir = path.join(root, name, "drive", "dvc-cache");
+  const object = path.join(cacheDir, objectDir, HASH);
+  const deck = path.join(root, name, "project", "deck.pptx");
+  fs.mkdirSync(path.dirname(object), { recursive: true });
+  fs.mkdirSync(path.dirname(deck), { recursive: true });
+  fs.writeFileSync(object, "slides");
+  fs.chmodSync(object, 0o444);
+  return { cacheDir, object, deck };
+}
+
+test("isAppFile", () => {
+  for (const name of ["deck.pptx", "a/Notes.DOCX", "data.xlsx", "fig.pdf"]) {
+    assert.equal(isAppFile(name), true, name);
+  }
+  // Opening a script or program can run it
+  for (const name of ["run.sh", "run.command", "setup.exe", "a.py", "data"]) {
+    assert.equal(isAppFile(name), false, name);
+  }
+});
+
+test("getMissingReason", () => {
+  const { cacheDir, object, deck } = makeProject("missing");
+  assert.equal(getMissingReason(deck), "deck.pptx not found");
+  fs.symlinkSync(object, deck);
+  assert.equal(getMissingReason(deck), undefined);
+  // The cache is there without the file, e.g., it was never pulled
+  fs.rmSync(object, { force: true });
+  assert.match(getMissingReason(deck) ?? "", /missing from DVC cache/);
+  // The cache itself is gone, e.g., its drive is unplugged
+  fs.rmSync(cacheDir, { recursive: true });
+  const reason = getMissingReason(deck) ?? "";
+  assert.ok(reason.includes(`DVC cache at ${cacheDir}, which`), reason);
+  // A link of the user's own
+  fs.unlinkSync(deck);
+  fs.symlinkSync("../elsewhere/deck.pptx", deck);
+  assert.match(getMissingReason(deck) ?? "", /links to missing file/);
+});
+
+test("copyOutOfDvcCache", async () => {
+  const link = (name: string, objectDir?: string, hard = false) => {
+    const made = makeProject(name, objectDir);
+    (hard ? fs.linkSync : fs.symlinkSync)(made.object, made.deck);
+    return made;
+  };
+  for (const { object, deck } of [
+    link("symlink"),
+    // How DVC 2 laid out its cache
+    link("old-layout", "ab"),
+    link("hardlink", undefined, true),
+  ]) {
+    assert.equal(await copyOutOfDvcCache(deck), true);
+    assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
+    fs.writeFileSync(deck, "edited");
+    assert.equal(fs.readFileSync(object, "utf8"), "slides");
+    assert.deepEqual(fs.readdirSync(path.dirname(deck)), ["deck.pptx"]);
+    // Its own file now
+    assert.equal(await copyOutOfDvcCache(deck), false);
+    assert.equal(fs.readFileSync(deck, "utf8"), "edited");
+  }
+  // A link of the user's own stays one
+  const { deck } = makeProject("own-link");
+  const shared = path.join(root, "own-link", "shared.pptx");
+  fs.writeFileSync(shared, "slides");
+  fs.symlinkSync(shared, deck);
+  assert.equal(await copyOutOfDvcCache(deck), false);
+  assert.equal(fs.lstatSync(deck).isSymbolicLink(), true);
+});
+
+test("openInApp", async () => {
+  const { object, deck } = makeProject("open");
+  const uri = { scheme: "file", fsPath: deck } as never;
+  await openInApp(uri);
+  assert.deepEqual([opened, errors], [[], ["deck.pptx not found"]]);
+  fs.symlinkSync(object, deck);
+  await openInApp(uri);
+  assert.deepEqual(opened, [deck]);
+  assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
+  // On a server, where this machine's apps can't reach it
+  opened = [];
+  vscodeStub.env.remoteName = "ssh-remote";
+  await openInApp(uri);
+  assert.deepEqual(opened, []);
+  assert.match(errors[1], /isn't on this machine/);
+  assert.deepEqual(commands, [["revealInExplorer", uri]]);
+});

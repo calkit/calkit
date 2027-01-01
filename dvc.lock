@@ -97,8 +97,8 @@ stages:
       size: 11
     - path: data/calkit-projects/papers.csv
       hash: md5
-      md5: 1876bbd44bc8f20f3c636471cf026eeb
-      size: 1342
+      md5: 1b1db31c80352c34d3fc9dee2f90ec4e
+      size: 5872
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -129,8 +129,8 @@ stages:
       size: 5
     - path: scripts/find-calkit-projects.py
       hash: md5
-      md5: fd24fe7c96702d404ee87a4a36255d8c
-      size: 13730
+      md5: 8b0b00a5d1f49073dd49a3bf78c49eb8
+      size: 13611
     - path: scripts/find-calkit-projects.py.lock
       hash: md5
       md5: 0123a4969b4fb43b4a9dd799d780370b
@@ -138,8 +138,8 @@ stages:
     outs:
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: fd87bee0938e05c36cf8b30d8a902d10
-      size: 1564
+      md5: e7957c7c5ad5a929419952bdbbf58146
+      size: 12645
   find-calkit-papers:
     cmd: uv run --locked --script scripts/find-calkit-papers.py
     deps:
@@ -149,8 +149,8 @@ stages:
       size: 11
     - path: data/calkit-projects/projects.csv
       hash: md5
-      md5: fd87bee0938e05c36cf8b30d8a902d10
-      size: 1564
+      md5: e7957c7c5ad5a929419952bdbbf58146
+      size: 12645
     - path: scripts/.python-version
       hash: md5
       md5: 61939823fbcc7e8de3b61ab105331baf
@@ -166,8 +166,8 @@ stages:
     outs:
     - path: data/calkit-projects/papers.csv
       hash: md5
-      md5: 1876bbd44bc8f20f3c636471cf026eeb
-      size: 1342
+      md5: 1b1db31c80352c34d3fc9dee2f90ec4e
+      size: 5872
   budget-2027:
     cmd: uv run --locked --script scripts/budget.py --workshops=8 --attendees=25
       --supported=60 --indirect-rate=0

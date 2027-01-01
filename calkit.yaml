@@ -163,6 +163,7 @@ pipeline:
       inputs:
         - calkit/cli/latex.py
         - calkit/docx/core.py
+        - calkit/docx/export.py
         - calkit/docx/merge.py
         - calkit/latex.py
         - examples/latex-word/calkit.yaml

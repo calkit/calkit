@@ -52,6 +52,7 @@
 | [`check`](#command-group-check)                  | Check things.                                                                                                |
 | [`fix`](#command-group-fix)                      | Fix things.                                                                                                  |
 | [`latex\|tex`](#command-group-latex-tex)         | Work with LaTeX.                                                                                             |
+| [`quarto`](#command-group-quarto)                | Work with Quarto.                                                                                            |
 | [`overleaf\|ol`](#command-group-overleaf-ol)     | Interact with Overleaf.                                                                                      |
 | [`hub\|cloud`](#command-group-hub-cloud)         | Interact with a Calkit hub.                                                                                  |
 | [`scheduler\|sch`](#command-group-scheduler-sch) | Work with a job scheduler (SLURM or PBS).                                                                    |
@@ -5919,6 +5920,133 @@ Options:
 | --------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------- |
 | `--no-comments` | boolean | no       | False   | Don't write comments to the .tex.                                                                             |
 | `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/latex/docx-merges, rather than only on this machine. |
+
+<a id="command-group-quarto"></a>
+
+### `calkit quarto`
+
+Work with Quarto.
+
+| Command                                       | Description                                                   |
+| --------------------------------------------- | ------------------------------------------------------------- |
+| [`render`](#subcommand-quarto-render)         | Render a Quarto document in an environment.                   |
+| [`to-docx`](#subcommand-quarto-to-docx)       | Export a Word copy of a Quarto document for review.           |
+| [`merge-docx`](#subcommand-quarto-merge-docx) | Merge a reviewed Word document back into the Quarto source.   |
+| [`merge-pptx`](#subcommand-quarto-merge-pptx) | Merge a reviewed PowerPoint deck back into the Quarto source. |
+
+<a id="subcommand-quarto-render"></a>
+
+#### `calkit quarto render`
+
+Render a Quarto document in an environment.
+
+Quarto has to come from the environment, so every machine renders with the same version, unless the project lists 'quarto' as a requirement or the environment is `_system`, i.e., this machine. If no environment or format is given and a pipeline `quarto` stage renders the document, its environment, format, arguments, and working directory are used. The values the document shows with the 'ckvalue' shortcode are checked first, where they and the figures, tables, and files it shows with 'ckfigure', 'cktable', and 'ckinclude' came from is worked out, and the Quarto extension that shows them is written.
+
+Usage:
+
+```text
+calkit quarto render [OPTIONS] TARGET-PATH [QUARTO-ARGS...]
+```
+
+Arguments:
+
+| Argument      | Type      | Required | Default | Description                                                            |
+| ------------- | --------- | -------- | ------- | ---------------------------------------------------------------------- |
+| `target_path` | str       | yes      |         | Path to the Quarto document to render.                                 |
+| `quarto_args` | list[str] | no       |         | Extra arguments for 'quarto render', after '--', e.g., '-- --execute'. |
+
+Options:
+
+| Option                   | Type    | Required | Default | Description                                                                                                                                                                   |
+| ------------------------ | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e`    | str     | no       |         | Environment to render in, which should provide Quarto, or `_system` for Quarto installed on this machine. Defaults to the environment of the document's quarto stage, if any. |
+| `--allow-machine-quarto` | boolean | no       | False   | Allow Quarto installed on this machine rather than in the environment, e.g., for a stage listing it as a requirement.                                                         |
+| `--to`                   | str     | no       |         | Output format, passed to 'quarto render'.                                                                                                                                     |
+| `--no-check`             | boolean | no       | False   | Don't check the environment is valid before rendering.                                                                                                                        |
+
+<a id="subcommand-quarto-to-docx"></a>
+
+#### `calkit quarto to-docx`
+
+Export a Word copy of a Quarto document for review.
+
+Runs the document's pipeline stage first, so what it shows is up to date, then renders it to Word and records inside the file which source line each paragraph came from and the text as sent, so `merge-docx` can bring edits and comments back.
+
+Usage:
+
+```text
+calkit quarto to-docx [OPTIONS] TARGET-PATH
+```
+
+Arguments:
+
+| Argument      | Type | Required | Default | Description                            |
+| ------------- | ---- | -------- | ------- | -------------------------------------- |
+| `target_path` | str  | yes      |         | Path to the Quarto document to export. |
+
+Options:
+
+| Option                | Type    | Required | Default | Description                                                                                                                                      |
+| --------------------- | ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--output`, `-o`      | str     | no       |         | Where to write the .docx. Defaults to <doc>-for-review.docx.                                                                                     |
+| `--environment`, `-e` | str     | no       |         | Environment to render in, or `_system` for Quarto installed on this machine. Defaults to the environment of the document's quarto stage, if any. |
+| `--comment-only`      | boolean | no       | False   | Lock the document to comments.                                                                                                                   |
+| `--force`, `-f`       | boolean | no       | False   | Overwrite an existing export.                                                                                                                    |
+| `--log`, `-l`         | boolean | no       | False   | Also keep the export record in the project, under .calkit/quarto/docx-exports, rather than only on this machine.                                 |
+
+<a id="subcommand-quarto-merge-docx"></a>
+
+#### `calkit quarto merge-docx`
+
+Merge a reviewed Word document back into the Quarto source.
+
+The document can be from `to-docx`, or one a quarto stage or 'calkit quarto render' made. Accepted changes are applied. Tracked changes not yet accepted or rejected, and edits to what isn't typed in the source, e.g., values, citations, and what code prints, are left alone with a warning. Comments become comment threads in the document.
+
+Usage:
+
+```text
+calkit quarto merge-docx [OPTIONS] DOCX-PATH
+```
+
+Arguments:
+
+| Argument    | Type | Required | Default | Description              |
+| ----------- | ---- | -------- | ------- | ------------------------ |
+| `docx_path` | str  | yes      |         | Reviewed .docx to merge. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                    |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Don't write comments to the .qmd.                                                                              |
+| `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/quarto/docx-merges, rather than only on this machine. |
+
+<a id="subcommand-quarto-merge-pptx"></a>
+
+#### `calkit quarto merge-pptx`
+
+Merge a reviewed PowerPoint deck back into the Quarto source.
+
+The deck has to be one a quarto stage or 'calkit quarto render' made. Changes to slides' text, tables, equations, and speaker notes are applied, and comments become comment threads in the document. PowerPoint doesn't track changes, so check them with 'git diff'. Edits to what isn't typed in the source, and slides added, removed, or reordered, are left alone with a warning.
+
+Usage:
+
+```text
+calkit quarto merge-pptx [OPTIONS] PPTX-PATH
+```
+
+Arguments:
+
+| Argument    | Type | Required | Default | Description              |
+| ----------- | ---- | -------- | ------- | ------------------------ |
+| `pptx_path` | str  | yes      |         | Reviewed .pptx to merge. |
+
+Options:
+
+| Option          | Type    | Required | Default | Description                                                                                                    |
+| --------------- | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--no-comments` | boolean | no       | False   | Don't write comments to the .qmd.                                                                              |
+| `--log`, `-l`   | boolean | no       | False   | Also keep the merge record in the project, under .calkit/quarto/docx-merges, rather than only on this machine. |
 
 <a id="command-group-overleaf-ol"></a>
 

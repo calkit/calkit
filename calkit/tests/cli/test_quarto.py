@@ -89,6 +89,14 @@ def test_render(tmp_path, monkeypatch):
     res = render("-e", "_system", "index.qmd", cwd="pub/pages")
     assert res.returncode == 0, res.stdout + res.stderr
     assert (tmp_path / "pub/_extensions/calkit/calkit.lua").is_file()
+    # Written too where comments are all that needs the filter listed
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "a.qmd").write_text(
+        "---\nfilters:\n  - at: pre-ast\n    path: calkit\n---\n\nHi.\n"
+    )
+    res = render("-e", "_system", "a.qmd", cwd="notes")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (tmp_path / "notes/_extensions/calkit/calkit.lua").is_file()
     # And in an environment, which is defined relative to the project, with
     # Quarto from the environment
     (tmp_path / "called.txt").unlink()

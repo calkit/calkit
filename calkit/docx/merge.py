@@ -1,4 +1,4 @@
-"""Merging a reviewed Word document back into its LaTeX source.
+"""Merging a reviewed Word document back into its LaTeX or Quarto source.
 
 Two steps, so the decisions can be made anywhere: ``plan`` reads the
 document and works out, per changed paragraph, piece of math, and comment
@@ -21,6 +21,8 @@ from typing import Callable
 import calkit
 import calkit.docx
 import calkit.latex
+import calkit.pptx
+import calkit.quarto
 from calkit.models.docx import (
     LatexDocxComment,
     LatexDocxCommentEntry,
@@ -33,6 +35,18 @@ from calkit.models.docx import (
 # Redoes an edit on its block as it reads so far: the block's new lines,
 # the same lines if the edit is already there, or None if it doesn't fit
 Redo = Callable[[calkit.latex.Block], "list[str] | None"]
+# Starts the bookmark of a paragraph that isn't typed in the source, e.g.,
+# what code prints, so a change to it can be told about, if not merged
+UNTYPED_BOOKMARK = "ck_00000000_"
+
+
+def open_review(
+    path: str,
+) -> calkit.docx.Document | calkit.pptx.Presentation:
+    """A returned Word document or PowerPoint deck."""
+    if path.lower().endswith(".pptx"):
+        return calkit.pptx.Presentation(path)
+    return calkit.docx.Document(path)
 
 
 class NotAnExportError(ValueError):
@@ -89,13 +103,21 @@ def _with_lines(
     )
 
 
+def get_records_dir(source: str, kind: str = "docx-merges") -> str:
+    """Where a project keeps records of a document's merges, or its
+    exports with ``docx-exports``."""
+    folder = "quarto" if calkit.quarto.is_quarto(source) else "latex"
+    return os.path.join(".calkit", folder, kind)
+
+
 def _record_paths(export_id: str, wdir: str | None = None) -> list[str]:
     """Merge records of an export, oldest first, from this machine and
     the project."""
     found = []
     for folder in (
         calkit.latex.LOCAL_DOCX_MERGES_DIR,
-        calkit.latex.DOCX_MERGES_DIR,
+        get_records_dir(".tex"),
+        get_records_dir(".qmd"),
     ):
         d = os.path.join(wdir or ".", folder)
         if os.path.isdir(d):
@@ -109,10 +131,12 @@ def _record_paths(export_id: str, wdir: str | None = None) -> list[str]:
 
 def previous_decisions(
     export_id: str, wdir: str | None = None
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[tuple[str, str | None]], set[str]]:
     """Edits rejected and comments dismissed in earlier merges of an
-    export, by key."""
-    rejected: set[str] = set()
+    export, by key, and what each edit proposed, since each reviewer of
+    the same export can change the same paragraph. Older records don't say
+    what it was."""
+    rejected: set[tuple[str, str | None]] = set()
     dismissed: set[str] = set()
     for path in _record_paths(export_id, wdir):
         try:
@@ -122,7 +146,9 @@ def previous_decisions(
         except Exception:
             continue
         rejected |= {
-            c.key for c in record.changes if c.status == "rejected" and c.key
+            (c.key, c.proposed)
+            for c in record.changes
+            if c.status == "rejected" and c.key
         }
         dismissed |= {
             c.key for c in record.comments if c.status == "dismissed"
@@ -137,6 +163,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     the current directory.
     """
     import difflib
+    import functools
     import glob
     import json
     import re
@@ -170,6 +197,56 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         parts = bookmark.split("_")
         return path_for_hash.get(parts[1], ""), int(parts[2])
 
+    def find_source(bookmark: str, *texts: str) -> calkit.latex.Block | None:
+        """The block a paragraph came from, by any of its texts, else by all
+        that came from the block, since a table's cell may be a number."""
+        path, lineno = locate(bookmark)
+        base = "_".join(bookmark.split("_")[:3])
+        pieces = [
+            text
+            for name, text in sent_paragraphs.items()
+            if "_".join(name.split("_")[:3]) == base
+        ]
+        whole = [" ".join(pieces)] if len(pieces) > 1 else []
+
+        def find_exact(text: str) -> calkit.latex.Block | None:
+            letters = calkit.latex.keep_letters_and_digits(text)
+            return min(
+                (
+                    b
+                    for b in blks
+                    if b.path == path
+                    and letters
+                    and calkit.latex.keep_letters_and_digits(b.text) == letters
+                ),
+                key=lambda b: abs(b.lineno - lineno),
+                default=None,
+            )
+
+        # One that reads as it was sent, or if it isn't where it was, as it
+        # came back, before one that's only like it, e.g., "Left side" for
+        # "Right side" once that's been edited
+        if texts:
+            found = find_exact(texts[0])
+            if found is None:
+                found = calkit.latex.find_block(blks, path, lineno, texts[0])
+                if found is None or found.lineno != lineno:
+                    found = next(
+                        (b for t in texts[1:] if (b := find_exact(t))), None
+                    )
+            if found is not None:
+                return found
+        for text in [*texts, *whole]:
+            found = calkit.latex.find_block(blks, path, lineno, text)
+            if found is not None:
+                return found
+        return None
+
+    def was_rejected(item: LatexDocxEdit) -> bool:
+        return not rejected.isdisjoint(
+            {(item.key, item.proposed), (item.key, None)}
+        )
+
     def place(
         item: LatexDocxEdit, blk: calkit.latex.Block, redo: Redo | None
     ) -> None:
@@ -180,7 +257,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         item.path, item.lineno = blk.path, blk.lineno
         item.source = _block_lines(current)
         plan._blocks[item.key] = blk
-        if item.key in rejected:
+        if was_rejected(item):
             item.status = "rejected"
             return
         if redo is None:
@@ -197,10 +274,36 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         item.result = result
         working[id(blk)] = _with_lines(blk, result)
 
+    def redo_text(
+        cur: calkit.latex.Block, old: str, new: str
+    ) -> list[str] | None:
+        """A block's lines with its text, as sent, as it came back."""
+        if cur.quarto:
+            src = "\n".join(ln.text for ln in cur.lines)
+            # A caption's number isn't typed, e.g., "Figure 1: "
+            label = re.match(r"\w+\s+[\w.-]+:\s+", old)
+            if (
+                label is not None
+                and new.startswith(label.group())
+                and not cur.text.startswith(label.group())
+            ):
+                old, new = old[label.end() :], new[label.end() :]
+            old = calkit.quarto.from_word_text(old, src)
+            new = calkit.quarto.from_word_text(new, src)
+        else:
+            old = calkit.latex.from_word_text(old)
+            new = calkit.latex.from_word_text(new)
+        if calkit.latex.already_applied(cur, old, new):
+            return _block_lines(cur)
+        return calkit.latex.apply_edit(cur, old, new)
+
     root = wdir or "."
     # Every stage output's, once one is needed
     locked_md5s: list[dict[str, str | None]] = []
-    doc = calkit.docx.Document(os.path.join(root, docx_path))
+    doc = open_review(os.path.join(root, docx_path))
+    app_name = (
+        "PowerPoint" if isinstance(doc, calkit.pptx.Presentation) else "Word"
+    )
     original = doc.read_original()
     if original is None:
         raise NotAnExportError(
@@ -209,6 +312,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         )
     if not os.path.isfile(os.path.join(root, original.source)):
         raise FileNotFoundError(f"Source {original.source} does not exist")
+    sent_paragraphs = original.paragraphs
     rejected, dismissed = previous_decisions(original.id, wdir)
     # Figures come from the pipeline, so a picture swapped or edited in
     # Word can't be merged; compared by content, since Word renumbers
@@ -218,11 +322,13 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         {n for n, h in media.items() if h not in original.media.values()}
         | {n for n, h in original.media.items() if h not in media.values()}
     )
-    lines = calkit.latex.flatten(
+    quarto = calkit.quarto.is_quarto(original.source)
+    source_format = calkit.quarto if quarto else calkit.latex
+    lines = source_format.flatten(
         original.source,
         read=lambda p: calkit.latex.read_file(os.path.join(root, p)),
     )
-    blks = calkit.latex.blocks(lines)
+    blks = source_format.blocks(lines)
     path_for_hash = {
         calkit.latex.make_bookmark_name(p, 0).split("_")[1]: p
         for p in {ln.path for ln in lines}
@@ -244,7 +350,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             for p in {ln.path for ln in lines}
         },
     )
-    shown = calkit.latex.find_shown_figures(
+    shown = source_format.find_shown_figures(
         lines, original.source, lambda p: get_md5(p) is not None
     )
     # Each block as it reads with the placeable edits to it so far
@@ -267,34 +373,181 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             authors=list(para.authors),
         )
         plan.edits.append(item)
-        blk = calkit.latex.find_block(
-            blks, path, lineno, sent
-        ) or calkit.latex.find_block(blks, path, lineno, para.text)
+        blk = find_source(para.bookmark, sent, para.text)
         if blk is None:
             item.status = "unplaced"
             item.reason = "The paragraph can't be found in the source"
+            if para.bookmark.startswith(UNTYPED_BOOKMARK):
+                item.path, item.lineno = original.source, 0
+                item.reason = (
+                    "This isn't typed in the source, e.g., it's what code "
+                    "printed"
+                )
             continue
-        sent_tex = calkit.latex.from_word_text(sent)
-        new_tex = calkit.latex.from_word_text(para.text)
-
-        def redo_text(
-            cur: calkit.latex.Block, old: str = sent_tex, new: str = new_tex
-        ) -> list[str] | None:
-            if calkit.latex.already_applied(cur, old, new):
-                return _block_lines(cur)
-            return calkit.latex.apply_edit(cur, old, new)
-
-        place(item, blk, redo_text)
+        place(
+            item,
+            blk,
+            functools.partial(redo_text, old=sent, new=para.text),
+        )
         if item.status == "unplaced":
             item.reason = (
                 "The edit touches markup the reviewer couldn't see; apply "
                 "it by hand"
             )
+    # Footnotes are kept apart and have no bookmarks, so they go by order
+    notes = doc.notes if original.notes is not None else []
+    sent_notes = original.notes or []
+    if len(notes) != len(sent_notes):
+        plan.warnings.append(
+            f"Footnotes were added or removed in {app_name}; merge them by "
+            "hand"
+        )
+        notes = []
+    note_blks = [b for b in blks if calkit.quarto.is_note(b)]
+    for i, (note, sent) in enumerate(zip(notes, sent_notes)):
+        if note.text == sent:
+            continue
+        item = LatexDocxEdit(
+            key=f"note:{i}",
+            path=original.source,
+            lineno=0,
+            status="pending" if note.pending else "applicable",
+            sent=sent,
+            proposed=note.text,
+            authors=list(note.authors),
+        )
+        plan.edits.append(item)
+        blk = next(
+            (
+                note_blk
+                for text in (sent, note.text)
+                for p in dict.fromkeys(b.path for b in note_blks)
+                if (note_blk := calkit.latex.find_block(note_blks, p, 0, text))
+            ),
+            None,
+        )
+        if blk is not None:
+            place(
+                item,
+                blk,
+                functools.partial(redo_text, old=sent, new=note.text),
+            )
+        if blk is None or item.status == "unplaced":
+            item.status = "rejected" if was_rejected(item) else "unplaced"
+            item.reason = "The footnote edit doesn't fit; apply it by hand"
+    if isinstance(doc, calkit.pptx.Presentation) and doc.slides_reordered:
+        plan.warnings.append(
+            "Slides were reordered in PowerPoint; reorder them by hand"
+        )
+    if (
+        quarto
+        and not original.kept_inline
+        and (doc.display_math or any(p.maths for p in paragraphs))
+    ):
+        plan.warnings.append(
+            "Pandoc wasn't installed when this was made, so edits to "
+            "equations aren't seen; merge them by hand"
+        )
+    # Every paragraph of a Quarto export is bookmarked, so one without is
+    # new, and one that's gone was removed or joined to another. A bookmark
+    # can also be lost, e.g., in a table, leaving the paragraph as it was.
+    if quarto:
+        bare = [p for p in paragraphs if p.bookmark is None and p.text]
+        here = {p.bookmark for p in paragraphs}
+        for name, sent in original.paragraphs.items():
+            if name in here or not sent:
+                continue
+            same = next((p for p in bare if p.text == sent), None)
+            if same is not None:
+                bare.remove(same)
+                continue
+            path, lineno = locate(name)
+            item = LatexDocxEdit(
+                key=f"gone:{name}",
+                path=path or original.source,
+                lineno=lineno if path else 0,
+                status="unplaced",
+                sent=sent,
+                proposed="",
+                reason=(
+                    f"The paragraph was removed in {app_name}, or joined to "
+                    "another; do it by hand"
+                ),
+            )
+            if was_rejected(item):
+                item.status = "rejected"
+            plan.edits.append(item)
+        prev: calkit.docx.Paragraph | None = None
+        n_after: dict[str, int] = {}
+        for para in paragraphs:
+            if not any(para is b for b in bare):
+                prev = para if para.bookmark else prev
+                continue
+            above_mark = (prev.bookmark if prev is not None else None) or ""
+            n_after[above_mark] = n_after.get(above_mark, 0) + 1
+            path, lineno = locate(above_mark) if above_mark else ("", 0)
+            item = LatexDocxEdit(
+                key=f"new:{above_mark}:{n_after[above_mark]}",
+                path=path or original.source,
+                lineno=lineno if path else 0,
+                status="pending" if para.pending else "applicable",
+                sent="",
+                proposed=para.text,
+                authors=list(para.authors),
+            )
+            plan.edits.append(item)
+            sent = original.paragraphs.get(above_mark, "")
+            blk = calkit.latex.find_block(blks, path, lineno, sent)
+            # The end of the paragraph before, which could have more than
+            # text in it, e.g., a citation, if it was split here
+            words, kept = sent.split(), (prev.text if prev else "").split()
+            cut = {
+                w
+                for tag, i1, i2, _, _ in difflib.SequenceMatcher(
+                    a=words, b=kept, autojunk=False
+                ).get_opcodes()
+                if tag in ("delete", "replace")
+                for w in words[i1:i2]
+            }
+            new_words = para.text.split()
+            split = 2 * sum(w in cut for w in new_words) >= len(new_words)
+            if (
+                blk is None
+                or para.on_new_slide
+                or blk.floating
+                or blk.display
+                or split
+                or calkit.quarto._YAML_TEXT_RE.match(blk.lines[0].text)
+                or blk.lines[0].text.lstrip().startswith(("!", ":"))
+            ):
+                item.status = "rejected" if was_rejected(item) else "unplaced"
+                item.reason = (
+                    f"The paragraph was added in {app_name}; add it by hand"
+                )
+                continue
+
+            def redo_new(
+                cur: calkit.latex.Block, new: str = para.text
+            ) -> list[str] | None:
+                below = "\n".join(plan.files[cur.path][cur.lineno - 1 :])
+                typed = calkit.quarto.escape_text(
+                    calkit.quarto.from_word_text(new)
+                )
+                if typed in below:
+                    return _block_lines(cur)
+                # Another item, if it's after one
+                marker = re.match(
+                    r"\s*(?:[-*+]|\d+[.)])\s+", cur.lines[0].text
+                )
+                return _block_lines(cur) + (
+                    [marker.group() + typed] if marker else ["", typed]
+                )
+
+            place(item, blk, redo_new)
     # Inline math edited in Word goes back through the LaTeX the converter
     # reads it as, to the same piece of the paragraph's math in the source.
     # An export from before that was kept has each lined up with the
     # source's math by order instead.
-    m_omath = calkit.docx._tag(calkit.docx.M, "oMath")
     # Lined up by order only for Word's import, which converts the math as
     # this does, going by the export's record on this machine
     older_word_export = False
@@ -318,7 +571,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         (
             para,
             original.inline.get(para.bookmark or ""),
-            [c for c in para.element if c.tag == m_omath],
+            para.maths,
         )
         for para in paragraphs
         if para.element is not None
@@ -353,9 +606,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         assert para.bookmark is not None
         path, lineno = locate(para.bookmark)
         sent = original.paragraphs.get(para.bookmark, "")
-        blk = calkit.latex.find_block(
-            blks, path, lineno, sent
-        ) or calkit.latex.find_block(blks, path, lineno, para.text)
+        blk = find_source(para.bookmark, sent, para.text)
         if sent_maths is None:
             if blk is None or blk.display:
                 continue
@@ -402,8 +653,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             (k, sent_m, edited_m)
             for (k, sent_m), edited_m in zip(sent_maths, math_now)
             if edited_m is None
-            or calkit.latex.math_tokens(edited_m)
-            != calkit.latex.math_tokens(sent_m)
+            or not calkit.latex.is_same_math(edited_m, sent_m)
         ]
         if not edited_maths and len(math_els) == len(sent_maths):
             continue
@@ -451,14 +701,18 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
                 src = "\n".join(ln.text for ln in cur.lines)
                 # The source's inline math in order, not counting any in
                 # comments
-                spans = [
-                    m.span(1) if m.group(1) is not None else m.span(2)
-                    for m in calkit.latex._INLINE_MATH_RE.finditer(src)
-                    if not re.search(
-                        r"(?<!\\)%",
-                        src[src.rfind("\n", 0, m.start()) + 1 : m.start()],
-                    )
-                ]
+                spans = (
+                    calkit.quarto.find_inline_math(src)
+                    if cur.quarto
+                    else [
+                        m.span(1) if m.group(1) is not None else m.span(2)
+                        for m in calkit.latex._INLINE_MATH_RE.finditer(src)
+                        if not re.search(
+                            r"(?<!\\)%",
+                            src[src.rfind("\n", 0, m.start()) + 1 : m.start()],
+                        )
+                    ]
+                )
                 if k >= len(spans):
                     return None
                 start, end = spans[k]
@@ -510,9 +764,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     }
     for name, (eq_tex, pending) in now.items():
         sent_eq = original.equations[name]
-        if eq_tex is not None and calkit.latex.math_tokens(
-            eq_tex
-        ) == calkit.latex.math_tokens(sent_eq):
+        if eq_tex is not None and calkit.latex.is_same_math(eq_tex, sent_eq):
             continue
         path, lineno = locate(name)
         item = LatexDocxEdit(
@@ -533,7 +785,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             continue
         if pending is None and eq_tex is None:
             item.status = "unplaced"
-            item.reason = "The equation was removed in Word"
+            item.reason = f"The equation was removed in {app_name}"
             place(item, blk, None)
             continue
 
@@ -564,7 +816,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         tc = calkit.latex.TexComment(
             [
                 calkit.latex.Entry(
-                    doc.last_modified_by or "Word",
+                    doc.last_modified_by or app_name,
                     "Edited this equation to read: "
                     + " ".join(eq_tex.split()),
                 )
@@ -599,14 +851,22 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         )
         blk = None
         path, lineno = "", 0
-        if root_c.bookmark is not None:
-            path, lineno = locate(root_c.bookmark)
-            blk = calkit.latex.find_block(
-                blks,
-                path,
-                lineno,
-                original.paragraphs.get(root_c.bookmark, ""),
+        mark = root_c.bookmark
+        if mark is not None and mark.startswith(UNTYPED_BOOKMARK):
+            # On what's typed before it, e.g., a table's caption
+            marks = list(original.paragraphs)
+            above = marks[: marks.index(mark)] if mark in marks else []
+            typed_marks = [
+                m for m in marks if not m.startswith(UNTYPED_BOOKMARK)
+            ]
+            mark = next(
+                (m for m in reversed(above) if m in typed_marks),
+                next(iter(typed_marks), None),
             )
+            tc.highlight, tc.highlight_occ = None, 0
+        if mark is not None:
+            path, lineno = locate(mark)
+            blk = find_source(mark, original.paragraphs.get(mark, ""))
         # A picture has no bookmark, so one on it is otherwise on whatever
         # came before, rather than on the caption below it
         if root_c.next_bookmark and root_c.paragraph_n in with_images:
@@ -620,7 +880,10 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             if caption is not None and any(
                 f.caption_below
                 and (caption.path, caption.lineno) in f.lines
-                and re.match(r"\s*\\caption\b", caption.lines[0].text)
+                and (
+                    caption.quarto
+                    or re.match(r"\s*\\caption\b", caption.lines[0].text)
+                )
                 for f in shown
             ):
                 blk = caption
@@ -649,6 +912,12 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             )
             for label in m.group(1).split(",")
         }
+        if it_blk.quarto:
+            cited = {
+                label.rstrip(".:-")
+                for ln in it_blk.lines
+                for label in re.findall(r"@\{?(fig-[\w:.-]+)", ln.text)
+            }
         it.figures_changed = list(
             dict.fromkeys(
                 p
@@ -685,6 +954,15 @@ def _comment_item(
         resolved=tc.resolved,
     )
     if blk is None:
+        # Already there, though what it's on has since changed
+        for content_path, content in plan.files.items():
+            there = _existing_thread(content, tc, content_path)
+            if (
+                there is not None
+                and there.messages() == tc.messages()
+                and there.resolved == tc.resolved
+            ):
+                item.status = "unchanged"
         return item
     item.path, item.lineno = blk.path, blk.lineno
     item.source = _block_lines(blk)
@@ -710,6 +988,19 @@ def _comment_item(
 def _existing_thread(
     content: list[str], tc: calkit.latex.TexComment, path: str
 ) -> calkit.latex.TexComment | None:
+    if calkit.quarto.is_quarto(path):
+        qc = _find_quarto_thread("\n".join(content), tc)
+        if qc is None:
+            return None
+        return calkit.latex.TexComment(
+            [
+                calkit.latex.Entry(e.author, e.text, e.email, e.date)
+                for e in qc.entries
+            ],
+            resolved=qc.resolved,
+            lineno=qc.line,
+            id=qc.id,
+        )
     return next(
         (
             e
@@ -718,6 +1009,58 @@ def _existing_thread(
         ),
         None,
     )
+
+
+def _find_quarto_thread(
+    text: str, tc: calkit.latex.TexComment
+) -> calkit.quarto.QuartoComment | None:
+    """A Quarto document's thread that starts as ``tc`` does."""
+    return next(
+        (
+            qc
+            for qc in calkit.quarto.parse_comments(text)
+            if qc.entries[0].author == tc.author
+            and qc.entries[0].text == tc.text
+        ),
+        None,
+    )
+
+
+def _write_quarto_thread(
+    content: list[str], at: int, tc: calkit.latex.TexComment
+) -> tuple[list[str], bool]:
+    """A Quarto document's lines with a thread on the block at a line, or
+    brought up to date where it already is, and whether it was there."""
+    text = "\n".join(content)
+    existing = _find_quarto_thread(text, tc)
+    known = (
+        {(e.author, e.text): e for e in existing.entries} if existing else {}
+    )
+    entries = [
+        known.get(
+            (e.author, e.text),
+            calkit.quarto.CommentEntry(e.author, e.text, e.email, e.date),
+        )
+        for e in tc.entries
+    ]
+    if existing is not None:
+        existing.entries = entries
+        existing.resolved = tc.resolved
+        existing.id = existing.id or calkit.quarto.new_comment_id()
+        text = calkit.quarto.write_comment(text, existing)
+    else:
+        text = calkit.quarto.place_comment(
+            text,
+            at,
+            calkit.quarto.QuartoComment(
+                entries,
+                highlight=tc.highlight,
+                resolved=tc.resolved,
+                id=calkit.quarto.new_comment_id(),
+            ),
+            tc.highlight_occ,
+        )
+    return text.split("\n"), existing is not None
 
 
 def apply(
@@ -751,6 +1094,7 @@ def apply(
             path=item.path,
             lineno=item.lineno,
             status=item.status,
+            proposed=item.proposed,
             author=", ".join(item.authors) or None,
             figures_changed=item.figures_changed,
         )
@@ -823,7 +1167,16 @@ def apply(
         placed, key=lambda x: (x[0].path, x[0].lineno), reverse=True
     ):
         content = files[blk.path]
-        at = blk.lineno
+        # Where the edits above it leave the block
+        at = blk.lineno + sum(
+            len(new_lines) - count
+            for lineno, count, new_lines in edits.get(blk.path, [])
+            if lineno < blk.lineno
+        )
+        if blk.quarto:
+            files[blk.path], there = _write_quarto_thread(content, at, tc)
+            status_for[key].status = "updated" if there else "added"
+            continue
         existing = _existing_thread(content, tc, blk.path)
         if existing is not None:
             tc.assignee = tc.assignee or existing.assignee
@@ -848,8 +1201,16 @@ def apply(
                 at -= existing.nlines
         content[at - 1 : at - 1] = tc.render()
         status_for[key].status = "added" if existing is None else "updated"
-    for path, content in files.items():
-        new = "\n".join(content)
+    # With Calkit's filter, so Quarto 1 doesn't render comments as text
+    if any(blk.quarto for blk, *_ in placed):
+        text, problem = calkit.quarto.add_filter(
+            "\n".join(files[plan.source]), plan.source, plan.wdir
+        )
+        files[plan.source] = text.split("\n")
+        if problem is not None:
+            plan.warnings.append(problem)
+    for path, file_lines in files.items():
+        new = "\n".join(file_lines)
         full = Path(plan.wdir, path)
         if new != full.read_text(encoding="utf-8"):
             calkit.write_text(full, new)
@@ -880,15 +1241,16 @@ def write_record(
     record: LatexDocxMerge,
     wdir: str | None = None,
     dirs: list[str] | None = None,
+    source: str = "",
 ) -> list[str]:
     """Save a merge record where ``previous_decisions`` will find it,
     returning its paths relative to the project.
 
-    ``dirs`` are where, relative to the project: in it by default, or,
-    e.g., only on this machine with ``LOCAL_DOCX_MERGES_DIR``.
+    ``dirs`` are where, relative to the project: where it keeps those of
+    ``source``, the document merged into, by default, or, e.g., only on this machine with ``LOCAL_DOCX_MERGES_DIR``.
     """
     root = wdir or "."
-    dirs = dirs or [calkit.latex.DOCX_MERGES_DIR]
+    dirs = dirs or [get_records_dir(source)]
     if calkit.latex.LOCAL_DOCX_MERGES_DIR in dirs:
         calkit.ensure_local_dir(wdir)
     stamp = (

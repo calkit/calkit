@@ -10,7 +10,10 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    import calkit.latex
 
 # A Quarto extension, so documents use the shortcode without listing it,
 # written where Quarto looks for one: the Quarto project's folder, or the
@@ -465,6 +468,103 @@ PROVENANCE_JS = r"""// Written by Calkit; changes are overwritten when the pipel
 })();
 """
 
+# Leaves out comments in a document, which only Quarto 2 reads
+STRIP_MARKS_LUA = r"""-- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
+-- highlights, since only Quarto 2 reads them. Pandoc reads one with
+-- attributes as a span starting with >>, and one without as text.
+local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
+
+local function strip_marks(inlines)
+  local out = pandoc.Inlines({})
+  local mode, depth, skip_space = nil, 0, false
+  local mark_i, mark_len = 0, 0
+  local function add(el)
+    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
+      return
+    end
+    out:insert(el)
+  end
+  for i, el in ipairs(inlines) do
+    local start_len = #out
+    local first = el.t == "Span" and el.content[1] or nil
+    local marker = first and first.t == "Str" and first.text or nil
+    if skip_space and el.t == "Space" then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-edit-comment") then
+      skip_space = false
+    elseif mode == nil and el.t == "Span"
+      and el.classes:includes("quarto-highlight") then
+      out:extend(el.content)
+    elseif mode == nil and (marker == ">>" or marker == "!!")
+      and (el.content[2] == nil or el.content[2].t == "Space") then
+      if marker == "!!" then
+        out:extend({table.unpack(el.content, 3)})
+      end
+    elseif el.t == "Str" then
+      local s, p, kept = el.text, 1, {}
+      while p <= #s do
+        if mode == nil then
+          local a = s:find("[", p, true)
+          local next_el = inlines[i + 1]
+          local m = a and s:sub(a + 1, a + 2)
+          if a == nil then
+            table.insert(kept, s:sub(p))
+            break
+          elseif (m == ">>" or m == "!!") and a + 2 == #s
+            and next_el and next_el.t == "Space" then
+            table.insert(kept, s:sub(p, a - 1))
+            mode = m == ">>" and "comment" or "highlight"
+            depth, skip_space = 1, true
+            mark_i, mark_len = i, start_len
+            p = a + 3
+          else
+            table.insert(kept, s:sub(p, a))
+            p = a + 1
+          end
+        else
+          local a = s:find("[%[%]]", p)
+          if a == nil then
+            if mode == "highlight" then
+              table.insert(kept, s:sub(p))
+            end
+            break
+          end
+          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
+          if mode == "highlight" then
+            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
+          end
+          if depth == 0 then
+            mode = nil
+          end
+          p = a + 1
+        end
+      end
+      local text = table.concat(kept)
+      if text ~= "" then
+        add(pandoc.Str(text))
+      end
+    elseif mode ~= "comment" then
+      add(el)
+    end
+  end
+  -- A bracket that never closed wasn't a mark
+  if mode ~= nil then
+    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
+    reverted:extend({table.unpack(inlines, mark_i)})
+    return reverted
+  end
+  return out
+end
+
+local function handle_inlines(inlines)
+  if QUARTO_2 then
+    return nil
+  end
+  return strip_marks(inlines)
+end
+"""
+
 # Turns what Calkit recorded for each of a document's components into
 # Pandoc's AST, deciding nothing about what it says
 PROVENANCE_LUA = (
@@ -789,101 +889,9 @@ local function component_div(el, kind)
   return out
 end
 
--- Comment marks, e.g., [>> Why?], removed, keeping text a [!! ...] mark
--- highlights, since only Quarto 2 reads them. Pandoc reads one with
--- attributes as a span starting with >>, and one without as text.
-local QUARTO_2 = quarto.version ~= nil and quarto.version[1] >= 2
-
-local function strip_marks(inlines)
-  local out = pandoc.Inlines({})
-  local mode, depth, skip_space = nil, 0, false
-  local mark_i, mark_len = 0, 0
-  local function add(el)
-    if el.t == "Space" and (#out == 0 or out[#out].t == "Space") then
-      return
-    end
-    out:insert(el)
-  end
-  for i, el in ipairs(inlines) do
-    local start_len = #out
-    local first = el.t == "Span" and el.content[1] or nil
-    local marker = first and first.t == "Str" and first.text or nil
-    if skip_space and el.t == "Space" then
-      skip_space = false
-    elseif mode == nil and el.t == "Span"
-      and el.classes:includes("quarto-edit-comment") then
-      skip_space = false
-    elseif mode == nil and el.t == "Span"
-      and el.classes:includes("quarto-highlight") then
-      out:extend(el.content)
-    elseif mode == nil and (marker == ">>" or marker == "!!")
-      and (el.content[2] == nil or el.content[2].t == "Space") then
-      if marker == "!!" then
-        out:extend({table.unpack(el.content, 3)})
-      end
-    elseif el.t == "Str" then
-      local s, p, kept = el.text, 1, {}
-      while p <= #s do
-        if mode == nil then
-          local a = s:find("[", p, true)
-          local next_el = inlines[i + 1]
-          local m = a and s:sub(a + 1, a + 2)
-          if a == nil then
-            table.insert(kept, s:sub(p))
-            break
-          elseif (m == ">>" or m == "!!") and a + 2 == #s
-            and next_el and next_el.t == "Space" then
-            table.insert(kept, s:sub(p, a - 1))
-            mode = m == ">>" and "comment" or "highlight"
-            depth, skip_space = 1, true
-            mark_i, mark_len = i, start_len
-            p = a + 3
-          else
-            table.insert(kept, s:sub(p, a))
-            p = a + 1
-          end
-        else
-          local a = s:find("[%[%]]", p)
-          if a == nil then
-            if mode == "highlight" then
-              table.insert(kept, s:sub(p))
-            end
-            break
-          end
-          depth = depth + (s:sub(a, a) == "[" and 1 or -1)
-          if mode == "highlight" then
-            table.insert(kept, s:sub(p, depth == 0 and a - 1 or a))
-          end
-          if depth == 0 then
-            mode = nil
-          end
-          p = a + 1
-        end
-      end
-      local text = table.concat(kept)
-      if text ~= "" then
-        add(pandoc.Str(text))
-      end
-    elseif mode ~= "comment" then
-      add(el)
-    end
-  end
-  -- A bracket that never closed wasn't a mark
-  if mode ~= nil then
-    local reverted = pandoc.Inlines({table.unpack(out, 1, mark_len)})
-    reverted:extend({table.unpack(inlines, mark_i)})
-    return reverted
-  end
-  return out
-end
-
-local function handle_inlines(inlines)
-  if QUARTO_2 then
-    return nil
-  end
-  return strip_marks(inlines)
-end
-
+"""
+    + STRIP_MARKS_LUA
+    + r"""
 local function handle(el)
   for name, kind in pairs(KINDS) do
     if el.classes:includes(name) then
@@ -3490,6 +3498,68 @@ def get_format_options(meta: dict, to: str | None = None) -> list[dict]:
     return found
 
 
+def find_office_outputs(
+    target_path: str,
+    project_dir: str,
+    args: list[str],
+    since: float,
+) -> tuple[str, list[str]]:
+    """A document's path in its project, and the Word and PowerPoint files
+    that rendering it has written since a time, relative to the project.
+
+    ``target_path`` is relative to the current directory, where Quarto ran
+    with ``args``.
+    """
+    root = os.path.realpath(project_dir)
+    full = os.path.realpath(target_path)
+    source = Path(os.path.relpath(full, root)).as_posix()
+    text = read_document_text(full) or ""
+    metas = get_metadata(text, source, root)
+    stems = {Path(full).stem}
+    quarto_dir = os.path.join(root, get_quarto_dir(source, root))
+    # Beside the document, or the same place in its project's output folder
+    out_dirs = {
+        os.path.join(quarto_dir, name)
+        for name in ("_site", "_book", "_manuscript")
+    }
+    for meta in metas:
+        for options in get_format_options(meta):
+            if options.get("output-file"):
+                stems.add(Path(str(options["output-file"])).stem)
+        project = meta.get("project")
+        if isinstance(project, dict) and project.get("output-dir"):
+            out_dirs.add(os.path.join(quarto_dir, str(project["output-dir"])))
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition("=")
+        value = value if eq else "".join(args[i + 1 : i + 2])
+        if name in ("--output", "-o"):
+            stems.add(Path(value).stem)
+        elif name == "--output-dir":
+            out_dirs |= {
+                os.path.abspath(value),
+                os.path.join(quarto_dir, value),
+            }
+    folder = os.path.dirname(full)
+    rel_dir = os.path.relpath(folder, quarto_dir)
+    dirs = [folder] + [
+        d
+        for out_dir in sorted(out_dirs)
+        for d in (os.path.join(out_dir, rel_dir), out_dir)
+    ]
+    found = []
+    for d in dirs:
+        for stem in sorted(stems):
+            for ext in (".docx", ".pptx"):
+                path = os.path.normpath(os.path.join(d, stem + ext))
+                # File times can be a little coarse
+                if (
+                    os.path.isfile(path)
+                    and os.path.getmtime(path) >= since - 2
+                ):
+                    found.append(Path(os.path.relpath(path, root)).as_posix())
+    return source, list(dict.fromkeys(found))
+
+
 def embeds_resources(
     text: str, document_path: str, wdir: str | None = None
 ) -> bool:
@@ -3562,6 +3632,20 @@ def get_filter_problem(
     )
 
 
+def lists_filter(
+    text: str, document_path: str, wdir: str | None = None
+) -> bool:
+    """Whether a document's metadata lists Calkit's filter, so it can't
+    render without the extension."""
+    return any(
+        f == "calkit" or (isinstance(f, dict) and f.get("path") == "calkit")
+        for meta in get_metadata(text, document_path, wdir)
+        for options in get_format_options(meta)
+        if isinstance(options.get("filters"), list)
+        for f in options["filters"]
+    )
+
+
 def add_filter(
     text: str, document_path: str, wdir: str | None = None
 ) -> tuple[str, str | None]:
@@ -3570,15 +3654,8 @@ def add_filter(
     and why it couldn't be, if it couldn't, e.g., a ``filters`` list
     written on one line.
     """
-    for meta in get_metadata(text, document_path, wdir):
-        for options in get_format_options(meta):
-            filters = options.get("filters")
-            if isinstance(filters, list) and any(
-                f == "calkit"
-                or (isinstance(f, dict) and f.get("path") == "calkit")
-                for f in filters
-            ):
-                return text, None
+    if lists_filter(text, document_path, wdir):
+        return text, None
     fm = re.match(r"---\n((?:.*?\n)?)---[ \t]*(?:\n|$)", text, re.DOTALL)
     if fm is None:
         return f"---\n{FILTER_CONFIG}---\n\n{text}", None
@@ -4310,3 +4387,481 @@ def find_comment_path(ck_info: dict, id: str) -> str | None:
             if c["id"] in (id, f"c-{id}"):
                 return str(c["path"])
     return None
+
+
+# What a review copy in Word is rendered with, so comments in the source
+# aren't printed, whether or not the document lists Calkit's filter
+REVIEW_FILTER_LUA = (
+    STRIP_MARKS_LUA
+    + r"""
+local function drop_empty(el)
+  if #el.content == 0 then return {} end
+end
+return {{Inlines = handle_inlines}, {Para = drop_empty, Plain = drop_empty}}
+"""
+)
+# Inline math as Pandoc reads it: no space just inside the dollar signs,
+# and no digit after, so "$5 and $10" isn't any
+_INLINE_MATH_RE = re.compile(
+    r"(?<![\\$])\$(?![\s$])((?:\\.|[^$\\])+?)(?<!\s)\$(?![\d$])", re.S
+)
+_IMAGE_RE = re.compile(
+    r"!\[(?P<alt>[^\]]*)\]\((?P<path>[^)\s]+)[^)]*\)"
+    r"(?:\{(?P<attrs>[^{}]*)\})?"
+)
+_COMPUTED_CODE_RE = re.compile(r"`(?:r\s|\{\w+\}\s*)[^`]*`")
+_CITATION_RE = re.compile(
+    r"\[[^\[\]]*(?<![\w\\])@[\w{][^\[\]]*\]"
+    r"|(?<![\w\\])-?@(?:\{[^}]*\}|\w(?:[\w:.#$%&+?<>~/-]*\w)?)"
+)
+# What isn't typed as it reads: code, shortcodes, math, where links go,
+# citations and references, footnotes, attributes, and HTML
+_MARKUP_RE = re.compile(
+    r"<!--.*?-->|(?P<tick>`+).+?(?P=tick)|\{\{<.*?>\}\}"
+    r"|" + _INLINE_MATH_RE.pattern + r"|" + _CITATION_RE.pattern + r"|!\["
+    r"|\]\([^)]*\)(?:\{[^{}]*\})?|\]\{[^{}]*\}|\[\^[^\]]*\]|\{[^{}]*\}"
+    r"|</?[A-Za-z][^>]*>",
+    re.S,
+)
+# Text that's in YAML: a code cell's caption and a document's title
+_YAML_TEXT_RE = re.compile(
+    r"^\s*(?:(?:#|//|%%|--)\|\s*[a-z]+-cap|title|subtitle|abstract):\s+"
+)
+_CELL_CAPTION_RE = re.compile(
+    r"^\s*(?:#|//|%%|--)\|\s*[a-z]+-cap:\s+[^\s|>\[!]"
+)
+_CELL_LABEL_RE = re.compile(r"^\s*(?:#|//|%%|--)\|\s*label:\s*(\S+)")
+
+
+def is_quarto(path: str) -> bool:
+    return path.lower().endswith(".qmd")
+
+
+def flatten(
+    main_path: str, read: Callable[[str], str | None] | None = None
+) -> list[calkit.latex.SourceLine]:
+    """A document's lines with its includes inlined, keeping each line's
+    file and number.
+
+    Quarto finds an include from the main document's folder, even one in an
+    included file, or from the project's for a path starting with ``/``.
+    """
+    import calkit.latex
+
+    main = posixpath.normpath(Path(main_path).as_posix())
+    read = read or calkit.latex.read_file
+    out: list[calkit.latex.SourceLine] = []
+
+    def visit(path: str, above: tuple[str, ...]) -> None:
+        text = None if path in above else read(path)
+        if text is None:
+            return
+        code_lines = _get_code_lines(text)
+        for i, line in enumerate(text.split("\n"), 1):
+            m = _INCLUDE_RE.fullmatch(line.strip())
+            if m is None or i in code_lines:
+                out.append(calkit.latex.SourceLine(path, i, line))
+                continue
+            name = m.group(1).strip("\"'")
+            folder = (
+                get_quarto_dir(main)
+                if name.startswith("/")
+                else posixpath.dirname(main)
+            )
+            visit(
+                posixpath.normpath(posixpath.join(folder, name.lstrip("/"))),
+                (*above, path),
+            )
+            # So what's around an include never joins it
+            out.append(calkit.latex.SourceLine(path, i, ""))
+
+    visit(main, ())
+    return out
+
+
+def blocks(
+    lines: list[calkit.latex.SourceLine],
+) -> list[calkit.latex.Block]:
+    """Split flattened Quarto source into blocks that each render as a
+    paragraph: paragraphs, headings, list items, tables, display math,
+    captions, and the title and abstract. Code isn't one, since what it
+    prints isn't typed there."""
+    import itertools
+
+    from calkit.latex import Block, SourceLine
+
+    out: list[Block] = []
+    cur: list[SourceLine] = []
+
+    def end(floating: bool = False) -> None:
+        nonlocal cur
+        if cur:
+            out.append(
+                Block(cur, floating=floating, markdown=True, quarto=True)
+            )
+        cur = []
+
+    def read_front_matter(fm: list[SourceLine]) -> None:
+        nonlocal cur
+        i = 0
+        while i < len(fm):
+            first = fm[i]
+            i += 1
+            under = []
+            while i < len(fm) and re.match(r"\s|$", fm[i].text):
+                under.append(fm[i])
+                i += 1
+            m = _YAML_TEXT_RE.match(first.text)
+            if m is None:
+                continue
+            if re.match(r"[|>][-+\d]*\s*$", first.text[m.end() :]) is None:
+                cur = [first, *(ln for ln in under if ln.text.strip())]
+                end()
+                continue
+            for ln in under:
+                if ln.text.strip():
+                    cur.append(ln)
+                else:
+                    end()
+            end()
+
+    for _, group in itertools.groupby(lines, key=lambda ln: ln.path):
+        file_lines = list(group)
+        start = 0
+        if file_lines[0].lineno == 1 and file_lines[0].text.rstrip() == "---":
+            closing = next(
+                (
+                    i
+                    for i, ln in enumerate(file_lines[1:], 1)
+                    if ln.text.rstrip() in ("---", "...")
+                ),
+                None,
+            )
+            if closing is not None:
+                read_front_matter(file_lines[1:closing])
+                start = closing + 1
+        fence: str | None = None
+        math = html = table = False
+        for ln in file_lines[start:]:
+            text, stripped = ln.text, ln.text.strip()
+            if fence is not None:
+                if stripped and stripped == fence[0] * max(
+                    len(stripped), len(fence)
+                ):
+                    fence = None
+                elif _CELL_CAPTION_RE.match(text):
+                    cur = [ln]
+                    end()
+                continue
+            if html:
+                html = "-->" not in text
+                continue
+            if math:
+                cur.append(ln)
+                if "$$" in text:
+                    math = False
+                    end()
+                continue
+            is_row = re.match(r"\s*(\||\+[-=])", text) is not None
+            if table and not is_row:
+                end(floating=True)
+            table = is_row
+            m = _CODE_FENCE_RE.match(text)
+            if m is not None:
+                end()
+                fence = m.group(1)
+            elif stripped.startswith("$$"):
+                end()
+                cur.append(ln)
+                math = "$$" not in stripped[2:]
+                if not math:
+                    end()
+            elif stripped.startswith("<!--") and (
+                "-->" not in stripped or stripped.endswith("-->")
+            ):
+                # Inside a paragraph, it doesn't end it
+                html = "-->" not in stripped
+            elif not stripped or re.match(
+                r"(:::|\{\{<.*>\}\}$|(-{3,}|\*{3,}|_{3,})$)",
+                stripped,
+            ):
+                end()
+            elif is_row:
+                if cur and not cur[-1].text.lstrip().startswith(("|", "+")):
+                    end()
+                cur.append(ln)
+            else:
+                heading = re.match(r"#{1,6}\s", stripped) is not None
+                if (
+                    heading
+                    or _BLOCK_START_RE.match(text)
+                    or re.match(r"((:|Table:)\s|\[\^[^\]]*\]:)", stripped)
+                ):
+                    end()
+                cur.append(ln)
+                if heading:
+                    end()
+        end(floating=table)
+    return [b for b in out if b.display or b.text]
+
+
+def is_note(block: calkit.latex.Block) -> bool:
+    """Whether a block is a footnote's text, e.g., ``[^1]: See above.``"""
+    return (
+        block.quarto
+        and re.match(r"\s*\[\^[^\]]*\]:", block.lines[0].text) is not None
+    )
+
+
+def get_rendered_text(src: str) -> str:
+    """Roughly what a block of Quarto source reads as in Word, without
+    what's filled in when it renders, e.g., values and citations."""
+    lines = []
+    for line in src.split("\n"):
+        for mark in reversed(_find_marks(line)):
+            kept = mark["text"] if mark["kind"] == "highlight" else ""
+            line = line[: mark["start"]] + kept + line[mark["end"] :]
+        lines.append(line)
+    text = "\n".join(lines)
+    yaml = _YAML_TEXT_RE.match(text)
+    if yaml is not None:
+        text = re.sub(
+            r"^([\"'])(.*)\1\s*$", r"\2", text[yaml.end() :], flags=re.S
+        )
+    text = re.sub(r"^\s*\[\^[^\]]*\]:\s*", "", text)
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    text = _IMAGE_RE.sub(lambda m: m.group("alt"), text)
+    text = re.sub(r"\{\{<.*?>\}\}", " ", text, flags=re.S)
+    text = _COMPUTED_CODE_RE.sub(" ", text)
+    text = _INLINE_MATH_RE.sub(" ", text)
+    text = _CITATION_RE.sub(" ", text)
+    text = re.sub(r"\[\^[^\]]*\]", "", text)
+    text = re.sub(r"\[([^\[\]]*)\](\([^)]*\)|\{[^{}]*\})+", r"\1", text)
+    text = re.sub(r"\{[^{}]*\}[ \t]*$", "", text, flags=re.M)
+    text = re.sub(r"</?[A-Za-z][^>]*>", "", text)
+    # Tables' rules and bars
+    text = re.sub(r"^\s*[|+][-=:|+ ]+$", "", text, flags=re.M)
+    text = re.sub(r"(?<!\\)\|", " ", text)
+    text = re.sub(
+        r"^\s*(?:>\s*)*(#{1,6}|[-*+]|\d+[.)]|:|Table:)?(?<=\S)\s+",
+        "",
+        text,
+        flags=re.M,
+    )
+    text = re.sub(r"(?<!\\)[*`]|(?<!\\)\b_|(?<![\\\w])_|(?<!\\)_\b", "", text)
+    text = re.sub(r"\\([^\w\s])", r"\1", text)
+    return " ".join(text.split())
+
+
+def find_markup(src: str) -> list[tuple[int, int]]:
+    """Where a block's source has what isn't typed as it reads, which an
+    edit to its text can't be made in."""
+    spans = []
+    offset = 0
+    for line in src.split("\n"):
+        for mark in _find_marks(line):
+            start, stop = mark["start"], mark["end"]
+            if mark["kind"] == "highlight" and mark["text"]:
+                at = line.index(mark["text"], start)
+                spans.append((offset + start, offset + at))
+                start = at + len(mark["text"])
+            spans.append((offset + start, offset + stop))
+        offset += len(line) + 1
+    yaml = _YAML_TEXT_RE.match(src)
+    if yaml is not None:
+        spans.append((0, yaml.end()))
+    for m in _MARKUP_RE.finditer(src):
+        if not any(a < m.end() and m.start() < b for a, b in spans):
+            spans.append(m.span())
+    return sorted(spans)
+
+
+def find_inline_math(src: str) -> list[tuple[int, int]]:
+    """Where the LaTeX of each piece of a block's inline math is."""
+    taken = [
+        m.span() for m in re.finditer(r"<!--.*?-->|(`+).+?\1", src, flags=re.S)
+    ]
+    return [
+        m.span(1)
+        for m in _INLINE_MATH_RE.finditer(src)
+        if not any(a < m.end() and m.start() < b for a, b in taken)
+    ]
+
+
+def from_word_text(text: str, src: str = "") -> str:
+    """Text from Word as it's typed in Quarto, where quotes and dashes are
+    made when it renders, except any the source has as they are."""
+    typed = {
+        "\u2019": "'",
+        "\u2018": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u2013": "--",
+        "\u2014": "---",
+        "\u2026": "...",
+        "\u00a0": " ",
+    }
+    return text.translate(
+        {ord(k): v for k, v in typed.items() if k not in src}
+    )
+
+
+def escape_text(text: str) -> str:
+    """Text typed in Word so Markdown reads it as text."""
+    return re.sub(r"([\\\[\]`*_$\{\}<>~^@|])", r"\\\1", text)
+
+
+def is_valid_text(src: str) -> bool:
+    """Whether a block that's in YAML, e.g., a title, still reads as all of
+    its text, e.g., without a colon that ends it. Other blocks always do."""
+    import calkit
+
+    if _YAML_TEXT_RE.match(src) is None:
+        return True
+    try:
+        data = calkit.ryaml.load(
+            re.sub(r"^\s*(?:#|//|%%|--)\|\s*", "", src, flags=re.M)
+        )
+    except Exception:
+        return False
+    if not isinstance(data, dict) or len(data) != 1:
+        return False
+    (value,) = data.values()
+
+    def squash(text: str) -> str:
+        return "".join(c for c in text if c.isalnum())
+
+    return isinstance(value, str) and squash(value) == squash(
+        src[src.index(":") + 1 :]
+    )
+
+
+def find_shown_figures(
+    lines: list[calkit.latex.SourceLine],
+    main_path: str,
+    exists: Callable[[str], bool],
+) -> list[calkit.latex.ShownFigure]:
+    """Where flattened Quarto source shows figures, with ``exists`` saying
+    whether a project path is there. One a code cell draws has no file."""
+    from calkit.latex import ShownFigure
+
+    root = posixpath.dirname(posixpath.normpath(Path(main_path).as_posix()))
+    out: list[ShownFigure] = []
+    # Each open div, with its figure if it's one
+    divs: list[ShownFigure | None] = []
+    fence: str | None = None
+    cell: ShownFigure | None = None
+
+    def new_figure(label: str | None) -> ShownFigure:
+        fig = ShownFigure(
+            [], {label} if label else set(), set(), caption_below=True
+        )
+        out.append(fig)
+        return fig
+
+    for ln in lines:
+        text, stripped = ln.text, ln.text.strip()
+        at = (ln.path, ln.lineno)
+        for div in divs:
+            if div is not None:
+                div.lines.add(at)
+        m = _CODE_FENCE_RE.match(text)
+        if fence is not None:
+            if cell is not None:
+                cell.lines.add(at)
+                label = _CELL_LABEL_RE.match(text)
+                if label is not None:
+                    cell.labels.add(label.group(1))
+            if stripped and stripped == fence[0] * max(
+                len(stripped), len(fence)
+            ):
+                # Only one that says it makes a figure
+                if cell is not None and not any(
+                    x.startswith("fig-") for x in cell.labels
+                ):
+                    out.remove(cell)
+                fence = cell = None
+            continue
+        if m is not None:
+            fence = m.group(1)
+            if re.match(r"\s*[`~]{3,}\s*\{\w", text):
+                cell = new_figure(None)
+                cell.lines.add(at)
+            continue
+        if re.fullmatch(r"(?:>\s*)*:{3,}", stripped):
+            if divs:
+                divs.pop()
+            continue
+        if _DIV_OPEN_RE.match(text):
+            attrs = extract_components(text)
+            ident = re.search(r"#(fig-[\w:.-]+)", text)
+            shows = bool(attrs) and attrs[0].kind == "figure"
+            fig = None
+            if (ident or shows) and not any(divs):
+                fig = new_figure(ident.group(1) if ident else None)
+                fig.lines.add(at)
+            divs.append(fig)
+            on = next((d for d in divs if d is not None), None)
+            if shows and on is not None and exists(attrs[0].path):
+                on.paths.append(attrs[0].path)
+            continue
+        for image in _IMAGE_RE.finditer(text):
+            ident = re.search(r"#(fig-[\w:.-]+)", image.group("attrs") or "")
+            fig = next((d for d in divs if d is not None), None)
+            fig = fig or new_figure(ident.group(1) if ident else None)
+            fig.lines.add(at)
+            name = image.group("path")
+            path = posixpath.normpath(
+                name.lstrip("/")
+                if name.startswith("/")
+                else posixpath.join(root, name)
+            )
+            if not path.startswith("..") and exists(path):
+                fig.paths.append(path)
+    return out
+
+
+def place_comment(
+    text: str, line: int, comment: QuartoComment, occ: int = 0
+) -> str:
+    """A document's text with a thread on the block at a line: in it where
+    it's prose, else, e.g., for a table or a figure code draws, on its own
+    after it, or at the top for the title."""
+    lines = text.split("\n")
+    fm = re.match(FRONT_MATTER_RE, text)
+    if fm and line <= fm.group().rstrip("\n").count("\n") + 1:
+        comment.highlight = None
+        return add_comment(text, 0, comment)[0]
+    src = lines[line - 1]
+    code_lines = _get_code_lines(text)
+    if line in code_lines or _NOT_PROSE_RE.match(src):
+        comment.highlight = None
+        last = line
+        while last < len(lines) and (
+            last + 1 in code_lines
+            if line in code_lines
+            else lines[last].strip()
+        ):
+            last += 1
+        # A table's caption is part of it
+        under = next(
+            (i for i in range(last, len(lines)) if lines[i].strip()), None
+        )
+        if under is not None and re.match(r"\s*(:|Table:)\s", lines[under]):
+            last = under + 1
+        after = [""] if last < len(lines) and lines[last].strip() else []
+        lines[last:last] = ["", comment.render(), *after]
+        return "\n".join(lines)
+    if comment.highlight:
+        try:
+            return add_comment(text, line, comment, occ)[0]
+        except ValueError:
+            # Across lines or markup, so it's on the whole paragraph
+            comment.highlight = None
+    if re.match(r"\s*(:|Table:)\s", src):
+        # Attributes have to end a caption for it to be referred to
+        m = re.search(r"\s*\{[^{}]*\}\s*$", src)
+        pos = m.start() if m is not None else len(src.rstrip())
+        lines[line - 1] = src[:pos] + comment.render() + src[pos:]
+        return "\n".join(lines)
+    return add_comment(text, line, comment)[0]

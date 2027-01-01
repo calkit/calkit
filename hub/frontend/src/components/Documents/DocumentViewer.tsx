@@ -1934,16 +1934,19 @@ export default function DocumentViewer({
               />
             </Box>
           )}
-          {canWrite && !doc.files && doc.sourcePath?.endsWith(".tex") && (
-            <Box bg={panelBg} borderRadius="lg" p={3} borderWidth={1}>
-              <DocxReviews
-                ownerName={ownerName}
-                projectName={projectName}
-                source={doc.sourcePath}
-                userHasWriteAccess={userHasWriteAccess}
-              />
-            </Box>
-          )}
+          {canWrite &&
+            !doc.files &&
+            doc.sourcePath &&
+            /\.(tex|qmd)$/.test(doc.sourcePath) && (
+              <Box bg={panelBg} borderRadius="lg" p={3} borderWidth={1}>
+                <DocxReviews
+                  ownerName={ownerName}
+                  projectName={projectName}
+                  source={doc.sourcePath}
+                  userHasWriteAccess={userHasWriteAccess}
+                />
+              </Box>
+            )}
           {mode === "built" && canMove && (
             <Box borderRadius="lg" p={3} borderWidth={1}>
               <Text fontSize="sm" mb={2}>

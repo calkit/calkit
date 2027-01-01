@@ -27,7 +27,8 @@ A document is built by its pipeline stage with `calkit run`,
 so commands for a tool are only worth having for what people do with it
 directly.
 `calkit latex` has those, e.g., `diff`, `to-docx`, `merge-docx`,
-`comments`, and `from-json`, so it's visible.
+`comments`, and `from-json`, so it's visible,
+as is `calkit quarto`, for `to-docx`, `merge-docx`, and `merge-pptx`.
 
 ## Commands stages run
 

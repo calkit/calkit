@@ -1938,7 +1938,7 @@ export type DocxReview = {
   /**
    * Source
    *
-   * Main .tex file it was exported from.
+   * Main source file it was exported from.
    */
   source: string
   /**
@@ -2062,7 +2062,7 @@ export type DocxReviewPlan = {
   /**
    * Source
    *
-   * Main .tex file it was exported from.
+   * Main source file it was exported from.
    */
   source: string
   /**
@@ -4460,7 +4460,7 @@ export type LatexDocxMerge = {
   /**
    * Files
    *
-   * Hash of the .docx and every .tex file after merging, as 'md5:<hex>'.
+   * Hash of the .docx and every source file after merging, as 'md5:<hex>'.
    */
   files?: {
     [key: string]: string
@@ -4491,6 +4491,12 @@ export type LatexDocxMergeChange = {
    * 'applied', 'already-applied', 'pending', 'unplaced', or 'rejected'.
    */
   status: string
+  /**
+   * Proposed
+   *
+   * What the change was to, if kept, since each reviewer can change the same paragraph.
+   */
+  proposed?: string | null
   /**
    * Author
    *

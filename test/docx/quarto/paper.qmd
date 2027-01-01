@@ -1,0 +1,54 @@
+---
+title: Wake recovery behind a turbine
+author: Alice Smith
+abstract: |
+  We measure how the wake behind a model turbine recovers
+  with distance downstream.
+bibliography: refs.bib
+format:
+  html: default
+---
+
+## Introduction {#sec-intro}
+
+The wake recovers *slowly* behind the turbine, as shown by earlier
+work [@lee2018], and the velocity deficit is $\Delta U = 8 x / D$ at
+the centerline. [>> Is this the right reference?]{#c-aaaa1111 author="Bob" date="2026-12-01"}
+
+See @sec-intro and @fig-wake for **details** of the setup.
+
+- The first item describes the tunnel.
+- The second item describes the
+  turbine model.
+
+$$
+C_T = \frac{8 a}{D^2}
+$$ {#eq-ct}
+
+::: {.callout-note}
+The callout explains a caveat about blockage.
+:::
+
+![Velocity deficit behind the turbine.](wake.png){#fig-wake}
+
+{{< include methods.qmd >}}
+
+```{r}
+#| label: tbl-out
+#| echo: false
+#| tbl-cap: Output made by the code cell.
+cat("The computed mean is 3.14 units here.")
+```
+
+The mean was `r 1 + 2` meters per second in all runs.
+
+| Case | Speed |
+|------|-------|
+| Low  | 5 m/s |
+| High | 9 m/s |
+
+: Cases that were run. {#tbl-cases}
+
+A footnote goes here.[^1]
+
+[^1]: The footnote text says more.

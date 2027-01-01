@@ -1,0 +1,48 @@
+---
+title: Wakes behind turbines
+author: A. Lead
+format:
+  pptx: default
+---
+
+## Background
+
+- Wakes cost a wind farm power
+- They recover within a few diameters
+- Energy goes as $E = m c^2$ here
+
+::: {.notes}
+Remember to thank the crew.
+:::
+
+## Measured wake
+
+![Mean velocity in the wake](wake.png){#fig-wake}
+
+## Rates
+
+| Case | Deficit |
+|------|---------|
+| Calm | 0.4     |
+| Gust | 0.6     |
+
+: Deficits by case
+
+## Momentum
+
+The balance is
+
+$$
+\frac{\partial u}{\partial t} = -\nabla p
+$$
+
+## Two columns
+
+:::: {.columns}
+::: {.column}
+Left side text, which **matters** a lot.
+:::
+::: {.column}
+Right side text.
+:::
+::::

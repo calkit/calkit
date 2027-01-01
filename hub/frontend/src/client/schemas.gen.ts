@@ -3478,7 +3478,7 @@ export const DocxReviewSchema = {
     source: {
       type: "string",
       title: "Source",
-      description: "Main .tex file it was exported from.",
+      description: "Main source file it was exported from.",
     },
     rev: {
       anyOf: [
@@ -3678,7 +3678,7 @@ export const DocxReviewPlanSchema = {
     source: {
       type: "string",
       title: "Source",
-      description: "Main .tex file it was exported from.",
+      description: "Main source file it was exported from.",
     },
     rev: {
       anyOf: [
@@ -7450,7 +7450,7 @@ export const LatexDocxMergeSchema = {
       type: "object",
       title: "Files",
       description:
-        "Hash of the .docx and every .tex file after merging, as 'md5:<hex>'.",
+        "Hash of the .docx and every source file after merging, as 'md5:<hex>'.",
       default: {},
     },
   },
@@ -7487,6 +7487,19 @@ export const LatexDocxMergeChangeSchema = {
       title: "Status",
       description:
         "'applied', 'already-applied', 'pending', 'unplaced', or 'rejected'.",
+    },
+    proposed: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Proposed",
+      description:
+        "What the change was to, if kept, since each reviewer can change the same paragraph.",
     },
     author: {
       anyOf: [

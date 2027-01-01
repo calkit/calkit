@@ -863,7 +863,9 @@ def test_docx_round_trip(
     # Named by time first, so the first listed is the first merged
     assert merges[0].endswith(f"-{fixture_id}.json")
     merge = LatexDocxMerge.model_validate_json(
-        Path(calkit.latex.LOCAL_DOCX_MERGES_DIR, merges[-1]).read_text()
+        Path(calkit.latex.LOCAL_DOCX_MERGES_DIR, merges[-1]).read_text(
+            encoding="utf-8"
+        )
     )
     assert set(merge.files) == {
         "paper/main.tex",

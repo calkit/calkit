@@ -193,7 +193,9 @@ export function watchRail(): void {
     .ide-rail-tab-content.calkit-open > :not(#${RAIL_PANE_ID}) {
       display: none !important;
     }
-    #${RAIL_PANE_ID} { height: 100%; overflow-y: auto; }
+    /* A block, which the pane's own styles reset it from, since neither a
+       height nor scrolling applies to anything inline */
+    #${RAIL_PANE_ID} { display: block; height: 100%; overflow-y: auto; }
     body.calkit-rail-open .ide-rail-tab-link.active:not(#${RAIL_TAB_ID}) {
       background-color: transparent !important;
       color: inherit !important;
@@ -563,18 +565,10 @@ function placeRailPane(): void {
     railPane = { host, body, terminals };
     drawRail();
   }
-  const placed = railPane.host.parentElement !== content;
-  if (placed) {
+  if (railPane.host.parentElement !== content) {
     content.append(railPane.host);
   }
   content.classList.add("calkit-open");
-  if (placed) {
-    // No taller than what's left of the window below where it starts, so
-    // it scrolls even if Overleaf gives its sidebar's content no height to
-    // take all of, e.g., with a form open at its end
-    const top = Math.round(railPane.host.getBoundingClientRect().top);
-    railPane.host.style.maxHeight = `calc(100vh - ${top}px)`;
-  }
 }
 
 /** Ask the hub for the pipeline's stages, then show them. */

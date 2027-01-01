@@ -104,6 +104,8 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.pdf",
     "publication.synctex",
     "publication.source",
+    "project.results",
+    "project.tables",
     "project.originSuggestions",
     "project.printedNumbers",
     "project.fileChunk",
@@ -546,6 +548,12 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_figures(paths[0])
+    elif kind in ("project.results", "project.tables"):
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_artifacts(paths[0], kind.split(".")[1])
     elif kind == "project.contentPaths":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -1522,6 +1530,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
     import time
     from copy import deepcopy
 
+    import calkit.config
     import calkit.git
     import calkit.overleaf
 
@@ -1546,6 +1555,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
                 wdir=path, ck_info=deepcopy(info)
             )
             remote_url = repo.remote().url if repo.remotes else ""
+            hub = calkit.config._get_project_hub(path)
         except Exception:
             # E.g., a calkit.yaml left with merge conflict markers, or one
             # that names no owner
@@ -1559,6 +1569,10 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
             "project": project,
             "title": info.get("title") or project.split("/", 1)[-1],
             "github_repo_url": github_repo_url,
+            # The hub its calkit.yaml names, which its links go to
+            "hub_web_url": calkit.config.normalize_hub_url(hub)
+            if hub
+            else None,
             "folders": {
                 folder: s.get("project_id")
                 for folder, s in sync_info.items()
@@ -1586,6 +1600,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
                         # they would from a terminal
                         "current_user_access": "write",
                         "github_repo_url": entry["github_repo_url"],
+                        "hub_web_url": entry["hub_web_url"],
                         "local_path": path,
                     }
                 )
@@ -1622,7 +1637,12 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
             if not os.path.isdir(path):
                 del index["checkouts"][path]
                 changed = True
-            elif entry is None or entry["mtimes"] != get_mtimes(path):
+            elif (
+                entry is None
+                # Read before a checkout's hub was kept
+                or "hub_web_url" not in entry
+                or entry["mtimes"] != get_mtimes(path)
+            ):
                 index["checkouts"][path] = read_checkout(path)
                 changed = True
         links = get_links(index)
@@ -2954,22 +2974,29 @@ def run_job(job_id: str) -> None:
                 )
 
 
-def get_figures(wdir: str) -> dict:
-    """A checkout's figures as the hub lists them, paths and titles only:
-    those declared, detected, and made by a stage or with a recorded
-    origin, as ``calkit list figures`` finds them.
+def get_artifacts(wdir: str, kind: str) -> list[dict]:
+    """A checkout's figures, results, or tables as the hub lists them,
+    paths and titles only: those declared and detected, as ``calkit list``
+    finds them, including ones not pushed yet.
     """
     import calkit.pipeline
 
-    items = [
+    return [
         {
-            "path": figure["path"],
-            "title": figure.get("title")
-            or os.path.splitext(os.path.basename(figure["path"]))[0],
+            "path": artifact["path"],
+            "title": artifact.get("title")
+            or os.path.splitext(os.path.basename(artifact["path"]))[0],
         }
-        for figure in calkit.pipeline.list_artifacts("figures", wdir=wdir)
-        if isinstance(figure.get("path"), str)
+        for artifact in calkit.pipeline.list_artifacts(kind, wdir=wdir)
+        if isinstance(artifact.get("path"), str)
     ]
+
+
+def get_figures(wdir: str) -> dict:
+    """A checkout's figures as the hub pages them: those declared,
+    detected, and made by a stage or with a recorded origin.
+    """
+    items = get_artifacts(wdir, "figures")
     return {"items": items, "total": len(items)}
 
 

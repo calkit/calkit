@@ -108,6 +108,18 @@ const OVERLEAF_TOKEN_RE = /\bolp_[A-Za-z0-9]{20,}\b/;
 let panel: Panel | null = null;
 export let currentProjectId: string | null = null;
 export let hubWebUrl = "https://calkit.io";
+
+/**
+ * A project's page on its hub: the one its checkout on this machine
+ * names, or else the extension's.
+ */
+export function getProjectUrl(link: OverleafLinkPublic): string {
+  return projectUrl(
+    link.hub_web_url ?? hubWebUrl,
+    link.project_owner_name,
+    link.project_name,
+  );
+}
 // The last status found for this page, so opening the panel shows it at
 // once instead of waiting for the hub to check Overleaf all over again
 export let lastCheck: {
@@ -1919,11 +1931,7 @@ function renderStatus(
           ? el("div", { text: project })
           : el("a", {
               text: project,
-              href: projectUrl(
-                hubWebUrl,
-                link.project_owner_name,
-                link.project_name,
-              ),
+              href: getProjectUrl(link),
             }),
         el("div", {
           class: "dim small",
@@ -3636,6 +3644,10 @@ function watchFocus(): void {
       }
       provenanceCache.clear();
       void checkCitations();
+      // Its stages show out of date too, where they're listed
+      if (railOpen) {
+        void refreshRailPipeline(currentLink);
+      }
     },
     { signal: watching.signal },
   );

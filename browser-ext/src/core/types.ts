@@ -78,6 +78,11 @@ export interface OverleafLinkPublic {
    * is connected to Calkit here, rather than the hub.
    */
   local_path?: string | null;
+  /**
+   * The web URL of the hub its checkout on this machine names, which its
+   * links go to, since that may not be the extension's.
+   */
+  hub_web_url?: string | null;
 }
 
 export interface OverleafLookup {

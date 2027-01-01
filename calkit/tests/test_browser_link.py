@@ -601,6 +601,7 @@ def test_get_overleaf_links(tmp_path, monkeypatch):
         "project_title": "A paper",
         "current_user_access": "write",
         "github_repo_url": "https://github.com/me/paper-proj",
+        "hub_web_url": None,
         "local_path": os.path.realpath(project),
     }
     # Searched for the first time, then found in the index
@@ -639,6 +640,21 @@ def test_get_overleaf_links(tmp_path, monkeypatch):
     assert (
         found["project_title"] == "other" and found["github_repo_url"] is None
     )
+    # The hub a checkout names is where its links go, including for one
+    # indexed before that was kept
+    with open(other / "calkit.yaml", "a") as f:
+        f.write("hub: localhost:5173\n")
+    os.utime(other / "calkit.yaml", (time.time() + 5, time.time() + 5))
+    [found] = get_overleaf_links("new789")
+    assert found["hub_web_url"] == "http://localhost:5173"
+    index_path = calkit.browser_link.get_overleaf_index_path()
+    with open(index_path) as f:
+        index = json.load(f)
+    for entry in index["checkouts"].values():
+        del entry["hub_web_url"]
+    calkit.write_json(index_path, index)
+    [found] = get_overleaf_links("new789")
+    assert found["hub_web_url"] == "http://localhost:5173"
 
 
 def test_get_overleaf_sync_statuses(tmp_path, monkeypatch):
@@ -1467,8 +1483,8 @@ def test_get_provenance(tmp_path, monkeypatch):
         assert not reply["ok"]
 
 
-def test_get_figures(tmp_path):
-    from calkit.browser_link import get_figures
+def test_get_figures(tmp_path, monkeypatch):
+    from calkit.browser_link import get_artifacts, get_figures
 
     project = tmp_path / "project"
     (project / "figures").mkdir(parents=True)
@@ -1487,6 +1503,33 @@ def test_get_figures(tmp_path):
         ],
         "total": 3,
     }
+    # Results and tables are listed from the checkout too, so a project
+    # that isn't on the hub still has them
+    (project / "results").mkdir()
+    (project / "results" / "fit.json").write_text('{"rate": 0.031}')
+    (project / "tables").mkdir()
+    (project / "tables" / "rates.csv").write_text("t,k\n25,0.031\n")
+    with open(project / "calkit.yaml", "a") as f:
+        f.write("results:\n  - path: summary.json\n    title: Summary\n")
+    results = [
+        {"path": "summary.json", "title": "Summary"},
+        {"path": "results/fit.json", "title": "fit"},
+    ]
+    tables = [{"path": "tables/rates.csv", "title": "rates"}]
+    assert get_artifacts(str(project), "results") == results
+    assert get_artifacts(str(project), "tables") == tables
+    monkeypatch.setattr(
+        calkit.browser_link, "get_checkout_paths", lambda *a: [str(project)]
+    )
+    reply = get_reply({"type": "project.results", "project": "me/here"})
+    assert reply["result"] == results
+    reply = get_reply({"type": "project.tables", "project": "me/here"})
+    assert reply["result"] == tables
+    monkeypatch.setattr(
+        calkit.browser_link, "get_checkout_paths", lambda *a: []
+    )
+    reply = get_reply({"type": "project.tables", "project": "me/far"})
+    assert reply["error"] == "me/far isn't on this machine"
 
 
 def test_add_stage_from_script(tmp_path, monkeypatch):

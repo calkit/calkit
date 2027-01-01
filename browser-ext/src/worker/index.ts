@@ -391,13 +391,25 @@ async function handle(
       return { items, total };
     }
     case "project.tables":
-      return request<Table[]>(
-        `${projectPath(message.owner, message.project)}/tables`,
+    case "project.results": {
+      // As they are on this machine, when it's here, including ones not
+      // pushed yet, or in a project the hub doesn't have
+      const local = `${message.owner}/${message.project}`;
+      const kind = message.type === "project.tables" ? "tables" : "results";
+      if ((await getLocalCheckout(local)).path) {
+        try {
+          return await askLocal<Table[] | Result[]>({
+            type: message.type,
+            project: local,
+          });
+        } catch {
+          // Calkit here may be too old to list them, and the hub can
+        }
+      }
+      return request<Table[] | Result[]>(
+        `${projectPath(message.owner, message.project)}/${kind}`,
       );
-    case "project.results":
-      return request<Result[]>(
-        `${projectPath(message.owner, message.project)}/results`,
-      );
+    }
     case "project.provenance": {
       // As it is on this machine, when it's here, including what isn't
       // pushed yet

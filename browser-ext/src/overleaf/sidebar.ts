@@ -3,7 +3,6 @@
  * stages that make them.
  */
 import calkitLogo from "../../public/icons/calkit.svg?raw";
-import { projectUrl } from "../core/hub-url";
 import { type Citation, citationText, isOutdated } from "../core/latex";
 import { send } from "../core/messages";
 import {
@@ -23,7 +22,7 @@ import { type EditorItem } from "./editor";
 import { renderTerminalList, TERMINAL_LIST_STYLES } from "./terminals";
 import {
   currentProjectId,
-  hubWebUrl,
+  getProjectUrl,
   lastCheck,
   watching,
   observePage,
@@ -82,11 +81,7 @@ function renderStageCard(
   pipeline: ProjectPipeline,
   name: string,
 ): HTMLElement {
-  const base = projectUrl(
-    hubWebUrl,
-    link.project_owner_name,
-    link.project_name,
-  );
+  const base = getProjectUrl(link);
   const stage = pipeline.dvc_stages?.[name];
   const status = pipeline.stage_statuses[name];
   const cmd = [stage?.cmd ?? ""].flat().join(" ");
@@ -409,6 +404,24 @@ export function getStaleStages(): string[] {
   return (pipeline?.ck_stages ?? []).filter((name) =>
     ["stale", "not-run"].includes(pipeline?.stage_statuses[name]?.status ?? ""),
   );
+}
+
+/** What the open document shows that's out of date, as its rows name it. */
+export function getOutdatedComponents(): string[] {
+  const items = editorCitations?.items ?? [];
+  const found =
+    editorProblems?.version === editorCitations?.version
+      ? editorProblems?.found ?? []
+      : [];
+  return [
+    ...new Set(
+      items.flatMap((item, index) =>
+        item.citation && found[index]?.some(isOutdated)
+          ? [item.citation.path]
+          : [],
+      ),
+    ),
+  ];
 }
 
 /** A dot on the Calkit tab while something here needs an origin defined. */
@@ -736,11 +749,7 @@ export function drawRail(): void {
     }
     return;
   }
-  const base = projectUrl(
-    hubWebUrl,
-    link.project_owner_name,
-    link.project_name,
-  );
+  const base = getProjectUrl(link);
   body.append(
     el("div", { class: "row project" }, [
       el("a", {
@@ -767,6 +776,14 @@ export function drawRail(): void {
   }
   // What's going on between the paper and its project
   const running = activeRun();
+  // What a run on this machine would bring up to date: stages, once the
+  // pipeline's been read, and until then what the document shows from them
+  const staleNames = link.local_path
+    ? [getStaleStages(), getOutdatedComponents()].find((n) => n.length) ?? []
+    : [];
+  const outdated = staleNames.length
+    ? `Out of date: ${staleNames.join(", ")}`
+    : "";
   const status =
     lastCheck && linkKey(lastCheck.link) === linkKey(link)
       ? lastCheck.status
@@ -785,14 +802,14 @@ export function drawRail(): void {
           : `Waiting to run ${getRunPlace(running)}`,
       ),
     );
-  } else if (status?.in_sync) {
+  } else if (status?.in_sync && !outdated) {
     body.append(
       el("div", { class: "row small" }, [
         el("span", { class: "dot" }),
         el("span", { text: "In sync with project" }),
       ]),
     );
-  } else if (status) {
+  } else if (status && !status.in_sync) {
     const { button, message } = syncNow(link, status.path, true);
     body.append(
       el("div", { class: "row small" }, [
@@ -801,6 +818,19 @@ export function drawRail(): void {
         button,
       ]),
       message,
+    );
+  }
+  // On this machine, running the whole pipeline and syncing brings them
+  // up to date
+  if (outdated && !running && !syncing) {
+    body.append(
+      el("div", { class: "row small" }, [
+        el("span", { class: "dot warning" }),
+        el("span", { class: "grow", text: outdated }),
+      ]),
+      el("div", { class: "actions" }, [
+        renderRunButtons(link, { detail: outdated }),
+      ]),
     );
   }
   // Components the open document shows, each with what's wrong with it
@@ -955,17 +985,6 @@ export function drawRail(): void {
   }
   // How a run is going, and, off this machine, a button to start one
   body.append(renderRuns(link, !link.local_path));
-  // On this machine, a run is offered only when something's out of date
-  const staleStages = getStaleStages();
-  if (staleStages.length && !running) {
-    body.append(
-      el("div", { class: "actions" }, [
-        renderRunButtons(link, {
-          detail: `Out of date: ${staleStages.join(", ")}`,
-        }),
-      ]),
-    );
-  }
   // The latest runs, each with its log
   const runs =
     pipelineRuns?.key === linkKey(link) ? pipelineRuns.runs.runs : [];

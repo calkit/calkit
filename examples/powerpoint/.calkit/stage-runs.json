@@ -18,6 +18,25 @@
       "memory_gb": 64.0
     }
   },
+  "build-paper": {
+    "start_time": "2027-01-01T16:50:58.766000",
+    "end_time": "2027-01-01T16:51:00.579000",
+    "environment": "tex",
+    "git_rev": "e9ab9ed198601f25b2cd48ecfae8be0984067323",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:51b7eb5fea7158ac29f12fcd18ebf2e217172c0857e35ee81de473e62418e25a",
+    "calkit_version": "0.57.4.dev44+ge9ab9ed19",
+    "calkit_git_rev": "e9ab9ed198601f25b2cd48ecfae8be0984067323",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "export-composite": {
     "start_time": "2026-12-13T16:32:30.450000",
     "end_time": "2026-12-13T16:32:33.143000",

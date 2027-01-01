@@ -340,3 +340,38 @@ calkit update comment --id c-3f9a2c1b --resolve
 calkit list comments report.qmd --unresolved
 calkit delete comment --id c-3f9a2c1b
 ```
+
+<!-- TODO: needs human review -->
+
+## Review in Word
+
+A coauthor who works in Word can review a copy of the document:
+
+```sh
+calkit quarto to-docx report.qmd
+```
+
+This runs the document's stage if it's out of date,
+then writes `report-for-review.docx`,
+with the document's comments as Word comments.
+The copy records the version of the source it came from.
+
+When a copy comes back, merge it into the source:
+
+```sh
+calkit quarto merge-docx reviews/report-for-review.docx
+```
+
+As with [LaTeX](tutorials/latex-word.md),
+changes accepted in Word are applied,
+those still tracked are left alone with a warning,
+comments become comments in the document,
+and merging again changes nothing.
+On the hub, upload the copy from the document's page instead
+to go through each change and comment there.
+
+Only text typed in the source can be merged,
+including captions, table cells, footnotes, equations, and included files.
+Changes to what's filled in when the document renders,
+e.g., values, citations, cross-references, and what code prints,
+are listed to handle by hand.

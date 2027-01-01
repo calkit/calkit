@@ -16,6 +16,7 @@ import git
 from fastapi.testclient import TestClient
 
 import calkit.docx
+import calkit.latex
 
 URL = "/projects/o/p/latex-reviews"
 FIXTURES = Path(__file__).parents[7] / "test" / "docx"
@@ -275,6 +276,70 @@ def test_merge_one_item_at_a_time(
             comment["entries"][0]["text"]
             in (wdir / comment["path"]).read_text()
         )
+
+
+def test_merge_quarto_review(
+    client: TestClient, normal_user_token_headers: dict[str, str], tmp_path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    wdir = Path(repo.working_dir)
+    shutil.copytree(FIXTURES / "quarto", wdir / "report")
+    repo.git.add(all=True)
+    repo.git.commit("-m", "Add report")
+    # A copy as exported, with one sentence edited and a comment on it
+    doc = calkit.docx.Document(str(FIXTURES / "quarto" / "rendered.docx"))
+    para = next(p for p in doc.paragraphs if "two speeds" in p.text)
+    assert para.element is not None
+    mark = calkit.latex.make_bookmark_name("report/methods.qmd", 3)
+    doc.add_bookmark(para.element, mark, 9000)
+    doc.write_original(
+        calkit.docx.Original(
+            "11111111-1111-1111-1111-111111111111",
+            None,
+            "report/paper.qmd",
+            {p.bookmark: p.text for p in doc.paragraphs if p.bookmark},
+            doc.media_hashes,
+        )
+    )
+    t = next(
+        t
+        for t in para.element.iter(calkit.docx._tag(calkit.docx.W, "t"))
+        if "two speeds" in (t.text or "")
+    )
+    t.text = (t.text or "").replace("two speeds", "three speeds")
+    doc.add_comments([[("Ann", "Which ones?")]], [para.element])
+    doc.save(str(tmp_path / "returned.docx"))
+    p1, p2, p3, p4 = _patches(repo, {})
+    with p1, p2, p3, p4:
+        resp = client.post(
+            URL,
+            files={
+                "file": (
+                    "returned.docx",
+                    (tmp_path / "returned.docx").read_bytes(),
+                    "application/octet-stream",
+                )
+            },
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        plan = resp.json()
+        edit = next(e for e in plan["edits"] if e["key"] == mark)
+        assert edit["status"] == "applicable"
+        (comment,) = plan["comments"]
+        resp = client.post(
+            f"{URL}/{plan['path']}/merge",
+            json={"accept": [mark], "comments": [comment["key"]]},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["review"]["last_merged"]
+        assert resp.json()["review"]["open_comments"] == 0
+        text = (wdir / "report/methods.qmd").read_text()
+        assert "We ran the tunnel at three speeds" in text
+        assert "[>> Which ones?]" in text
+        (record,) = (wdir / ".calkit/quarto/docx-merges").iterdir()
+        assert repo.git.ls_files(str(record))
 
 
 def test_review_paths_are_checked(

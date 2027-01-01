@@ -1,7 +1,7 @@
-"""Records of LaTeX review round trips through Word.
+"""Records of LaTeX and Quarto review round trips through Word.
 
-Written to ``.calkit/latex/docx-exports`` and ``.calkit/latex/docx-merges``,
-one JSON file per run, named by export ID (plus a timestamp for merges).
+Written to ``docx-exports`` and ``docx-merges`` in ``.calkit/latex`` or
+``.calkit/quarto``, one JSON file per run, named by export ID (plus a timestamp for merges).
 Committing them is optional; they're a history of what the CLI did, and
 what a hub would index if it wanted to track reviews.
 """
@@ -23,8 +23,10 @@ FIGURES_CHANGED: Any = Field(
 class LatexDocxExport(BaseModel):
     id: str = Field(description="Identifier carried inside the .docx.")
     created: datetime
-    source: str = Field(description="Main .tex file the PDF came from.")
-    pdf: str
+    source: str = Field(description="Main source file, e.g., a .tex.")
+    pdf: str | None = Field(
+        default=None, description="The PDF built from it, if one was."
+    )
     docx: str
     rev: str | None = Field(
         default=None, description="Git commit at export, if in a repo."
@@ -34,7 +36,10 @@ class LatexDocxExport(BaseModel):
     )
     engine: str = Field(
         default="word",
-        description="What made the Word copy: 'word' or 'libreoffice'.",
+        description=(
+            "What made the Word copy: 'word', 'libreoffice', 'pandoc', or "
+            "'quarto'."
+        ),
     )
     permission: str = Field(
         default="suggest", description="'suggest' or 'comment'."
@@ -53,8 +58,7 @@ class LatexDocxExport(BaseModel):
     files: dict[str, str] = Field(
         default={},
         description=(
-            "Hash of every file involved (.tex inputs, PDF, .docx), as "
-            "'md5:<hex>'."
+            "Hash of every file involved (source, PDF, .docx), as 'md5:<hex>'."
         ),
     )
 
@@ -179,7 +183,7 @@ class LatexDocxMerge(BaseModel):
     files: dict[str, str] = Field(
         default={},
         description=(
-            "Hash of the .docx and every .tex file after merging, as "
+            "Hash of the .docx and every source file after merging, as "
             "'md5:<hex>'."
         ),
     )

@@ -142,7 +142,7 @@ app.add_typer(
     detect_app, name="detect", help="Detect what stages use.", hidden=True
 )
 app.command(name="matlab", hidden=True)(run_matlab)
-app.add_typer(quarto_app, name="quarto", help="Work with Quarto.", hidden=True)
+app.add_typer(quarto_app, name="quarto", help="Work with Quarto.")
 app.add_typer(myst_app, name="myst", help="Work with MyST.", hidden=True)
 app.add_typer(overleaf_app, name="overleaf|ol", help="Interact with Overleaf.")
 app.add_typer(hub_app, name="hub|cloud", help="Interact with a Calkit hub.")

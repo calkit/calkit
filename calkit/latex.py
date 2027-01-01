@@ -2551,6 +2551,8 @@ class Block:
     floating: bool = False
     markdown: bool = False
     typst: bool = False
+    # Markdown with Quarto's additions, as calkit.quarto.blocks splits it
+    quarto: bool = False
     # The document's macros without arguments, by name, which render as
     # their text
     macros: dict[str, str] = field(default_factory=dict)
@@ -2570,6 +2572,10 @@ class Block:
         if self.display:
             return ""
         src = "\n".join(ln.text for ln in self.lines)
+        if self.quarto:
+            from calkit.quarto import get_rendered_text
+
+            return get_rendered_text(src)
         if self.markdown:
             return demarkdown(src)
         if self.typst:
@@ -2607,8 +2613,10 @@ class Block:
         """The display math environment this block is, if any, e.g.,
         ``equation*``, or ``[`` for ``\\[``."""
         m = _DISPLAY_RE.match(self.lines[0].text)
-        if m is None or self.markdown or self.typst:
+        if m is None or self.typst or (self.markdown and not self.quarto):
             return None
+        if self.quarto:
+            return "$$" if m.group(4) else None
         if m.group(1):
             return m.group(1) + m.group(2)
         return "[" if m.group(3) else "$$"
@@ -3888,8 +3896,8 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
     # e.g., 2, isn't found in its path or key, e.g., results/run-2.json
     commands: list[str] = []
 
-    def set_aside(m: re.Match[str]) -> str:
-        commands.append(m.group(0))
+    def set_aside(m: re.Match[str] | str) -> str:
+        commands.append(m if isinstance(m, str) else m.group(0))
         return chr(0xE000 + len(commands) - 1)
 
     def in_doubt(pattern: str) -> bool:
@@ -3900,12 +3908,23 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
     ow, nw = old.split(), new.split()
     sm = difflib.SequenceMatcher(a=ow, b=nw, autojunk=False)
     src = "\n".join(ln.text for ln in block.lines)
-    for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE):
-        src = command_re.sub(set_aside, src)
+    # What can be around a word without being part of it
+    around = r"\\[A-Za-z]+\*?\s*|[{}^_]"
+    written = nw
+    if block.quarto:
+        import calkit.quarto
+
+        for a, b in reversed(calkit.quarto.find_markup(src)):
+            src = src[:a] + set_aside(src[a:b]) + src[b:]
+        around = r"[*_]"
+        written = [calkit.quarto.escape_text(w) for w in nw]
+    else:
+        for command_re in (_CK_COMMAND_RE, _CK_REFVAL_RE):
+            src = command_re.sub(set_aside, src)
     for tag, i1, i2, j1, j2 in reversed(sm.get_opcodes()):
         if tag == "equal":
             continue
-        new_span = " ".join(nw[j1:j2])
+        new_span = " ".join(written[j1:j2])
         if tag == "insert":
             # Anchor on the words before, widened until unique, braces
             # allowed between them, else on the words after
@@ -3932,14 +3951,21 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
             if hits is None:
                 return None
             # Already there, as from merging this before
-            there = r"[\s~{}]+".join(re.escape(w) for w in nw[j1:j2])
+            there = r"[\s~{}]+".join(re.escape(w) for w in written[j1:j2])
             if after:
                 at = hits[0].end()
+                # Past the end of any emphasis the word before is in
+                if block.quarto:
+                    closes = re.match(r"[*_]+(?![\w*_])", src[at:])
+                    at += closes.end() if closes else 0
                 if re.match(rf"[\s~{{}}]*{there}(?![A-Za-z])", src[at:]):
                     continue
                 src = src[:at] + " " + new_span + src[at:]
             else:
                 at = hits[0].start()
+                if block.quarto:
+                    opens = re.search(r"(?<![\w*_])[*_]+$", src[:at])
+                    at = opens.start() if opens else at
                 if re.search(rf"(?<![A-Za-z]){there}[\s~{{}}]*$", src[:at]):
                     continue
                 src = src[:at] + new_span + " " + src[at:]
@@ -3954,7 +3980,9 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
         if span is not None:
             src = src[: span[0]] + new_span + src[span[1] :]
             continue
-        through = _edit_through_markup(src, " ".join(ow[i1:i2]), new_span)
+        through = _edit_through_markup(
+            src, " ".join(ow[i1:i2]), new_span, around
+        )
         if through is None:
             return None
         src = through
@@ -3962,17 +3990,22 @@ def apply_edit(block: Block, old: str, new: str) -> list[str] | None:
         if chr(0xE000 + i) not in src:
             return None
         src = src.replace(chr(0xE000 + i), command)
+    if block.quarto and not calkit.quarto.is_valid_text(src):
+        return None
     # A line emptied by a deletion goes, since a blank line would split
     # the paragraph
     return [ln.rstrip() for ln in src.split("\n") if ln.strip()]
 
 
-def _edit_through_markup(src: str, old: str, new: str) -> str | None:
+def _edit_through_markup(
+    src: str, old: str, new: str, around: str
+) -> str | None:
     """``src`` with the one place reading as ``old`` once its markup is
     left out, e.g., \\ce{^{15}N} for "15N", changed to read as ``new``, where
     the changed characters sit together in the source, and not in math,
-    which is edited as an equation."""
-    markup = r"(?:\\[A-Za-z]+\*?\s*|[{}^_])*"
+    which is edited as an equation. ``around`` is a pattern for that
+    markup."""
+    markup = f"(?:{around})*"
     pattern = "".join(
         r"[\s~]+" if c == " " else f"({re.escape(c)})" + markup
         for c in old.rstrip()
@@ -4072,6 +4105,18 @@ def normalize_math(tex: str) -> str:
 def math_tokens(tex: str) -> list[str]:
     """Normalized math as tokens, so spacing doesn't count as a change."""
     return _MATH_TOKEN_RE.findall(normalize_math(tex))
+
+
+def is_same_math(a: str, b: str) -> bool:
+    """Whether math, as a converter reads it back, is the same but for how
+    it's written, e.g., x/D, which LibreOffice saves as a fraction."""
+
+    def get_content(tex: str) -> list[str]:
+        one = r"\{\s*(\\[A-Za-z]+|\w)\s*\}"
+        tex = re.sub(rf"\\frac\s*{one}\s*{one}", r" \1/\2 ", tex)
+        return math_tokens(tex)
+
+    return get_content(a) == get_content(b)
 
 
 def apply_math_edit(block: Block, old: str, new: str) -> list[str] | None:

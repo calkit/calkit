@@ -37,3 +37,20 @@ uv run python test/docx/make-libreoffice-fixtures.py
 
 The script exports the paper as the tests do, then drives LibreOffice with a
 Basic macro in a temporary profile, so it doesn't touch your own settings.
+
+## Rendered by Quarto
+
+- `quarto/rendered.docx`: the document in `quarto/paper.qmd` as Quarto
+  rendered it for `calkit quarto to-docx`, before Calkit added anything.
+  The tests stand it in for Quarto so they run anywhere.
+
+To regenerate it, with Quarto, R, and its `knitr` and `rmarkdown` packages
+installed, run from the repo root:
+
+```sh
+uv run python -c "import calkit.quarto as q; print(q.REVIEW_FILTER_LUA)" \
+  > /tmp/review.lua
+cd test/docx/quarto
+quarto render paper.qmd --to docx --output rendered.docx \
+  --lua-filter /tmp/review.lua
+```

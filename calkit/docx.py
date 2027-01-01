@@ -184,6 +184,8 @@ class Original:
     dirty: bool = False
     # The project the figures' URIs name, if it has an owner and name
     project: ProjectRef | None = None
+    # Each footnote's text, in order, or None if it wasn't kept
+    notes: list[str] | None = None
 
 
 def normalize(text: str) -> str:
@@ -262,6 +264,52 @@ class Document:
                 out.append(Paragraph(text, bookmark, pending, authors, p))
         return out
 
+    @property
+    def notes(self) -> list[Paragraph]:
+        """Each footnote, which Word keeps apart from the document's text."""
+        data = self.parts.get("word/footnotes.xml")
+        root = _parse(data) if data is not None else ET.Element("none")
+        out = []
+        for note in root.iter(_tag(W, "footnote")):
+            # Word's own separators
+            if note.get(_tag(W, "type")) is not None:
+                continue
+            changes = [
+                e
+                for e in note.iter()
+                if e.tag in (_tag(W, "ins"), _tag(W, "del"))
+            ]
+            deleted = {
+                t
+                for e in changes
+                if e.tag == _tag(W, "del")
+                for t in e.iter(_tag(W, "t"))
+            }
+            out.append(
+                Paragraph(
+                    normalize(
+                        " ".join(
+                            "".join(
+                                t.text or ""
+                                for t in p.iter(_tag(W, "t"))
+                                if t not in deleted
+                            )
+                            for p in note.iter(_tag(W, "p"))
+                        )
+                    ),
+                    None,
+                    bool(changes),
+                    list(
+                        dict.fromkeys(
+                            a
+                            for e in changes
+                            if (a := e.get(_tag(W, "author")))
+                        )
+                    ),
+                )
+            )
+        return out
+
     def add_bookmark(self, para: ET.Element, name: str, bid: int) -> None:
         start = ET.Element(_tag(W, "bookmarkStart"))
         start.set(_tag(W, "id"), str(bid))
@@ -299,6 +347,10 @@ class Document:
             fig = ET.SubElement(root, _tag(CALKIT_NS, "figure"))
             fig.set("uri", get_figure_tag(path, original.project))
             fig.set("md5", md5)
+        for text in original.notes or []:
+            ET.SubElement(root, _tag(CALKIT_NS, "note")).text = text
+        if original.notes is not None:
+            root.set("notes", "kept")
         for name, tex in original.equations.items():
             eq = ET.SubElement(root, _tag(CALKIT_NS, "eq"))
             eq.set("id", name)
@@ -368,6 +420,9 @@ class Document:
             uri=root.get("uri"),
             dirty=root.get("dirty") == "true",
             project=next((c.project for c, _ in figures), None),
+            notes=[n.text or "" for n in root.iter(_tag(CALKIT_NS, "note"))]
+            if root.get("notes") == "kept"
+            else None,
         )
 
     @property

@@ -2451,19 +2451,14 @@ def to_docx(
     which source line each paragraph came from and the text as sent, so
     ``merge-docx`` can bring edits and comments back.
     """
-    import datetime
     import sys
-    import uuid
     from typing import Any
-    from urllib.parse import quote, urlencode
 
     import calkit.docx
-    import calkit.git
+    import calkit.docx_export
     import calkit.office
     import calkit.pipeline
-    from calkit.models.docx import LatexDocxExport
     from calkit.models.pipeline import LatexStage
-    from calkit.presentations import TAG_PREFIX, get_project_ref
 
     def restore_formulas(
         doc: calkit.docx.Document, blks: list[calkit.latex.Block]
@@ -4145,141 +4140,33 @@ def to_docx(
             if mtex is not None and mark is not None:
                 inline_eqs.setdefault(mark, []).append((index, mtex))
     doc.even_margins()
-    # Existing comment blocks in the source go out as Word comments
-    threads, anchors, highlights, resolved = [], [], [], []
-    for path in sorted({ln.path for ln in lines}):
-        file_lines = Path(path).read_text(encoding="utf-8").split("\n")
-        for tc in calkit.latex.parse_comments(file_lines, path):
-            after = tc.lineno + tc.nlines
-            blk = next(
-                (b for b in blks if b.path == path and b.lineno >= after), None
-            )
-            if blk is not None and id(blk) in para_for_block:
-                threads.append(tc.messages())
-                anchors.append(para_for_block[id(blk)])
-                highlights.append(
-                    (tc.highlight, tc.highlight_occ)
-                    if tc.highlight and not tc.detached
-                    else None
-                )
-                resolved.append(tc.resolved)
-    doc.add_comments(threads, anchors, highlights, resolved)
-    if comment_only:
-        doc.protect("comments")
-    else:
-        doc.track_changes()
-    doc.show_all_markup()
-    rev, dirty = None, False
-    try:
-        repo = calkit.git.get_repo()
-        rev = repo.head.commit.hexsha
-        # One never committed isn't in that version either
-        dirty = any(
-            repo.is_dirty(path=p, untracked_files=True)
-            for p in {ln.path for ln in lines}
-        )
-    except Exception:
-        pass
-    # At random, so each export can be told apart, unless the build is asked
-    # to be reproducible, in which case it comes from what was exported
-    if os.environ.get("SOURCE_DATE_EPOCH"):
-        doc.strip_app_version()
-        doc.save()
-        export_id = str(
-            uuid.uuid5(
-                uuid.NAMESPACE_URL,
-                json.dumps(
-                    [calkit.get_md5(output), rev, source, original, equations]
-                ),
-            )
-        )
-    else:
-        export_id = str(uuid.uuid4())
     figures = {
         p: calkit.get_md5(p)
         for f in calkit.latex.find_shown_figures(lines, source, os.path.isfile)
         for p in f.paths
     }
-    # A link to the version of the source it's from, as links to components
-    # are written
-    project = get_project_ref()
-    uri = (project.uri + "/" if project else TAG_PREFIX) + quote(source)
-    settings = {"kind": "document", "rev": rev or ""}
-    if dirty:
-        settings["dirty"] = "true"
-    settings["export"] = export_id
-    uri += "?" + urlencode({k: v for k, v in settings.items() if v})
-    doc.write_original(
-        calkit.docx.Original(
-            export_id,
-            rev,
-            source,
-            original,
-            doc.media_hashes,
-            equations=equations,
-            inline=inline_eqs,
-            figures=figures,
-            uri=uri,
-            dirty=dirty,
-            project=project,
-        )
-    )
-    doc.set_identifier(uri)
-    doc.save()
-    record = LatexDocxExport(
-        id=export_id,
-        created=datetime.datetime.now(datetime.timezone.utc),
+    record = calkit.docx_export.save(
+        doc,
         source=source,
-        pdf=Path(pdf_path).as_posix(),
-        docx=Path(output).as_posix(),
-        rev=rev,
-        dirty=dirty,
+        lines=lines,
+        blks=blks,
+        para_for_block=para_for_block,
+        original=original,
+        equations=equations,
+        inline=inline_eqs,
+        figures=figures,
         engine=engine,
-        permission="comment" if comment_only else "suggest",
-        paragraphs=len(original),
+        pdf=pdf_path,
         unanchored=sum(
             1 for p, m in zip(paras, matched) if m is None and p.text
         ),
-        comments_exported=len(threads),
-        equations=len(equations),
         inline_equations=inline_count,
-        files={
-            p: "md5:" + calkit.get_md5(p)
-            for p in sorted(
-                {ln.path for ln in lines}
-                | {Path(pdf_path).as_posix(), Path(output).as_posix()}
-            )
-        },
+        comment_only=comment_only,
+        log=log,
     )
-    # Named by time first, like run logs, so the records list in order
-    stamp = (
-        record.created.replace(tzinfo=None)
-        .isoformat(timespec="seconds")
-        .replace(":", "-")
-    )
-    calkit.ensure_local_dir()
-    dirs = [calkit.latex.LOCAL_DOCX_EXPORTS_DIR]
-    if log:
-        dirs.append(calkit.latex.DOCX_EXPORTS_DIR)
-    name = f"{stamp}-{export_id}"
-    # Within the same second, e.g., merging the same file twice, a count
-    # after the seconds keeps them in order
-    n = 1
-    while any(os.path.exists(os.path.join(d, name + ".json")) for d in dirs):
-        n += 1
-        name = f"{stamp}.{n}-{export_id}"
-    for d in dirs:
-        os.makedirs(d, exist_ok=True)
-        with open(
-            os.path.join(d, name + ".json"),
-            "w",
-            encoding="utf-8",
-            newline="\n",
-        ) as f:
-            f.write(record.model_dump_json(indent=2))
     typer.echo(
         f"Wrote {output} ({record.paragraphs} paragraphs anchored, "
-        f"{record.unanchored} not, {len(threads)} comments, "
+        f"{record.unanchored} not, {record.comments_exported} comments, "
         f"{len(equations)} equations, {inline_count} inline)"
     )
     if left_as_imported:
@@ -4319,6 +4206,12 @@ def merge_docx(
     comment blocks above the paragraph; threads resolved in Word are
     marked resolved.
     """
+    run_docx_merge(docx_path, no_comments=no_comments, log=log)
+
+
+def run_docx_merge(docx_path: str, no_comments: bool, log: bool) -> None:
+    """Merge what a reviewed Word document settles into its source, saying
+    what was merged and what wasn't."""
     import calkit.docx_merge
     from calkit.cli.core import warn
     from calkit.models.docx import LatexDocxComment, LatexDocxEdit
@@ -4335,7 +4228,7 @@ def merge_docx(
     for warning in plan.warnings:
         warn(warning)
     for edit in plan.edits:
-        loc = f"{edit.path}:{edit.lineno}"
+        loc = f"{edit.path}:{edit.lineno}" if edit.lineno else edit.path
         if edit.status == "unplaced":
             warn(f"Can't merge the edit at {loc}: {edit.reason}")
         elif edit.status == "pending":
@@ -4373,7 +4266,7 @@ def merge_docx(
             )
     dirs = [calkit.latex.LOCAL_DOCX_MERGES_DIR]
     if log:
-        dirs.append(calkit.latex.DOCX_MERGES_DIR)
+        dirs.append(calkit.docx_merge.get_records_dir(plan.source))
     calkit.docx_merge.write_record(record, dirs=dirs)
     typer.echo(calkit.docx_merge.summary(record))
 

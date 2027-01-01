@@ -7115,7 +7115,7 @@ export const LatexDocxMergeSchema = {
       type: "object",
       title: "Files",
       description:
-        "Hash of the .docx and every .tex file after merging, as 'md5:<hex>'.",
+        "Hash of the .docx and every source file after merging, as 'md5:<hex>'.",
       default: {},
     },
   },
@@ -7242,7 +7242,7 @@ export const LatexReviewSchema = {
     source: {
       type: "string",
       title: "Source",
-      description: "Main .tex file it was exported from.",
+      description: "Main source file it was exported from.",
     },
     rev: {
       anyOf: [
@@ -7442,7 +7442,7 @@ export const LatexReviewPlanSchema = {
     source: {
       type: "string",
       title: "Source",
-      description: "Main .tex file it was exported from.",
+      description: "Main source file it was exported from.",
     },
     rev: {
       anyOf: [

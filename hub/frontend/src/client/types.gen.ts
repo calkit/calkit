@@ -4250,7 +4250,7 @@ export type LatexDocxMerge = {
   /**
    * Files
    *
-   * Hash of the .docx and every .tex file after merging, as 'md5:<hex>'.
+   * Hash of the .docx and every source file after merging, as 'md5:<hex>'.
    */
   files?: {
     [key: string]: string
@@ -4348,7 +4348,7 @@ export type LatexReview = {
   /**
    * Source
    *
-   * Main .tex file it was exported from.
+   * Main source file it was exported from.
    */
   source: string
   /**
@@ -4472,7 +4472,7 @@ export type LatexReviewPlan = {
   /**
    * Source
    *
-   * Main .tex file it was exported from.
+   * Main source file it was exported from.
    */
   source: string
   /**

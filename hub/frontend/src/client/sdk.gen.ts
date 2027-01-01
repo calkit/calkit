@@ -10794,7 +10794,7 @@ export class ProjectsService {
   /**
    * Get Project Latex Reviews
    *
-   * Reviewed documents in the project, optionally for one .tex source.
+   * Reviewed documents in the project, optionally for one source file.
    *
    * Documents that can't be read as Calkit exports, or whose source is
    * gone, are left out rather than failing the whole list.

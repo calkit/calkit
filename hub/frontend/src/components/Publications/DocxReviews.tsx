@@ -1,5 +1,5 @@
 /**
- * Returned Word copies of a LaTeX document, and deciding on each edit and
+ * Returned Word copies of a LaTeX or Quarto document, and deciding on each edit and
  * comment in one before merging it into the source.
  */
 import {
@@ -46,9 +46,14 @@ import Tooltip from "../Common/Tooltip"
 interface DocxReviewsProps {
   ownerName: string
   projectName: string
-  // The main .tex the publication is built from; reviews are listed for it
+  // The main .tex or .qmd it's built from; reviews are listed for it
   source: string
   userHasWriteAccess: boolean
+}
+
+// The CLI command for the source's format
+function getCommand(source: string): string {
+  return source.endsWith(".qmd") ? "calkit quarto" : "calkit latex"
 }
 
 // A word-level diff of two paragraphs, as runs of equal, removed, and added
@@ -221,7 +226,7 @@ function ReviewTriage({
       showToast(
         result.commit ? "Merged" : "Nothing to merge",
         result.commit
-          ? `${applied} edit${applied === 1 ? "" : "s"} applied and ${nComments} comment${nComments === 1 ? "" : "s"} written to the LaTeX source.`
+          ? `${applied} edit${applied === 1 ? "" : "s"} applied and ${nComments} comment${nComments === 1 ? "" : "s"} written to the source.`
           : "No changes were made.",
         "success",
       )
@@ -272,7 +277,8 @@ function ReviewTriage({
       <Box key={e.key} bg={cardBg} borderRadius="md" p={3}>
         <Flex align="center" mb={2} gap={2} wrap="wrap">
           <Code fontSize="xs">
-            {e.path}:{e.lineno}
+            {e.path}
+            {e.lineno > 0 && `:${e.lineno}`}
           </Code>
           <Badge colorScheme={status.color}>{status.label}</Badge>
           {open && <FiguresChanged paths={e.figures_changed} />}
@@ -314,7 +320,8 @@ function ReviewTriage({
         <Flex align="center" mb={2} gap={2} wrap="wrap">
           {c.path && (
             <Code fontSize="xs">
-              {c.path}:{c.lineno}
+              {c.path}
+              {c.lineno > 0 && `:${c.lineno}`}
             </Code>
           )}
           <Badge colorScheme={status.color}>{status.label}</Badge>
@@ -461,10 +468,11 @@ function ReviewTriage({
                 )}
               </Box>
               <Text fontSize="xs" color="gray.500">
-                Accepted edits and added comments are written to the LaTeX
-                source as a commit. Rejected edits and dismissed comments won't
-                be offered again. Anything left undecided stays open for later,
-                here or with <Code fontSize="xs">calkit latex merge-docx</Code>.
+                Accepted edits and added comments are written to the source as a
+                commit. Rejected edits and dismissed comments won't be offered
+                again. Anything left undecided stays open for later, here or
+                with{" "}
+                <Code fontSize="xs">{getCommand(plan.source)} merge-docx</Code>.
               </Text>
             </VStack>
           ) : null}
@@ -532,6 +540,7 @@ export default function DocxReviews({
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   if (!userHasWriteAccess) return null
+  const command = getCommand(source)
   const reviews: LatexReview[] = reviewsQuery.data ?? []
   return (
     <Box>
@@ -564,7 +573,7 @@ export default function DocxReviews({
         <Spinner size="sm" />
       ) : reviews.length === 0 ? (
         <Text fontSize="xs" color="gray.500">
-          Export with <Code fontSize="xs">calkit latex to-docx</Code>, send it
+          Export with <Code fontSize="xs">{command} to-docx</Code>, send it
           around, and upload what comes back.
         </Text>
       ) : (

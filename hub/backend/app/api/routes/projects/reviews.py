@@ -1,11 +1,12 @@
-"""Reviewed Word documents, and merging them into the LaTeX source.
+"""Reviewed Word documents, and merging them into their source.
 
-The lead exports a manuscript to Word with ``calkit latex to-docx``, and
+The lead exports a manuscript to Word with ``calkit latex to-docx``, or
+``calkit quarto to-docx``, and
 reviewers mark it up in Word. This is where the marked-up copies come
 back to: a reviewer uploads one, it goes into the project repo under
 ``reviews/`` as a DVC-tracked file, and the lead works through what it
 proposes -- accepting, rejecting, or leaving each tracked change and
-comment thread -- and merges the decisions into the ``.tex`` source as a
+comment thread -- and merges the decisions into the source as a
 commit. The CLI's ``merge-docx`` reads the same documents and writes the
 same records, so a review handled here can be finished on a laptop and
 vice versa.
@@ -30,7 +31,6 @@ from sqlmodel import Session
 import app.projects
 import calkit.docx
 import calkit.docx_merge
-import calkit.latex
 from app.api.deps import CurrentUser, SessionDep
 from app.dvc import run_dvc_command
 from app.git import get_repo, record_project_update
@@ -57,7 +57,7 @@ class LatexReview(BaseModel):
 
     path: str
     export_id: str
-    source: str = Field(description="Main .tex file it was exported from.")
+    source: str = Field(description="Main source file it was exported from.")
     rev: str | None = Field(description="Commit it was exported at.")
     dirty: bool = Field(
         default=False, description="Whether the source had uncommitted edits."
@@ -190,8 +190,10 @@ def _store(session: Session, project: Project, md5: str, data: bytes) -> None:
     )
 
 
-def _last_merged(wdir: str, export_id: str, docx: str) -> datetime | None:
-    merges_dir = os.path.join(wdir, calkit.latex.DOCX_MERGES_DIR)
+def _last_merged(
+    wdir: str, export_id: str, docx: str, source: str
+) -> datetime | None:
+    merges_dir = os.path.join(wdir, calkit.docx_merge.get_records_dir(source))
     if not os.path.isdir(merges_dir):
         return None
     latest: datetime | None = None
@@ -237,7 +239,7 @@ def _plan(
         + sum(1 for c in plan.comments if c.status == "unplaced"),
         media_changed=plan.media_changed,
         warnings=plan.warnings,
-        last_merged=_last_merged(wdir, plan.export_id, path),
+        last_merged=_last_merged(wdir, plan.export_id, path, plan.source),
     )
     return plan, review
 
@@ -336,7 +338,7 @@ def get_project_latex_reviews(
     current_user: CurrentUser,
     source: str | None = None,
 ) -> list[LatexReview]:
-    """Reviewed documents in the project, optionally for one .tex source.
+    """Reviewed documents in the project, optionally for one source file.
 
     Documents that can't be read as Calkit exports, or whose source is
     gone, are left out rather than failing the whole list.
@@ -493,7 +495,9 @@ def post_project_latex_review_merge(
     if decided:
         # A pass that decided nothing leaves no record, so the history is
         # of decisions rather than of page loads
-        record_paths = calkit.docx_merge.write_record(record, wdir=wdir)
+        record_paths = calkit.docx_merge.write_record(
+            record, wdir=wdir, source=plan.source
+        )
         repo.git.add(record_paths + plan.paths)
     if decided and repo.git.diff(["--staged", "--name-only"]):
         applied = sum(1 for c in record.changes if c.status == "applied")

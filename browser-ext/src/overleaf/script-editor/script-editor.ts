@@ -15,12 +15,9 @@ import { Compartment, type Extension } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
 import { EditorView, basicSetup } from "codemirror";
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
-import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
+import { type FileChunk, readFileParts, showFile } from "../../core/file-view";
 import { askLocal } from "../../core/local";
 import { type Provenance } from "../../core/types";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
 interface Draft {
   script_path: string;
@@ -29,12 +26,6 @@ interface Draft {
   text: string;
   /** Started before, and neither saved nor discarded. */
   resumed: boolean;
-}
-
-interface FileChunk {
-  size: number;
-  /** Base64. */
-  data: string;
 }
 
 /** What the page is opened on, from the content script that opens it. */
@@ -58,9 +49,6 @@ export type FromScriptEditor = {
 const RUN_TIMEOUT_MS = 11 * 60 * 1000;
 // How long typing pauses before the draft runs
 const PAUSE_MS = 800;
-
-// The most of a table's rows shown, which is plenty to check it by
-const MAX_TABLE_ROWS = 200;
 const params = new URLSearchParams(window.location.search);
 const parentOrigin = params.get("parent") ?? "";
 if (!/^https:\/\/(www\.)?overleaf\.com$/.test(parentOrigin)) {
@@ -97,7 +85,6 @@ let sentText: string | null = null;
 let running: Promise<void> | null = null;
 let n_runs = 0;
 let pause: ReturnType<typeof setTimeout> | undefined;
-let objectUrl: string | null = null;
 // Saving or discarding, after which nothing's run or offered
 let closing = false;
 
@@ -111,35 +98,6 @@ function tell(type: FromScriptEditor["type"]): void {
     { calkit: "script-editor", type } satisfies FromScriptEditor,
     parentOrigin,
   );
-}
-
-/** A file in the project, read a part at a time. */
-async function readFile(filePath: string): Promise<Uint8Array> {
-  const parts: Uint8Array[] = [];
-  let offset = 0;
-  let size = Infinity;
-  while (offset < size) {
-    const chunk = await askLocal<FileChunk>({
-      type: "project.fileChunk",
-      project,
-      path: filePath,
-      offset,
-    });
-    size = chunk.size;
-    const bytes = Uint8Array.from(atob(chunk.data), (c) => c.charCodeAt(0));
-    if (!bytes.length) {
-      break;
-    }
-    parts.push(bytes);
-    offset += bytes.length;
-  }
-  const all = new Uint8Array(offset);
-  let at = 0;
-  for (const part of parts) {
-    all.set(part, at);
-    at += part.length;
-  }
-  return all;
 }
 
 /** Show the figure or value as the project has it now. */
@@ -162,59 +120,10 @@ async function showResult(): Promise<void> {
     );
     return;
   }
-  const data = await readFile(path);
-  // A table's first rows, as \\cktable lays it out
-  if (/\.(csv|tsv)$/i.test(path)) {
-    const delimiter = /\.tsv$/i.test(path) ? "\t" : ",";
-    const rows = new TextDecoder()
-      .decode(data)
-      .split(/\r?\n/)
-      .filter((row) => row.trim())
-      .slice(0, MAX_TABLE_ROWS + 1)
-      .map((row) =>
-        row.split(delimiter).map((cell) => cell.trim().replace(/^"|"$/g, "")),
-      );
-    const table = document.createElement("table");
-    for (const [i, row] of rows.entries()) {
-      const tr = table.insertRow();
-      for (const cell of row) {
-        tr.append(
-          Object.assign(document.createElement(i ? "td" : "th"), {
-            textContent: cell,
-          }),
-        );
-      }
-    }
-    shown.replaceChildren(table);
-    return;
-  }
-  if (/\.pdf$/i.test(path)) {
-    const doc = await pdfjsLib.getDocument({ data }).promise;
-    const page = await doc.getPage(1);
-    const box = shown.getBoundingClientRect();
-    const unscaled = page.getViewport({ scale: 1 });
-    const scale =
-      Math.min(box.width / unscaled.width, box.height / unscaled.height, 3) *
-      window.devicePixelRatio;
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    await page.render({ canvas, viewport }).promise;
-    shown.replaceChildren(canvas);
-    void doc.loadingTask.destroy();
-    return;
-  }
-  const type = /\.svg$/i.test(path) ? "image/svg+xml" : "";
-  const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
-  const image = document.createElement("img");
-  image.alt = path;
-  image.src = url;
-  shown.replaceChildren(image);
-  if (objectUrl) {
-    URL.revokeObjectURL(objectUrl);
-  }
-  objectUrl = url;
+  const data = await readFileParts((offset) =>
+    askLocal<FileChunk>({ type: "project.fileChunk", project, path, offset }),
+  );
+  await showFile(shown, path, data);
 }
 
 /**

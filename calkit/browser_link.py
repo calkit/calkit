@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, BinaryIO
 
 import calkit
+import calkit.history
 from calkit.core import get_calkit_cmd
 
 HOST_NAME = "io.calkit.native"
@@ -96,6 +97,9 @@ CONCURRENT_REQUEST_TYPES = (
     "ping",
     "projects.find",
     "project.open",
+    "project.versions",
+    "project.version",
+    "project.versionChunk",
     "checkouts.get",
     "overleaf.lookup",
     "overleaf.sessionWanted",
@@ -706,6 +710,28 @@ def get_result(msg: dict) -> Any:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         write_new_script(paths[0], msg.get("path"), msg.get("text"))
         result = {}
+    elif kind in (
+        "project.versions",
+        "project.version",
+        "project.versionChunk",
+    ):
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        path = get_project_path(paths[0], msg.get("path"), "file")
+        if kind == "project.versions":
+            result = get_versions(paths[0], path, msg.get("key"))
+        elif kind == "project.version":
+            result = calkit.history.get_restore_plan(
+                get_values_path(path, msg.get("key")),
+                get_git_rev(msg.get("rev")),
+                wdir=paths[0],
+            )
+        else:
+            result = get_version_chunk(
+                paths[0], path, get_git_rev(msg.get("rev")), msg.get("offset")
+            )
     elif kind == "project.fileChunk":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -1901,6 +1927,94 @@ def get_file_chunk(wdir: str, path: Any, offset: int) -> dict:
     }
 
 
+def get_git_rev(value: Any) -> str:
+    """A commit the extension named, by its hash, so it's never read as an
+    option or a path.
+    """
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[0-9a-f]{7,64}", value
+    ):
+        raise ValueError("A commit is needed")
+    return value
+
+
+def get_values_path(path: str, key: Any) -> str:
+    """The file a value's in: a notebook's are saved beside it."""
+    import calkit.notebooks
+
+    if key is not None and path.lower().endswith(".ipynb"):
+        return calkit.notebooks.get_notebook_values_path(path)
+    return path
+
+
+def get_versions(wdir: str, path: str, key: Any = None) -> list[dict]:
+    """The commits at which a file in a checkout changed, newest first, or
+    with a ``key``, those at which that value in it did, each with its
+    ``value`` then.
+    """
+    import calkit.questions
+
+    if key is not None and not isinstance(key, str):
+        raise ValueError("A key must be a string")
+    versions = calkit.history.get_versions(
+        get_values_path(path, key), wdir=wdir
+    )
+    if key is None:
+        return versions
+    changed: list[dict] = []
+    # Oldest first, so each is compared with the one before it
+    last: Any = None
+    for version in reversed(versions):
+        try:
+            content = calkit.history.read_version(
+                get_values_path(path, key), version["git_rev"], wdir
+            )
+            value = calkit.questions.resolve_key(
+                calkit.questions.parse_evidence_text(
+                    content.decode("utf-8", "replace"), path
+                ),
+                key,
+            )
+            encoded = json.dumps(value, default=str)
+        except Exception:
+            # Not there yet, or not readable then
+            continue
+        if changed and encoded == last:
+            continue
+        last = encoded
+        changed.append(version | {"value": json.loads(encoded)})
+    return changed[::-1]
+
+
+# The version of a file last read in parts, so each part isn't read again
+_version_read: tuple[tuple[str, str, str], bytes] | None = None
+
+
+def get_version_chunk(wdir: str, path: str, rev: str, offset: Any) -> dict:
+    """Part of a file as it was at a commit, as ``get_file_chunk`` gives
+    one as it is now.
+    """
+    import base64
+
+    global _version_read
+    if not isinstance(offset, int) or offset < 0:
+        raise ValueError("An offset must be a whole number")
+    if os.path.splitext(path)[1].lower() not in SHOWN_FILE_EXTS:
+        raise ValueError(f"Can't show {path}")
+    key = (wdir, path, rev)
+    if _version_read is None or _version_read[0] != key:
+        _version_read = (key, calkit.history.read_version(path, rev, wdir))
+    content = _version_read[1]
+    return {
+        "path": path,
+        "size": len(content),
+        "offset": offset,
+        "data": base64.b64encode(
+            content[offset : offset + PDF_CHUNK_BYTES]
+        ).decode("ascii"),
+    }
+
+
 def get_draft_stage(wdir: str, stage: Any) -> dict:
     """A stage whose script can be edited as a draft: the script's path in
     the project, the language it's in, what the stage runs, where, and what
@@ -2642,6 +2756,24 @@ def start_job(msg: dict) -> dict:
                         "save": "It's already saving here",
                     }[job["kind"]]
                 )
+    restore = msg.get("restore")
+    if kind == "run" and restore is not None:
+        # What a component was made from, put back as it was at a commit,
+        # so the run makes it as it was then, saved under a message that
+        # says so
+        if not isinstance(restore, dict):
+            raise ValueError("What to restore needs a path and a commit")
+        restored_path = get_values_path(
+            get_project_path(wdir, restore.get("path"), "file"),
+            restore.get("key"),
+        )
+        rev = get_git_rev(restore.get("rev"))
+        calkit.history.restore(restored_path, rev, wdir=wdir)
+        date = calkit.history.get_git_output(
+            ["show", "-s", "--format=%as", rev], wdir
+        ).decode()
+        if msg.get("sync", True):
+            cmd += ["-m", f"Restore {restored_path} from {date.strip()}"]
     job_id = uuid.uuid4().hex
     repo_info: dict[str, Any] = {"git_rev": None, "branch": None}
     if kind not in ("clone", "create", "install-editor"):

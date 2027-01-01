@@ -587,11 +587,14 @@ export function syncNow(
 
 /**
  * Start the pipeline on this machine, saving and syncing after if chosen,
- * or else on GitHub Actions, which syncs here when it's done.
+ * or else on GitHub Actions, which syncs here when it's done. With
+ * something to restore, what it was made from at a commit is put back
+ * first, so the run makes it as it was then.
  */
 export async function startRun(
   link: OverleafLinkPublic,
   location?: "local" | "github-actions",
+  restore?: { path: string; key?: string; git_rev: string },
 ): Promise<void> {
   const key = linkKey(link);
   starting = { key, busy: true };
@@ -603,6 +606,7 @@ export async function startRun(
       project: link.project_name,
       sync: true,
       location,
+      restore,
     });
     starting = null;
     // Listed as soon as it's recorded, before GitHub lists it

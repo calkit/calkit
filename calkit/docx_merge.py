@@ -725,7 +725,7 @@ def apply(
     accept: set[str] | None = None,
     reject: set[str] | None = None,
     dismiss: set[str] | None = None,
-    write_comments: bool = True,
+    write_comments: bool | set[str] = True,
 ) -> LatexDocxMerge:
     """Write the accepted edits and the comments to the source.
 
@@ -734,7 +734,8 @@ def apply(
     document the lead already went through in Word. Given explicitly, it
     names the edits to write, pending or not, and ``reject`` those to
     decline for good. ``dismiss`` names comment threads to keep out of
-    the source. Everything else is left for another run.
+    the source, and ``write_comments`` those to write, if not all or none.
+    Everything else is left for another run.
     """
     import calkit.git
 
@@ -802,7 +803,12 @@ def apply(
         if c_item.key in dismiss and c_item.status != "dismissed":
             record.status = "dismissed"
             continue
-        if not write_comments or c_item.status not in ("new", "updated"):
+        wanted = (
+            write_comments
+            if isinstance(write_comments, bool)
+            else c_item.key in write_comments
+        )
+        if not wanted or c_item.status not in ("new", "updated"):
             continue
         placed.append(
             (

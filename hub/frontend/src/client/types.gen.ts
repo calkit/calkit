@@ -4401,6 +4401,12 @@ export type LatexReview = {
    * Last Merged
    */
   last_merged?: string | null
+  /**
+   * Warnings
+   *
+   * What couldn't be read from the document.
+   */
+  warnings?: Array<string>
 }
 
 /**
@@ -4426,9 +4432,11 @@ export type LatexReviewMergePost = {
    */
   dismiss?: Array<string>
   /**
-   * Write Comments
+   * Comments
+   *
+   * Comment thread keys to write to the source.
    */
-  write_comments?: boolean
+  comments?: Array<string>
   /**
    * Message
    */
@@ -4517,6 +4525,12 @@ export type LatexReviewPlan = {
    * Last Merged
    */
   last_merged?: string | null
+  /**
+   * Warnings
+   *
+   * What couldn't be read from the document.
+   */
+  warnings?: Array<string>
   /**
    * Edits
    */

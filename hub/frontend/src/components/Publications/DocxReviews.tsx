@@ -7,7 +7,6 @@ import {
   Box,
   Button,
   ButtonGroup,
-  Checkbox,
   Code,
   Flex,
   HStack,
@@ -172,7 +171,6 @@ function ReviewTriage({
   const showToast = useCustomToast()
   const queryClient = useQueryClient()
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
-  const [dismissed, setDismissed] = useState<Record<string, boolean>>({})
   const cardBg = useColorModeValue("gray.50", "whiteAlpha.50")
   const planQuery = useQuery({
     queryKey: ["projects", ownerName, projectName, "latex-reviews", path],
@@ -197,33 +195,37 @@ function ReviewTriage({
   const openComments = (plan?.comments ?? []).filter(
     (c) => c.status === "new" || c.status === "updated",
   )
-  const dismiss = openComments.filter((c) => dismissed[c.key]).map((c) => c.key)
-  const nDecisions = accept.length + reject.length + dismiss.length
-  const commentsToWrite = openComments.length - dismiss.length
+  const comments = openComments
+    .filter((c) => decisions[c.key] === "accept")
+    .map((c) => c.key)
+  const dismiss = openComments
+    .filter((c) => decisions[c.key] === "reject")
+    .map((c) => c.key)
+  const nDecisions =
+    accept.length + reject.length + comments.length + dismiss.length
   const mergeMutation = useMutation({
     mutationFn: () =>
       ProjectsService.postProjectLatexReviewMerge({
         owner_name: ownerName,
         project_name: projectName,
         path,
-        latexReviewMergePost: { accept, reject, dismiss },
+        latexReviewMergePost: { accept, reject, comments, dismiss },
       }).then((r) => r.data),
     onSuccess: (result) => {
       const applied = (result.record.changes ?? []).filter(
         (c) => c.status === "applied",
       ).length
-      const comments =
+      const nComments =
         (result.record.comments_added ?? 0) +
         (result.record.comments_updated ?? 0)
       showToast(
         result.commit ? "Merged" : "Nothing to merge",
         result.commit
-          ? `${applied} edit${applied === 1 ? "" : "s"} applied and ${comments} comment${comments === 1 ? "" : "s"} written to the LaTeX source.`
+          ? `${applied} edit${applied === 1 ? "" : "s"} applied and ${nComments} comment${nComments === 1 ? "" : "s"} written to the LaTeX source.`
           : "No changes were made.",
         "success",
       )
       setDecisions({})
-      setDismissed({})
       queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName, "latex-reviews"],
       })
@@ -234,8 +236,35 @@ function ReviewTriage({
     },
     onError: (err: AxiosError) => handleError(err, showToast),
   })
-  const decideAll = (d: Decision) =>
-    setDecisions(Object.fromEntries(openEdits.map((e) => [e.key, d])))
+  const decideAll = (items: { key: string }[], d: Decision) =>
+    setDecisions((prev) => ({
+      ...prev,
+      ...Object.fromEntries(items.map((i) => [i.key, d])),
+    }))
+  const renderDecision = (key: string, yes: string, no: string) => (
+    <ButtonGroup size="xs" isAttached ml="auto">
+      {(
+        [
+          ["accept", yes, "green"],
+          ["reject", no, "red"],
+        ] as const
+      ).map(([d, label, color]) => (
+        <Button
+          key={d}
+          colorScheme={decisions[key] === d ? color : "gray"}
+          variant={decisions[key] === d ? "solid" : "outline"}
+          onClick={() =>
+            setDecisions((prev) => ({
+              ...prev,
+              [key]: prev[key] === d ? undefined : d,
+            }))
+          }
+        >
+          {label}
+        </Button>
+      ))}
+    </ButtonGroup>
+  )
   const renderEdit = (e: LatexDocxEdit) => {
     const open = e.status === "applicable" || e.status === "pending"
     const status = EDIT_STATUS[e.status] ?? { label: e.status, color: "gray" }
@@ -252,34 +281,7 @@ function ReviewTriage({
               {(e.authors ?? []).join(", ")}
             </Text>
           )}
-          {open && (
-            <ButtonGroup size="xs" isAttached ml="auto">
-              <Button
-                colorScheme={decisions[e.key] === "accept" ? "green" : "gray"}
-                variant={decisions[e.key] === "accept" ? "solid" : "outline"}
-                onClick={() =>
-                  setDecisions((d) => ({
-                    ...d,
-                    [e.key]: d[e.key] === "accept" ? undefined : "accept",
-                  }))
-                }
-              >
-                Accept
-              </Button>
-              <Button
-                colorScheme={decisions[e.key] === "reject" ? "red" : "gray"}
-                variant={decisions[e.key] === "reject" ? "solid" : "outline"}
-                onClick={() =>
-                  setDecisions((d) => ({
-                    ...d,
-                    [e.key]: d[e.key] === "reject" ? undefined : "reject",
-                  }))
-                }
-              >
-                Reject
-              </Button>
-            </ButtonGroup>
-          )}
+          {open && renderDecision(e.key, "Accept", "Reject")}
         </Flex>
         <DiffText sent={e.sent} proposed={e.proposed} />
         {e.reason && (
@@ -318,18 +320,7 @@ function ReviewTriage({
           <Badge colorScheme={status.color}>{status.label}</Badge>
           {c.resolved && <Badge>Resolved</Badge>}
           {open && <FiguresChanged paths={c.figures_changed} />}
-          {open && (
-            <Checkbox
-              size="sm"
-              ml="auto"
-              isChecked={!dismissed[c.key]}
-              onChange={(ev) =>
-                setDismissed((d) => ({ ...d, [c.key]: !ev.target.checked }))
-              }
-            >
-              Write to source
-            </Checkbox>
-          )}
+          {open && renderDecision(c.key, "Add to source", "Dismiss")}
         </Flex>
         {c.highlight && (
           <Text fontSize="xs" color="gray.500" mb={1}>
@@ -392,6 +383,11 @@ function ReviewTriage({
             </Text>
           ) : plan ? (
             <VStack align="stretch" spacing={4}>
+              {(plan.warnings ?? []).map((w) => (
+                <Text key={w} fontSize="sm" color="orange.400">
+                  {w}
+                </Text>
+              ))}
               {(plan.media_changed ?? []).length > 0 && (
                 <Text fontSize="sm" color="orange.400">
                   Figures were changed in Word and can't be merged; edit the
@@ -408,13 +404,13 @@ function ReviewTriage({
                   </Heading>
                   {openEdits.length > 1 && (
                     <ButtonGroup size="xs" variant="ghost" ml="auto">
-                      <Button onClick={() => decideAll("accept")}>
+                      <Button onClick={() => decideAll(openEdits, "accept")}>
                         Accept all
                       </Button>
-                      <Button onClick={() => decideAll("reject")}>
+                      <Button onClick={() => decideAll(openEdits, "reject")}>
                         Reject all
                       </Button>
-                      <Button onClick={() => decideAll(undefined)}>
+                      <Button onClick={() => decideAll(openEdits, undefined)}>
                         Clear
                       </Button>
                     </ButtonGroup>
@@ -431,12 +427,29 @@ function ReviewTriage({
                 )}
               </Box>
               <Box>
-                <Heading size="sm" mb={2}>
-                  Comments{" "}
-                  <Text as="span" fontWeight="normal" color="gray.500">
-                    ({openComments.length} to write)
-                  </Text>
-                </Heading>
+                <Flex align="center" mb={2}>
+                  <Heading size="sm">
+                    Comments{" "}
+                    <Text as="span" fontWeight="normal" color="gray.500">
+                      ({openComments.length} to decide)
+                    </Text>
+                  </Heading>
+                  {openComments.length > 1 && (
+                    <ButtonGroup size="xs" variant="ghost" ml="auto">
+                      <Button onClick={() => decideAll(openComments, "accept")}>
+                        Add all
+                      </Button>
+                      <Button onClick={() => decideAll(openComments, "reject")}>
+                        Dismiss all
+                      </Button>
+                      <Button
+                        onClick={() => decideAll(openComments, undefined)}
+                      >
+                        Clear
+                      </Button>
+                    </ButtonGroup>
+                  )}
+                </Flex>
                 {plan.comments.length === 0 ? (
                   <Text fontSize="sm" color="gray.500">
                     No comments were left.
@@ -448,10 +461,10 @@ function ReviewTriage({
                 )}
               </Box>
               <Text fontSize="xs" color="gray.500">
-                Accepted edits and comments are written to the LaTeX source as a
-                commit. Rejected edits and dismissed comments won't be offered
-                again. Anything left undecided stays open for later, here or
-                with <Code fontSize="xs">calkit latex merge-docx</Code>.
+                Accepted edits and added comments are written to the LaTeX
+                source as a commit. Rejected edits and dismissed comments won't
+                be offered again. Anything left undecided stays open for later,
+                here or with <Code fontSize="xs">calkit latex merge-docx</Code>.
               </Text>
             </VStack>
           ) : null}
@@ -462,13 +475,13 @@ function ReviewTriage({
           </Button>
           <Button
             variant="primary"
-            isDisabled={!plan || (nDecisions === 0 && commentsToWrite === 0)}
+            isDisabled={!plan || nDecisions === 0}
             isLoading={mergeMutation.isPending}
             onClick={() => mergeMutation.mutate()}
           >
             Merge
-            {nDecisions + commentsToWrite > 0 &&
-              ` ${nDecisions + commentsToWrite} item${nDecisions + commentsToWrite === 1 ? "" : "s"}`}
+            {nDecisions > 0 &&
+              ` ${nDecisions} item${nDecisions === 1 ? "" : "s"}`}
           </Button>
         </ModalFooter>
       </ModalContent>

@@ -7321,6 +7321,15 @@ export const LatexReviewSchema = {
       ],
       title: "Last Merged",
     },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+      description: "What couldn't be read from the document.",
+      default: [],
+    },
   },
   type: "object",
   required: [
@@ -7369,10 +7378,14 @@ export const LatexReviewMergePostSchema = {
       description: "Comment thread keys to keep out.",
       default: [],
     },
-    write_comments: {
-      type: "boolean",
-      title: "Write Comments",
-      default: true,
+    comments: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Comments",
+      description: "Comment thread keys to write to the source.",
+      default: [],
     },
     message: {
       anyOf: [
@@ -7507,6 +7520,15 @@ export const LatexReviewPlanSchema = {
         },
       ],
       title: "Last Merged",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+      description: "What couldn't be read from the document.",
+      default: [],
     },
     edits: {
       items: {

@@ -152,8 +152,8 @@ The hub then shows everything the reviewer did, one item at a time:
 each changed paragraph as a word-level diff, and each comment thread.
 Tracked changes the reviewer left pending can be accepted or rejected
 right there, without opening Word,
-and comments can be written to the source or dismissed.
-**Merge** writes the decisions to the LaTeX source in one commit.
+and comments can be added to the source or dismissed.
+**Merge** writes those decisions to the LaTeX source in one commit.
 Rejected edits and dismissed comments are remembered, so they aren't
 offered again, and anything left undecided stays open for a later pass.
 

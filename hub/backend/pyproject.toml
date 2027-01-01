@@ -57,6 +57,8 @@ dependencies = [
   "pypdfium2>=4.30.0",
   # Hugging Face storage for project DVC objects; buckets need 1.5+
   "huggingface-hub>=1.5.0",
+  # Reads equations edited in Word back as LaTeX when merging a review
+  "pypandoc-binary>=1.13",
 ]
 
 [dependency-groups]

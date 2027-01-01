@@ -15,6 +15,8 @@ from unittest.mock import patch
 import git
 from fastapi.testclient import TestClient
 
+import calkit.docx
+
 URL = "/projects/o/p/latex-reviews"
 FIXTURES = Path(__file__).parents[7] / "test" / "docx"
 
@@ -134,6 +136,7 @@ def test_review_round_trip(
             json={
                 "accept": [main_edit["key"]],
                 "reject": [methods_edit["key"]],
+                "comments": [c["key"] for c in plan["comments"]],
             },
             headers=normal_user_token_headers,
         )
@@ -207,6 +210,71 @@ def test_review_round_trip(
             # Looked up as the person asking, by the pointer's hash
             assert find_out_object.call_args.args[1]["md5"] == md5
             assert find_out_object.call_args.kwargs["current_user"].id
+
+
+def test_merge_one_item_at_a_time(
+    client: TestClient, normal_user_token_headers: dict[str, str], tmp_path
+) -> None:
+    repo, _ = _make_repo(tmp_path)
+    wdir = Path(repo.working_dir)
+    # A returned document with an equation edited too, which needs Pandoc
+    doc = calkit.docx.Document(str(FIXTURES / "libreoffice-returned.docx"))
+    original = doc.read_original()
+    assert original is not None
+    ((math, _),) = doc.equations(list(original.equations)).values()
+    assert math is not None
+    t = next(
+        t
+        for t in math.iter(calkit.docx._tag(calkit.docx.M, "t"))
+        if (t.text or "").strip() == "8"
+    )
+    t.text = "9"
+    doc.save(str(tmp_path / "returned.docx"))
+    p1, p2, p3, p4 = _patches(repo, {})
+    with p1, p2, p3, p4:
+        resp = client.post(
+            URL,
+            files={
+                "file": (
+                    "returned.docx",
+                    (tmp_path / "returned.docx").read_bytes(),
+                    "application/octet-stream",
+                )
+            },
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        plan = resp.json()
+        assert plan["warnings"] == []
+        (equation,) = [e for e in plan["edits"] if e["kind"] == "equation"]
+        assert equation["status"] == "applicable"
+        n_edits, n_comments = plan["open_edits"], plan["open_comments"]
+        assert n_edits > 1 and n_comments > 0
+        # Each merge writes only what it names, and leaves the rest open
+        main = (wdir / "paper/main.tex").read_text()
+        resp = client.post(
+            f"{URL}/{plan['path']}/merge",
+            json={"accept": [equation["key"]]},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["review"]["open_edits"] == n_edits - 1
+        assert resp.json()["review"]["open_comments"] == n_comments
+        assert (wdir / "paper/main.tex").read_text() == main
+        assert "{9 (1 + k x/D)^2}" in (wdir / "paper/methods.tex").read_text()
+        comment = next(c for c in plan["comments"] if c["status"] == "new")
+        resp = client.post(
+            f"{URL}/{plan['path']}/merge",
+            json={"comments": [comment["key"]]},
+            headers=normal_user_token_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["review"]["open_edits"] == n_edits - 1
+        assert resp.json()["review"]["open_comments"] == n_comments - 1
+        assert (
+            comment["entries"][0]["text"]
+            in (wdir / comment["path"]).read_text()
+        )
 
 
 def test_review_paths_are_checked(

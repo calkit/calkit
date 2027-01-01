@@ -73,6 +73,9 @@ class LatexReview(BaseModel):
     unplaced: int
     media_changed: list[str] = []
     last_merged: datetime | None = None
+    warnings: list[str] = Field(
+        default=[], description="What couldn't be read from the document."
+    )
 
 
 class LatexReviewPlan(LatexReview):
@@ -88,7 +91,9 @@ class LatexReviewMergePost(BaseModel):
     dismiss: list[str] = Field(
         default=[], description="Comment thread keys to keep out."
     )
-    write_comments: bool = True
+    comments: list[str] = Field(
+        default=[], description="Comment thread keys to write to the source."
+    )
     message: str | None = None
 
 
@@ -231,6 +236,7 @@ def _plan(
         unplaced=sum(1 for e in plan.edits if e.status == "unplaced")
         + sum(1 for c in plan.comments if c.status == "unplaced"),
         media_changed=plan.media_changed,
+        warnings=plan.warnings,
         last_merged=_last_merged(wdir, plan.export_id, path),
     )
     return plan, review
@@ -456,7 +462,8 @@ def post_project_latex_review_merge(
     storage = _materialize(project, wdir, path, current_user)
     plan, _ = _plan(project, wdir, path, storage)
     known = {e.key for e in plan.edits} | {c.key for c in plan.comments}
-    unknown = (set(req.accept) | set(req.reject) | set(req.dismiss)) - known
+    named = {*req.accept, *req.reject, *req.comments, *req.dismiss}
+    unknown = named - known
     if unknown:
         raise HTTPException(
             422, "Unknown items: " + ", ".join(sorted(unknown))
@@ -466,7 +473,7 @@ def post_project_latex_review_merge(
         accept=set(req.accept),
         reject=set(req.reject),
         dismiss=set(req.dismiss),
-        write_comments=req.write_comments,
+        write_comments=set(req.comments),
     )
     # Only what this pass changed counts: source that was written, or a
     # new rejection or dismissal. Items decided earlier keep their status

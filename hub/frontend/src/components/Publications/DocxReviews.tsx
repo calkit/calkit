@@ -33,10 +33,10 @@ import { FaUpload } from "react-icons/fa"
 import { FiFileText } from "react-icons/fi"
 
 import {
+  type DocxReview,
+  type DocxReviewPlan,
   type LatexDocxComment,
   type LatexDocxEdit,
-  type LatexReview,
-  type LatexReviewPlan,
   ProjectsService,
 } from "../../client"
 import useCustomToast from "../../hooks/useCustomToast"
@@ -173,16 +173,16 @@ function ReviewTriage({
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
   const cardBg = useColorModeValue("gray.50", "whiteAlpha.50")
   const planQuery = useQuery({
-    queryKey: ["projects", ownerName, projectName, "latex-reviews", path],
+    queryKey: ["projects", ownerName, projectName, "docx-reviews", path],
     queryFn: () =>
-      ProjectsService.getProjectLatexReview({
+      ProjectsService.getProjectDocxReview({
         owner_name: ownerName,
         project_name: projectName,
         path,
       }).then((r) => r.data),
     enabled: isOpen,
   })
-  const plan: LatexReviewPlan | undefined = planQuery.data
+  const plan: DocxReviewPlan | undefined = planQuery.data
   const openEdits = (plan?.edits ?? []).filter(
     (e) => e.status === "applicable" || e.status === "pending",
   )
@@ -205,11 +205,11 @@ function ReviewTriage({
     accept.length + reject.length + comments.length + dismiss.length
   const mergeMutation = useMutation({
     mutationFn: () =>
-      ProjectsService.postProjectLatexReviewMerge({
+      ProjectsService.postProjectDocxReviewMerge({
         owner_name: ownerName,
         project_name: projectName,
         path,
-        latexReviewMergePost: { accept, reject, comments, dismiss },
+        docxReviewMergePost: { accept, reject, comments, dismiss },
       }).then((r) => r.data),
     onSuccess: (result) => {
       const applied = (result.record.changes ?? []).filter(
@@ -227,7 +227,7 @@ function ReviewTriage({
       )
       setDecisions({})
       queryClient.invalidateQueries({
-        queryKey: ["projects", ownerName, projectName, "latex-reviews"],
+        queryKey: ["projects", ownerName, projectName, "docx-reviews"],
       })
       queryClient.invalidateQueries({
         queryKey: ["projects", ownerName, projectName, "publications"],
@@ -501,9 +501,9 @@ export default function DocxReviews({
   const triage = useDisclosure()
   const [selected, setSelected] = useState<string | null>(null)
   const reviewsQuery = useQuery({
-    queryKey: ["projects", ownerName, projectName, "latex-reviews", { source }],
+    queryKey: ["projects", ownerName, projectName, "docx-reviews", { source }],
     queryFn: () =>
-      ProjectsService.getProjectLatexReviews({
+      ProjectsService.getProjectDocxReviews({
         owner_name: ownerName,
         project_name: projectName,
         source,
@@ -512,10 +512,10 @@ export default function DocxReviews({
   })
   const uploadMutation = useMutation({
     mutationFn: (file: File) =>
-      ProjectsService.postProjectLatexReview({
+      ProjectsService.postProjectDocxReview({
         owner_name: ownerName,
         project_name: projectName,
-        bodyProjectsPostProjectLatexReview: { file },
+        bodyProjectsPostProjectDocxReview: { file },
       }).then((r) => r.data),
     onSuccess: (plan) => {
       showToast(
@@ -524,7 +524,7 @@ export default function DocxReviews({
         "success",
       )
       queryClient.invalidateQueries({
-        queryKey: ["projects", ownerName, projectName, "latex-reviews"],
+        queryKey: ["projects", ownerName, projectName, "docx-reviews"],
       })
       setSelected(plan.path)
       triage.onOpen()
@@ -532,7 +532,7 @@ export default function DocxReviews({
     onError: (err: AxiosError) => handleError(err, showToast),
   })
   if (!userHasWriteAccess) return null
-  const reviews: LatexReview[] = reviewsQuery.data ?? []
+  const reviews: DocxReview[] = reviewsQuery.data ?? []
   return (
     <Box>
       <Flex align="center" mb={1}>

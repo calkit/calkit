@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import calkit.docx
 
-URL = "/projects/o/p/latex-reviews"
+URL = "/projects/o/p/docx-reviews"
 FIXTURES = Path(__file__).parents[7] / "test" / "docx"
 
 
@@ -43,7 +43,7 @@ def _patches(repo: git.Repo, stored: dict[str, bytes]):
     fake_project = SimpleNamespace(
         owner_account_name="o", name="p", updated=None
     )
-    mod = "app.api.routes.projects.reviews"
+    mod = "app.api.routes.projects.docx"
     return (
         patch(f"{mod}.app.projects.get_project", return_value=fake_project),
         patch(f"{mod}.get_repo", return_value=repo),
@@ -194,7 +194,7 @@ def test_review_round_trip(
         os.remove(wdir / "reviews/PI-comments.docx")
         md5 = next(iter(stored))
         with patch(
-            "app.api.routes.projects.reviews.app.projects.find_out_object",
+            "app.api.routes.projects.docx.app.projects.find_out_object",
             return_value=(
                 SimpleNamespace(fs=SimpleNamespace(open=open)),
                 str(tmp_path / "blob"),

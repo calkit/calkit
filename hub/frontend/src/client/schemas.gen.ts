@@ -1091,6 +1091,41 @@ export const Body_projects_post_project_dataset_uploadSchema = {
   title: "Body_projects-post_project_dataset_upload",
 } as const
 
+export const Body_projects_post_project_docx_reviewSchema = {
+  properties: {
+    file: {
+      type: "string",
+      format: "binary",
+      title: "File",
+    },
+    path: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Path",
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+  },
+  type: "object",
+  required: ["file"],
+  title: "Body_projects-post_project_docx_review",
+} as const
+
 export const Body_projects_post_project_figureSchema = {
   properties: {
     path: {
@@ -1178,41 +1213,6 @@ export const Body_projects_post_project_google_file_figureSchema = {
   type: "object",
   required: ["file"],
   title: "Body_projects-post_project_google_file_figure",
-} as const
-
-export const Body_projects_post_project_latex_reviewSchema = {
-  properties: {
-    file: {
-      type: "string",
-      format: "binary",
-      title: "File",
-    },
-    path: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Path",
-    },
-    message: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Message",
-    },
-  },
-  type: "object",
-  required: ["file"],
-  title: "Body_projects-post_project_latex_review",
 } as const
 
 export const Body_projects_post_project_overleaf_publicationSchema = {
@@ -3463,6 +3463,341 @@ export const DocumentPostSchema = {
   type: "object",
   required: ["path", "title"],
   title: "DocumentPost",
+} as const
+
+export const DocxReviewSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    export_id: {
+      type: "string",
+      title: "Export Id",
+    },
+    source: {
+      type: "string",
+      title: "Source",
+      description: "Main .tex file it was exported from.",
+    },
+    rev: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rev",
+      description: "Commit it was exported at.",
+    },
+    dirty: {
+      type: "boolean",
+      title: "Dirty",
+      description: "Whether the source had uncommitted edits.",
+      default: false,
+    },
+    size: {
+      type: "integer",
+      title: "Size",
+    },
+    storage: {
+      type: "string",
+      title: "Storage",
+      description: "'git' or 'dvc'.",
+    },
+    last_modified_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Modified By",
+    },
+    authors: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Authors",
+    },
+    open_edits: {
+      type: "integer",
+      title: "Open Edits",
+    },
+    open_comments: {
+      type: "integer",
+      title: "Open Comments",
+    },
+    unplaced: {
+      type: "integer",
+      title: "Unplaced",
+    },
+    media_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Media Changed",
+      default: [],
+    },
+    last_merged: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Merged",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+      description: "What couldn't be read from the document.",
+      default: [],
+    },
+  },
+  type: "object",
+  required: [
+    "path",
+    "export_id",
+    "source",
+    "rev",
+    "size",
+    "storage",
+    "last_modified_by",
+    "authors",
+    "open_edits",
+    "open_comments",
+    "unplaced",
+  ],
+  title: "DocxReview",
+  description: "A reviewed Word document in the project, and where it stands.",
+} as const
+
+export const DocxReviewMergePostSchema = {
+  properties: {
+    accept: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Accept",
+      description: "Edit keys to apply.",
+      default: [],
+    },
+    reject: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Reject",
+      description: "Edit keys to decline for good.",
+      default: [],
+    },
+    dismiss: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Dismiss",
+      description: "Comment thread keys to keep out.",
+      default: [],
+    },
+    comments: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Comments",
+      description: "Comment thread keys to write to the source.",
+      default: [],
+    },
+    message: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Message",
+    },
+  },
+  type: "object",
+  title: "DocxReviewMergePost",
+} as const
+
+export const DocxReviewMergeResultSchema = {
+  properties: {
+    record: {
+      $ref: "#/components/schemas/LatexDocxMerge",
+    },
+    commit: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Commit",
+      description: "The commit made, or None when nothing changed.",
+    },
+    review: {
+      $ref: "#/components/schemas/DocxReview",
+    },
+  },
+  type: "object",
+  required: ["record", "commit", "review"],
+  title: "DocxReviewMergeResult",
+} as const
+
+export const DocxReviewPlanSchema = {
+  properties: {
+    path: {
+      type: "string",
+      title: "Path",
+    },
+    export_id: {
+      type: "string",
+      title: "Export Id",
+    },
+    source: {
+      type: "string",
+      title: "Source",
+      description: "Main .tex file it was exported from.",
+    },
+    rev: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Rev",
+      description: "Commit it was exported at.",
+    },
+    dirty: {
+      type: "boolean",
+      title: "Dirty",
+      description: "Whether the source had uncommitted edits.",
+      default: false,
+    },
+    size: {
+      type: "integer",
+      title: "Size",
+    },
+    storage: {
+      type: "string",
+      title: "Storage",
+      description: "'git' or 'dvc'.",
+    },
+    last_modified_by: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Modified By",
+    },
+    authors: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Authors",
+    },
+    open_edits: {
+      type: "integer",
+      title: "Open Edits",
+    },
+    open_comments: {
+      type: "integer",
+      title: "Open Comments",
+    },
+    unplaced: {
+      type: "integer",
+      title: "Unplaced",
+    },
+    media_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Media Changed",
+      default: [],
+    },
+    last_merged: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Merged",
+    },
+    warnings: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Warnings",
+      description: "What couldn't be read from the document.",
+      default: [],
+    },
+    edits: {
+      items: {
+        $ref: "#/components/schemas/LatexDocxEdit",
+      },
+      type: "array",
+      title: "Edits",
+    },
+    comments: {
+      items: {
+        $ref: "#/components/schemas/LatexDocxComment",
+      },
+      type: "array",
+      title: "Comments",
+    },
+  },
+  type: "object",
+  required: [
+    "path",
+    "export_id",
+    "source",
+    "rev",
+    "size",
+    "storage",
+    "last_modified_by",
+    "authors",
+    "open_edits",
+    "open_comments",
+    "unplaced",
+    "edits",
+    "comments",
+  ],
+  title: "DocxReviewPlan",
 } as const
 
 export const DvcForeachStageSchema = {
@@ -7227,341 +7562,6 @@ export const LatexDocxMergeCommentSchema = {
   type: "object",
   required: ["key", "path", "lineno", "status"],
   title: "LatexDocxMergeComment",
-} as const
-
-export const LatexReviewSchema = {
-  properties: {
-    path: {
-      type: "string",
-      title: "Path",
-    },
-    export_id: {
-      type: "string",
-      title: "Export Id",
-    },
-    source: {
-      type: "string",
-      title: "Source",
-      description: "Main .tex file it was exported from.",
-    },
-    rev: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Rev",
-      description: "Commit it was exported at.",
-    },
-    dirty: {
-      type: "boolean",
-      title: "Dirty",
-      description: "Whether the source had uncommitted edits.",
-      default: false,
-    },
-    size: {
-      type: "integer",
-      title: "Size",
-    },
-    storage: {
-      type: "string",
-      title: "Storage",
-      description: "'git' or 'dvc'.",
-    },
-    last_modified_by: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last Modified By",
-    },
-    authors: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Authors",
-    },
-    open_edits: {
-      type: "integer",
-      title: "Open Edits",
-    },
-    open_comments: {
-      type: "integer",
-      title: "Open Comments",
-    },
-    unplaced: {
-      type: "integer",
-      title: "Unplaced",
-    },
-    media_changed: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Media Changed",
-      default: [],
-    },
-    last_merged: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last Merged",
-    },
-    warnings: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Warnings",
-      description: "What couldn't be read from the document.",
-      default: [],
-    },
-  },
-  type: "object",
-  required: [
-    "path",
-    "export_id",
-    "source",
-    "rev",
-    "size",
-    "storage",
-    "last_modified_by",
-    "authors",
-    "open_edits",
-    "open_comments",
-    "unplaced",
-  ],
-  title: "LatexReview",
-  description: "A reviewed Word document in the project, and where it stands.",
-} as const
-
-export const LatexReviewMergePostSchema = {
-  properties: {
-    accept: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Accept",
-      description: "Edit keys to apply.",
-      default: [],
-    },
-    reject: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Reject",
-      description: "Edit keys to decline for good.",
-      default: [],
-    },
-    dismiss: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Dismiss",
-      description: "Comment thread keys to keep out.",
-      default: [],
-    },
-    comments: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Comments",
-      description: "Comment thread keys to write to the source.",
-      default: [],
-    },
-    message: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Message",
-    },
-  },
-  type: "object",
-  title: "LatexReviewMergePost",
-} as const
-
-export const LatexReviewMergeResultSchema = {
-  properties: {
-    record: {
-      $ref: "#/components/schemas/LatexDocxMerge",
-    },
-    commit: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Commit",
-      description: "The commit made, or None when nothing changed.",
-    },
-    review: {
-      $ref: "#/components/schemas/LatexReview",
-    },
-  },
-  type: "object",
-  required: ["record", "commit", "review"],
-  title: "LatexReviewMergeResult",
-} as const
-
-export const LatexReviewPlanSchema = {
-  properties: {
-    path: {
-      type: "string",
-      title: "Path",
-    },
-    export_id: {
-      type: "string",
-      title: "Export Id",
-    },
-    source: {
-      type: "string",
-      title: "Source",
-      description: "Main .tex file it was exported from.",
-    },
-    rev: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Rev",
-      description: "Commit it was exported at.",
-    },
-    dirty: {
-      type: "boolean",
-      title: "Dirty",
-      description: "Whether the source had uncommitted edits.",
-      default: false,
-    },
-    size: {
-      type: "integer",
-      title: "Size",
-    },
-    storage: {
-      type: "string",
-      title: "Storage",
-      description: "'git' or 'dvc'.",
-    },
-    last_modified_by: {
-      anyOf: [
-        {
-          type: "string",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last Modified By",
-    },
-    authors: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Authors",
-    },
-    open_edits: {
-      type: "integer",
-      title: "Open Edits",
-    },
-    open_comments: {
-      type: "integer",
-      title: "Open Comments",
-    },
-    unplaced: {
-      type: "integer",
-      title: "Unplaced",
-    },
-    media_changed: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Media Changed",
-      default: [],
-    },
-    last_merged: {
-      anyOf: [
-        {
-          type: "string",
-          format: "date-time",
-        },
-        {
-          type: "null",
-        },
-      ],
-      title: "Last Merged",
-    },
-    warnings: {
-      items: {
-        type: "string",
-      },
-      type: "array",
-      title: "Warnings",
-      description: "What couldn't be read from the document.",
-      default: [],
-    },
-    edits: {
-      items: {
-        $ref: "#/components/schemas/LatexDocxEdit",
-      },
-      type: "array",
-      title: "Edits",
-    },
-    comments: {
-      items: {
-        $ref: "#/components/schemas/LatexDocxComment",
-      },
-      type: "array",
-      title: "Comments",
-    },
-  },
-  type: "object",
-  required: [
-    "path",
-    "export_id",
-    "source",
-    "rev",
-    "size",
-    "storage",
-    "last_modified_by",
-    "authors",
-    "open_edits",
-    "open_comments",
-    "unplaced",
-    "edits",
-    "comments",
-  ],
-  title: "LatexReviewPlan",
 } as const
 
 export const LogoutRequestSchema = {

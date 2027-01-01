@@ -10,12 +10,12 @@ import pytest
 
 import calkit.cli.latex
 import calkit.docx
-import calkit.docx_merge
+import calkit.docx.merge
 import calkit.latex
 import calkit.presentations
 from calkit.models.docx import LatexDocxMerge
 
-FIXTURES = Path(__file__).parent.parent.parent / "test" / "docx"
+FIXTURES = Path(__file__).parent.parent.parent.parent / "test" / "docx"
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_plan_and_decide(project: Path) -> None:
-    plan = calkit.docx_merge.plan("reviews/returned.docx")
+    plan = calkit.docx.merge.plan("reviews/returned.docx")
     assert plan.source == "paper/main.tex"
     assert set(plan.paths) == {"paper/main.tex", "paper/methods.tex"}
     # Both of the reviewer's edits are still tracked, so nothing applies
@@ -49,18 +49,18 @@ def test_plan_and_decide(project: Path) -> None:
     assert statuses["A. Reviewer"] == "new"
     assert statuses["T. Author"] == "unchanged"
     # Apply as the CLI would: pending edits wait, comments land
-    record = calkit.docx_merge.apply(plan)
+    record = calkit.docx.merge.apply(plan)
     assert [c.status for c in record.changes] == ["pending", "pending"]
     assert record.comments_added == 1
     assert "as shown by" not in Path("paper/main.tex").read_text()
     assert "%   A. Reviewer" in Path("paper/main.tex").read_text()
     # Now decide: take one, decline the other, and keep the comment out
-    plan = calkit.docx_merge.plan("reviews/returned.docx")
+    plan = calkit.docx.merge.plan("reviews/returned.docx")
     reviewer = next(
         c for c in plan.comments if c.entries[0].author == "A. Reviewer"
     )
     assert reviewer.status == "unchanged"
-    record = calkit.docx_merge.apply(
+    record = calkit.docx.merge.apply(
         plan, accept={main_edit.key}, reject={methods_edit.key}
     )
     by_key = {c.key: c.status for c in record.changes}
@@ -69,58 +69,58 @@ def test_plan_and_decide(project: Path) -> None:
         "as shown by \\citet{smith2020}" in Path("paper/main.tex").read_text()
     )
     assert "sampling frequency" in Path("paper/methods.tex").read_text()
-    (path,) = calkit.docx_merge.write_record(record)
+    (path,) = calkit.docx.merge.write_record(record)
     assert LatexDocxMerge.model_validate_json(Path(path).read_text())
     # The decisions stick on the next pass
-    plan = calkit.docx_merge.plan("reviews/returned.docx")
+    plan = calkit.docx.merge.plan("reviews/returned.docx")
     by_key = {e.key: e.status for e in plan.edits}
     assert by_key == {
         main_edit.key: "already-applied",
         methods_edit.key: "rejected",
     }
-    record = calkit.docx_merge.apply(plan, accept=set())
+    record = calkit.docx.merge.apply(plan, accept=set())
     assert {c.status for c in record.changes} == {
         "already-applied",
         "rejected",
     }
     # Dismissing a comment removes nothing but is remembered too
-    plan = calkit.docx_merge.plan("reviews/returned.docx")
-    record = calkit.docx_merge.apply(
+    plan = calkit.docx.merge.plan("reviews/returned.docx")
+    record = calkit.docx.merge.apply(
         plan, accept=set(), dismiss={reviewer.key}
     )
     assert next(
         c for c in record.comments if c.key == reviewer.key
     ).status == ("dismissed")
-    calkit.docx_merge.write_record(record)
-    plan = calkit.docx_merge.plan("reviews/returned.docx")
+    calkit.docx.merge.write_record(record)
+    plan = calkit.docx.merge.plan("reviews/returned.docx")
     assert (
         next(c for c in plan.comments if c.key == reviewer.key).status
         == "dismissed"
     )
-    assert "Applied 0 edits" in calkit.docx_merge.summary(record)
+    assert "Applied 0 edits" in calkit.docx.merge.summary(record)
 
 
 def test_plan_rejects_foreign_documents(project: Path) -> None:
     shutil.copy(FIXTURES / "word-import.docx", "reviews/foreign.docx")
-    with pytest.raises(calkit.docx_merge.NotAnExportError):
-        calkit.docx_merge.plan("reviews/foreign.docx")
+    with pytest.raises(calkit.docx.merge.NotAnExportError):
+        calkit.docx.merge.plan("reviews/foreign.docx")
 
 
 def test_plan_from_outside_the_project(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project.parent)
-    plan = calkit.docx_merge.plan("reviews/returned.docx", wdir=str(project))
+    plan = calkit.docx.merge.plan("reviews/returned.docx", wdir=str(project))
     assert plan.wdir == str(project)
     assert set(plan.paths) == {"paper/main.tex", "paper/methods.tex"}
     keys = [e.key for e in plan.edits]
-    record = calkit.docx_merge.apply(plan, accept=set(keys))
+    record = calkit.docx.merge.apply(plan, accept=set(keys))
     assert [c.status for c in record.changes] == ["applied", "applied"]
     assert "as shown by" in (project / "paper/main.tex").read_text()
-    (rel,) = calkit.docx_merge.write_record(record, wdir=str(project))
+    (rel,) = calkit.docx.merge.write_record(record, wdir=str(project))
     assert not os.path.isabs(rel) and (project / rel).is_file()
     assert not os.path.exists(project.parent / rel)
-    plan = calkit.docx_merge.plan("reviews/returned.docx", wdir=str(project))
+    plan = calkit.docx.merge.plan("reviews/returned.docx", wdir=str(project))
     assert {e.status for e in plan.edits} == {"already-applied"}
 
 
@@ -128,7 +128,7 @@ def test_plan_figures_changed(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def get_changed(status: str = "new") -> dict[str, list[str]]:
-        plan = calkit.docx_merge.plan("reviews/figures.docx")
+        plan = calkit.docx.merge.plan("reviews/figures.docx")
         return {
             c.entries[0].text: c.figures_changed
             for c in plan.comments
@@ -163,7 +163,7 @@ def test_plan_figures_changed(
     # An export from before figures were recorded can't say, though one on
     # the picture is still on its caption, not the prose before it
     assert not any(get_changed().values())
-    plan = calkit.docx_merge.plan("reviews/figures.docx")
+    plan = calkit.docx.merge.plan("reviews/figures.docx")
     by_text = {c.entries[0].text: c for c in plan.comments}
     assert by_text["picture"].path == "paper/main.tex"
     assert by_text["picture"].lineno == by_text["caption"].lineno
@@ -182,7 +182,7 @@ def test_plan_figures_changed(
     doc.save("reviews/figures.docx")
     reread = doc.read_original()
     assert reread == sent
-    assert calkit.docx_merge.plan("reviews/figures.docx").dirty
+    assert calkit.docx.merge.plan("reviews/figures.docx").dirty
     # Said in full, since the document leaves the project
     xml = doc.parts["customXml/item1.xml"].decode()
     assert f"{wake.uri}/{fig}?kind=figure" in xml

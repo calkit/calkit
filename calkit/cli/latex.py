@@ -4319,13 +4319,13 @@ def merge_docx(
     comment blocks above the paragraph; threads resolved in Word are
     marked resolved.
     """
-    import calkit.docx_merge
+    import calkit.docx.merge
     from calkit.cli.core import warn
     from calkit.models.docx import LatexDocxComment, LatexDocxEdit
 
     try:
-        plan = calkit.docx_merge.plan(docx_path)
-    except (calkit.docx_merge.NotAnExportError, FileNotFoundError) as e:
+        plan = calkit.docx.merge.plan(docx_path)
+    except (calkit.docx.merge.NotAnExportError, FileNotFoundError) as e:
         raise_error(str(e))
     if plan.media_changed:
         warn(
@@ -4362,7 +4362,7 @@ def merge_docx(
                 f"{kind} at {item.path}:{item.lineno} is about a figure "
                 f"changed since export: {', '.join(item.figures_changed)}"
             )
-    record = calkit.docx_merge.apply(plan, write_comments=not no_comments)
+    record = calkit.docx.merge.apply(plan, write_comments=not no_comments)
     kinds = {e.key: e.kind for e in plan.edits}
     names = {"math": "inline math edit", "equation": "equation edit"}
     for change in record.changes:
@@ -4374,8 +4374,8 @@ def merge_docx(
     dirs = [calkit.latex.LOCAL_DOCX_MERGES_DIR]
     if log:
         dirs.append(calkit.latex.DOCX_MERGES_DIR)
-    calkit.docx_merge.write_record(record, dirs=dirs)
-    typer.echo(calkit.docx_merge.summary(record))
+    calkit.docx.merge.write_record(record, dirs=dirs)
+    typer.echo(calkit.docx.merge.summary(record))
 
 
 comments_app = typer.Typer(no_args_is_help=True)

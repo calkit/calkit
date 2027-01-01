@@ -29,7 +29,7 @@ from sqlmodel import Session
 
 import app.projects
 import calkit.docx
-import calkit.docx_merge
+import calkit.docx.merge
 import calkit.latex
 from app.api.deps import CurrentUser, SessionDep
 from app.dvc import run_dvc_command
@@ -52,7 +52,7 @@ REVIEWS_DIR = "reviews"
 MAX_REVIEW_BYTES = 50_000_000
 
 
-class LatexReview(BaseModel):
+class DocxReview(BaseModel):
     """A reviewed Word document in the project, and where it stands."""
 
     path: str
@@ -78,12 +78,12 @@ class LatexReview(BaseModel):
     )
 
 
-class LatexReviewPlan(LatexReview):
+class DocxReviewPlan(DocxReview):
     edits: list[LatexDocxEdit]
     comments: list[LatexDocxComment]
 
 
-class LatexReviewMergePost(BaseModel):
+class DocxReviewMergePost(BaseModel):
     accept: list[str] = Field(default=[], description="Edit keys to apply.")
     reject: list[str] = Field(
         default=[], description="Edit keys to decline for good."
@@ -97,12 +97,12 @@ class LatexReviewMergePost(BaseModel):
     message: str | None = None
 
 
-class LatexReviewMergeResult(BaseModel):
+class DocxReviewMergeResult(BaseModel):
     record: LatexDocxMerge
     commit: str | None = Field(
         description="The commit made, or None when nothing changed."
     )
-    review: LatexReview
+    review: DocxReview
 
 
 def _safe_review_path(path: str) -> str:
@@ -211,13 +211,13 @@ def _last_merged(wdir: str, export_id: str, docx: str) -> datetime | None:
 
 def _plan(
     project: Project, wdir: str, path: str, storage: str
-) -> tuple[calkit.docx_merge.MergePlan, LatexReview]:
+) -> tuple[calkit.docx.merge.MergePlan, DocxReview]:
     """Read the document against the source as it is at HEAD."""
     try:
-        plan = calkit.docx_merge.plan(path, wdir=wdir)
-    except (calkit.docx_merge.NotAnExportError, FileNotFoundError) as e:
+        plan = calkit.docx.merge.plan(path, wdir=wdir)
+    except (calkit.docx.merge.NotAnExportError, FileNotFoundError) as e:
         raise HTTPException(422, str(e))
-    review = LatexReview(
+    review = DocxReview(
         path=path,
         export_id=plan.export_id,
         source=plan.source,
@@ -328,14 +328,14 @@ def commit_staged(
     return repo.head.commit.hexsha
 
 
-@router.get("/projects/{owner_name}/{project_name}/latex-reviews")
-def get_project_latex_reviews(
+@router.get("/projects/{owner_name}/{project_name}/docx-reviews")
+def get_project_docx_reviews(
     owner_name: str,
     project_name: str,
     session: SessionDep,
     current_user: CurrentUser,
     source: str | None = None,
-) -> list[LatexReview]:
+) -> list[DocxReview]:
     """Reviewed documents in the project, optionally for one .tex source.
 
     Documents that can't be read as Calkit exports, or whose source is
@@ -352,7 +352,7 @@ def get_project_latex_reviews(
         project=project, user=current_user, session=session, ttl=None
     )
     wdir = str(repo.working_dir)
-    out: list[LatexReview] = []
+    out: list[DocxReview] = []
     for path in _review_paths(wdir):
         try:
             storage = _materialize(project, wdir, path, current_user)
@@ -365,8 +365,8 @@ def get_project_latex_reviews(
     return out
 
 
-@router.post("/projects/{owner_name}/{project_name}/latex-reviews")
-def post_project_latex_review(
+@router.post("/projects/{owner_name}/{project_name}/docx-reviews")
+def post_project_docx_review(
     owner_name: str,
     project_name: str,
     session: SessionDep,
@@ -374,7 +374,7 @@ def post_project_latex_review(
     file: Annotated[UploadFile, File()],
     path: Annotated[str | None, Form()] = None,
     message: Annotated[str | None, Form()] = None,
-) -> LatexReviewPlan:
+) -> DocxReviewPlan:
     """Add a reviewed document to the project.
 
     It lands under ``reviews/`` tracked by DVC, so the repo records that
@@ -397,19 +397,19 @@ def post_project_latex_review(
     path, wdir = stage_review(session, project, repo, path, data)
     commit_staged(project, repo, session, message or f"Add {path}")
     plan, review = _plan(project, wdir, path, "dvc")
-    return LatexReviewPlan(
+    return DocxReviewPlan(
         **review.model_dump(), edits=plan.edits, comments=plan.comments
     )
 
 
-@router.get("/projects/{owner_name}/{project_name}/latex-reviews/{path:path}")
-def get_project_latex_review(
+@router.get("/projects/{owner_name}/{project_name}/docx-reviews/{path:path}")
+def get_project_docx_review(
     owner_name: str,
     project_name: str,
     path: str,
     session: SessionDep,
     current_user: CurrentUser,
-) -> LatexReviewPlan:
+) -> DocxReviewPlan:
     """What merging a reviewed document would do to the source now."""
     project = app.projects.get_project(
         session=session,
@@ -425,22 +425,22 @@ def get_project_latex_review(
     wdir = str(repo.working_dir)
     storage = _materialize(project, wdir, path, current_user)
     plan, review = _plan(project, wdir, path, storage)
-    return LatexReviewPlan(
+    return DocxReviewPlan(
         **review.model_dump(), edits=plan.edits, comments=plan.comments
     )
 
 
 @router.post(
-    "/projects/{owner_name}/{project_name}/latex-reviews/{path:path}/merge"
+    "/projects/{owner_name}/{project_name}/docx-reviews/{path:path}/merge"
 )
-def post_project_latex_review_merge(
+def post_project_docx_review_merge(
     owner_name: str,
     project_name: str,
     path: str,
-    req: LatexReviewMergePost,
+    req: DocxReviewMergePost,
     session: SessionDep,
     current_user: CurrentUser,
-) -> LatexReviewMergeResult:
+) -> DocxReviewMergeResult:
     """Write the lead's decisions into the source and commit them.
 
     Only what's named is decided; anything else stays open for a later
@@ -468,7 +468,7 @@ def post_project_latex_review_merge(
         raise HTTPException(
             422, "Unknown items: " + ", ".join(sorted(unknown))
         )
-    record = calkit.docx_merge.apply(
+    record = calkit.docx.merge.apply(
         plan,
         accept=set(req.accept),
         reject=set(req.reject),
@@ -493,7 +493,7 @@ def post_project_latex_review_merge(
     if decided:
         # A pass that decided nothing leaves no record, so the history is
         # of decisions rather than of page loads
-        record_paths = calkit.docx_merge.write_record(record, wdir=wdir)
+        record_paths = calkit.docx.merge.write_record(record, wdir=wdir)
         repo.git.add(record_paths + plan.paths)
     if decided and repo.git.diff(["--staged", "--name-only"]):
         applied = sum(1 for c in record.changes if c.status == "applied")
@@ -509,4 +509,4 @@ def post_project_latex_review_merge(
         record_project_update(project, repo, session)
         commit = repo.head.commit.hexsha
     _, review = _plan(project, wdir, path, storage)
-    return LatexReviewMergeResult(record=record, commit=commit, review=review)
+    return DocxReviewMergeResult(record=record, commit=commit, review=review)

@@ -40,6 +40,7 @@ const originalRequire = (Module as any).prototype.require;
 import {
   copyOutOfDvcCache,
   getMissingReason,
+  getUnsafeReason,
   isAppFile,
 } from "../app-files/core";
 import { openInApp } from "../app-files/view";
@@ -180,6 +181,28 @@ test("copyOutOfDvcCache keeps what the pipeline writes meanwhile", async () => {
   assert.deepEqual(fs.readdirSync(path.dirname(deck)), ["deck.pptx"]);
 });
 
+test("getUnsafeReason", () => {
+  const dir = path.join(root, "unsafe");
+  fs.mkdirSync(path.join(dir, "Tool.app"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "talk.key"));
+  for (const name of ["paper.pdf", "run.command", "program"]) {
+    fs.writeFileSync(path.join(dir, name), "");
+  }
+  const getReason = (name: string, target?: string) => {
+    if (target) {
+      fs.symlinkSync(target, path.join(dir, name));
+    }
+    return getUnsafeReason(path.join(dir, name));
+  };
+  assert.equal(getReason("paper.pdf"), undefined);
+  assert.equal(getReason("latest.pdf", "paper.pdf"), undefined);
+  assert.match(getReason("a.pdf", "run.command") ?? "", /another kind of file/);
+  assert.match(getReason("b.pdf", "program") ?? "", /another kind of file/);
+  assert.match(getReason("c.pdf", "Tool.app") ?? "", /is a folder/);
+  assert.match(getReason("talk.key") ?? "", /is a folder/);
+  assert.match(getReason("run.command") ?? "", /Can't open this kind/);
+});
+
 test("openInApp", async () => {
   const { object, deck } = makeProject("open");
   const uri = { scheme: "file", fsPath: deck } as never;
@@ -190,10 +213,20 @@ test("openInApp", async () => {
   assert.deepEqual(opened, [deck]);
   assert.equal(fs.lstatSync(deck).isSymbolicLink(), false);
   // On a server, where this machine's apps can't reach it
+  // Neither a script nor a document that leads to one runs
   opened = [];
+  errors = [];
+  const script = path.join(path.dirname(deck), "run.command");
+  const paper = path.join(path.dirname(deck), "paper.pdf");
+  fs.writeFileSync(script, "");
+  fs.symlinkSync(script, paper);
+  await openInApp({ scheme: "file", fsPath: script } as never);
+  await openInApp({ scheme: "file", fsPath: paper } as never);
+  assert.deepEqual(opened, []);
+  assert.equal(errors.length, 2);
   vscodeStub.env.remoteName = "ssh-remote";
   await openInApp(uri);
   assert.deepEqual(opened, []);
-  assert.match(errors[1], /isn't on this machine/);
+  assert.match(errors[2], /isn't on this machine/);
   assert.deepEqual(commands, [["revealInExplorer", uri]]);
 });

@@ -110,3 +110,19 @@ export function copyOutOfDvcCache(filePath: string): Promise<boolean> {
   }
   return made;
 }
+
+// Why a file shouldn't be handed to its app, or undefined if it's fine. A
+// link can be named as a document and lead to a program, which would run.
+export function getUnsafeReason(filePath: string): string | undefined {
+  const name = path.basename(filePath);
+  const realPath = fs.realpathSync(filePath);
+  if (!fs.statSync(realPath).isFile()) {
+    return `${name} is a folder`;
+  }
+  if (!isAppFile(filePath)) {
+    return `Can't open this kind of file in an app: ${name}`;
+  }
+  return isAppFile(realPath)
+    ? undefined
+    : `${name} links to another kind of file: ${realPath}`;
+}

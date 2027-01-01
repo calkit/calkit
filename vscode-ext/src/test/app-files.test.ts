@@ -238,11 +238,22 @@ test("openInApp", async () => {
   await openInApp(makeUri(paper));
   assert.deepEqual(opened, []);
   assert.equal(errors.length, 2);
-  // On a server, where this machine's apps can't reach it
+  // On a server, where this machine's apps can't reach it, what an editor
+  // can show opens in one
   errors = [];
   vscodeStub.env.remoteName = "ssh-remote";
+  const paperUri = makeUri(paper);
   await openInApp(uri);
-  assert.deepEqual(opened, []);
+  await openInApp(paperUri);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(commands, [
+    ["vscode.open", uri],
+    ["vscode.openWith", paperUri, "calkit.pdfReview"],
+  ]);
+  commands = [];
+  const notesUri = makeUri("/server/notes.docx");
+  await openInApp(notesUri);
   assert.match(errors[0], /isn't on this machine/);
-  assert.deepEqual(commands, [["revealInExplorer", uri]]);
+  assert.deepEqual(commands, [["revealInExplorer", notesUri]]);
+  assert.deepEqual(opened, []);
 });

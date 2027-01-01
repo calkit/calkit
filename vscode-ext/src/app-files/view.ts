@@ -3,12 +3,20 @@
  */
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { PDF_REVIEW_VIEW_TYPE } from "../latex/review";
 import {
   copyOutOfDvcCache,
   getMissingReason,
   getUnsafeReason,
   isAppFile,
 } from "./core";
+
+// Kinds of files that show in an editor when this machine's apps can't reach
+// them
+const EDITOR_EXTENSIONS = new Set([
+  ...[".pptx", ".csv", ".html", ".htm", ".svg"],
+  ...[".png", ".jpg", ".jpeg", ".gif"],
+]);
 
 // Whether a file is on the machine showing the window, whose apps could
 // open it, rather than, e.g., on a server, in a container, or in Git history
@@ -23,6 +31,19 @@ export function isOnThisMachine(uri: vscode.Uri): boolean {
 export async function openInApp(uri: vscode.Uri): Promise<void> {
   const name = path.basename(uri.fsPath);
   if (!isOnThisMachine(uri)) {
+    const extension = path.extname(name).toLowerCase();
+    if (extension === ".pdf") {
+      await vscode.commands.executeCommand(
+        "vscode.openWith",
+        uri,
+        PDF_REVIEW_VIEW_TYPE,
+      );
+      return;
+    }
+    if (EDITOR_EXTENSIONS.has(extension)) {
+      await vscode.commands.executeCommand("vscode.open", uri);
+      return;
+    }
     const show = "Show in Explorer";
     const choice = await vscode.window.showErrorMessage(
       `${name} isn't on this machine. Download it from Explorer to open it.`,

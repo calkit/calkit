@@ -1,6 +1,6 @@
 # LaTeX/Word review fixtures
 
-Fixtures for `calkit/tests/test_docx.py`, all made from the paper in
+Fixtures for `calkit/tests/docx/test_core.py`, all made from the paper in
 `main.tex` and `methods.tex`.
 
 ## Made by hand in Word on macOS

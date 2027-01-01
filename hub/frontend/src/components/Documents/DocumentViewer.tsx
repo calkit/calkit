@@ -100,6 +100,7 @@ import FileContent from "../Files/FileContent"
 import PresentationView from "../Presentations/PresentationView"
 import TodoModal from "../Projects/TodoModal"
 import { DocumentView } from "../Publications/DocumentEditor"
+import DocxReviews from "../Publications/DocxReviews"
 import PdfAnnotator, {
   AddCommentTip,
   type AnnotationHighlight,
@@ -1930,6 +1931,16 @@ export default function DocumentViewer({
                 path={doc.path}
                 userHasWriteAccess={userHasWriteAccess}
                 kind={doc.category}
+              />
+            </Box>
+          )}
+          {canWrite && !doc.files && doc.sourcePath?.endsWith(".tex") && (
+            <Box bg={panelBg} borderRadius="lg" p={3} borderWidth={1}>
+              <DocxReviews
+                ownerName={ownerName}
+                projectName={projectName}
+                source={doc.sourcePath}
+                userHasWriteAccess={userHasWriteAccess}
               />
             </Box>
           )}

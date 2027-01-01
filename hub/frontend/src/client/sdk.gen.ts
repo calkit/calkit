@@ -20,6 +20,7 @@ import type {
   AppApiRoutesUsersOAuthCodeExchange,
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
+  BodyProjectsPostProjectDocxReview,
   BodyProjectsPostProjectFigure,
   BodyProjectsPostProjectGoogleFileFigure,
   BodyProjectsPostProjectOverleafPublication,
@@ -105,6 +106,7 @@ import type {
   DocumentLabelPost,
   DocumentPdfExportPost,
   DocumentPost,
+  DocxReviewMergePost,
   EmailChangeCode,
   EmailVerificationConfirm,
   EmailVerificationToken,
@@ -191,6 +193,10 @@ import type {
   GetProjectDatasetsResponses,
   GetProjectDocumentsErrors,
   GetProjectDocumentsResponses,
+  GetProjectDocxReviewErrors,
+  GetProjectDocxReviewResponses,
+  GetProjectDocxReviewsErrors,
+  GetProjectDocxReviewsResponses,
   GetProjectDvcFileErrors,
   GetProjectDvcFileResponses,
   GetProjectDvcOutputsErrors,
@@ -524,6 +530,10 @@ import type {
   PostProjectDocumentPdfExportErrors,
   PostProjectDocumentPdfExportResponses,
   PostProjectDocumentResponses,
+  PostProjectDocxReviewErrors,
+  PostProjectDocxReviewMergeErrors,
+  PostProjectDocxReviewMergeResponses,
+  PostProjectDocxReviewResponses,
   PostProjectDvcFileErrors,
   PostProjectDvcFileResponses,
   PostProjectEnvironmentErrors,
@@ -10778,6 +10788,198 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/activity",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Get Project Docx Reviews
+   *
+   * Reviewed documents in the project, optionally for one .tex source.
+   *
+   * Documents that can't be read as Calkit exports, or whose source is
+   * gone, are left out rather than failing the whole list.
+   */
+  public static getProjectDocxReviews<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      source?: string | null
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectDocxReviewsResponses,
+    GetProjectDocxReviewsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "query", key: "source" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectDocxReviewsResponses,
+      GetProjectDocxReviewsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/docx-reviews",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Docx Review
+   *
+   * Add a reviewed document to the project.
+   *
+   * It lands under ``reviews/`` tracked by DVC, so the repo records that
+   * the review happened without carrying the binary, and comes back with
+   * what merging it would do.
+   */
+  public static postProjectDocxReview<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      bodyProjectsPostProjectDocxReview: BodyProjectsPostProjectDocxReview
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocxReviewResponses,
+    PostProjectDocxReviewErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { key: "bodyProjectsPostProjectDocxReview", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocxReviewResponses,
+      PostProjectDocxReviewErrors,
+      ThrowOnError
+    >({
+      ...formDataBodySerializer,
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/docx-reviews",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": null,
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Get Project Docx Review
+   *
+   * What merging a reviewed document would do to the source now.
+   */
+  public static getProjectDocxReview<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      path: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetProjectDocxReviewResponses,
+    GetProjectDocxReviewErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "path" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).get<
+      GetProjectDocxReviewResponses,
+      GetProjectDocxReviewErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Docx Review Merge
+   *
+   * Write the lead's decisions into the source and commit them.
+   *
+   * Only what's named is decided; anything else stays open for a later
+   * pass, here or with the CLI. Rejected and dismissed items are recorded
+   * in the merge record so they aren't offered again.
+   */
+  public static postProjectDocxReviewMerge<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      path: string
+      docxReviewMergePost: DocxReviewMergePost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectDocxReviewMergeResponses,
+    PostProjectDocxReviewMergeErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "path" },
+            { key: "docxReviewMergePost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectDocxReviewMergeResponses,
+      PostProjectDocxReviewMergeErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/docx-reviews/{path}/merge",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

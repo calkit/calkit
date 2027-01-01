@@ -11,8 +11,11 @@ import subprocess
 import sys
 import zipfile
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from xml.etree import ElementTree as ET
+
+if TYPE_CHECKING:
+    from calkit.presentations import ProjectRef
 
 # XML namespaces, named by the prefixes Word gives them: w is the main
 # WordprocessingML namespace, w14 and w15 are Word 2010 and 2013
@@ -149,6 +152,9 @@ class Comment:
     # Who the thread is assigned to, by email, on its first comment
     assignee: str | None = None
     paragraph_offset: int = 0
+    # The next bookmark after its paragraph, if that has none of its own,
+    # e.g., a picture's caption
+    next_bookmark: str | None = None
 
 
 @dataclass
@@ -168,6 +174,16 @@ class Original:
     inline: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
     # Whether the export kept its inline math, which older ones didn't
     kept_inline: bool = True
+    # The MD5 of each of the project's figures the document shows, by path,
+    # so a merge can tell which have changed since; older exports have none
+    figures: dict[str, str] = field(default_factory=dict)
+    # The source as a Calkit URI, with its project and version, since the
+    # document is sent outside of its project
+    uri: str | None = None
+    # Whether the source had changes its version doesn't
+    dirty: bool = False
+    # The project the figures' URIs name, if it has an owner and name
+    project: ProjectRef | None = None
 
 
 def normalize(text: str) -> str:
@@ -258,11 +274,17 @@ class Document:
 
     # Custom XML part carrying the original text and export identity
     def write_original(self, original: Original) -> None:
+        from calkit.presentations import get_figure_tag
+
         root = ET.Element(_tag(CALKIT_NS, "review"))
         root.set("id", original.id)
         root.set("source", original.source)
         if original.rev:
             root.set("rev", original.rev)
+        if original.uri:
+            root.set("uri", original.uri)
+        if original.dirty:
+            root.set("dirty", "true")
         if original.kept_inline:
             root.set("inline", "kept")
         for name, text in original.paragraphs.items():
@@ -273,6 +295,10 @@ class Document:
             m = ET.SubElement(root, _tag(CALKIT_NS, "media"))
             m.set("name", name)
             m.set("sha1", digest)
+        for path, md5 in original.figures.items():
+            fig = ET.SubElement(root, _tag(CALKIT_NS, "figure"))
+            fig.set("uri", get_figure_tag(path, original.project))
+            fig.set("md5", md5)
         for name, tex in original.equations.items():
             eq = ET.SubElement(root, _tag(CALKIT_NS, "eq"))
             eq.set("id", name)
@@ -303,6 +329,8 @@ class Document:
         self._ensure_default_ct("xml", "application/xml")
 
     def read_original(self) -> Original | None:
+        from calkit.presentations import parse_tag
+
         data = self.parts.get("customXml/item1.xml")
         if data is None:
             return None
@@ -314,6 +342,10 @@ class Document:
             inline.setdefault(im.get("id", ""), []).append(
                 (int(im.get("k", "0")), im.text or "")
             )
+        figures = [
+            (parse_tag(f.get("uri")), f.get("md5", ""))
+            for f in root.iter(_tag(CALKIT_NS, "figure"))
+        ]
         return Original(
             id=root.get("id", ""),
             rev=root.get("rev"),
@@ -332,6 +364,10 @@ class Document:
             },
             inline=inline,
             kept_inline=root.get("inline") == "kept",
+            figures={c.path: md5 for c, md5 in figures},
+            uri=root.get("uri"),
+            dirty=root.get("dirty") == "true",
+            project=next((c.project for c, _ in figures), None),
         )
 
     @property
@@ -488,6 +524,7 @@ class Document:
         whole: dict[str, str] = {}
         offsets: dict[str, int] = {}
         paragraph_ns: dict[str, int] = {}
+        bookmarks: list[str | None] = []
         current = None
         for n, p in enumerate(self.doc.iter(_tag(W, "p"))):
             own = next(
@@ -498,6 +535,7 @@ class Document:
                 ),
                 None,
             )
+            bookmarks.append(own)
             current = own or current
             open_ids: set[str] = set()
             para_text: list[str] = []
@@ -562,6 +600,12 @@ class Document:
                     paragraph_n=paragraph_ns.get(cid),
                     paragraph_offset=offsets.get(cid, 0),
                     assignee=assignees.get(para_id),
+                    next_bookmark=next(
+                        (b for b in bookmarks[paragraph_ns[cid] :] if b), None
+                    )
+                    if cid in paragraph_ns
+                    and bookmarks[paragraph_ns[cid]] is None
+                    else None,
                 )
             )
         # Resolved is recorded on the root; replies inherit it, while one

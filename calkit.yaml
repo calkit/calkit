@@ -162,7 +162,8 @@ pipeline:
         edits, and count what went out and came back.
       inputs:
         - calkit/cli/latex.py
-        - calkit/docx.py
+        - calkit/docx/core.py
+        - calkit/docx/merge.py
         - calkit/latex.py
         - examples/latex-word/calkit.yaml
         - examples/latex-word/paper/main.tex

@@ -264,9 +264,12 @@ The `.docx` is the contract, and the parts that must not change later:
   per bookmark.
   Tested: Word preserved it, and the bookmarks, through accepting all
   revisions and saving.
-  The rev and path also go in the core properties (`identifier` as
-  `calkit-latex-export:<id>:<rev>:<tex path>`) so they're visible in a
-  file dialog; those survived a save too.
+  The source is also written as a Calkit URI, there and as the core
+  properties' `identifier`, which survived a save too, e.g.,
+  `calkit://calkit.io/alice/wake/paper/main.tex?kind=document&rev=<sha>&export=<id>`,
+  with `dirty=true` if it had uncommitted changes.
+  The document leaves the project, so it has to say which one it's from,
+  as links in presentations do.
   The UUID is unused in v1 and exists so sessions and hub delivery can
   key on it without touching the file format.
   A file that went through Google Docs loses the part; that's a hard
@@ -350,6 +353,59 @@ opened with tracking off in the UI), so a reviewer has to go out of
 their way to turn it off, and one who does loses only the author on
 those edits.
 `--comment-only` still locks, since that one is a deliberate choice.
+
+<!-- TODO: needs human review -->
+
+## The hub side, as built
+
+The first hub version is the stateless design above with a browser on
+the lead's end, and nothing of it lives only in the hub:
+
+- A reviewer with write access uploads the returned `.docx` from the
+  publication page.
+  It's validated as a Calkit export whose source is in the repo, then
+  saved under `reviews/`, `dvc add`ed, pushed to the project's storage,
+  and committed, which is exactly what `calkit save reviews/x.docx`
+  does from a laptop.
+  `reviews/` is a convention rather than a schema; the document
+  identifies its own export, so listing is a scan for `.docx` under
+  that directory.
+- The merge is split into a plan and an apply step in `calkit.docx.merge`,
+  shared by `merge-docx` and the hub.
+  The plan is a list of per-paragraph edits, edits to each piece of
+  inline math and each equation, and per-thread comments,
+  each with a stable key: the paragraph's bookmark name for an edit,
+  prefixed with `math:` or `eq:` for math,
+  and Word's `paraId` for a thread root.
+  Both survive the document's whole life, so a decision can be
+  remembered by key.
+- The hub shows the plan and the lead decides item by item.
+  The CLI's reading of a document, "apply what Word already settled,
+  warn about the rest," is the special case where nothing is passed.
+  A tracked change the reviewer left pending is a decision the hub can
+  take without Word: accepting writes the paragraph's accept-all text,
+  which the parser already produces.
+  Granularity is the paragraph, since that's what the bookmark anchors;
+  two tracked changes in one paragraph are accepted or rejected
+  together, and a lead who wants to split them opens Word.
+- Rejections and dismissals go in the merge record under
+  `.calkit/latex/docx-merges/`, committed with the source edits they
+  accompany, and the next plan reads them back.
+  That's the memory the stateless section said sessions would add,
+  and it turned out to fit in the record that already existed.
+  A pass that decides nothing writes no record, so the history is of
+  decisions rather than page loads.
+- The export carries the URI and MD5 of each figure the document shows.
+  The plan compares them with the project's now, by file or by DVC's
+  records, since the hub doesn't check figures out, and names the changed
+  ones on each edit or comment in the figure's float or citing its label.
+  Text needs nothing like it, since an edit to text that has changed is
+  found not to fit.
+  Exports from before this carry no figures, so nothing is said for them,
+  nor for a figure inside a directory output where only the directory's
+  hash is known.
+- A picture has no bookmark, so a comment on one goes to the caption below
+  it rather than the last paragraph before it.
 
 ## Repo-first reviews with the hub as a view (later)
 

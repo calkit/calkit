@@ -12,6 +12,8 @@ from .core import *  # noqa: F401,F403
 from .core import router as core_router
 from .datasets import *  # noqa: F401,F403
 from .datasets import router as datasets_router
+from .docx import *  # noqa: F401,F403
+from .docx import router as docx_router
 from .dvc import *  # noqa: F401,F403
 from .dvc import router as dvc_router
 from .figures import *  # noqa: F401,F403
@@ -36,6 +38,7 @@ router.include_router(provenance_router)
 router.include_router(figures_router)
 router.include_router(datasets_router)
 router.include_router(activity_router)
+router.include_router(docx_router)
 router.include_router(latex_comments_router)
 router.include_router(access_router)
 # Before todos', whose "/todos/{number}" would take "/todos/comments"

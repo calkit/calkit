@@ -3438,6 +3438,101 @@ def detypst(text: str) -> str:
     return " ".join(text.split())
 
 
+@dataclass
+class ShownFigure:
+    """Where a document shows figures, e.g., one float, and how it's cited."""
+
+    # Those the project has
+    paths: list[str]
+    labels: set[str]
+    # The file and number of each line it's on
+    lines: set[tuple[str, int]]
+    # Whether a caption follows the picture, rather than sitting above it
+    caption_below: bool = False
+
+
+def find_shown_figures(
+    lines: list[SourceLine], main_path: str, exists: Callable[[str], bool]
+) -> list[ShownFigure]:
+    """Where flattened LaTeX source shows the project's figures, with
+    ``exists`` saying whether a project path is there.
+
+    A figure outside a float is its own, on the line that includes it.
+    """
+    root = posixpath.dirname(posixpath.normpath(Path(main_path).as_posix()))
+    texts = [_strip_comments(ln.text) for ln in lines]
+    graphics_dirs = [
+        posixpath.join(root, d) for d in get_graphics_dirs("\n".join(texts))
+    ]
+
+    def get_candidates(ln: SourceLine, text: str) -> list[list[str]]:
+        """The paths each figure on a line could be at."""
+        named: list[list[str]] = []
+        for m in _INPUT_RE.finditer(text):
+            if m.group(1) not in ("includegraphics", "includesvg"):
+                continue
+            name = m.group(2).strip().strip('"')
+            exts = _INPUT_COMMANDS[m.group(1)]
+            names = [name]
+            if posixpath.splitext(name)[1].lower() not in exts:
+                names += [name + ext for ext in exts]
+            dirs = [root, posixpath.dirname(ln.path), *graphics_dirs]
+            named.append([posixpath.join(d, n) for d in dirs for n in names])
+        for m in _CK_COMMAND_RE.finditer(text):
+            if m.group("kind") == "figure":
+                component = CkComponent("figure", m.group("first").strip())
+                named.append(component_candidates(component)[0])
+        return named
+
+    def find_paths(named: list[list[str]]) -> list[str]:
+        found = []
+        for candidates in named:
+            normed = [posixpath.normpath(c) for c in candidates]
+            path = next(
+                (
+                    c
+                    for c in normed
+                    if not c.startswith(("/", "..")) and exists(c)
+                ),
+                None,
+            )
+            if path is not None:
+                found.append(path)
+        return found
+
+    out: list[ShownFigure] = []
+    current: ShownFigure | None = None
+    has_picture = False
+    depth = 0
+    for ln, text in zip(lines, texts):
+        ends = 0
+        for m in _FLOAT_RE.finditer(text):
+            if m.group(1) == "begin":
+                depth += 1
+                if current is None:
+                    current, has_picture = ShownFigure([], set(), set()), False
+            else:
+                ends += 1
+        candidates = get_candidates(ln, text)
+        paths = find_paths(candidates)
+        if current is None:
+            if candidates:
+                out.append(ShownFigure(paths, set(), {(ln.path, ln.lineno)}))
+            continue
+        current.paths += [p for p in paths if p not in current.paths]
+        current.labels |= set(re.findall(r"\\label\{([^}]*)\}", text))
+        current.lines.add((ln.path, ln.lineno))
+        has_picture = has_picture or bool(candidates)
+        if has_picture and re.search(r"\\caption\b", text):
+            current.caption_below = True
+        depth = max(0, depth - ends)
+        if depth == 0:
+            if has_picture:
+                out.append(current)
+            current = None
+    return out
+
+
 def blocks(lines: list[SourceLine]) -> list[Block]:
     """Split flattened source into paragraph-sized blocks."""
     out: list[Block] = []

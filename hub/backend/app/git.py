@@ -626,7 +626,9 @@ def get_repo(
                                 timeout=GIT_CLONE_TIMEOUT,
                             )
                     except subprocess.CalledProcessError:
-                        logger.error("Failed to clone repo")
+                        logger.error(
+                            f"Failed to clone {owner_name}/{project_name}"
+                        )
                         shutil.rmtree(staging_dir, ignore_errors=True)
                         # Not a 404: the project exists, and GitHub can
                         # briefly deny a repo created seconds ago, so let the
@@ -872,7 +874,7 @@ def get_repo(
         except Timeout:
             logger.warning("Git repo lock timed out")
         except GitCommandError as e:
-            logger.error(f"Failed to refresh repo: {e}")
+            logger.error(f"Failed to refresh {owner_name}/{project_name}: {e}")
             # A forced refresh was asked for explicitly, so say it failed
             # rather than serve what we had
             if ttl == 0:

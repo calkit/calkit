@@ -18,6 +18,7 @@ import type {
   AddOrgMemberResponses,
   AppApiRoutesLoginOAuthCodeExchange,
   AppApiRoutesUsersOAuthCodeExchange,
+  BackgroundJobPost,
   BodyLoginLoginAccessToken,
   BodyProjectsPostProjectDatasetUpload,
   BodyProjectsPostProjectFigure,
@@ -125,6 +126,8 @@ import type {
   GetAccountStorageResponses,
   GetArxivPdfErrors,
   GetArxivPdfResponses,
+  GetBackgroundJobsErrors,
+  GetBackgroundJobsResponses,
   GetCurrentAccessLinkErrors,
   GetCurrentAccessLinkResponses,
   GetCurrentUserErrors,
@@ -458,6 +461,8 @@ import type {
   PipelineRunPost,
   PipelineStageEdit,
   PipelineStagePut,
+  PostBackgroundJobErrors,
+  PostBackgroundJobResponses,
   PostCurrentAccessLinkUseErrors,
   PostCurrentAccessLinkUseResponses,
   PostDiscountCodeErrors,
@@ -4053,6 +4058,75 @@ export class MiscService {
       url: "/stats",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Get Background Jobs
+   *
+   * List what the hub's worker is running, will run, and ran lately.
+   */
+  public static getBackgroundJobs<ThrowOnError extends boolean = true>(
+    parameters?: {
+      limit?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetBackgroundJobsResponses,
+    GetBackgroundJobsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "query", key: "limit" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetBackgroundJobsResponses,
+      GetBackgroundJobsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/background-jobs",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Background Job
+   *
+   * Read a project's repo again, as if it was just pushed to.
+   */
+  public static postBackgroundJob<ThrowOnError extends boolean = true>(
+    parameters: {
+      backgroundJobPost: BackgroundJobPost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostBackgroundJobResponses,
+    PostBackgroundJobErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ key: "backgroundJobPost", map: "body" }] }],
+    )
+    return (options?.client ?? client).post<
+      PostBackgroundJobResponses,
+      PostBackgroundJobErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/background-jobs",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

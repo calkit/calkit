@@ -14,7 +14,10 @@ is a no-op, and the first viewer pays for the work as they did before.
 """
 
 import re
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel
 
 from app import cache
 from app.cache import get_client
@@ -22,11 +25,14 @@ from app.config import settings
 from app.core import logger
 
 QUEUE_NAME = "warm"
+WARM_FUNC = "app.warm.warm_project"
+STORAGE_TRANSFER_FUNC = "app.storage.transfer_storage_and_disconnect"
+LAST_GITHUB_PUSH_KEY = cache.make_key("last-github-push")
 # Long enough for a first clone of a large project plus everything derived
 # from it, short enough that a wedged job doesn't hold the worker all day.
 JOB_TIMEOUT = 1800
-# A warm is only worth doing while it is still roughly current.
-JOB_TTL = 600
+# How long a finished warm is kept, for listing it
+RESULT_TTL = 86400
 # How long a startup sweep counts as having happened. Long enough to cover a
 # rolling deploy and a development server reloading on every save.
 STARTUP_WARM_INTERVAL = 900
@@ -70,13 +76,16 @@ def enqueue_warm(
     )
     try:
         queue.enqueue(
-            "app.warm.warm_project",
+            WARM_FUNC,
             owner_name,
             project_name,
             force,
             job_id=job_id,
             job_timeout=JOB_TIMEOUT,
-            ttl=JOB_TTL,
+            # No limit on how long it can wait, since one that expires is
+            # dropped without a trace, and one that's late still reads the
+            # project as it is by then
+            result_ttl=RESULT_TTL,
             # Replace a pending warm for the same project rather than
             # queueing a second one behind it.
             at_front=False,
@@ -143,7 +152,7 @@ def enqueue_storage_transfer(
         except Exception:
             pass
         queue.enqueue(
-            "app.storage.transfer_storage_and_disconnect",
+            STORAGE_TRANSFER_FUNC,
             user_id,
             provider,
             label,
@@ -201,3 +210,94 @@ def enqueue_startup_warms(limit: int) -> int:
         return queued
     logger.info(f"Queued {queued} warms on startup")
     return queued
+
+
+class BackgroundJob(BaseModel):
+    """A job the worker is running, will run, or ran lately."""
+
+    id: str
+    kind: Literal["warm", "storage-transfer", "other"]
+    status: Literal["running", "queued", "failed", "finished"]
+    # As "owner/name", if it's for one project
+    project: str | None = None
+    queued: datetime | None = None
+    started: datetime | None = None
+    ended: datetime | None = None
+    # The last line of what it raised, or the steps of a warm that failed
+    error: str | None = None
+
+
+class BackgroundJobs(BaseModel):
+    jobs: list[BackgroundJob]
+    # Zero if nothing is running them
+    n_workers: int
+    # When GitHub last said a repo was pushed to; if never, projects are only
+    # warmed when pushed with the CLI
+    last_github_push: datetime | None = None
+
+
+def get_jobs(limit: int = 100) -> BackgroundJobs:
+    """List the worker's jobs: those running, then waiting in the order
+    they'll run, then done, newest first.
+    """
+    last_push = cache.get_json(LAST_GITHUB_PUSH_KEY)
+    queue = get_queue()
+    if queue is None:
+        return BackgroundJobs(jobs=[], n_workers=0, last_github_push=last_push)
+    from rq import Worker
+    from rq.job import Job
+
+    # One queued again while it runs is in both, so it's listed as running
+    ids: dict[str, Literal["running", "queued", "failed", "finished"]] = {}
+    for job_id in queue.started_job_registry.get_job_ids():
+        ids.setdefault(job_id, "running")
+    for job_id in queue.get_job_ids(length=limit):
+        ids.setdefault(job_id, "queued")
+    for job_id in queue.failed_job_registry.get_job_ids(
+        end=limit - 1, desc=True
+    ):
+        ids.setdefault(job_id, "failed")
+    # Sorted by when each expires, which is a day after it finished for all
+    # but a few
+    for job_id in queue.finished_job_registry.get_job_ids(
+        end=limit - 1, desc=True
+    ):
+        ids.setdefault(job_id, "finished")
+    active: list[BackgroundJob] = []
+    done: list[BackgroundJob] = []
+    for (job_id, status), job in zip(
+        ids.items(), Job.fetch_many(list(ids), connection=queue.connection)
+    ):
+        if job is None:
+            continue
+        res = BackgroundJob(
+            id=job_id,
+            kind="other",
+            status=status,
+            queued=job.enqueued_at,
+            started=job.started_at if status != "queued" else None,
+            ended=job.ended_at if status in ["failed", "finished"] else None,
+        )
+        if job.func_name == WARM_FUNC:
+            res.kind = "warm"
+            res.project = "/".join(job.args[:2])
+        elif job.func_name == STORAGE_TRANSFER_FUNC:
+            res.kind = "storage-transfer"
+        if status == "failed":
+            lines = (job.exc_info or "").strip().splitlines()
+            res.error = lines[-1] if lines else None
+        elif status == "finished" and res.kind == "warm":
+            # A warm never raises, so what went wrong is in what it returned
+            result = job.return_value() or {}
+            if result.get("failed"):
+                res.status = "failed"
+                res.error = "Failed: " + ", ".join(result["failed"])
+        (active if status in ["running", "queued"] else done).append(res)
+    done.sort(
+        key=lambda j: j.ended.timestamp() if j.ended else 0, reverse=True
+    )
+    return BackgroundJobs(
+        jobs=(active + done)[:limit],
+        n_workers=Worker.count(queue=queue),
+        last_github_push=last_push,
+    )

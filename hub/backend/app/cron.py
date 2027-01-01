@@ -6,7 +6,10 @@ waiting in Valkey, which can evict or lose them.
 
 from rq.cron import register
 
+from app.core import configure_logging
 from app.users import refresh_idle_box_tokens
+
+configure_logging()
 
 # Box connections lapse after 60 days unused
 register(

@@ -964,6 +964,130 @@ export const ArtifactComponentSchema = {
     "A project figure, value, or table shown in an artifact, e.g., a\nGoogle Slides presentation, as its export recorded it.",
 } as const
 
+export const BackgroundJobSchema = {
+  properties: {
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    kind: {
+      type: "string",
+      enum: ["warm", "storage-transfer", "other"],
+      title: "Kind",
+    },
+    status: {
+      type: "string",
+      enum: ["running", "queued", "failed", "finished"],
+      title: "Status",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
+    },
+    queued: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Queued",
+    },
+    started: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Started",
+    },
+    ended: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Ended",
+    },
+    error: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Error",
+    },
+  },
+  type: "object",
+  required: ["id", "kind", "status"],
+  title: "BackgroundJob",
+  description: "A job the worker is running, will run, or ran lately.",
+} as const
+
+export const BackgroundJobPostSchema = {
+  properties: {
+    project: {
+      type: "string",
+      title: "Project",
+    },
+  },
+  type: "object",
+  required: ["project"],
+  title: "BackgroundJobPost",
+} as const
+
+export const BackgroundJobsSchema = {
+  properties: {
+    jobs: {
+      items: {
+        $ref: "#/components/schemas/BackgroundJob",
+      },
+      type: "array",
+      title: "Jobs",
+    },
+    n_workers: {
+      type: "integer",
+      title: "N Workers",
+    },
+    last_github_push: {
+      anyOf: [
+        {
+          type: "string",
+          format: "date-time",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Last Github Push",
+    },
+  },
+  type: "object",
+  required: ["jobs", "n_workers"],
+  title: "BackgroundJobs",
+} as const
+
 export const Body_login_login_access_tokenSchema = {
   properties: {
     analytics_consent: {

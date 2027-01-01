@@ -7,7 +7,7 @@ import logging
 import os
 import time
 import uuid
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 import requests
@@ -23,7 +23,7 @@ from starlette.requests import Request
 
 import app.projects
 import app.tasks
-from app import arxiv, mixpanel, version
+from app import arxiv, cache, mixpanel, version
 from app.api.deps import (
     CurrentUser,
     CurrentUserOptional,
@@ -523,6 +523,40 @@ def get_hub_stats(
     )
 
 
+@router.get(
+    "/background-jobs", dependencies=[Depends(get_current_active_superuser)]
+)
+def get_background_jobs(
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> app.tasks.BackgroundJobs:
+    """List what the hub's worker is running, will run, and ran lately."""
+    return app.tasks.get_jobs(limit=limit)
+
+
+class BackgroundJobPost(BaseModel):
+    # As "owner/name"
+    project: str
+
+
+@router.post(
+    "/background-jobs", dependencies=[Depends(get_current_active_superuser)]
+)
+def post_background_job(
+    req: BackgroundJobPost, session: SessionDep
+) -> Message:
+    """Read a project's repo again, as if it was just pushed to."""
+    owner_name, _, project_name = req.project.partition("/")
+    project = app.projects.find_project(session, owner_name, project_name)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    expire_shared_read_clone(project, None)
+    if not app.tasks.enqueue_warm(
+        project.owner_account_name, project.address, force=True
+    ):
+        raise HTTPException(503, "Can't queue job")
+    return Message(message="Queued")
+
+
 @router.post("/events/github", include_in_schema=False)
 async def post_github_event(request: Request) -> Message:
     """Receive the GitHub App's webhook deliveries.
@@ -550,6 +584,11 @@ async def post_github_event(request: Request) -> Message:
         raise HTTPException(401, "Bad signature")
     if request.headers.get("x-github-event") != "push":
         return Message(message="Ignored")
+    cache.set_json(
+        app.tasks.LAST_GITHUB_PUSH_KEY,
+        datetime.now(UTC).isoformat(),
+        ttl=30 * 86400,
+    )
     try:
         payload = json.loads(body)
     except ValueError:

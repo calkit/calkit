@@ -414,7 +414,6 @@ pipeline:
         - docs/tutorials/img/overleaf-connection-diagram.png
       outputs:
         - training/caltech-2026/slides.pdf
-        - training/caltech-2026/slides.pptx
       url:
         https://docs.google.com/presentation/d/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ/edit
 figures:

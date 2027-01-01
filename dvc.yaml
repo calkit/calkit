@@ -227,15 +227,13 @@ stages:
   export-caltech-2026-slides:
     cmd: calkit export google-slides
       https://docs.google.com/presentation/d/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ/edit
-      -o training/caltech-2026/slides.pdf -o training/caltech-2026/slides.pptx
-      --figure docs/tutorials/img/overleaf-connection-diagram.png
+      -o training/caltech-2026/slides.pdf --figure
+      docs/tutorials/img/overleaf-connection-diagram.png
     deps:
       - docs/tutorials/img/overleaf-connection-diagram.png
       - .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ.json
     outs:
       - training/caltech-2026/slides.pdf:
-          persist: true
-      - training/caltech-2026/slides.pptx:
           persist: true
       - .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ-components.json:
           cache: false

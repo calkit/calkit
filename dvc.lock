@@ -547,12 +547,12 @@ stages:
   export-caltech-2026-slides:
     cmd: calkit export google-slides 
       https://docs.google.com/presentation/d/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ/edit
-      -o training/caltech-2026/slides.pdf -o training/caltech-2026/slides.pptx 
-      --figure docs/tutorials/img/overleaf-connection-diagram.png
+      -o training/caltech-2026/slides.pdf --figure 
+      docs/tutorials/img/overleaf-connection-diagram.png
     deps:
     - path: .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ.json
       hash: md5
-      md5: 2c0668c26863a4a0e6382b1b4d36d1e7
+      md5: 49d412bff1a55c1164d7a38d6d3b1e3d
       size: 50
     - path: docs/tutorials/img/overleaf-connection-diagram.png
       hash: md5
@@ -562,13 +562,9 @@ stages:
     - path: 
         .calkit/google/1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ-components.json
       hash: md5
-      md5: 58e0494c51d30eb3494f7c9198986bb9
-      size: 3
+      md5: 10f7ccedf65714258e940eaf0c68679e
+      size: 218
     - path: training/caltech-2026/slides.pdf
       hash: md5
-      md5: 52146363231234466916b8296aab2e49
-      size: 1076348
-    - path: training/caltech-2026/slides.pptx
-      hash: md5
-      md5: b3d743dec8381753296c88be6d5e27f2
-      size: 1335265
+      md5: 89b6662573a901455aff0fd1b8e24ba6
+      size: 1137605

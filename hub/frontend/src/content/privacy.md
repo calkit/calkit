@@ -294,6 +294,12 @@ the one you configured, which may be run by you or your institution.
   whether it is one of your projects.
 - **On an Overleaf project page**: the Overleaf project ID from the URL,
   to find which Calkit project it syncs with.
+- <!-- TODO: needs human review -->
+  **On a Google Docs, Slides, Sheets, or Drawings page**, if you turned
+  that on in the extension's options: the file's ID from the URL, to find
+  which Calkit projects it's in. Nothing in the file is read. Its title is
+  read from the page to suggest a file name when you add it to a project,
+  and only the path you choose is sent.
 - **When you click Connect with Overleaf login**: your Overleaf login
   session, read from overleaf.com's `overleaf_session2` cookie,
   so the hub can sync with Overleaf for you without Overleaf Premium.

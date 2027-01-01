@@ -14,6 +14,9 @@ import type {
   TextDiff,
   FiguresPage,
   GithubRepo,
+  GoogleFile,
+  GoogleFileExportStage,
+  GoogleFileProject,
   ExportStage,
   ImportUpdate,
   PipelineRun,
@@ -273,6 +276,22 @@ export type Request =
       bibKey: string;
       notes: ReferenceNote[];
     }
+  | { type: "google.fileProjects"; fileId: string }
+  | {
+      /** A project's file, through the account of whoever linked it. */
+      type: "google.projectFile";
+      owner: string;
+      project: string;
+      fileId: string;
+    }
+  | {
+      type: "google.addFile";
+      owner: string;
+      project: string;
+      fileId: string;
+      /** The files it's exported to, in the project. */
+      outputs: string[];
+    }
   | { type: "local.status" }
   | {
       type: "local.openProject";
@@ -506,6 +525,9 @@ export interface ResponseMap {
     paths: string[];
   };
   "local.chooseCheckout": { path: string; paths: string[] };
+  "google.fileProjects": GoogleFileProject[];
+  "google.projectFile": GoogleFile;
+  "google.addFile": GoogleFileExportStage;
   "local.clone": { path: string };
 }
 

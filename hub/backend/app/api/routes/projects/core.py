@@ -9580,6 +9580,201 @@ def post_project_google_file(
     return GoogleFile.model_validate(info)
 
 
+class GoogleFileExportStage(BaseModel):
+    name: str
+    kind: str
+    outputs: list[str]
+    frozen: bool = False
+
+
+class GoogleFileProject(BaseModel):
+    """A project a Google Workspace file is linked to, with the stages
+    exporting it, when it was last edited as the project recorded it, and
+    the project components its last export found in it.
+    """
+
+    owner_name: str
+    project_name: str
+    title: str
+    stages: list[GoogleFileExportStage]
+    recorded_modified_time: str | None = None
+    components: list[ArtifactComponent] = []
+
+
+def _get_google_file_export_stages(
+    ck_info: dict[str, Any], file_id: str, wdir: str
+) -> list[GoogleFileExportStage]:
+    """The stages exporting a Google file in a project's ``ck_info``, and
+    the ones its documents in ``wdir`` make for what they show from it.
+    """
+    resp = []
+    stages = dict((ck_info.get("pipeline") or {}).get("stages") or {})
+    try:
+        stages |= calkit.google.get_document_stages(ck_info, wdir=wdir)
+    except Exception as e:
+        logger.warning(f"Failed to read documents' Google figures: {e}")
+    for name, stage in stages.items():
+        if (
+            not isinstance(stage, dict)
+            or stage.get("kind") not in calkit.google.STAGE_KINDS
+        ):
+            continue
+        try:
+            if calkit.google.get_file_id(str(stage.get("url"))) != file_id:
+                continue
+        except ValueError:
+            continue
+        outputs = [
+            out if isinstance(out, str) else out.get("path")
+            for out in stage.get("outputs") or []
+            if isinstance(out, str | dict)
+        ]
+        resp.append(
+            GoogleFileExportStage(
+                name=name,
+                kind=stage["kind"],
+                outputs=[out for out in outputs if isinstance(out, str)],
+                frozen=bool(stage.get("frozen")),
+            )
+        )
+    return resp
+
+
+@router.get("/user/google/files/{file_id}/projects")
+def get_user_google_file_projects(
+    file_id: str,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> list[GoogleFileProject]:
+    """Get the projects a Google Workspace file is linked to, with what
+    each exports it to.
+    """
+    resp = []
+    for project in app.projects.get_google_file_projects(
+        session=session, file_id=file_id, user=current_user
+    ):
+        item = GoogleFileProject(
+            owner_name=project.owner_account_name,
+            project_name=project.address,
+            title=project.title,
+            stages=[],
+        )
+        resp.append(item)
+        # A project whose repo can't be read is still one the file is in
+        try:
+            repo = get_repo(
+                project=project,
+                user=current_user,
+                session=session,
+                ttl=300,
+                read_only=True,
+            )
+            ck_info = get_ck_info_from_repo(
+                repo, read_only=True, path=project.path
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to read {project.owner_account_name}/"
+                f"{project.address} for Google file {file_id}: {e}"
+            )
+            continue
+        item.stages = _get_google_file_export_stages(
+            ck_info,
+            file_id,
+            wdir=os.path.join(repo.working_dir, project.path or ""),
+        )
+        edit_time_path = posixpath.join(
+            project.path or "", calkit.google.get_edit_time_path(file_id)
+        )
+        try:
+            blob = repo.head.commit.tree / edit_time_path
+            recorded = json.loads(blob.data_stream.read())
+            item.recorded_modified_time = str(recorded["modified_time"])
+        except (KeyError, ValueError, TypeError):
+            pass
+        if not project.path:
+            item.components = [
+                ArtifactComponent.model_validate(c)
+                for c in _get_google_slides_components(
+                    repo,
+                    None,
+                    calkit.google.get_file_url("presentation", file_id),
+                )
+            ]
+    return resp
+
+
+class GoogleFileStagePost(BaseModel):
+    outputs: list[str]
+    stage_name: str | None = None
+    presentation_kind: PresentationKind | None = None
+
+
+@router.post(
+    "/projects/{owner_name}/{project_name}/google/files/{file_id}/stages"
+)
+def post_project_google_file_stage(
+    owner_name: str,
+    project_name: str,
+    file_id: str,
+    req: GoogleFileStagePost,
+    current_user: CurrentUser,
+    session: SessionDep,
+) -> GoogleFileExportStage:
+    """Add a Google Workspace file the user can open to a project, with the
+    stage that exports it to ``outputs``, and link it, so the project's
+    collaborators reach it.
+    """
+    outputs = [_normalize_artifact_file_path(out) for out in req.outputs]
+    project = app.projects.get_project(
+        session=session,
+        owner_name=owner_name,
+        project_name=project_name,
+        current_user=current_user,
+        min_access_level="write",
+    )
+    client = users.get_google_client(session=session, user=current_user)
+    try:
+        info = client.get_file_info(file_id)
+    except calkit.google.GoogleError as e:
+        users.raise_google_error(e)
+    repo = get_repo(
+        project=project, user=current_user, session=session, ttl=None
+    )
+    # A subproject's own calkit.yaml, which its paths are relative to
+    ck_info = get_ck_info_from_repo(repo, path=project.path)
+    project_dir = project.path or ""
+    try:
+        stage_name = calkit.google.add_file(
+            ck_info,
+            info,
+            outputs,
+            stage_name=req.stage_name,
+            presentation_kind=req.presentation_kind,
+        )
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    ck_path = posixpath.join(project_dir, "calkit.yaml")
+    ryaml.dump(ck_info, Path(repo.working_dir, ck_path))
+    edit_time_path = posixpath.join(
+        project_dir, calkit.google.get_edit_time_path(file_id)
+    )
+    calkit.google.write_edit_time(
+        os.path.join(repo.working_dir, edit_time_path), info["modified_time"]
+    )
+    repo.git.add([ck_path, edit_time_path])
+    app_name = calkit.google.FILE_KINDS[info["kind"]].app
+    repo.git.commit(["-m", f"Add {outputs[0]} from {app_name}"])
+    push_and_expire(project, repo)
+    app.projects.link_project_google_file(
+        session=session, project=project, file_id=file_id, user=current_user
+    )
+    stage = ck_info["pipeline"]["stages"][stage_name]
+    return GoogleFileExportStage(
+        name=stage_name, kind=stage["kind"], outputs=outputs
+    )
+
+
 @router.get(
     "/projects/{owner_name}/{project_name}/google/files/{file_id}/export"
 )

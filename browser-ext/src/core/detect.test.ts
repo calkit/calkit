@@ -8,10 +8,12 @@ import {
   getRepoProject,
   getGithubPullNumber,
   getGithubRepo,
+  getGoogleFileRef,
   getOverleafProjectId,
   normalizeArxivId,
   normalizeDoi,
   suggestCitationKey,
+  suggestGoogleExportPath,
 } from "./detect";
 
 describe("getGithubRepo", () => {
@@ -113,6 +115,64 @@ describe("getOverleafProjectId", () => {
     expect(
       getOverleafProjectId("https://notoverleaf.com/project/abc123"),
     ).toBeNull();
+  });
+});
+
+describe("getGoogleFileRef", () => {
+  test("reads the file, its kind, and the slide on screen", () => {
+    const id = "1M4p7fiZBQGfslUk3x5spbJWEMPuVyIWjkmtg_gNPRzQ";
+    expect(
+      getGoogleFileRef(`https://docs.google.com/presentation/d/${id}/edit`),
+    ).toEqual({ id, kind: "presentation", slideId: null });
+    expect(
+      getGoogleFileRef(
+        `https://docs.google.com/presentation/d/${id}/edit?slide=id.p#slide=id.g1a_0_5`,
+      ),
+    ).toEqual({ id, kind: "presentation", slideId: "g1a_0_5" });
+    expect(
+      getGoogleFileRef(`https://docs.google.com/drawings/d/${id}/edit`)?.kind,
+    ).toBe("drawing");
+    expect(
+      getGoogleFileRef(`https://docs.google.com/document/u/1/d/${id}/edit`),
+    ).toEqual({ id, kind: "document", slideId: null });
+    expect(
+      getGoogleFileRef(
+        `https://docs.google.com/spreadsheets/d/${id}/edit?gid=0#gid=0`,
+      ),
+    ).toEqual({ id, kind: "spreadsheet", slideId: null });
+    expect(
+      getGoogleFileRef(`https://docs.google.com/document/d/${id}`),
+    ).toEqual({ id, kind: "document", slideId: null });
+    // A published copy, a slideshow, another app, a listing, and another
+    // site
+    for (const url of [
+      `https://docs.google.com/presentation/d/${id}/present`,
+      `https://docs.google.com/document/d/e/2PACX-${id}/pub`,
+      `https://docs.google.com/forms/d/${id}/edit`,
+      "https://docs.google.com/document/u/0/",
+      `https://example.com/document/d/${id}/edit`,
+      "not a url",
+    ]) {
+      expect(getGoogleFileRef(url)).toBeNull();
+    }
+  });
+});
+
+describe("suggestGoogleExportPath", () => {
+  test("names the export for the file's title and kind", () => {
+    expect(
+      suggestGoogleExportPath("presentation", "Group meeting - Google Slides"),
+    ).toBe("slides/group-meeting.pdf");
+    expect(
+      suggestGoogleExportPath(
+        "drawing",
+        "Sétup: diagram (v2) - Google Drawings",
+      ),
+    ).toBe("figures/setup-diagram-v2.png");
+    expect(suggestGoogleExportPath("document", "Notes")).toBe("docs/notes.pdf");
+    expect(suggestGoogleExportPath("spreadsheet", " - Google Sheets")).toBe(
+      "data/spreadsheet.csv",
+    );
   });
 });
 

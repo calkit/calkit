@@ -412,3 +412,36 @@ export interface PullRequestRefs {
   head_sha: string;
   base_sha: string;
 }
+
+// A Google Workspace file, as the hub describes it
+export interface GoogleFile {
+  id: string;
+  title: string | null;
+  kind: string;
+  url: string;
+  modified_time: string;
+}
+
+export interface GoogleFileExportStage {
+  name: string;
+  kind: string;
+  outputs: string[];
+  frozen: boolean;
+}
+
+// A project a Google Workspace file is linked to, with what exports it
+export interface GoogleFileProject {
+  owner_name: string;
+  project_name: string;
+  title: string;
+  stages: GoogleFileExportStage[];
+  // When it was last edited, as the project recorded it
+  recorded_modified_time: string | null;
+  // The project's figures, values, and tables its last export found in it
+  components: {
+    kind: "figure" | "value" | "table";
+    path: string;
+    key?: string | null;
+    slide_id?: string | null;
+  }[];
+}

@@ -326,6 +326,42 @@ async function renderLocalSection(
   );
 }
 
+/**
+ * Whether the extension works on Google Docs, Slides, Sheets, and Drawings,
+ * which it asks for here, since it's off until someone wants it.
+ */
+async function renderGoogleSection(container: HTMLElement): Promise<void> {
+  const origins = ["https://docs.google.com/*"];
+  const on = await chrome.permissions.contains({ origins });
+  const button = el("button", {
+    class: on ? "action secondary" : "action",
+    text: on ? "Turn off" : "Turn on",
+  });
+  button.addEventListener("click", async () => {
+    // Asked for here, since only an extension page can, and only when
+    // someone clicks
+    if (on) {
+      await chrome.permissions.remove({ origins });
+    } else if (!(await chrome.permissions.request({ origins }))) {
+      return;
+    }
+    void renderGoogleSection(container);
+  });
+  clear(container).append(
+    el("div", {
+      class: "dim small",
+      text:
+        "Shows which projects a Google Docs, Slides, Sheets, or Drawings " +
+        "file is in, and adds it to one. Only the file's address and title " +
+        "are read.",
+    }),
+    el("div", { class: "row" }, [
+      el("div", { class: "small grow", text: on ? "On" : "Off" }),
+      button,
+    ]),
+  );
+}
+
 async function render(): Promise<void> {
   if (location.hash === "#connect") {
     const localContainer = el("div", { class: "stack" });
@@ -348,6 +384,7 @@ async function render(): Promise<void> {
   const localContainer = el("div", { class: "stack" });
   const hubContainer = el("div", { class: "stack" });
   const projectContainer = el("div");
+  const googleContainer = el("div", { class: "stack" });
   // This machine comes first, since working on projects here is the main
   // way to use the extension, and nothing waits on another section's hub
   // requests
@@ -374,8 +411,15 @@ async function render(): Promise<void> {
         "place.",
     }),
     projectContainer,
+    el("div", {
+      class: "small",
+      style: { fontWeight: "600", marginTop: "12px" },
+      text: "Google Workspace",
+    }),
+    googleContainer,
   );
   await Promise.all([
+    renderGoogleSection(googleContainer),
     renderLocalSection(localContainer),
     renderHubSection(hubContainer, settings.hubName, hubs),
     renderActiveProjectSection(projectContainer, settings.activeProject),

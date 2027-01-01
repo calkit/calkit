@@ -338,6 +338,8 @@ import type {
   GetUserGoogleFileErrors,
   GetUserGoogleFileExportErrors,
   GetUserGoogleFileExportResponses,
+  GetUserGoogleFileProjectsErrors,
+  GetUserGoogleFileProjectsResponses,
   GetUserGoogleFileResponses,
   GetUserGooglePickerErrors,
   GetUserGooglePickerResponses,
@@ -385,6 +387,7 @@ import type {
   GoogleComponentsPut,
   GoogleDocsSyncPost,
   GoogleDocumentEditsPost,
+  GoogleFileStagePost,
   GooglePresentationPost,
   GoogleSlidesPresentationPost,
   GoogleSlideTagsPost,
@@ -551,6 +554,8 @@ import type {
   PostProjectGoogleFileResponses,
   PostProjectGoogleFileSlideTagsErrors,
   PostProjectGoogleFileSlideTagsResponses,
+  PostProjectGoogleFileStageErrors,
+  PostProjectGoogleFileStageResponses,
   PostProjectGoogleSlidesPresentationErrors,
   PostProjectGoogleSlidesPresentationResponses,
   PostProjectHfBucketErrors,
@@ -6983,6 +6988,90 @@ export class ProjectsService {
       url: "/projects/{owner_name}/{project_name}/google/files/{file_id}",
       ...options,
       ...params,
+    })
+  }
+
+  /**
+   * Get User Google File Projects
+   *
+   * Get the projects a Google Workspace file is linked to, with what
+   * each exports it to.
+   */
+  public static getUserGoogleFileProjects<ThrowOnError extends boolean = true>(
+    parameters: {
+      file_id: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    GetUserGoogleFileProjectsResponses,
+    GetUserGoogleFileProjectsErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [{ args: [{ in: "path", key: "file_id" }] }],
+    )
+    return (options?.client ?? client).get<
+      GetUserGoogleFileProjectsResponses,
+      GetUserGoogleFileProjectsErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/user/google/files/{file_id}/projects",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Post Project Google File Stage
+   *
+   * Add a Google Workspace file the user can open to a project, with the
+   * stage that exports it to ``outputs``, and link it, so the project's
+   * collaborators reach it.
+   */
+  public static postProjectGoogleFileStage<ThrowOnError extends boolean = true>(
+    parameters: {
+      owner_name: string
+      project_name: string
+      file_id: string
+      googleFileStagePost: GoogleFileStagePost
+    },
+    options?: Options<never, ThrowOnError>,
+  ): RequestResult<
+    PostProjectGoogleFileStageResponses,
+    PostProjectGoogleFileStageErrors,
+    ThrowOnError
+  > {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "owner_name" },
+            { in: "path", key: "project_name" },
+            { in: "path", key: "file_id" },
+            { key: "googleFileStagePost", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? client).post<
+      PostProjectGoogleFileStageResponses,
+      PostProjectGoogleFileStageErrors,
+      ThrowOnError
+    >({
+      responseType: "json",
+      security: [{ scheme: "bearer", type: "http" }],
+      url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/stages",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 

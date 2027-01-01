@@ -3294,6 +3294,80 @@ export type GoogleFile = {
 }
 
 /**
+ * GoogleFileExportStage
+ */
+export type GoogleFileExportStage = {
+  /**
+   * Name
+   */
+  name: string
+  /**
+   * Kind
+   */
+  kind: string
+  /**
+   * Outputs
+   */
+  outputs: Array<string>
+  /**
+   * Frozen
+   */
+  frozen?: boolean
+}
+
+/**
+ * GoogleFileProject
+ *
+ * A project a Google Workspace file is linked to, with the stages
+ * exporting it, when it was last edited as the project recorded it, and
+ * the project components its last export found in it.
+ */
+export type GoogleFileProject = {
+  /**
+   * Owner Name
+   */
+  owner_name: string
+  /**
+   * Project Name
+   */
+  project_name: string
+  /**
+   * Title
+   */
+  title: string
+  /**
+   * Stages
+   */
+  stages: Array<GoogleFileExportStage>
+  /**
+   * Recorded Modified Time
+   */
+  recorded_modified_time?: string | null
+  /**
+   * Components
+   */
+  components?: Array<ArtifactComponent>
+}
+
+/**
+ * GoogleFileStagePost
+ */
+export type GoogleFileStagePost = {
+  /**
+   * Outputs
+   */
+  outputs: Array<string>
+  /**
+   * Stage Name
+   */
+  stage_name?: string | null
+  /**
+   * Presentation Kind
+   */
+  presentation_kind?: "slides" | "poster" | null
+}
+
+/**
  * GooglePicker
  */
 export type GooglePicker = {
@@ -16867,6 +16941,80 @@ export type PostProjectGoogleFileResponses = {
 
 export type PostProjectGoogleFileResponse =
   PostProjectGoogleFileResponses[keyof PostProjectGoogleFileResponses]
+
+export type GetUserGoogleFileProjectsData = {
+  body?: never
+  path: {
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/user/google/files/{file_id}/projects"
+}
+
+export type GetUserGoogleFileProjectsErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type GetUserGoogleFileProjectsError =
+  GetUserGoogleFileProjectsErrors[keyof GetUserGoogleFileProjectsErrors]
+
+export type GetUserGoogleFileProjectsResponses = {
+  /**
+   * Response Projects-Get User Google File Projects
+   *
+   * Successful Response
+   */
+  200: Array<GoogleFileProject>
+}
+
+export type GetUserGoogleFileProjectsResponse =
+  GetUserGoogleFileProjectsResponses[keyof GetUserGoogleFileProjectsResponses]
+
+export type PostProjectGoogleFileStageData = {
+  body: GoogleFileStagePost
+  path: {
+    /**
+     * Owner Name
+     */
+    owner_name: string
+    /**
+     * Project Name
+     */
+    project_name: string
+    /**
+     * File Id
+     */
+    file_id: string
+  }
+  query?: never
+  url: "/projects/{owner_name}/{project_name}/google/files/{file_id}/stages"
+}
+
+export type PostProjectGoogleFileStageErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError
+}
+
+export type PostProjectGoogleFileStageError =
+  PostProjectGoogleFileStageErrors[keyof PostProjectGoogleFileStageErrors]
+
+export type PostProjectGoogleFileStageResponses = {
+  /**
+   * Successful Response
+   */
+  200: GoogleFileExportStage
+}
+
+export type PostProjectGoogleFileStageResponse =
+  PostProjectGoogleFileStageResponses[keyof PostProjectGoogleFileStageResponses]
 
 export type GetProjectGoogleFileExportData = {
   body?: never

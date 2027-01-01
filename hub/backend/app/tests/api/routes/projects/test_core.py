@@ -1707,6 +1707,162 @@ def test_google_slides_presentations(
     assert linked == [pid]
 
 
+def test_google_file_projects(
+    client: TestClient,
+    normal_user_token_headers: dict[str, str],
+    tmp_path,
+) -> None:
+    import calkit.google as gs
+
+    file_id = "1AbCdEfGhIjKlMnOpQrStUv"
+    url = gs.get_file_url("drawing", file_id)
+    repo = git.Repo.init(tmp_path)
+    ryaml.dump({"figures": [{"path": "taken.png"}]}, tmp_path / "calkit.yaml")
+    repo.git.add("calkit.yaml")
+    repo.git.commit(["-m", "Init"])
+    project = SimpleNamespace(
+        path=None, owner_account_name="o", address="p", title="My project"
+    )
+    linked: list[str] = []
+
+    class Client:
+        def get_file_info(self, file_id):
+            return {
+                "id": file_id,
+                "title": "Setup diagram",
+                "kind": "drawing",
+                "url": url,
+                "modified_time": "2026-11-09T00:00:00.000Z",
+            }
+
+    def get(projects):
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "get_google_file_projects",
+                return_value=projects,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        ):
+            return client.get(
+                f"/user/google/files/{file_id}/projects",
+                headers=normal_user_token_headers,
+            )
+
+    def post(outputs):
+        with (
+            patch(
+                "app.api.routes.projects.core.app.projects.get_project",
+                return_value=project,
+            ),
+            patch("app.api.routes.projects.core.get_repo", return_value=repo),
+            patch(
+                "app.api.routes.projects.core.push_and_expire"
+            ) as push_and_expire,
+            patch(
+                "app.api.routes.projects.core.users.get_google_client",
+                return_value=Client(),
+            ),
+            patch(
+                "app.api.routes.projects.core.app.projects."
+                "link_project_google_file"
+            ) as link,
+        ):
+            r = client.post(
+                f"/projects/o/p/google/files/{file_id}/stages",
+                headers=normal_user_token_headers,
+                json={"outputs": outputs},
+            )
+        linked.extend(c.kwargs["file_id"] for c in link.call_args_list)
+        return r, push_and_expire
+
+    # A file in no project
+    r = get([])
+    assert r.status_code == 200, r.text
+    assert r.json() == []
+    # A linked file no stage exports yet
+    r = get([project])
+    assert r.status_code == 200, r.text
+    assert r.json() == [
+        {
+            "owner_name": "o",
+            "project_name": "p",
+            "title": "My project",
+            "stages": [],
+            "recorded_modified_time": None,
+            "components": [],
+        }
+    ]
+    # Adding it makes its stage and figure, commits, and links it
+    r, push_and_expire = post(["figures/setup.png", "figures/setup.pdf"])
+    assert r.status_code == 200, r.text
+    stage = {
+        "name": "export-setup",
+        "kind": "google-drawings-export",
+        "outputs": ["figures/setup.png", "figures/setup.pdf"],
+        "frozen": False,
+    }
+    assert r.json() == stage
+    push_and_expire.assert_called_once()
+    assert linked == [file_id]
+    assert repo.head.commit.message.strip() == (
+        "Add figures/setup.png from Google Drawings"
+    )
+    assert not repo.is_dirty(untracked_files=True)
+    with open(tmp_path / "calkit.yaml") as f:
+        ck_info = ryaml.load(f)
+    assert ck_info["pipeline"]["stages"]["export-setup"]["url"] == url
+    assert {"path": "figures/setup.png", "title": "Setup diagram"} in ck_info[
+        "figures"
+    ]
+    # Then the lookup says what exports it and the edit it last saw
+    r = get([project])
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["stages"] == [stage]
+    assert r.json()[0]["recorded_modified_time"] == "2026-11-09T00:00:00.000Z"
+    # A frozen stage says so, and another file's stage is left out
+    ck_info["pipeline"]["stages"]["export-setup"]["frozen"] = True
+    ck_info["pipeline"]["stages"]["export-other"] = {
+        "kind": "google-drawings-export",
+        "url": gs.get_file_url("drawing", "2" + file_id[1:]),
+        "outputs": ["figures/other.png"],
+    }
+    ryaml.dump(ck_info, tmp_path / "calkit.yaml")
+    repo.git.commit(["-am", "Freeze"])
+    r = get([project])
+    assert r.json()[0]["stages"] == [stage | {"frozen": True}]
+    # A figure a document shows from the file counts too
+    ck_info["pipeline"]["stages"]["tutorial"] = {
+        "kind": "markdown",
+        "target_path": "docs/tutorial.md",
+    }
+    ryaml.dump(ck_info, tmp_path / "calkit.yaml")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "tutorial.md").write_text(
+        f"<!-- calkit google-drawings-export {url} -->\n\n"
+        "![Setup](img/setup.png)\n"
+    )
+    repo.git.add(["calkit.yaml", "docs/tutorial.md"])
+    repo.git.commit(["-m", "Add tutorial"])
+    r = get([project])
+    assert r.json()[0]["stages"] == [
+        stage | {"frozen": True},
+        {
+            "name": "tutorial/setup",
+            "kind": "google-drawings-export",
+            "outputs": ["docs/img/setup.png"],
+            "frozen": False,
+        },
+    ]
+    # One that can't be added is refused, e.g., a path something else makes
+    # or a format the app can't export
+    for outputs in [["figures/setup.png"], ["figures/new.docx"], []]:
+        r, push_and_expire = post(outputs)
+        assert r.status_code == 422, r.text
+        push_and_expire.assert_not_called()
+    assert linked == [file_id]
+
+
 def test_project_google_presentations(client: TestClient, db: Session) -> None:
     import calkit.google as gs
 

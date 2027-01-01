@@ -3887,6 +3887,27 @@ def set_project_google_files_public(
     return failed
 
 
+def get_google_file_projects(
+    session: Session, file_id: str, user: User
+) -> list[Project]:
+    """The projects a Google file is linked to that the user can read,
+    newest link first.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+        raise HTTPException(422, "Not a Google file ID")
+    return list(
+        session.exec(
+            select(Project)
+            .distinct()
+            .join(ProjectGoogleFile)
+            .join(Project.user_access_records, isouter=True)  # type: ignore
+            .where(ProjectGoogleFile.file_id == file_id)
+            .where(readable_project_clause(user))
+            .order_by(sqlalchemy.desc(Project.created))  # type: ignore
+        ).all()
+    )
+
+
 def link_project_google_file(
     session: Session, project: Project, file_id: str, user: User
 ) -> None:

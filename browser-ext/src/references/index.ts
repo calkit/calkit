@@ -19,9 +19,10 @@ import type { ReferenceNote, ReferenceSearchMatch } from "../core/types";
 import {
   clear,
   el,
-  launcherPosition,
   errorMessage,
+  type Launcher,
   loading,
+  mountLauncher,
   mountPanel,
   type Panel,
   textInput,
@@ -35,51 +36,7 @@ const ROOT_BIB = "references.bib";
 
 let panel: Panel | null = null;
 let hubWebUrl = "https://calkit.io";
-let launcher: LauncherHandle | null = null;
-
-interface LauncherHandle {
-  setLabel: (label: string, tone: "neutral" | "match" | "none") => void;
-}
-
-function mountLauncher(onClick: () => void): LauncherHandle {
-  document.getElementById(LAUNCHER_ID)?.remove();
-  const host = el("div", { attrs: { id: LAUNCHER_ID } });
-  Object.assign(host.style, {
-    position: "fixed",
-    ...launcherPosition(),
-    zIndex: "2147482999",
-  });
-  const root = host.attachShadow({ mode: "open" });
-  const style = document.createElement("style");
-  style.textContent = `
-    button {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica,
-        Arial, sans-serif;
-      font-size: 12px;
-      font-weight: 600;
-      color: #ffffff;
-      background: #718096;
-      border: 0;
-      border-radius: 999px;
-      padding: 8px 14px;
-      cursor: pointer;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-    }
-    button.match { background: #009688; }
-    button.none { background: #718096; }
-    button:hover { filter: brightness(1.1); }
-  `;
-  const button = el("button", { text: "Calkit" });
-  button.addEventListener("click", onClick);
-  root.append(style, button);
-  document.body.append(host);
-  return {
-    setLabel: (label, tone) => {
-      button.textContent = label;
-      button.className = tone === "neutral" ? "" : tone;
-    },
-  };
-}
+let launcher: Launcher | null = null;
 
 /**
  * Say on the button what the last lookup found.
@@ -515,7 +472,7 @@ async function start(): Promise<void> {
   if (!reference) {
     return;
   }
-  launcher = mountLauncher(() => void openPanel(reference));
+  launcher = mountLauncher(LAUNCHER_ID, () => void openPanel(reference));
   // One lookup on load tells the user whether this paper is already in a
   // collection without them having to open anything
   try {

@@ -79,7 +79,9 @@ def test_plan_and_decide(project: Path) -> None:
     )
     assert "sampling frequency" in Path("paper/methods.tex").read_text()
     (path,) = calkit.docx_merge.write_record(record)
-    assert LatexDocxMerge.model_validate_json(Path(path).read_text())
+    assert LatexDocxMerge.model_validate_json(
+        Path(path).read_text(encoding="utf-8")
+    )
     # The decisions stick on the next pass
     plan = calkit.docx_merge.plan("reviews/returned.docx")
     by_key = {e.key: e.status for e in plan.edits}
@@ -222,7 +224,9 @@ def test_plan_figures_changed(
     said = " ".join((captured.out + captured.err).split())
     assert said.count(f"is about a figure changed since export: {fig}") == 3
     (path,) = Path(calkit.latex.LOCAL_DOCX_MERGES_DIR).glob("*.json")
-    record = LatexDocxMerge.model_validate_json(path.read_text())
+    record = LatexDocxMerge.model_validate_json(
+        path.read_text(encoding="utf-8")
+    )
     flagged = {c.key for c in record.comments if c.figures_changed}
     assert flagged == {by_text[k].key for k in expected}
 

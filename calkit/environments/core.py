@@ -65,7 +65,7 @@ ENV_CHECK_CACHE_TTL_SECONDS = 3600
 # what it computes. They are excluded from the environment lock file, so
 # changing them does not invalidate cached results: pacing submissions to be
 # polite to a shared queue must not force every simulation to rerun.
-SCHEDULER_DISPATCH_ONLY_KEYS = {"max_concurrent_jobs"}
+SCHEDULER_DISPATCH_ONLY_KEYS = {"max_concurrent_jobs", "osdf_dir"}
 # Environment kinds with nothing to build or verify. Note this matches on
 # ``kind``; the special ``_system`` environment is excluded by name instead,
 # since names starting with an underscore are filtered out of the pipeline's
@@ -215,7 +215,9 @@ def _as_posix_path(path: str) -> str:
 COMPOSITE_ENV_SEP = ":"
 # Kinds that say *where* a stage runs rather than what it runs in, so they
 # can wrap an inner runtime env as ``<outer>:<inner>``.
-VALID_OUTER_ENV_KINDS = ["slurm", "pbs", "system"]
+# Those that submit a stage as a job
+SCHEDULER_KINDS = ("slurm", "pbs", "htcondor")
+VALID_OUTER_ENV_KINDS = [*SCHEDULER_KINDS, "system"]
 # A switch can be an outer env too, when every option it picks from is one
 SWITCH_KIND = "switch"
 # Kinds that run a command on this machine with the environmental variables
@@ -249,7 +251,7 @@ MATPLOTLIB_TEX_PACKAGES = [
 def host_is_local(host: str | None) -> bool:
     """Whether ``host`` names the machine we're running on.
 
-    Environments that name a host (``system``, ``slurm``, ``pbs``) are
+    Environments that name a host, i.e., machines and schedulers, are
     declarations of where the work belongs, not instructions to connect:
     when we're already on that machine there is nothing to reach out to.
 
@@ -748,9 +750,15 @@ def get_env_lock_fpath(
             )
             if for_dvc:
                 lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("matlab", "matlab-docker", "octave", "texlive"):
-        # A TeX Live lock covers every platform it was locked for, so
-        # there's one
+    elif env_kind in (
+        "apptainer",
+        "matlab",
+        "matlab-docker",
+        "octave",
+        "texlive",
+    ):
+        # A TeX Live lock covers every platform it was locked for, and an
+        # Apptainer one is the same on all of them, so there's one
         lock_fpath += ".json"
     elif env_kind == "julia":
         env_path = env.get("path")
@@ -814,7 +822,7 @@ def get_env_lock_fpath(
         lock_fpath = os.path.join(env_lock_dir, env_name, "switch.json")
         if for_dvc:
             lock_fpath = os.path.dirname(lock_fpath)
-    elif env_kind in ("slurm", "pbs"):
+    elif env_kind in SCHEDULER_KINDS:
         # Job-scheduler envs have no external dependency manifest, so the
         # "lock" is just a JSON dump of the env config. The file is
         # written by ``write_scheduler_env_lock`` during environment
@@ -835,7 +843,7 @@ def write_scheduler_env_lock(
     env: dict,
     wdir: str | None = None,
 ) -> str | None:
-    """Write a JSON lock file for a SLURM or PBS environment.
+    """Write a JSON lock file for a job scheduler environment.
 
     The lock file simply contains a deterministic JSON dump of the env
     config so DVC can use it as a stage dependency: when the env's
@@ -859,7 +867,7 @@ def write_scheduler_env_lock(
         The lock file path, already prefixed with ``wdir`` if provided, or
         ``None`` if the env kind has no scheduler lock file.
     """
-    if env.get("kind") not in ("slurm", "pbs"):
+    if env.get("kind") not in SCHEDULER_KINDS:
         return None
     # Already prefixed with wdir, so it must not be joined with it again
     lock_fpath = get_env_lock_fpath(
@@ -1467,7 +1475,7 @@ def write_switch_env_lock(
     from calkit.cli.scheduler import _mock_enabled
 
     if _mock_enabled() and any(
-        (get_env(o, envs) or {}).get("kind") in ("slurm", "pbs")
+        (get_env(o, envs) or {}).get("kind") in SCHEDULER_KINDS
         for o in options
     ):
         lock_data["mocked"] = True
@@ -2417,6 +2425,11 @@ def check_cache(
             image = None
         if image and not image_exists(image):
             return False
+    if env.get("kind") == "apptainer":
+        from calkit.environments import apptainer
+
+        if not apptainer.is_built(env_name, env, wdir=wdir):
+            return False
     # Likewise a JavaScript environment's packages, which aren't hashed
     if env.get("kind") in ("npm", "bun"):
         from calkit.environments import javascript
@@ -2526,8 +2539,13 @@ def runs_elsewhere(env: dict) -> bool:
     kind = env.get("kind")
     if kind == "system":
         return not env_is_local({"host": "localhost", **env})
-    if kind in ("slurm", "pbs"):
-        return not host_is_local(env.get("host") or "localhost")
+    if kind in SCHEDULER_KINDS:
+        from calkit.cli.scheduler import _mock_enabled
+
+        # Mocked jobs run here, whatever host they name
+        return not _mock_enabled() and not host_is_local(
+            env.get("host") or "localhost"
+        )
     return False
 
 
@@ -2536,6 +2554,7 @@ def runs_elsewhere(env: dict) -> bool:
 # its app depends on the R version, nor are MATLAB and Octave, whose checks
 # find and describe the version they need.
 KIND_APPS = {
+    "apptainer": "apptainer",
     "bun": "bun",
     "conda": "conda",
     "docker": "docker",
@@ -2634,7 +2653,8 @@ def get_implied_requirements(
 
     ``used`` is the stage's environments, with what a switch picks here. A
     Python script's own environment, named by the script's path, needs uv.
-    A stage sent to another machine needs none here. An app declared where
+    A stage sent to another machine needs none here. One run in an HTCondor
+    job is in an image, so building that is all it needs. An app declared where
     the stage runs is left out, so it's checked and offered as declared,
     e.g., with a ``version_spec``, as is one a declared app provides.
     """
@@ -2649,6 +2669,16 @@ def get_implied_requirements(
     if elsewhere and stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV:
         return {}
     declared_names = get_declared_app_names(stage, used, project_requirements)
+    if any(env.get("kind") == "htcondor" for _, env in used):
+        from calkit.cli.scheduler import _mock_enabled
+
+        if not _mock_enabled():
+            return {
+                env_name: "apptainer"
+                for env_name, env in used
+                if env.get("kind") not in VALID_OUTER_ENV_KINDS
+                and "apptainer" not in declared_names
+            }
     # Those composed in with 'with' are TeX Live, which Calkit installs
     built = list(used)
     script_path = get_stage_script_path(stage)
@@ -2823,6 +2853,20 @@ def get_pipeline_env_names(
     # If any environments are composite environments, we need to split them
     # up into their individual names in the list
     split_envs = []
+
+    def needs_first_lock(env_name: str) -> bool:
+        # A stage depends on its inner environment's lock, so one that's
+        # never been locked anywhere has to be before it's sent
+        env = envs.get(env_name)
+        if not isinstance(env, dict) or env.get("kind") == "apptainer":
+            return False
+        lock_fpath = get_env_lock_fpath(
+            env=env, env_name=env_name, wdir=wdir, for_dvc=True
+        )
+        return lock_fpath is not None and not os.path.exists(
+            os.path.join(wdir or "", lock_fpath)
+        )
+
     for stage in stages.values():
         env_name = stage.get("environment")
         if not env_name or str(env_name).startswith("_"):
@@ -2831,10 +2875,12 @@ def get_pipeline_env_names(
             outer_env_name, sub_env_name = env_name.split(COMPOSITE_ENV_SEP)
             split_envs.append(outer_env_name)
             # An inner env is built where the stage runs, so one whose
-            # outer env is another machine is checked there, not here
+            # outer env is another machine is checked there, not here,
+            # unless it's never been locked
             if not (
                 stage.get("kind") in STAGE_KINDS_SENT_TO_OUTER_ENV
                 and outer_runs_elsewhere(outer_env_name)
+                and not needs_first_lock(sub_env_name)
             ):
                 split_envs.append(sub_env_name)
         else:
@@ -2938,6 +2984,19 @@ def check_all_in_pipeline(
     import calkit.environments.inline
     import calkit.progress
     from calkit.cli.check import check_environment
+    from calkit.environments import apptainer
+
+    def lock_apptainer_envs_used_elsewhere() -> None:
+        # Those built only on another machine still need locks here, since
+        # stages depend on them, and that doesn't take Apptainer
+        for env_name in sorted({e.split(COMPOSITE_ENV_SEP)[-1] for e in used}):
+            env = envs.get(env_name) or {}
+            if env.get("kind") != "apptainer" or env_name in envs_in_pipeline:
+                continue
+            try:
+                apptainer.write_lock(env_name, env)
+            except (ValueError, OSError) as e:
+                res[env_name] = {"success": False, "error": str(e)}
 
     def runs_docker_here(env_name: str) -> bool:
         # A Docker environment inside one that dispatches to another machine
@@ -2978,12 +3037,13 @@ def check_all_in_pipeline(
     envs = ck_info.get("environments", {})
     # Checked regardless of the cache, since Docker can be stopped or
     # removed without anything in the project changing
-    stage_envs = [
+    used = [
         str(e)
         for e in (stage.get("environment") for stage in stages.values())
         if e and not str(e).startswith("_")
     ]
-    if docker_required and any(runs_docker_here(e) for e in stage_envs):
+    lock_apptainer_envs_used_elsewhere()
+    if docker_required and any(runs_docker_here(e) for e in used):
         import calkit.docker
 
         calkit.docker.ensure_ready(interactive=interactive)
@@ -2996,6 +3056,9 @@ def check_all_in_pipeline(
             }
             continue
         if env.get("kind") in KINDS_NO_CHECK:
+            continue
+        if apptainer.is_enough(env_name, env, stages.values(), envs):
+            res[env_name] = {"success": True, "cached": True}
             continue
         if not force:
             # Not up to date if what it was locked from says otherwise, e.g.,
@@ -4630,7 +4693,7 @@ def relock(env_name: str, env: dict) -> None:
     kind = env.get("kind")
     spec_path = env.get("path") or ""
     env_dir = os.path.dirname(spec_path) or "."
-    if kind in ("slurm", "pbs"):
+    if kind in SCHEDULER_KINDS:
         typer.echo(
             f"Environment '{env_name}' is locked to its configuration in "
             "calkit.yaml, so there is nothing to relock"

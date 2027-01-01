@@ -818,7 +818,7 @@ def test_run_in_workspace_survives_a_disconnect(tmp_dir, monkeypatch):
     monkeypatch.setattr(ws, "prune_remote_snapshots", lambda **kw: None)
     monkeypatch.setattr(ws, "holds_snapshot", lambda ws_, sha: True)
     # The job reports success; see the failure tests for the other cases
-    monkeypatch.setattr(ws, "read_status", lambda ws_: 0)
+    monkeypatch.setattr(ws, "read_status", lambda *a: 0)
     monkeypatch.setattr(ws, "clear_outputs", lambda *a, **kw: None)
     monkeypatch.setattr(ws, "produced_paths", lambda ws_: ["results"])
     monkeypatch.setattr(ws, "deps_for_command", lambda c, wdir=None: [])
@@ -880,7 +880,7 @@ def test_run_in_workspace_resumes_instead_of_starting_a_second_job(
     monkeypatch.setattr(ws, "release_lock", lambda *a, **kw: None)
     monkeypatch.setattr(ws, "prune_remote_snapshots", lambda **kw: None)
     monkeypatch.setattr(ws, "holds_snapshot", lambda ws_, sha: True)
-    monkeypatch.setattr(ws, "read_status", lambda ws_: 0)
+    monkeypatch.setattr(ws, "read_status", lambda *a: 0)
     monkeypatch.setattr(ws, "clear_outputs", lambda *a, **kw: None)
     monkeypatch.setattr(ws, "produced_paths", lambda ws_: ["results"])
     monkeypatch.setattr(ws, "deps_for_command", lambda c, wdir=None: [])
@@ -923,7 +923,7 @@ def test_run_in_workspace_refuses_results_from_a_moved_workspace(
     )
     monkeypatch.setattr(ws, "acquire_lock", lambda *a, **kw: None)
     monkeypatch.setattr(ws, "release_lock", lambda *a, **kw: None)
-    monkeypatch.setattr(ws, "read_status", lambda ws_: 0)
+    monkeypatch.setattr(ws, "read_status", lambda *a: 0)
     monkeypatch.setattr(ws, "clear_outputs", lambda *a, **kw: None)
     monkeypatch.setattr(ws, "produced_paths", lambda ws_: ["results"])
     monkeypatch.setattr(ws, "deps_for_command", lambda c, wdir=None: [])
@@ -1200,7 +1200,7 @@ def _stub_transfer(monkeypatch, status, collected):
     monkeypatch.setattr(ws, "prune_remote_snapshots", lambda **kw: None)
     monkeypatch.setattr(ws, "holds_snapshot", lambda ws_, sha: True)
     monkeypatch.setattr(ws, "ensure_workspace", lambda *a, **kw: None)
-    monkeypatch.setattr(ws, "read_status", lambda ws_: status)
+    monkeypatch.setattr(ws, "read_status", lambda *a: status)
     monkeypatch.setattr(ws, "produced_paths", lambda ws_: ["results"])
     monkeypatch.setattr(ws, "deps_for_command", lambda c, wdir=None: [])
     monkeypatch.setattr(ws, "hydrate_workspace_cache", lambda *a, **kw: None)
@@ -1419,7 +1419,7 @@ def test_a_failed_job_frees_the_workspace(tmp_dir, monkeypatch):
         ws, "release_lock", lambda ws_, holder, **kw: released.append(holder)
     )
     monkeypatch.setattr(
-        ws, "_log_tail", lambda ws_: "\n\nWhat it printed:\n\nboom"
+        ws, "_log_tail", lambda *a: "\n\nWhat it printed:\n\nboom"
     )
     with pytest.raises(ws.RemoteJobFailed) as excinfo:
         ws.run_in_workspace(
@@ -1617,3 +1617,93 @@ def test_requirements_are_checked_where_the_stage_will_run(monkeypatch):
     assert not ws.requirements_need_system_info(["julia"])
     assert ws.requirements_need_system_info([{"kind": "cpu-count", "min": 2}])
     assert ws.requirements_need_system_info(["julia>=1.10"])
+
+
+def test_run_in_workspace_shares_it_within_a_group(tmp_dir, monkeypatch):
+    repo = _init_repo()
+    w = ws.Workspace(host="box", wdir="/w")
+    group = "cluster::sweep"
+    with open("in.txt", "w") as f:
+        f.write("one")
+    snapshot = ws.create_snapshot(repo=repo)
+    running = {"remote_pid": "1", "group": group, "outs": ["out/1.txt"]}
+    others = {"cluster::sweep@1": running | {"snapshot": snapshot}}
+    released: list[str] = []
+    fetched: list[str] = []
+    sent: list[str] = []
+    committed: list[str | None] = []
+    monkeypatch.setattr(ws, "acquire_lock", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        ws, "release_lock", lambda *a, **kw: released.append("released")
+    )
+    monkeypatch.setattr(ws, "prune_remote_snapshots", lambda **kw: None)
+    monkeypatch.setattr(ws, "ensure_workspace", lambda *a, **kw: None)
+    monkeypatch.setattr(ws, "holds_snapshot", lambda ws_, sha: True)
+    monkeypatch.setattr(ws, "read_status", lambda *a: 0)
+    monkeypatch.setattr(ws, "clear_outputs", lambda *a, **kw: None)
+    monkeypatch.setattr(ws, "hydrate_workspace_cache", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        ws, "send_snapshot", lambda sha, **kw: sent.append(sha)
+    )
+    # Another's output is there too, maybe half written
+    monkeypatch.setattr(
+        ws, "produced_paths", lambda ws_: ["out/1.txt", "out/2.txt"]
+    )
+    monkeypatch.setattr(ws, "remote_existing", lambda ws_, paths: paths)
+    monkeypatch.setattr(
+        ws, "fetch_paths", lambda paths, **kw: fetched.extend(paths)
+    )
+    monkeypatch.setattr(
+        ws,
+        "commit_workspace_outputs",
+        lambda *a, stage_name, **kw: committed.append(stage_name),
+    )
+
+    def check_output(argv, **kw):
+        if "nohup" in " ".join(argv):
+            return b"2\n"
+        raise subprocess.CalledProcessError(1, argv)
+
+    monkeypatch.setattr(ws.subprocess, "check_output", check_output)
+
+    def run_item() -> None:
+        ws.run_in_workspace(
+            workspace=w,
+            command="whatever",
+            job_key="cluster::sweep@2",
+            label="cluster",
+            deps=["in.txt"],
+            outs=["out/2.txt"],
+            repo=repo,
+            echo=lambda *a: None,
+            group=group,
+            stage_name="sweep@2",
+        )
+
+    # With another running, its snapshot is used, only this one's outputs are
+    # collected, and the lock is left
+    ws._save_jobs(ws.JOBS_FPATH, others)
+    run_item()
+    assert sent == [] and released == []
+    assert fetched == ["out/2.txt"] and committed == ["sweep@2"]
+    jobs = ws._load_jobs(ws.JOBS_FPATH)
+    assert jobs["cluster::sweep@1"]["remote_pid"] == "1"
+    assert jobs["cluster::sweep@2"]["remote_pid"] is None
+    # One whose inputs differ from what's there can't run beside it
+    with open("in.txt", "w") as f:
+        f.write("two")
+    alive: subprocess.CompletedProcess = subprocess.CompletedProcess([], 0)
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        ws.subprocess,
+        "run",
+        lambda argv, **kw: alive if argv[0] == "ssh" else real_run(argv, **kw),
+    )
+    with pytest.raises(ws.WorkspaceBusy, match="different inputs"):
+        run_item()
+    assert released == []
+    # Unless the other stopped and nothing collected it
+    alive.returncode = 1
+    run_item()
+    assert sent == [ws.create_snapshot(repo=repo)]
+    assert released == ["released"]

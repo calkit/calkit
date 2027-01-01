@@ -26,9 +26,11 @@ from calkit.calc import CalculationType
 from calkit.core import normalize_orcid
 from calkit.models.base import Model
 from calkit.models.environments import (
+    ApptainerEnvironment,
     BunEnvironment,
     CondaEnvironment,
     DockerEnvironment,
+    HTCondorEnvironment,
     JuliaEnvironment,
     MatlabDockerEnvironment,
     MatlabEnvironment,
@@ -1695,7 +1697,8 @@ class ProjectInfo(Model):
         # against, so a uv-venv missing ``path`` is told exactly that instead
         # of "is not valid under any of the given schemas".
         Annotated[
-            CondaEnvironment
+            ApptainerEnvironment
+            | CondaEnvironment
             | DockerEnvironment
             | JuliaEnvironment
             | MatlabEnvironment
@@ -1705,6 +1708,7 @@ class ProjectInfo(Model):
             | REnvironment
             | SlurmEnvironment
             | PBSEnvironment
+            | HTCondorEnvironment
             | VenvEnvironment
             | UvEnvironment
             | UvVenvEnvironment

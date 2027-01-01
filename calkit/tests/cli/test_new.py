@@ -1064,6 +1064,7 @@ def test_new_scheduler_env(tmp_dir, tmp_path, monkeypatch):
     # not to
     for kind, args in [
         ("slurm-env", ["-n", "local"]),
+        ("htcondor-env", ["-n", "osp", "--osdf-dir", "/data/$USER"]),
         ("pbs-env", ["-n", "skipped", "--host", "c2", "--no-check-host"]),
     ]:
         res = runner.invoke(app, ["new", kind, "--no-commit"] + args)
@@ -4565,3 +4566,29 @@ def test_new_subproject(tmp_dir):
         repo.git.show("--name-only", "--format=", "HEAD").split()
     ) == ["studies/sub_1/ab/calkit.yaml", "studies/sub_1/calkit.yaml"]
     assert not repo.is_dirty(untracked_files=True)
+
+
+def test_new_apptainer_env(tmp_dir, monkeypatch):
+    from typer.testing import CliRunner
+
+    from calkit.cli.main import app
+    from calkit.environments import apptainer
+
+    subprocess.check_call(["calkit", "init"])
+    monkeypatch.setattr(
+        apptainer, "get_registry_digest", lambda image: "sha256:aaa"
+    )
+    runner = CliRunner()
+    args = ["new", "apptainer-env", "-n", "deb", "--no-check"]
+    image = ["--image", "docker://debian:12"]
+    res = runner.invoke(app, args + image)
+    assert res.exit_code == 0, res.output
+    env = calkit.load_calkit_info()["environments"]["deb"]
+    assert env == {"kind": "apptainer", "image": "docker://debian:12"}
+    assert apptainer.read_lock("deb", env)["digest"] == "sha256:aaa"
+    assert not calkit.git.get_repo().git.diff("--staged")
+    # One that's there, and both or neither of an image and path
+    assert runner.invoke(app, args + image).exit_code != 0
+    assert runner.invoke(app, args + ["-f"]).exit_code != 0
+    res = runner.invoke(app, args + image + ["-f", "--path", "a.def"])
+    assert res.exit_code != 0

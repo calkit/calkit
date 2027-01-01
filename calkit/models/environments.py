@@ -25,7 +25,7 @@ from calkit.models.requirements import (
 )
 
 # The kinds that describe a machine, so can have 'requirements'
-ENV_KINDS_WITH_REQUIREMENTS = ("pbs", "slurm", "system")
+ENV_KINDS_WITH_REQUIREMENTS = ("htcondor", "pbs", "slurm", "system")
 
 
 def get_requirements_problem(env: dict) -> str | None:
@@ -36,7 +36,7 @@ def get_requirements_problem(env: dict) -> str | None:
     if kind == "switch":
         where = "on the machine environments it picks from"
     else:
-        where = "on a 'system', 'slurm' or 'pbs' environment it runs inside"
+        where = "on a machine or scheduler environment it runs inside"
     return (
         f"A '{kind}' environment can't have 'requirements', since they "
         f"describe a machine; put them on the stages using it, or {where}"
@@ -55,8 +55,10 @@ class Environment(Model):
     # unknown kind is reported rather than silently accepted.
     model_config = ConfigDict(populate_by_name=True)
     kind: Literal[
+        "apptainer",
         "conda",
         "docker",
+        "htcondor",
         "julia",
         "matlab",
         "matlab-docker",
@@ -534,6 +536,69 @@ class DockerEnvironment(Environment):
         return self
 
 
+class ApptainerEnvironment(Environment):
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            # As for Docker, null doesn't count as defining either
+            "anyOf": [
+                {
+                    "required": ["image"],
+                    "properties": {"image": {"type": "string"}},
+                },
+                {
+                    "required": ["path"],
+                    "properties": {"path": {"type": "string"}},
+                },
+            ]
+        },
+    )
+    kind: Literal["apptainer"] = "apptainer"
+    path: str | None = Field(
+        default=None,
+        description="Path to a definition file to build the image from.",
+    )
+    image: str | None = Field(
+        default=None,
+        description="Image to run in, e.g., 'docker://python:3.14', or the "
+        "path of a '.sif' file in the project. One from a 'docker://' or "
+        "'oras://' registry is locked to its digest.",
+    )
+    build_args: list[str] | None = Field(
+        default=None,
+        description="Extra arguments passed to 'apptainer build'.",
+    )
+    shell: Literal["bash", "sh"] = Field(
+        default="sh", description="Shell used to run commands in the image."
+    )
+    wdir: str | None = Field(
+        default=None,
+        description="Where the project is mounted in the container. "
+        "Defaults to '/work'.",
+    )
+    env_vars: dict[str, str] | None = Field(
+        default=None,
+        description="Environmental variables to set in the container.",
+    )
+    gpus: bool = Field(
+        default=False,
+        description="Whether to make NVIDIA GPUs available in the container.",
+    )
+    args: list[str] | None = Field(
+        default=None, description="Extra arguments passed to 'apptainer exec'."
+    )
+
+    @model_validator(mode="after")
+    def check_image_or_path(self) -> "ApptainerEnvironment":
+        if bool(self.image) == bool(self.path):
+            raise ValueError(
+                "An Apptainer environment must define either 'image', naming "
+                "an image to run in, or 'path', naming a definition file to "
+                "build one from"
+            )
+        return self
+
+
 class REnvironment(ComposableEnvironment):
     kind: Literal["renv"] = "renv"
     path: str = Field(
@@ -716,6 +781,51 @@ class PBSEnvironment(Environment):
         "it: apps on PATH, environmental variables, setup steps, and "
         "constraints on properties like CPU count. Checked on the machine "
         "this environment names, which is not necessarily this one.",
+    )
+
+
+class HTCondorEnvironment(Environment):
+    kind: Literal["htcondor"] = "htcondor"
+    host: str = Field(
+        default="localhost",
+        description="Host on which to submit jobs, i.e., the access point, "
+        "over SSH if not localhost.",
+    )
+    default_options: list[str] | None = Field(
+        default=None,
+        description="Submit commands used by default, e.g., "
+        "'request_memory=4GB'.",
+    )
+    default_setup: list[str] | None = Field(
+        default=None,
+        description="Commands run at the start of every job.",
+    )
+    inputs: list[RelativeChildPathString | EnvVarInput] | None = Field(
+        default=None,
+        validation_alias=AliasChoices("inputs", "deps"),
+        description="Files in the project that 'default_setup' reads, e.g., "
+        "a setup script it sources. Sent with every job, and added as an "
+        "input to every stage using this environment, so editing one reruns "
+        "them.",
+    )
+    max_concurrent_jobs: int | None = Field(
+        default=None,
+        ge=1,
+        description="How many of this project's jobs may sit in the queue "
+        "(running or pending) at once. Null means no limit.",
+    )
+    osdf_dir: str | None = Field(
+        default=None,
+        description="Directory on the access point served by the Open "
+        "Science Data Federation, e.g., '/ospool/ap40/data/$USER'. Images "
+        "are put there, so machines running jobs get cached copies, rather "
+        "than each job being sent one.",
+    )
+    requirements: list[RequirementType] = Field(
+        default=[],
+        description="What must be true of the access point before stages "
+        "run, e.g., apps on PATH. Not checked on the machines jobs run on, "
+        "which are chosen with 'default_options'.",
     )
 
 
@@ -943,7 +1053,8 @@ class SystemEnvironment(Environment):
 
 # Any environment but a switch, for one a switch defines in place
 InlineEnvironment = Annotated[
-    CondaEnvironment
+    ApptainerEnvironment
+    | CondaEnvironment
     | DockerEnvironment
     | JuliaEnvironment
     | MatlabEnvironment
@@ -953,6 +1064,7 @@ InlineEnvironment = Annotated[
     | REnvironment
     | SlurmEnvironment
     | PBSEnvironment
+    | HTCondorEnvironment
     | VenvEnvironment
     | UvEnvironment
     | UvVenvEnvironment

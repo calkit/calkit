@@ -42,7 +42,7 @@ ARTIFACT_LIST_KINDS = {
 # Files a PowerPoint deck is kept in
 DECK_EXTENSIONS = (".pptx", ".pptm")
 # Environment kinds that run stages on another machine
-REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs")
+REMOTE_ENVIRONMENT_KINDS = ("slurm", "pbs", "htcondor")
 # What saves everything, to every place a project keeps things
 SAVE_COMMAND = "calkit save -am '<message>'"
 

@@ -1,6 +1,8 @@
 export type EnvKind =
+  | "apptainer"
   | "conda"
   | "docker"
+  | "htcondor"
   | "julia"
   | "matlab"
   | "matlab-docker"

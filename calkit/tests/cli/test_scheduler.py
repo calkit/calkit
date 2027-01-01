@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 import typer
@@ -885,3 +886,164 @@ def test_concurrent_scheduler_prepass_skips_gated_stages(tmp_dir):
             contents[path] = f.read()
     assert contents == dict.fromkeys(contents, "committed\n")
     assert not os.path.exists("raw-b.txt")
+
+
+def test_poll_htcondor_job(tmp_dir, monkeypatch):
+    os.makedirs(sched.HTCONDOR_DIR)
+    submitted = "000 (012.000.000) 2026-01-01 00:00:00 Job submitted\n...\n"
+    running = submitted + "001 (012.000.000) 2026-01-01 Job executing\n...\n"
+    done = running + "005 (012.000.000) 2026-01-01 Job terminated.\n"
+    held = running + "012 (012.000.000) 2026-01-01 Job was held.\n\tNo file\n"
+    answers = {"PeriodicRelease": "undefined", "JobStatus": ""}
+    removed = []
+
+    def run(cmd, **kwargs):
+        if cmd[0] == "condor_rm":
+            removed.append(cmd[1])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, answers[cmd[-1]], "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    # One with no log isn't known to have worked
+    assert sched._poll_job("htcondor", "12") == (False, None)
+    for text, expected in [
+        (submitted, (True, None)),
+        (running, (True, None)),
+        # Still being written
+        (done, (True, None)),
+        (done + "\t(1) Normal termination (return value 0)\n", (False, 0)),
+        (done + "\t(1) Normal termination (return value 3)\n", (False, 3)),
+        (done + "\t(0) Abnormal termination (signal 9)\n", (False, 137)),
+        (running + "009 (012.000.000) Job was aborted.\n", (False, 1)),
+        (held, (False, 1)),
+        (held + "013 (012.000.000) Job was released.\n", (True, None)),
+    ]:
+        with open(os.path.join(sched.HTCONDOR_DIR, "12.log"), "w") as f:
+            f.write(text)
+        assert sched._poll_job("htcondor", "12") == expected, text
+    # A held job is waited for if it'll be released, and otherwise removed
+    with open(os.path.join(sched.HTCONDOR_DIR, "12.log"), "w") as f:
+        f.write(held)
+    answers["PeriodicRelease"] = "NumJobStarts < 3"
+    assert sched._poll_job("htcondor", "12") == (True, None)
+    assert sched._remove_held_job("htcondor", "12") == "No file"
+    assert removed == ["12"]
+
+
+def test_build_htcondor_submit(tmp_dir, monkeypatch, capsys):
+    subprocess.check_call(["calkit", "init"])
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump({"env_vars": {"A": "it's"}}, f)
+    os.makedirs("images")
+    with open("images/x.sif", "w") as f:
+        f.write("image")
+    monkeypatch.setattr(
+        "calkit.environments.apptainer.ensure_image",
+        lambda name, env: "images/x.sif",
+    )
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    envs = {"py": {"kind": "uv", "path": "pyproject.toml"}}
+    kwargs: dict = dict(
+        name="s@1",
+        target="calkit",
+        args="xenv -n py --no-check -- python run.py".split() + ["a b"],
+        options=["request_memory=1GB", "transfer_input_files=osdf:///big"],
+        setup_cmds=["export X=1"],
+        log_path="s.out",
+        is_command=True,
+        inputs=["run.py", ".calkit/env-locks/osp", "data/./in.csv", "run.py"],
+        outs=["out/deep/1.txt"],
+        envs=envs,
+    )
+
+    def build(**changes) -> tuple[dict[str, str], str]:
+        cmd, text = sched._build_htcondor_submit(**(kwargs | changes))
+        assert cmd[0] == "condor_submit"
+        lines = text.splitlines()
+        assert lines[-1] == "queue"
+        description = dict(line.split(" = ", 1) for line in lines[:-1])
+        with open(description["executable"]) as f:
+            return description, f.read()
+
+    description, script = build()
+    assert description["container_image"] == os.path.abspath("images/x.sif")
+    assert (
+        description["transfer_input_files"]
+        == "run.py, data/in.csv, osdf:///big"
+    )
+    assert description["transfer_output_files"] == "out/deep/1.txt"
+    assert description["request_memory"] == "1GB"
+    assert description["log"].endswith("$(Cluster).log")
+    # What the environment runs is run directly, since there's no Calkit
+    assert script.splitlines()[-1] == "export X=1 && python run.py 'a b'"
+    assert "calkit" not in script
+    assert "mkdir -p out/deep" in script
+    assert "export SOURCE_DATE_EPOCH=" in script
+    check = script.replace("python run.py 'a b'", 'echo "$A"')
+    out = subprocess.run(
+        ["sh", "-c", check], capture_output=True, text=True
+    ).stdout
+    assert out == "it's\n"
+    # Items' scripts don't overwrite each other's
+    assert build(name="s@2")[0]["executable"] != description["executable"]
+    # An image served from a folder is copied there once, named by content
+    os.makedirs("served")
+    monkeypatch.setenv("SERVED", str(Path("served").resolve()))
+    image = build(osdf_dir="$SERVED")[0]["container_image"]
+    served = Path("served").resolve().as_posix()
+    assert image.startswith(f"osdf://{served}/calkit/py-x-")
+    assert build(osdf_dir="$SERVED")[0]["container_image"] == image
+    assert len(os.listdir("served/calkit")) == 1
+    # Without an environment, a script is run from the project's folder
+    description, script = build(
+        target="run.sh", args=["1"], is_command=False, outs=[], setup_cmds=[]
+    )
+    assert "container_image" not in description
+    assert description["transfer_output_files"] == '""'
+    assert script.splitlines()[-1].endswith("./run.sh 1")
+    # What can't be sent or set
+    refused: list[tuple[dict, str]] = [
+        ({"inputs": ["../up.txt"]}, "only use files in the project"),
+        ({"inputs": ["a,b.txt"]}, "has a comma"),
+        ({"options": ["executable=x"]}, "can't be set"),
+        ({"options": ["request_gpus"]}, "Invalid HTCondor option"),
+        ({"osdf_dir": "missing"}, "does not exist"),
+    ]
+    for changes, message in refused:
+        with pytest.raises(typer.Exit):
+            build(**changes)
+        output = capsys.readouterr()
+        assert message in " ".join((output.err + output.out).split())
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="TODO: mock scheduler is not yet Windows-compatible",
+)
+def test_mocked_jobs_run_here_whatever_host_they_name(tmp_dir):
+    subprocess.check_call(["calkit", "init"])
+    host = "calkit-test.invalid"
+    stages = {
+        kind: {
+            "kind": "shell-command",
+            "command": f"echo hi > {kind}.txt",
+            "environment": kind,
+            "outputs": [{"path": f"{kind}.txt", "storage": "git"}],
+        }
+        for kind in sched.SCHEDULER_KINDS
+    }
+    with open("calkit.yaml", "w") as f:
+        calkit.ryaml.dump(
+            {
+                "environments": {
+                    kind: {"kind": kind, "host": host} for kind in stages
+                },
+                "pipeline": {"stages": stages},
+            },
+            f,
+        )
+    res = subprocess.run(
+        ["calkit", "run", "--mock-scheduler"], capture_output=True, text=True
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert all(os.path.isfile(f"{kind}.txt") for kind in stages)

@@ -159,7 +159,7 @@ which is a critical feature to have when using generative AI.
   analysis, visualization, and writing can all stay in sync
   (no more manual uploads!).
 - Support for running on [high performance computing (HPC)](hpc.md) systems
-  that use PBS or SLURM schedulers.
+  that use SLURM, PBS, or HTCondor schedulers.
 - Support for automated running with
   [GitHub Actions](tutorials/github-actions.md).
 - Extensions for doing all of the above graphically in

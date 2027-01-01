@@ -174,8 +174,8 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         f.write("two\n")
     assert not calkit.environments.check_all_in_pipeline()["py1"].get("cached")
     # An inner env runs where its outer env does, so one behind another
-    # machine isn't checked here; nor are the envs of stages that are
-    # skipped, and an undefined env is a failure rather than a crash
+    # machine isn't checked here once it's locked; nor are the envs of stages
+    # that are skipped, and an undefined env is a failure rather than a crash
     ck_info["environments"]["far"] = {
         "kind": "system",
         "host": "calkit-test.invalid",
@@ -185,6 +185,12 @@ def test_check_all_in_pipeline(tmp_dir, capfd):
         "path": "requirements.txt",
         "prefix": ".venv2",
     }
+    py2_lock_fpath = calkit.environments.get_env_lock_fpath(
+        env=ck_info["environments"]["py2"], env_name="py2"
+    )
+    assert py2_lock_fpath is not None
+    os.makedirs(os.path.dirname(py2_lock_fpath), exist_ok=True)
+    shutil.copy(env_lock_fpath, py2_lock_fpath)
     stages = ck_info["pipeline"]["stages"]
     stages["remote"] = {
         "kind": "python-script",

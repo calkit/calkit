@@ -21,6 +21,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 import uuid
 import warnings
 from dataclasses import dataclass
@@ -1622,6 +1623,26 @@ def ensure_local_dir(wdir: str | None = None) -> str:
         with open(gitignore, "w") as f:
             f.write("*\n")
     return base
+
+
+@contextlib.contextmanager
+def wait_for_file_lock(name: str) -> Iterator[None]:
+    """Hold one of this project's locks on this machine, waiting for it if
+    another process has it. One that dies lets go of it.
+    """
+    import zc.lockfile  # type: ignore[import-untyped]
+
+    fpath = os.path.join(ensure_local_dir(), f"{name}.lock")
+    while True:
+        try:
+            lock = zc.lockfile.LockFile(fpath)
+            break
+        except zc.lockfile.LockError:
+            time.sleep(0.2)
+    try:
+        yield
+    finally:
+        lock.close()
 
 
 def write_if_changed(path: str, content: str | bytes) -> bool:

@@ -340,6 +340,8 @@ runs:
         if has_kind "ssh"; then unsupported_kinds="${unsupported_kinds}ssh,"; fi
         if has_kind "slurm"; then unsupported_kinds="${unsupported_kinds}slurm,"; fi
         if has_kind "pbs"; then unsupported_kinds="${unsupported_kinds}pbs,"; fi
+        if has_kind "htcondor"; then unsupported_kinds="${unsupported_kinds}htcondor,"; fi
+        if has_kind "apptainer"; then unsupported_kinds="${unsupported_kinds}apptainer,"; fi
         if has_kind "nix"; then unsupported_kinds="${unsupported_kinds}nix,"; fi
         unsupported_kinds="${unsupported_kinds%,}"
 

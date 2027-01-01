@@ -18,8 +18,9 @@ e.g., after journal article reviews come back.
     Use VS Code's "remote host" feature to connect to your cloned project
     folder on the HPC.
 
-Calkit supports defining both SLURM and PBS job schedulers as environment
-kinds in which to run pipeline stages.
+Calkit supports defining SLURM, PBS, and
+[HTCondor](#htcondor-and-the-ospool) job schedulers as environment kinds in
+which to run pipeline stages.
 
 ```yaml
 environments:
@@ -96,8 +97,8 @@ you'll be able to see that with `calkit status`.
 When `host` names another machine, e.g., a cluster's login node,
 `calkit run` submits that environment's jobs there over SSH,
 so it has to answer without a prompt.
-`calkit new slurm-env` and `calkit new pbs-env` check that when given a
-`--host`.
+`calkit new slurm-env`, `calkit new pbs-env`, and `calkit new htcondor-env`
+check that when given a `--host`.
 If it can't be reached, at a terminal they offer to add an entry for it to
 `~/.ssh/config`, asking for its address and your username there.
 They never change an entry that's already there.
@@ -211,6 +212,119 @@ succeeded are skipped and only the failed one is resubmitted.
 the cache; just editing a script invalidates the affected cases without
 `--force`, so they still re-run concurrently.)
 
+<!-- TODO: needs human review -->
+
+## HTCondor and the OSPool
+
+HTCondor pools like the
+[OSPool](https://osg-htc.org/services/open_science_pool.html)
+are made up of machines that share no files with each other, or with the
+access point where jobs are submitted.
+Calkit takes care of that:
+each job is sent the stage's inputs, runs in a container, and sends back the
+stage's outputs.
+
+For example, to run a sweep on the OSPool, either from your laptop or logged
+in to the access point:
+
+```yaml
+environments:
+  osp:
+    kind: htcondor
+    host: ap40.uw.osg-htc.org
+    default_options:
+      - request_cpus=1
+      - request_memory=4GB
+      - request_disk=10GB
+  py:
+    kind: uv
+    path: pyproject.toml
+
+pipeline:
+  stages:
+    sweep:
+      kind: python-script
+      script_path: scripts/run-case.py
+      environment: osp:py
+      args:
+        - "{case}"
+      iterate_over:
+        - arg_name: case
+          values:
+            - kind: range
+              start: 0
+              stop: 100
+              step: 1
+      inputs:
+        - data/config.json
+      outputs:
+        - results/{case}.json
+```
+
+There's no container to define here.
+Calkit makes one from the `py` environment's lock file on the access point,
+where Apptainer builds it,
+and `py` still runs without one on your own machine.
+This works for `uv`, `uv-venv`, `venv`, and `conda` environments,
+`docker` ones with an image in a registry,
+and [`apptainer`](environments.md#apptainer) ones.
+An environment that installs a package from the project itself can't be used,
+since its files wouldn't be in the container.
+
+Since jobs only have the files they're sent:
+
+- List every file a script reads, including modules it imports,
+  under `inputs`.
+- Stages can be of kind `command`, `shell-command`, `shell-script`,
+  `python-script`, or `r-script`, and can't set `wdir`.
+- Secrets, e.g., from `.env`, aren't sent.
+
+### Submit commands
+
+`options` and `default_options` are lines of an HTCondor submit description,
+e.g., `request_gpus=1`, or on the OSPool, `+JobDurationCategory="Long"` for
+jobs that take more than 20 hours.
+Calkit sets `executable`, `arguments`, `output`, `error`, `log`, and
+`transfer_output_files` itself.
+Files in `transfer_input_files` are sent along with the stage's inputs,
+which is how to use large data that's already on the access point,
+e.g., `transfer_input_files=osdf:///ospool/ap40/data/my.name/big-v1.h5`.
+The OSPool caches files there by name, so give changed data a new name.
+
+### Large images
+
+An image is sent with each job by default.
+To have the OSPool cache it instead, set `osdf_dir` to your data folder:
+
+```yaml
+environments:
+  osp:
+    kind: htcondor
+    host: ap40.uw.osg-htc.org
+    osdf_dir: /ospool/ap40/data/$USER
+```
+
+### Setting up the access point
+
+Install Calkit there, and follow the OSPool's
+[instructions for building containers](https://portal.osg-htc.org/documentation/htc_workloads/using_software/containers-singularity/),
+which have you set `TMPDIR`, `APPTAINER_TMPDIR`, and `APPTAINER_CACHEDIR` to a
+folder in your home folder, e.g., in `~/.bash_profile`.
+
+<!-- prettier-ignore -->
+!!! note
+    The OSPool asks users to contact its facilitators before using tools that
+    submit jobs automatically, which `calkit run` does.
+    Setting [`max_concurrent_jobs`](#limiting-queue-usage) limits how many it
+    submits at once.
+
+### Jobs that are put on hold
+
+HTCondor holds a job it can't run or finish, e.g., because the job didn't make
+one of its outputs or used too much memory.
+Calkit removes a held job and shows why it was held,
+unless its options set `periodic_release`.
+
 ## Limiting queue usage
 
 Submitting every iteration at once is fine when you have the cluster to
@@ -266,8 +380,8 @@ See the `--help` output of each command for arguments and options.
 
 ## Testing locally without a scheduler
 
-To develop or test a scheduler-based pipeline on a machine that has no SLURM or
-PBS installation, set the `CALKIT_MOCK_SCHEDULER` environment variable.
+To develop or test a scheduler-based pipeline on a machine that has no
+scheduler, set the `CALKIT_MOCK_SCHEDULER` environment variable.
 Calkit then runs each job as a regular local process---writing to the same log
 files and showing up in `calkit scheduler queue`---as if it had been submitted
 to a real cluster:

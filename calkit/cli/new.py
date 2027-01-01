@@ -3295,6 +3295,154 @@ def _check_scheduler_host(env_name: str, env: dict) -> None:
     typer.echo(f"Connected to '{ws.host}'")
 
 
+@new_app.command("apptainer-env")
+def new_apptainer_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    image: Annotated[
+        str | None,
+        typer.Option(
+            "--image",
+            help=(
+                "Image to run in (for example 'docker://python:3.14'), or "
+                "path of a .sif file in the project."
+            ),
+        ),
+    ] = None,
+    path: Annotated[
+        str | None,
+        typer.Option(
+            "--path", help="Definition file to build the image from."
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            "-f",
+            help="Overwrite any existing environment with this name.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+    no_check: Annotated[
+        bool,
+        typer.Option(
+            "--no-check", help="Lock environment without building its image."
+        ),
+    ] = False,
+):
+    """Create a new Apptainer environment."""
+    from calkit.cli.check import check_environment
+    from calkit.environments import apptainer, get_env_lock_fpath
+
+    if bool(image) == bool(path):
+        raise_error("Specify either --image or --path")
+    if path and not os.path.isfile(path):
+        raise_error(f"Definition file '{path}' does not exist")
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    env = {"kind": "apptainer"}
+    if image:
+        env["image"] = image
+    elif path:
+        env["path"] = path
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
+        ryaml.dump(ck_info, f)
+    if no_check:
+        try:
+            apptainer.write_lock(name, env)
+        except (ValueError, OSError) as e:
+            raise_error(str(e))
+    else:
+        check_environment(env_name=name)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add("calkit.yaml")
+        repo.git.add(str(get_env_lock_fpath(env=env, env_name=name)))
+        if path:
+            repo.git.add(path)
+        if repo.git.diff("--staged"):
+            repo.git.commit(["-m", f"Add Apptainer environment {name}"])
+
+
+def _new_scheduler_env(
+    name: str,
+    env: dict,
+    label: str,
+    default_options: list[str],
+    default_setup: list[str],
+    max_concurrent_jobs: int | None,
+    description: str | None,
+    overwrite: bool,
+    no_commit: bool,
+    no_check_host: bool,
+) -> None:
+    """Add a job scheduler environment to the project, starting with what's
+    in ``env``.
+    """
+    from calkit.cli.check import check_environment
+
+    if not env["host"]:
+        raise_error("Host is required")
+    ck_info = calkit.load_calkit_info()
+    envs = ck_info.get("environments", {})
+    if isinstance(envs, list):
+        typer.echo("Converting environments from list to dict")
+        envs = {e.pop("name"): e for e in envs}
+    if name in envs and not overwrite:
+        raise_error(
+            f"Environment with name {name} already exists "
+            "(use -f to overwrite)"
+        )
+    normalized_default_options = [
+        opt.strip() for opt in default_options if opt.strip()
+    ]
+    normalized_default_setup = [
+        cmd.strip() for cmd in default_setup if cmd.strip()
+    ]
+    if normalized_default_options:
+        env["default_options"] = normalized_default_options
+    if normalized_default_setup:
+        env["default_setup"] = normalized_default_setup
+    if max_concurrent_jobs is not None:
+        if max_concurrent_jobs < 0:
+            raise_error("--max-concurrent-jobs cannot be negative")
+        # 0 means no limit, the same as it does for `calkit update`.
+        if max_concurrent_jobs:
+            env["max_concurrent_jobs"] = max_concurrent_jobs
+    if description is not None:
+        env["description"] = description
+    calkit.set_yaml_item(envs, name, env)
+    ck_info["environments"] = envs
+    with open("calkit.yaml", "w", encoding="utf-8") as f:
+        ryaml.dump(ck_info, f)
+    env_lock_fpath = check_environment(env_name=name)
+    if not no_commit:
+        repo = calkit.git.get_repo()
+        repo.git.add("calkit.yaml")
+        if env_lock_fpath is not None:
+            repo.git.add(str(env_lock_fpath))
+        if repo.git.diff("--staged"):
+            repo.git.commit(["-m", f"Add {label} environment {name}"])
+    if not no_check_host:
+        _check_scheduler_host(name, env)
+
+
 @new_app.command("slurm-env")
 def new_slurm_env(
     name: Annotated[
@@ -3360,54 +3508,18 @@ def new_slurm_env(
     ] = False,
 ):
     """Create a new SLURM environment."""
-    host = host.strip()
-    if not host:
-        raise_error("Host is required")
-    ck_info = calkit.load_calkit_info()
-    envs = ck_info.get("environments", {})
-    if isinstance(envs, list):
-        typer.echo("Converting environments from list to dict")
-        envs = {env.pop("name"): env for env in envs}
-    if name in envs and not overwrite:
-        raise_error(
-            f"Environment with name {name} already exists "
-            "(use -f to overwrite)"
-        )
-    normalized_default_options = [
-        opt.strip() for opt in default_options if opt.strip()
-    ]
-    normalized_default_setup = [
-        cmd.strip() for cmd in default_setup if cmd.strip()
-    ]
-    env = {"kind": "slurm", "host": host}
-    if normalized_default_options:
-        env["default_options"] = normalized_default_options  # type: ignore
-    if normalized_default_setup:
-        env["default_setup"] = normalized_default_setup  # type: ignore
-    if max_concurrent_jobs is not None:
-        if max_concurrent_jobs < 0:
-            raise_error("--max-concurrent-jobs cannot be negative")
-        # 0 means no limit, the same as it does for `calkit update`.
-        if max_concurrent_jobs:
-            env["max_concurrent_jobs"] = max_concurrent_jobs  # type: ignore
-    if description is not None:
-        env["description"] = description
-    calkit.set_yaml_item(envs, name, env)
-    ck_info["environments"] = envs
-    with open("calkit.yaml", "w", encoding="utf-8") as f:
-        ryaml.dump(ck_info, f)
-    from calkit.cli.check import check_environment
-
-    env_lock_fpath = check_environment(env_name=name)
-    if not no_commit:
-        repo = calkit.git.get_repo()
-        repo.git.add("calkit.yaml")
-        if env_lock_fpath is not None:
-            repo.git.add(str(env_lock_fpath))
-        if repo.git.diff("--staged"):
-            repo.git.commit(["-m", f"Add SLURM environment {name}"])
-    if not no_check_host:
-        _check_scheduler_host(name, env)
+    _new_scheduler_env(
+        name=name,
+        env={"kind": "slurm", "host": host.strip()},
+        label="SLURM",
+        default_options=default_options,
+        default_setup=default_setup,
+        max_concurrent_jobs=max_concurrent_jobs,
+        description=description,
+        overwrite=overwrite,
+        no_commit=no_commit,
+        no_check_host=no_check_host,
+    )
 
 
 @new_app.command("pbs-env")
@@ -3476,54 +3588,113 @@ def new_pbs_env(
     ] = False,
 ):
     """Create a new PBS environment."""
-    from calkit.cli.check import check_environment
+    _new_scheduler_env(
+        name=name,
+        env={"kind": "pbs", "host": host.strip()},
+        label="PBS",
+        default_options=default_options,
+        default_setup=default_setup,
+        max_concurrent_jobs=max_concurrent_jobs,
+        description=description,
+        overwrite=overwrite,
+        no_commit=no_commit,
+        no_check_host=no_check_host,
+    )
 
-    host = host.strip()
-    if not host:
-        raise_error("Host is required")
-    ck_info = calkit.load_calkit_info()
-    envs = ck_info.get("environments", {})
-    if isinstance(envs, list):
-        typer.echo("Converting environments from list to dict")
-        envs = {env.pop("name"): env for env in envs}
-    if name in envs and not overwrite:
-        raise_error(
-            f"Environment with name {name} already exists "
-            "(use -f to overwrite)"
-        )
-    normalized_default_options = [
-        opt.strip() for opt in default_options if opt.strip()
-    ]
-    normalized_default_setup = [
-        cmd.strip() for cmd in default_setup if cmd.strip()
-    ]
-    env = {"kind": "pbs", "host": host}
-    if normalized_default_options:
-        env["default_options"] = normalized_default_options  # type: ignore
-    if normalized_default_setup:
-        env["default_setup"] = normalized_default_setup  # type: ignore
-    if max_concurrent_jobs is not None:
-        if max_concurrent_jobs < 0:
-            raise_error("--max-concurrent-jobs cannot be negative")
-        # 0 means no limit, the same as it does for `calkit update`.
-        if max_concurrent_jobs:
-            env["max_concurrent_jobs"] = max_concurrent_jobs  # type: ignore
-    if description is not None:
-        env["description"] = description
-    calkit.set_yaml_item(envs, name, env)
-    ck_info["environments"] = envs
-    with open("calkit.yaml", "w", encoding="utf-8") as f:
-        ryaml.dump(ck_info, f)
-    env_lock_fpath = check_environment(env_name=name)
-    if not no_commit:
-        repo = calkit.git.get_repo()
-        repo.git.add("calkit.yaml")
-        if env_lock_fpath is not None:
-            repo.git.add(str(env_lock_fpath))
-        if repo.git.diff("--staged"):
-            repo.git.commit(["-m", f"Add PBS environment {name}"])
-    if not no_check_host:
-        _check_scheduler_host(name, env)
+
+@new_app.command("htcondor-env")
+def new_htcondor_env(
+    name: Annotated[
+        str, typer.Option("--name", "-n", help="Environment name.")
+    ],
+    host: Annotated[
+        str,
+        typer.Option(
+            "--host", help="Host where HTCondor commands should run."
+        ),
+    ] = "localhost",
+    default_options: Annotated[
+        list[str],
+        typer.Option(
+            "--default-option",
+            help=(
+                "Default submit command (for example "
+                "'request_memory=4GB'). Repeat for multiple commands."
+            ),
+        ),
+    ] = [],
+    default_setup: Annotated[
+        list[str],
+        typer.Option(
+            "--default-setup",
+            help=(
+                "Default shell setup command to run before HTCondor jobs "
+                "(for example 'export OMP_NUM_THREADS=1'). Repeat for "
+                "multiple commands."
+            ),
+        ),
+    ] = [],
+    max_concurrent_jobs: Annotated[
+        int | None,
+        typer.Option(
+            "--max-concurrent-jobs",
+            help=(
+                "Maximum number of this project's jobs allowed in the "
+                "queue at once, or 0 for no limit. Submissions beyond this "
+                "wait for a slot, so an iterated stage does not take over a "
+                "shared cluster's queue. Unlimited by default."
+            ),
+        ),
+    ] = None,
+    osdf_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--osdf-dir",
+            help=(
+                "Directory on the host to serve images from through the "
+                "Open Science Data Federation (for example "
+                "'/ospool/ap40/data/$USER')."
+            ),
+        ),
+    ] = None,
+    description: Annotated[
+        str | None, typer.Option("--description", help="Description.")
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            "-f",
+            help="Overwrite any existing environment with this name.",
+        ),
+    ] = False,
+    no_commit: Annotated[
+        bool, typer.Option("--no-commit", help="Do not commit changes.")
+    ] = False,
+    no_check_host: Annotated[
+        bool,
+        typer.Option(
+            "--no-check-host",
+            help="Don't check the host can be reached over SSH.",
+        ),
+    ] = False,
+):
+    """Create a new HTCondor environment."""
+    env = {"kind": "htcondor", "host": host.strip()}
+    if osdf_dir:
+        env["osdf_dir"] = osdf_dir
+    _new_scheduler_env(
+        name=name,
+        env=env,
+        label="HTCondor",
+        default_options=default_options,
+        default_setup=default_setup,
+        max_concurrent_jobs=max_concurrent_jobs,
+        description=description,
+        overwrite=overwrite,
+        no_commit=no_commit,
+        no_check_host=no_check_host,
+    )
 
 
 @new_app.command("uv-venv")

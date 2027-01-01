@@ -54,6 +54,7 @@ import re
 import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import warnings
@@ -1503,25 +1504,29 @@ def lock_path(wdir: str) -> str:
     return wdir.rstrip("/") + ".lock"
 
 
-def status_file(wdir: str) -> str:
+def status_file(wdir: str, job_id: str | None = None) -> str:
     """Where a job records its exit code, inside its own lock directory.
 
     The lock exists for exactly as long as the job does, including across
     a disconnect and a later resume, so a status written there is still
     readable when we come back for it and is cleaned up with the lock.
+
+    A job sharing the workspace with others has its own, named by its ID.
     """
-    return posixpath.join(lock_path(wdir), "status")
+    fname = f"status-{job_id}" if job_id else "status"
+    return posixpath.join(lock_path(wdir), fname)
 
 
-def log_file(wdir: str) -> str:
+def log_file(wdir: str, job_id: str | None = None) -> str:
     """Where a job's output is kept, alongside its exit status."""
-    return posixpath.join(lock_path(wdir), "log")
+    fname = f"log-{job_id}" if job_id else "log"
+    return posixpath.join(lock_path(wdir), fname)
 
 
 LOG_TAIL_LINES = 40
 
 
-def _log_tail(workspace: Workspace) -> str:
+def _log_tail(workspace: Workspace, job_id: str | None = None) -> str:
     """The end of a failed job's output, for the error that reports it.
 
     A job runs detached on the far side of a connection that has since
@@ -1533,7 +1538,7 @@ def _log_tail(workspace: Workspace) -> str:
         out = subprocess.check_output(
             workspace.ssh_argv(
                 f"tail -n {LOG_TAIL_LINES} "
-                f"{shlex.quote(log_file(workspace.wdir))} 2>/dev/null"
+                f"{shlex.quote(log_file(workspace.wdir, job_id))} 2>/dev/null"
             ),
             stderr=subprocess.DEVNULL,
         ).decode(errors="replace")
@@ -1545,7 +1550,7 @@ def _log_tail(workspace: Workspace) -> str:
     return f"\n\nWhat it printed:\n\n{out}"
 
 
-def read_status(workspace: Workspace) -> int | None:
+def read_status(workspace: Workspace, job_id: str | None = None) -> int | None:
     """The exit code a finished job recorded, or None if it recorded none.
 
     None means the job stopped without saying how it went -- killed, or the
@@ -1555,7 +1560,8 @@ def read_status(workspace: Workspace) -> int | None:
     try:
         out = subprocess.check_output(
             workspace.ssh_argv(
-                f"cat {shlex.quote(status_file(workspace.wdir))} 2>/dev/null"
+                f"cat {shlex.quote(status_file(workspace.wdir, job_id))} "
+                "2>/dev/null"
             ),
             stderr=subprocess.DEVNULL,
         ).decode()
@@ -1831,6 +1837,8 @@ def run_in_workspace(
     poll_seconds: float = 2.0,
     echo=print,
     verbose: bool = False,
+    group: str | None = None,
+    stage_name: str | None = None,
 ) -> None:
     """Run a command in the workspace on another machine, and wait for it.
 
@@ -1851,10 +1859,62 @@ def run_in_workspace(
     ``calkit scheduler batch``, whose own --dep/--out options say so.
     Everyone else leaves them out and they are read from the compiled
     pipeline, which is where they are already written down.
+
+    Jobs with the same ``group``, i.e., items of one stage, share the
+    workspace, so they can run at the same time. The first puts it on a
+    snapshot, and others use that as long as their own dependencies are the
+    same in it. Each then collects only its own outputs, since the rest may
+    still be being written. ``stage_name`` is what DVC calls the stage.
     """
+
+    def get_sharing_jobs(only_running: bool = False) -> list[dict]:
+        return [
+            j
+            for k, j in _load_jobs(JOBS_FPATH).items()
+            if k != job_key
+            and group is not None
+            and j.get("group") == group
+            and (j.get("remote_pid") or not only_running)
+        ]
+
+    def get_shared_snapshot(repo: git.Repo) -> str | None:
+        # Get the snapshot the workspace is on if other jobs are using it
+        running = get_sharing_jobs(only_running=True)
+        if not running:
+            return None
+        shared = str(running[0]["snapshot"])
+        own_deps = job["deps"]
+        if not own_deps or not repo.git.diff(
+            "--name-only", shared, create_snapshot(repo=repo), "--", *own_deps
+        ):
+            return shared
+        # Those that stopped without being waited for don't count
+        pids = ",".join(str(j["remote_pid"]) for j in running)
+        alive = subprocess.run(
+            workspace.ssh_argv(f"ps -p {shlex.quote(pids)}"),
+            capture_output=True,
+        )
+        if alive.returncode == 1:
+            jobs = _load_jobs(JOBS_FPATH)
+            for j in jobs.values():
+                if j.get("group") == group:
+                    j["remote_pid"] = None
+            _save_jobs(JOBS_FPATH, jobs)
+            return None
+        raise WorkspaceBusy(
+            f"Other items of this stage are still running on "
+            f"'{workspace.host}' with different inputs. Wait for them to "
+            "finish, then run it again."
+        )
+
     if repo is None:
         repo = calkit.git.get_repo()
     run_wdir = workspace.path(wdir) if wdir else workspace.wdir
+    job = _load_jobs(JOBS_FPATH).get(job_key, {})
+    if job.get("remote_pid") and not job.get("group"):
+        # Started when jobs didn't share workspaces, so wait for it that way
+        group = None
+    job_id = hashlib.sha1(job_key.encode()).hexdigest()[:16] if group else None
     # Detached so the connection can drop, with output kept rather than
     # discarded: when a job fails, what it said is the only thing that
     # explains why, and it is on the other side of an ssh connection that
@@ -1864,8 +1924,8 @@ def run_in_workspace(
     # worked. Without this a failing job looks exactly like a successful
     # one, and whatever happened to be in the workspace gets collected and
     # recorded as its output.
-    status_path = status_file(workspace.wdir)
-    log_path = log_file(workspace.wdir)
+    status_path = status_file(workspace.wdir, job_id)
+    log_path = log_file(workspace.wdir, job_id)
     # The command runs in a subshell so that its own 'exit' ends that
     # subshell rather than the one recording the status. Without it, any
     # command that exits explicitly -- which is most scripts that fail on
@@ -1876,8 +1936,6 @@ def run_in_workspace(
         f"nohup sh -c {shlex.quote(inner)} > {shlex.quote(log_path)} 2>&1 "
         "& echo $!"
     )
-    jobs = _load_jobs(JOBS_FPATH)
-    job = jobs.get(job_key, {})
     remote_pid = job.get("remote_pid")
     snapshot = job.get("snapshot")
     # A workspace is one checkout at one commit, so two runs sharing it
@@ -1885,71 +1943,84 @@ def run_in_workspace(
     # against the other's code. Take turns instead of giving up the reuse
     # that keeps environments and the DVC cache warm. The holder is this
     # job, so waiting again on a job we already dispatched re-acquires
-    # rather than deadlocking against ourselves.
-    holder = hashlib.sha1(job_key.encode()).hexdigest()[:16]
+    # rather than deadlocking against ourselves, and so do others in its
+    # group.
+    holder = hashlib.sha1((group or job_key).encode()).hexdigest()[:16]
     info = (
         f"{label} from {socket.gethostname()} "
         f"at {calkit.utcnow().isoformat(timespec='seconds')}"
     )
-    acquire_lock(workspace, holder=holder, info=info, verbose=verbose)
-    if remote_pid is None:
-        # Anything that goes wrong before the job is dispatched leaves no
-        # remote work behind, so the workspace is free and the lock has to
-        # come off with it. Only once something is actually running there
-        # does a held lock mean anything.
-        try:
-            echo("Preparing workspace")
-            ensure_workspace(workspace, verbose=verbose)
-            # Put the workspace on exactly this working tree
-            snapshot = create_snapshot(repo=repo)
-            echo(f"Sending workspace snapshot {snapshot[:8]}")
-            send_snapshot(
-                workspace=workspace, sha=snapshot, repo=repo, verbose=verbose
+    # One at a time from here, since jobs in a group start together
+    with calkit.core.wait_for_file_lock("workspace"):
+        acquire_lock(workspace, holder=holder, info=info, verbose=verbose)
+        if remote_pid is None:
+            job["deps"] = (
+                list(deps) if deps is not None else deps_for_command(command)
             )
-            # Last run's leftovers are still in the workspace; a command
-            # that fails to write an output must not have the old file
-            # collected as though this run had produced it
-            stale = produced_paths(workspace) + (job.get("outs") or [])
-            clear_outputs(workspace, stale, verbose=verbose)
-            # Data the snapshot cannot carry, because Git ignores it, goes
-            # through the workspace's own DVC cache
-            hydrate_workspace_cache(
-                workspace,
-                paths=job.get("deps") or [],
-                repo=repo,
-                verbose=verbose,
-                echo=echo,
+            last_outs = job.get("outs") or []
+            job["outs"] = (
+                list(outs) if outs is not None else outs_for_command(command)
             )
-            echo(f"Running on {workspace.host}: {command}")
-            if verbose:
-                echo(f"Full command: {remote_cmd}")
-        except BaseException:
-            release_lock(workspace, holder=holder, verbose=verbose)
-            raise
-        # A login shell: Calkit installs itself into ~/.local/bin, which a
-        # non-login ssh shell never has on PATH
-        remote_pid = (
-            subprocess.check_output(workspace.login_argv(remote_cmd))
-            .decode()
-            .strip()
-            .splitlines()[-1]
-        )
-        echo(f"Running with remote PID: {remote_pid}")
-        job["remote_pid"] = remote_pid
-        job["snapshot"] = snapshot
-        # Hashed at dispatch, compared when it finishes -- the same way a
-        # scheduler job decides whether it is still valid
-        job["deps"] = (
-            list(deps) if deps is not None else deps_for_command(command)
-        )
-        job["outs"] = (
-            list(outs) if outs is not None else outs_for_command(command)
-        )
-        job["dep_md5s"] = dep_md5s(job["deps"])
-        job["submitted"] = time.time()
-        job["finished"] = None
-        jobs[job_key] = job
-        _save_jobs(JOBS_FPATH, jobs)
+            job["group"] = group
+            # Anything that goes wrong before the job is dispatched leaves no
+            # remote work behind, so the workspace is free and the lock has
+            # to come off with it. Only once something is actually running
+            # there does a held lock mean anything.
+            try:
+                snapshot = get_shared_snapshot(repo)
+                if snapshot is None:
+                    echo("Preparing workspace")
+                    ensure_workspace(workspace, verbose=verbose)
+                    # Put the workspace on exactly this working tree
+                    snapshot = create_snapshot(repo=repo)
+                    echo(f"Sending workspace snapshot {snapshot[:8]}")
+                    send_snapshot(
+                        workspace=workspace,
+                        sha=snapshot,
+                        repo=repo,
+                        verbose=verbose,
+                    )
+                    stale = produced_paths(workspace)
+                else:
+                    echo(f"Sharing workspace snapshot {snapshot[:8]}")
+                    stale = []
+                # Last run's leftovers are still in the workspace; a command
+                # that fails to write an output must not have the old file
+                # collected as though this run had produced it
+                clear_outputs(workspace, stale + last_outs, verbose=verbose)
+                # Data the snapshot cannot carry, because Git ignores it,
+                # goes through the workspace's own DVC cache
+                hydrate_workspace_cache(
+                    workspace,
+                    paths=job["deps"],
+                    repo=repo,
+                    verbose=verbose,
+                    echo=echo,
+                )
+                echo(f"Running on {workspace.host}: {command}")
+                if verbose:
+                    echo(f"Full command: {remote_cmd}")
+            except BaseException:
+                if not get_sharing_jobs(only_running=True):
+                    release_lock(workspace, holder=holder, verbose=verbose)
+                raise
+            # A login shell: Calkit installs itself into ~/.local/bin, which
+            # a non-login ssh shell never has on PATH
+            remote_pid = (
+                subprocess.check_output(workspace.login_argv(remote_cmd))
+                .decode()
+                .strip()
+                .splitlines()[-1]
+            )
+            echo(f"Running with remote PID: {remote_pid}")
+            job["remote_pid"] = remote_pid
+            job["snapshot"] = snapshot
+            # Hashed at dispatch, compared when it finishes -- the same way a
+            # scheduler job decides whether it is still valid
+            job["dep_md5s"] = dep_md5s(job["deps"])
+            job["submitted"] = time.time()
+            job["finished"] = None
+            _save_jobs(JOBS_FPATH, _load_jobs(JOBS_FPATH) | {job_key: job})
     echo(f"Waiting for remote PID {remote_pid} to finish")
     ps_cmd = workspace.ssh_argv(f"ps -p {shlex.quote(str(remote_pid))}")
     while True:
@@ -1959,74 +2030,88 @@ def run_in_workspace(
         except subprocess.CalledProcessError:
             echo("Remote process finished")
             break
-    # The job has stopped, so the workspace is free whatever the
-    # verdict was. Everything from here releases it and clears the
-    # record: a job that merely failed would otherwise hold the
-    # workspace until someone deleted the lock by hand, and would be
-    # waited on again forever instead of being retried.
-    try:
-        # A vanished PID is not a verdict. Ask what the job actually reported
-        # before anything it left behind is treated as a result.
-        status = read_status(workspace)
-        if status is None:
-            raise RemoteJobFailed(
-                f"The job on '{workspace.host}' stopped without recording an "
-                "exit status, so there is no way to tell whether it worked. "
-                "Nothing was collected; run it again." + _log_tail(workspace)
-            )
-        if status != 0:
-            raise RemoteJobFailed(
-                f"The job on '{workspace.host}' exited with status {status}. "
-                "Nothing was collected." + _log_tail(workspace)
-            )
-        if snapshot is not None:
-            # DVC hashes this stage's dependencies from the local files once we
-            # return. If they moved while it ran elsewhere, recording the result
-            # would pair inputs that were never used with outputs they never
-            # produced, and that lock file reads as up to date forever.
-            changed = changed_deps(
-                job.get("dep_md5s") or {}, job.get("deps") or []
-            )
-            if changed:
-                raise WorkspaceStateChanged(
-                    "These changed while the job was running on "
-                    f"'{workspace.host}', so its outputs did not come from "
-                    "what is here now: "
-                    + ", ".join(sorted(changed))
-                    + ". Nothing was collected; run it again."
-                )
-            # And the workspace has to still be on what we sent it. The lock
-            # should make this impossible, but a lock cleared by hand, or a
-            # workspace somebody worked in directly, would otherwise hand back
-            # outputs built from code this run never sent.
-            if not holds_snapshot(workspace, sha=snapshot):
-                raise WorkspaceStateChanged(
-                    f"The workspace on '{workspace.host}' is no longer on the "
-                    "commit this run sent it, so its outputs came from "
-                    "something else. Nothing was collected; run it again."
-                )
-        # Outputs DVC tracks are ignored by Git, so the workspace has to say
-        # what they were; committing them is what makes it able to
-        commit_workspace_outputs(workspace, verbose=verbose)
-        produced = produced_paths(workspace)
-        # An output DVC caches is added to .gitignore, so the workspace's Git
-        # cannot see it and it has to be asked for by name
-        for out in remote_existing(workspace, job.get("outs") or []):
-            if out not in produced:
-                produced.append(out)
-        if produced:
-            echo(f"Collecting {len(produced)} path(s) the run produced")
-            fetch_paths(workspace=workspace, paths=produced, verbose=verbose)
+    with calkit.core.wait_for_file_lock("workspace"):
+        # The job has stopped, so the workspace is free whatever the
+        # verdict was. Everything from here releases it and clears the
+        # record: a job that merely failed would otherwise hold the
+        # workspace until someone deleted the lock by hand, and would be
+        # waited on again forever instead of being retried.
         try:
-            prune_remote_snapshots(workspace=workspace, verbose=verbose)
-        except subprocess.CalledProcessError:
-            echo("Warning: failed to clean up workspace snapshots")
-    finally:
-        job["remote_pid"] = None
-        job["finished"] = time.time()
-        jobs[job_key] = job
-        _save_jobs(JOBS_FPATH, jobs)
-        release_lock(workspace, holder=holder, verbose=verbose)
+            # A vanished PID is not a verdict. Ask what the job actually
+            # reported before anything it left behind is treated as a result.
+            status = read_status(workspace, job_id)
+            if status is None:
+                raise RemoteJobFailed(
+                    f"The job on '{workspace.host}' stopped without recording "
+                    "an exit status, so there is no way to tell whether it "
+                    "worked. Nothing was collected; run it again."
+                    + _log_tail(workspace, job_id)
+                )
+            if status != 0:
+                raise RemoteJobFailed(
+                    f"The job on '{workspace.host}' exited with status "
+                    f"{status}. Nothing was collected."
+                    + _log_tail(workspace, job_id)
+                )
+            if snapshot is not None:
+                # DVC hashes this stage's dependencies from the local files
+                # once we return. If they moved while it ran elsewhere,
+                # recording the result would pair inputs that were never used
+                # with outputs they never produced, and that lock file reads as
+                # up to date forever.
+                changed = changed_deps(
+                    job.get("dep_md5s") or {}, job.get("deps") or []
+                )
+                if changed:
+                    raise WorkspaceStateChanged(
+                        "These changed while the job was running on "
+                        f"'{workspace.host}', so its outputs did not come from "
+                        "what is here now: "
+                        + ", ".join(sorted(changed))
+                        + ". Nothing was collected; run it again."
+                    )
+                # And the workspace has to still be on what we sent it. The
+                # lock should make this impossible, but a lock cleared by hand,
+                # or a workspace somebody worked in directly, would otherwise
+                # hand back outputs built from code this run never sent.
+                if not holds_snapshot(workspace, sha=snapshot):
+                    raise WorkspaceStateChanged(
+                        f"The workspace on '{workspace.host}' is no longer on "
+                        "the commit this run sent it, so its outputs came from "
+                        "something else. Nothing was collected; run it again."
+                    )
+            # Outputs DVC tracks are ignored by Git, so the workspace has to
+            # say what they were; committing them is what makes it able to
+            sharing = any(
+                j.get("snapshot") == snapshot for j in get_sharing_jobs()
+            )
+            commit_workspace_outputs(
+                workspace,
+                verbose=verbose,
+                stage_name=stage_name if sharing else None,
+            )
+            produced = [] if sharing else produced_paths(workspace)
+            # An output DVC caches is added to .gitignore, so the workspace's
+            # Git cannot see it and it has to be asked for by name
+            for out in remote_existing(workspace, job.get("outs") or []):
+                if out not in produced:
+                    produced.append(out)
+            if produced:
+                echo(f"Collecting {len(produced)} path(s) the run produced")
+                fetch_paths(
+                    workspace=workspace, paths=produced, verbose=verbose
+                )
+            try:
+                prune_remote_snapshots(workspace=workspace, verbose=verbose)
+            except subprocess.CalledProcessError:
+                echo("Warning: failed to clean up workspace snapshots")
+        finally:
+            job["remote_pid"] = None
+            job["finished"] = time.time()
+            _save_jobs(JOBS_FPATH, _load_jobs(JOBS_FPATH) | {job_key: job})
+            # Others in the group may still be using it
+            if not get_sharing_jobs(only_running=True):
+                release_lock(workspace, holder=holder, verbose=verbose)
 
 
 class WorkspaceStateChanged(ValueError):
@@ -2059,7 +2144,9 @@ def _dvc(
 ) -> subprocess.CompletedProcess:
     calkit.dvc.ensure_writable_site_cache()
     return subprocess.run(
-        ["dvc"] + args,
+        # DVC isn't on PATH if Calkit is in an environment of its own, and
+        # a project's remotes can use a scheme only Calkit registers
+        [sys.executable, "-m", "calkit", "dvc"] + args,
         cwd=wdir,
         capture_output=True,
         text=True,
@@ -2151,7 +2238,9 @@ def hydrate_workspace_cache(
 
 
 def commit_workspace_outputs(
-    workspace: Workspace, verbose: bool = False
+    workspace: Workspace,
+    verbose: bool = False,
+    stage_name: str | None = None,
 ) -> None:
     """Have the workspace record what the job produced.
 
@@ -2166,6 +2255,8 @@ def commit_workspace_outputs(
     result = subprocess.run(
         workspace.login_argv(
             f"cd {shlex.quote(workspace.wdir)} && calkit dvc commit -f"
+            # Only its own while other stages' outputs may be being written
+            + (f" {shlex.quote(stage_name)}" if stage_name else "")
         ),
         capture_output=True,
         text=True,

@@ -730,6 +730,13 @@ def check_environment(
         from calkit.environments import docker as env_docker
 
         env_docker.check(env_name, env, rebuild=rebuild, verbose=verbose)
+    elif env["kind"] == "apptainer":
+        from calkit.environments import apptainer
+
+        try:
+            apptainer.check(env_name, env, rebuild=rebuild, verbose=verbose)
+        except (ValueError, RuntimeError, OSError) as e:
+            raise_error(f"Environment '{env_name}': {e}")
     elif env["kind"] == "conda":
         lock_fpath = get_env_lock_fpath(
             env=env, env_name=env_name, as_posix=False
@@ -873,7 +880,7 @@ def check_environment(
             cache_key=env_name,
             force=rebuild,
         )
-    elif env["kind"] in ("slurm", "pbs"):
+    elif env["kind"] in calkit.environments.SCHEDULER_KINDS:
         # Job-scheduler envs have no external manifest to validate; the
         # "check" is just writing a deterministic JSON lock file from the
         # env config so DVC stages that depend on the env get invalidated

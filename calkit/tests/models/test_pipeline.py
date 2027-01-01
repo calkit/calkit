@@ -2846,3 +2846,56 @@ def test_get_document_paths():
         ("latex", (None, None)),
     ]:
         assert get_document_paths(stage) == expected, stage
+
+
+def test_htcondor_stages() -> None:
+    envs: dict[str, dict] = {
+        "osp": {"kind": "htcondor"},
+        "cluster": {"kind": "slurm"},
+        "py": {"kind": "uv", "path": "pyproject.toml"},
+        "ml": {"kind": "matlab", "version": "R2024b"},
+        "any": {"kind": "switch", "switch": [{"use": "osp"}]},
+    }
+    base = {
+        "kind": "python-script",
+        "script_path": "run.py",
+        "environment": "osp:py",
+        "outputs": [
+            "out.txt",
+            {"path": "state.txt", "delete_before_run": False},
+        ],
+        "scheduler": {"options": ['+JobDurationCategory="Long"']},
+    }
+
+    def get_cmd(**changes) -> str:
+        pipeline = Pipeline.model_validate({"stages": {"s": base | changes}})
+        pipeline.set_stage_scheduler_options(environments=envs)
+        return pipeline.stages["s"].to_dvc()["cmd"]
+
+    # Outputs that are kept are sent too, and options can have quotes
+    for env_name in ["osp:py", "any:py"]:
+        cmd = get_cmd(environment=env_name)
+        assert "--out out.txt" in cmd and "--keep-out state.txt" in cmd
+        assert "--option '+JobDurationCategory=\"Long\"'" in cmd
+    # Other schedulers' commands are as they were
+    options = {"options": ["--mem=1G"]}
+    cmd = get_cmd(environment="cluster:py", scheduler=options)
+    assert "--keep-out" not in cmd and "--option --mem=1G" in cmd
+    for changes, match in [
+        ({"wdir": "sub"}, "sets 'wdir'"),
+        ({"environment": "osp:ml"}, "of kind 'matlab'"),
+        ({"environment": "any:ml"}, "of kind 'matlab'"),
+        (
+            {"kind": "jupyter-notebook", "notebook_path": "a.ipynb"},
+            "only stages of kind",
+        ),
+    ]:
+        changed = {k: v for k, v in base.items() if k != "script_path"}
+        with pytest.raises(ValueError, match=match):
+            if "kind" in changes:
+                pipeline = Pipeline.model_validate(
+                    {"stages": {"s": changed | changes}}
+                )
+                pipeline.set_stage_scheduler_options(environments=envs)
+            else:
+                get_cmd(**changes)

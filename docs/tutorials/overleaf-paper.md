@@ -34,8 +34,9 @@ and how to quickly evolve and improve the entire system.
 
 By the end, every figure, table, and number in the paper will be connected
 to the code and data that make it.
-Along the way you'll find and fix two mistakes in the paper:
-a stale number, and a method the text describes inaccurately.
+Along the way you'll find and fix the mistakes left in the paper:
+a number updated in one place but not another, a method the text describes
+inaccurately, and two references that don't check out.
 Finding them is verification, i.e., checking that the paper says what the
 analysis did.
 Whether the analysis is the right one, i.e., validation, is out of scope.
@@ -210,17 +211,43 @@ Some of them will have come from a notebook.
 They can be attached from the popups or from the components list
 in the sidebar.
 
-<!-- TODO: say here that one number in the starter paper is stale on
-purpose, have the reader connect it, and show what changed.
-The paper says the activation energy is 50.1 kJ/mol, from when the
-Arrhenius fit used each run's setpoint; `arrhenius.ipynb` now uses the
-measured temperatures in the log and prints 52.4.
-Today its card offers nothing to link it to, since 52.4 doesn't round to
-50.1, and the paper updates with nothing shown; both are being built.
-A second mistake is left once the number is right: its sentence still says
-the fit used each run's setpoint temperature.
-Finding it takes reading the notebook's code, which a card on Overleaf
-doesn't show yet. -->
+### The numbers: find the odd one out
+
+<!-- TODO: needs human review -->
+
+The paper's numbers were typed in by hand.
+The ones that look calculated are listed in the Calkit sidebar as typed
+numbers, each waiting to be connected to the result it came from.
+Hover over one, e.g., the rate constant at 25 °C, and its card shows where
+the analysis has the same number: `fit_rates.ipynb` printed it.
+Link it from the card, and the typed number is replaced with a `\ckvalue`
+command, so the paper shows whatever the notebook last calculated.
+Do the same for the activation energy in the abstract, which
+`arrhenius.ipynb` printed.
+
+One number is left with no match: the activation energy in the results,
+50.1 kJ/mol.
+Nothing in the analysis calculates 50.1.
+Read the sentence it's in, then the abstract: both describe the same
+quantity, but the abstract says 52.4.
+Someone updated the abstract after the analysis changed, and forgot the
+results.
+The card lists the nearest results, in case the number is an outdated copy,
+and the value the abstract now shows is among them.
+Click **Link** next to it.
+Both places now show the same value, and always will, with the number that
+was typed kept in a comment beside it.
+
+Going through the list of typed numbers like this, and connecting each to
+what calculates it, is how the ones nothing calculates stand out.
+
+The number is right now, but is its sentence?
+It says the fit used each run's setpoint temperature.
+Hover over the value and click **View code** to read the notebook at the
+cell that calculates it, without leaving the paper.
+The fit uses the temperatures measured in the log, not the setpoints, which
+is the change to the analysis that moved the number.
+No tool corrects a sentence for you, so fix it in the text.
 
 <!-- Screenshot: img/overleaf-paper/components.png
 The Calkit sidebar listing the figures and numbers, with the spectra plot
@@ -310,6 +337,26 @@ Make a comment by highlighting some text in the PDF.
 Click the run+sync button again and head back to Overleaf.
 We can see the plot line has changed and if we show comments
 on the PDF, the ones we made locally are visible in both places.
+
+## Check the references
+
+<!-- TODO: needs human review -->
+
+The introduction cites two references nobody has checked.
+Open a terminal in the project, in either VS Code or Overleaf, and run:
+
+```sh
+calkit check references paper/main.tex
+```
+
+Calkit finds each cited key in `references.bib` and looks each entry up in
+Crossref, DataCite, OpenAlex, and arXiv.
+It reports two problems.
+One key is in no bibliography, which is why the PDF shows `[?]` in its place.
+The other has an entry, but its DOI isn't registered anywhere, which is what
+a made-up reference looks like, e.g., one an AI model wrote.
+Neither supports its sentence, so delete both citations, and the made-up
+entry from `references.bib`.
 
 ## Have a coding agent do some work
 

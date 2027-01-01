@@ -10,8 +10,9 @@ which follows the [Overleaf paper tutorial](../../docs/tutorials/overleaf-paper.
 <!-- TODO: needs human review -->
 
 The goal is to connect every figure, table, and number in the starter paper
-to the code and data that make it, and to find and fix the two mistakes
-planted in it: a stale number, and a method the text describes inaccurately.
+to the code and data that make it, and to find and fix the mistakes planted
+in it: a number updated in one place but not another, a method the text
+describes inaccurately, and two references that don't check out.
 That's verification; validation is out of scope.
 
 The workshop is 2 hours: 1.5 hours of content, then lunch.
@@ -25,7 +26,7 @@ tutorial's Setup is installed before people arrive.
 | 25–50   | Connect the components, including the diagram; find stale number |
 | 50–60   | Read the code behind the number; fix the sentence                |
 | 60–70   | Change the diagram and watch the paper react                     |
-| 70–80   | Have an agent add something                                      |
+| 70–80   | Check the references; have an agent add something                |
 | 80–90   | Release, data availability statement, wrap up                    |
 | 90–120  | Lunch; own papers and questions                                  |
 

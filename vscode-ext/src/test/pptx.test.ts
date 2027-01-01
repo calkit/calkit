@@ -11,7 +11,10 @@ const makeUri = (fsPath: string, scheme = "file"): Uri => ({
   fsPath,
 });
 // What the provider listens for
-let onFileChange: (uri: Uri) => void = () => undefined;
+type Listener = (uri: Uri) => void;
+let onChange: Listener;
+let onCreate: Listener;
+let onDelete: Listener;
 let nWatchers = 0;
 const vscodeStub = {
   UIKind: { Desktop: 1, Web: 2 },
@@ -27,11 +30,15 @@ const vscodeStub = {
     createFileSystemWatcher: () => {
       nWatchers++;
       return {
-        onDidChange: (listener: typeof onFileChange) => {
-          onFileChange = listener;
+        onDidChange: (listener: Listener) => {
+          onChange = listener;
         },
-        onDidCreate: () => undefined,
-        onDidDelete: () => undefined,
+        onDidCreate: (listener: Listener) => {
+          onCreate = listener;
+        },
+        onDidDelete: (listener: Listener) => {
+          onDelete = listener;
+        },
         dispose: () => undefined,
       };
     },
@@ -90,14 +97,17 @@ test("the preview sends its page the file, and again when it changes", async () 
   assert.equal(Buffer.from(first.data ?? []).toString(), "one");
   // Another file beside it changes nothing
   fs.writeFileSync(deck, "two");
-  onFileChange(makeUri(path.join(root, "other.pptx")));
-  const second = await getNext(() => onFileChange(makeUri(deck)));
+  onChange(makeUri(path.join(root, "other.pptx")));
+  const second = await getNext(() => onChange(makeUri(deck)));
   assert.equal(Buffer.from(second.data ?? []).toString(), "two");
-  // Gone, e.g., since its stage is making it again
+  // Its stage runs, which deletes it, then makes it again
   fs.rmSync(deck);
-  const gone = await getNext(() => onFileChange(makeUri(deck)));
+  const gone = await getNext(() => onDelete(makeUri(deck)));
   assert.deepEqual(gone, { type: "error", message: "deck.pptx not found" });
-  assert.equal(sent.length, 3);
+  fs.writeFileSync(deck, "three");
+  const third = await getNext(() => onCreate(makeUri(deck)));
+  assert.equal(Buffer.from(third.data ?? []).toString(), "three");
+  assert.equal(sent.length, 4);
   // A committed version never changes
   open(makeUri(deck, "git"));
   assert.equal(nWatchers, 1);

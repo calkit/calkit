@@ -4089,6 +4089,12 @@ export type LatexDocxComment = {
    * Source
    */
   source?: Array<string>
+  /**
+   * Figures Changed
+   *
+   * Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.
+   */
+  figures_changed?: Array<string>
 }
 
 /**
@@ -4181,6 +4187,12 @@ export type LatexDocxEdit = {
    * Those lines after the edit, if placeable.
    */
   result?: Array<string> | null
+  /**
+   * Figures Changed
+   *
+   * Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.
+   */
+  figures_changed?: Array<string>
 }
 
 /**
@@ -4275,6 +4287,12 @@ export type LatexDocxMergeChange = {
    * Who made the change, known only while it's still tracked; Word drops the author when a change is accepted.
    */
   author?: string | null
+  /**
+   * Figures Changed
+   *
+   * Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.
+   */
+  figures_changed?: Array<string>
 }
 
 /**
@@ -4305,6 +4323,12 @@ export type LatexDocxMergeComment = {
    * Author
    */
   author?: string | null
+  /**
+   * Figures Changed
+   *
+   * Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.
+   */
+  figures_changed?: Array<string>
 }
 
 /**

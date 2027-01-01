@@ -854,6 +854,12 @@ def test_build_ck_components(tmp_dir):
         assert "".join(shown.split()) == (
             "Child.Signs:\u22121.4\u00d710\u22121."
         )
+        # With what its figure was, to tell if it changes during a review
+        sent = calkit.docx.Document("word.docx").read_original()
+        assert sent is not None
+        assert sent.figures == {
+            "figures/plot.png": calkit.get_md5("figures/plot.png")
+        }
 
 
 @skipif_windows_default_tex

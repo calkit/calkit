@@ -4189,6 +4189,11 @@ def to_docx(
         )
     else:
         export_id = str(uuid.uuid4())
+    figures = {
+        p: calkit.get_md5(p)
+        for f in calkit.latex.find_shown_figures(lines, source, os.path.isfile)
+        for p in f.paths
+    }
     doc.write_original(
         calkit.docx.Original(
             export_id,
@@ -4198,6 +4203,7 @@ def to_docx(
             doc.media_hashes,
             equations=equations,
             inline=inline_eqs,
+            figures=figures,
         )
     )
     doc.set_identifier(f"calkit-latex-export:{export_id}:{rev or ''}:{source}")
@@ -4297,6 +4303,7 @@ def merge_docx(
     """
     import calkit.docx_merge
     from calkit.cli.core import warn
+    from calkit.models.docx import LatexDocxComment, LatexDocxEdit
 
     try:
         plan = calkit.docx_merge.plan(docx_path)
@@ -4320,6 +4327,23 @@ def merge_docx(
             who = comment.entries[0].author if comment.entries else "?"
             what = comment.entries[0].text if comment.entries else ""
             warn(f"Can't place a comment by {who}: {what[:60]}")
+    # Said only while there's something to decide
+    items: list[LatexDocxEdit | LatexDocxComment] = [
+        *plan.edits,
+        *plan.comments,
+    ]
+    for item in items:
+        if item.figures_changed and item.status in (
+            "applicable",
+            "pending",
+            "new",
+            "updated",
+        ):
+            kind = "Edit" if isinstance(item, LatexDocxEdit) else "Comment"
+            warn(
+                f"{kind} at {item.path}:{item.lineno} is about a figure "
+                f"changed since export: {', '.join(item.figures_changed)}"
+            )
     record = calkit.docx_merge.apply(plan, write_comments=not no_comments)
     kinds = {e.key: e.kind for e in plan.edits}
     names = {"math": "inline math edit", "equation": "equation edit"}

@@ -6894,6 +6894,16 @@ export const LatexDocxCommentSchema = {
       title: "Source",
       default: [],
     },
+    figures_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Figures Changed",
+      description:
+        "Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.",
+      default: [],
+    },
   },
   type: "object",
   required: ["key", "path", "lineno", "status", "entries"],
@@ -7004,6 +7014,16 @@ export const LatexDocxEditSchema = {
       ],
       title: "Result",
       description: "Those lines after the edit, if placeable.",
+    },
+    figures_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Figures Changed",
+      description:
+        "Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.",
+      default: [],
     },
   },
   type: "object",
@@ -7146,6 +7166,16 @@ export const LatexDocxMergeChangeSchema = {
       description:
         "Who made the change, known only while it's still tracked; Word drops the author when a change is accepted.",
     },
+    figures_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Figures Changed",
+      description:
+        "Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.",
+      default: [],
+    },
   },
   type: "object",
   required: ["path", "lineno", "status"],
@@ -7182,6 +7212,16 @@ export const LatexDocxMergeCommentSchema = {
         },
       ],
       title: "Author",
+    },
+    figures_changed: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Figures Changed",
+      description:
+        "Figures the paragraph shows or cites that have changed since the export, so the reviewer saw an older version.",
+      default: [],
     },
   },
   type: "object",

@@ -392,6 +392,17 @@ the lead's end, and nothing of it lives only in the hub:
   and it turned out to fit in the record that already existed.
   A pass that decides nothing writes no record, so the history is of
   decisions rather than page loads.
+- The export carries the MD5 of each figure the document shows.
+  The plan compares them with the project's now, by file or by DVC's
+  records, since the hub doesn't check figures out, and names the changed
+  ones on each edit or comment in the figure's float or citing its label.
+  Text needs nothing like it, since an edit to text that has changed is
+  found not to fit.
+  Exports from before this carry no figures, so nothing is said for them,
+  nor for a figure inside a directory output where only the directory's
+  hash is known.
+- A picture has no bookmark, so a comment on one goes to the caption below
+  it rather than the last paragraph before it.
 
 ## Repo-first reviews with the hub as a view (later)
 

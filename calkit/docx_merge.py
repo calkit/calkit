@@ -141,6 +141,30 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
     import re
     from typing import Any, Iterator
 
+    import calkit.dvc
+    import calkit.kits
+
+    def get_md5(path: str) -> str | None:
+        """A project file's MD5, from DVC's records if it isn't here, e.g.,
+        on the hub, or None if the project doesn't have it."""
+        full = os.path.join(root, path)
+        if os.path.isfile(full):
+            return calkit.get_md5(full)
+        if os.path.isfile(full + ".dvc"):
+            with open(full + ".dvc", encoding="utf-8") as f:
+                outs = (calkit.ryaml.load(f) or {}).get("outs") or [{}]
+            md5: str | None = outs[0].get("md5")
+            return md5
+        if not locked_md5s:
+            stages = calkit.kits.get_stage_io(
+                {"stages": calkit.dvc.read_lock_stages(wdir)},
+                calkit.dvc.read_pipeline(root),
+            )
+            locked_md5s.append(
+                {p: h for io in stages.values() for p, h in io["outs"]}
+            )
+        return locked_md5s[0].get(path)
+
     def locate(bookmark: str) -> tuple[str, int]:
         parts = bookmark.split("_")
         return path_for_hash.get(parts[1], ""), int(parts[2])
@@ -173,6 +197,8 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         working[id(blk)] = _with_lines(blk, result)
 
     root = wdir or "."
+    # Every stage output's, once one is needed
+    locked_md5s: list[dict[str, str | None]] = []
     doc = calkit.docx.Document(os.path.join(root, docx_path))
     original = doc.read_original()
     if original is None:
@@ -215,6 +241,9 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
             p: Path(root, p).read_text(encoding="utf-8").split("\n")
             for p in {ln.path for ln in lines}
         },
+    )
+    shown = calkit.latex.find_shown_figures(
+        lines, original.source, lambda p: get_md5(p) is not None
     )
     # Each block as it reads with the placeable edits to it so far
     working: dict[int, calkit.latex.Block] = {}
@@ -544,6 +573,7 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
         )
     # Threads keyed by root, anchored through the root's bookmark
     comments = doc.comments
+    with_images = doc.paragraphs_with_images
     by_id = {c.para_id: c for c in comments}
     for root_c in comments:
         if root_c.parent_id:
@@ -575,10 +605,57 @@ def plan(docx_path: str, wdir: str | None = None) -> MergePlan:
                 lineno,
                 original.paragraphs.get(root_c.bookmark, ""),
             )
+        # A picture has no bookmark, so one on it is otherwise on whatever
+        # came before, rather than on the caption below it
+        if root_c.next_bookmark and root_c.paragraph_n in with_images:
+            cap_path, cap_lineno = locate(root_c.next_bookmark)
+            caption = calkit.latex.find_block(
+                blks,
+                cap_path,
+                cap_lineno,
+                original.paragraphs.get(root_c.next_bookmark, ""),
+            )
+            if caption is not None and any(
+                f.caption_below
+                and (caption.path, caption.lineno) in f.lines
+                and re.match(r"\s*\\caption\b", caption.lines[0].text)
+                for f in shown
+            ):
+                blk = caption
+                # Text in the picture, e.g., an axis's, isn't in the source
+                tc.highlight, tc.highlight_occ = None, 0
         c_item = _comment_item(plan, root_c.para_id, blk, tc, dismissed)
         if blk is None:
             c_item.path, c_item.lineno = path, lineno
         plan.comments.append(c_item)
+    # What was said about a figure may not hold for it as it is now
+    items: list[LatexDocxEdit | LatexDocxComment] = [
+        *plan.edits,
+        *plan.comments,
+    ]
+    for it in items if original.figures else []:
+        it_blk = plan._blocks.get(it.key)
+        if it_blk is None:
+            continue
+        on = {(ln.path, ln.lineno) for ln in it_blk.lines}
+        cited = {
+            label.strip()
+            for ln in it_blk.lines
+            for m in re.finditer(
+                r"\\[A-Za-z]*ref\*?\s*(?:\[[^\]]*\])*\{([^}]*)\}",
+                calkit.latex._strip_comments(ln.text),
+            )
+            for label in m.group(1).split(",")
+        }
+        it.figures_changed = list(
+            dict.fromkeys(
+                p
+                for f in shown
+                if f.lines & on or f.labels & cited
+                for p in f.paths
+                if get_md5(p) != original.figures.get(p)
+            )
+        )
     seen = {a for p in paragraphs for a in p.authors}
     seen |= {c.author for c in comments}
     plan.authors = sorted(seen)
@@ -672,6 +749,7 @@ def apply(
             lineno=item.lineno,
             status=item.status,
             author=", ".join(item.authors) or None,
+            figures_changed=item.figures_changed,
         )
         changes.append(change)
         if item.key in reject and item.status != "rejected":
@@ -716,6 +794,7 @@ def apply(
             lineno=c_item.lineno,
             status=c_item.status,
             author=c_item.entries[0].author if c_item.entries else None,
+            figures_changed=c_item.figures_changed,
         )
         comments.append(record)
         if c_item.key in dismiss and c_item.status != "dismissed":

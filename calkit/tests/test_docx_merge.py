@@ -1,5 +1,6 @@
 """Tests for deciding a reviewed document's changes item by item."""
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -7,7 +8,10 @@ from pathlib import Path
 
 import pytest
 
+import calkit.cli.latex
+import calkit.docx
 import calkit.docx_merge
+import calkit.latex
 from calkit.models.docx import LatexDocxMerge
 
 FIXTURES = Path(__file__).parent.parent.parent / "test" / "docx"
@@ -117,3 +121,119 @@ def test_plan_from_outside_the_project(
     assert not os.path.exists(project.parent / rel)
     plan = calkit.docx_merge.plan("reviews/returned.docx", wdir=str(project))
     assert {e.status for e in plan.edits} == {"already-applied"}
+
+
+def test_plan_figures_changed(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def get_changed(status: str = "new") -> dict[str, list[str]]:
+        plan = calkit.docx_merge.plan("reviews/figures.docx")
+        return {
+            c.entries[0].text: c.figures_changed
+            for c in plan.comments
+            if c.status == status
+        }
+
+    fig = "paper/fig1.pdf"
+    Path(fig).write_bytes(b"as exported")
+    # Comments on the picture, its caption, prose citing it, and prose that
+    # has nothing to do with it
+    doc = calkit.docx.Document("reviews/returned.docx")
+    ps = list(doc.doc.iter(calkit.docx._tag(calkit.docx.W, "p")))
+    texts = doc.paragraph_texts
+    caption_n = next(
+        n for n, t in enumerate(texts) if t.startswith("Figure 1:")
+    )
+    picture_n = max(n for n in doc.paragraphs_with_images if n < caption_n)
+    citing_n = next(n for n, t in enumerate(texts) if t.startswith("where"))
+    other_n = next(n for n, t in enumerate(texts) if t.startswith("We meas"))
+    ns = {
+        "picture": picture_n,
+        "caption": caption_n,
+        "citing": citing_n,
+        "other": other_n,
+    }
+    doc.add_comments(
+        [[("B. Reviewer", name)] for name in ns], [ps[n] for n in ns.values()]
+    )
+    original = doc.read_original()
+    assert original is not None and original.figures == {}
+    doc.save("reviews/figures.docx")
+    # An export from before figures were recorded can't say, though one on
+    # the picture is still on its caption, not the prose before it
+    assert not any(get_changed().values())
+    plan = calkit.docx_merge.plan("reviews/figures.docx")
+    by_text = {c.entries[0].text: c for c in plan.comments}
+    assert by_text["picture"].path == "paper/main.tex"
+    assert by_text["picture"].lineno == by_text["caption"].lineno
+    assert by_text["picture"].highlight is None
+    assert by_text["citing"].path == "paper/methods.tex"
+    # Nothing has changed since the export
+    doc.write_original(
+        dataclasses.replace(original, figures={fig: calkit.get_md5(fig)})
+    )
+    doc.save("reviews/figures.docx")
+    reread = doc.read_original()
+    assert reread is not None and list(reread.figures) == [fig]
+    assert not any(get_changed().values())
+    # The pipeline redraws it
+    Path(fig).write_bytes(b"redrawn")
+    expected = {"picture": [fig], "caption": [fig], "citing": [fig]}
+    assert {k: v for k, v in get_changed().items() if v} == expected
+    # As it's known from DVC's records where the file isn't, e.g., the hub,
+    # with paths in them relative to the stage's folder
+    os.remove(fig)
+    assert not any(get_changed().values())
+    Path("dvc.yaml").write_text(
+        "stages:\n  plot:\n    cmd: plot\n    wdir: paper\n"
+    )
+    lock = "stages:\n  plot:\n    outs:\n    - path: fig1.pdf\n      md5: {}\n"
+    Path("dvc.lock").write_text(lock.format("abc"))
+    assert {k: v for k, v in get_changed().items() if v} == expected
+    Path("dvc.lock").write_text(lock.format(reread.figures[fig]))
+    assert not any(get_changed().values())
+    os.remove("dvc.lock")
+    Path(fig + ".dvc").write_text("outs:\n- path: fig1.pdf\n  md5: abc\n")
+    assert {k: v for k, v in get_changed().items() if v} == expected
+    # The CLI says so, and it's kept in the record, since the comment goes in
+    # the source without it
+    calkit.cli.latex.merge_docx("reviews/figures.docx")
+    captured = capsys.readouterr()
+    said = " ".join((captured.out + captured.err).split())
+    assert said.count(f"is about a figure changed since export: {fig}") == 3
+    (path,) = Path(calkit.latex.LOCAL_DOCX_MERGES_DIR).glob("*.json")
+    record = LatexDocxMerge.model_validate_json(path.read_text())
+    flagged = {c.key for c in record.comments if c.figures_changed}
+    assert flagged == {by_text[k].key for k in expected}
+
+
+def test_find_shown_figures(project: Path) -> None:
+    Path("paper/shown.tex").write_text(
+        "\\graphicspath{{../figures/}}\n"
+        "\\begin{figure}\n"
+        "\\caption{Above.}\\label{fig:a}\n"
+        "\\includegraphics{a}\n"
+        "\\end{figure}\n"
+        "\\begin{figure*}\n"
+        "% \\includegraphics{old}\n"
+        "\\ckfigure[width=1cm]{figures/b}\n"
+        "\\includegraphics{missing}\n"
+        "\\caption{Below.}\n"
+        "\\label{fig:b}\n"
+        "\\end{figure*}\n"
+        "\\begin{table}\\caption{No picture.}\\end{table}\n"
+        "\\includegraphics{../../outside.png}\n"
+        "\\includegraphics[width=1cm]{a.png}\n"
+    )
+    tracked = {"figures/a.png", "figures/b.pdf", "figures/old.png"}
+    shown = calkit.latex.find_shown_figures(
+        calkit.latex.flatten("paper/shown.tex"),
+        "paper/shown.tex",
+        lambda p: p in tracked,
+    )
+    assert [(f.paths, f.labels, f.caption_below) for f in shown] == [
+        (["figures/a.png"], {"fig:a"}, False),
+        (["figures/b.pdf"], {"fig:b"}, True),
+        ([], set(), False),
+        (["figures/a.png"], set(), False),
+    ]

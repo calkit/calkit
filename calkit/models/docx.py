@@ -7,8 +7,17 @@ what a hub would index if it wanted to track reviews.
 """
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
+
+FIGURES_CHANGED: Any = Field(
+    default=[],
+    description=(
+        "Figures the paragraph shows or cites that have changed since the "
+        "export, so the reviewer saw an older version."
+    ),
+)
 
 
 class LatexDocxExport(BaseModel):
@@ -73,6 +82,7 @@ class LatexDocxMergeChange(BaseModel):
             "Word drops the author when a change is accepted."
         ),
     )
+    figures_changed: list[str] = FIGURES_CHANGED
 
 
 class LatexDocxMergeComment(BaseModel):
@@ -83,6 +93,7 @@ class LatexDocxMergeComment(BaseModel):
         description="'added', 'updated', 'unchanged', 'unplaced', 'dismissed'."
     )
     author: str | None = None
+    figures_changed: list[str] = FIGURES_CHANGED
 
 
 class LatexDocxEdit(BaseModel):
@@ -120,6 +131,7 @@ class LatexDocxEdit(BaseModel):
     result: list[str] | None = Field(
         default=None, description="Those lines after the edit, if placeable."
     )
+    figures_changed: list[str] = FIGURES_CHANGED
 
 
 class LatexDocxCommentEntry(BaseModel):
@@ -145,6 +157,7 @@ class LatexDocxComment(BaseModel):
     highlight: str | None = None
     resolved: bool = False
     source: list[str] = []
+    figures_changed: list[str] = FIGURES_CHANGED
 
 
 class LatexDocxMerge(BaseModel):

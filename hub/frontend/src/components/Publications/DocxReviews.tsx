@@ -1,3 +1,7 @@
+/**
+ * Returned Word copies of a LaTeX document, and deciding on each edit and
+ * comment in one before merging it into the source.
+ */
 import {
   Badge,
   Box,
@@ -117,6 +121,19 @@ function DiffText({ sent, proposed }: { sent: string; proposed: string }) {
   )
 }
 
+// The reviewer saw an older version of a figure this is about, so what they
+// said may not hold for it now
+function FiguresChanged({ paths }: { paths?: string[] }) {
+  if (!paths?.length) return null
+  return (
+    <Tooltip label={paths.join(", ")}>
+      <Badge colorScheme="orange">
+        {paths.length === 1 ? "Figure" : "Figures"} changed since export
+      </Badge>
+    </Tooltip>
+  )
+}
+
 const EDIT_STATUS: Record<string, { label: string; color: string }> = {
   applicable: { label: "Accepted in Word", color: "green" },
   pending: { label: "Tracked change", color: "orange" },
@@ -229,6 +246,7 @@ function ReviewTriage({
             {e.path}:{e.lineno}
           </Code>
           <Badge colorScheme={status.color}>{status.label}</Badge>
+          {open && <FiguresChanged paths={e.figures_changed} />}
           {(e.authors ?? []).length > 0 && (
             <Text fontSize="xs" color="gray.500">
               {(e.authors ?? []).join(", ")}
@@ -299,6 +317,7 @@ function ReviewTriage({
           )}
           <Badge colorScheme={status.color}>{status.label}</Badge>
           {c.resolved && <Badge>Resolved</Badge>}
+          {open && <FiguresChanged paths={c.figures_changed} />}
           {open && (
             <Checkbox
               size="sm"

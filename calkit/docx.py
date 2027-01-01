@@ -149,6 +149,9 @@ class Comment:
     # Who the thread is assigned to, by email, on its first comment
     assignee: str | None = None
     paragraph_offset: int = 0
+    # The next bookmark after its paragraph, if that has none of its own,
+    # e.g., a picture's caption
+    next_bookmark: str | None = None
 
 
 @dataclass
@@ -168,6 +171,9 @@ class Original:
     inline: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
     # Whether the export kept its inline math, which older ones didn't
     kept_inline: bool = True
+    # The MD5 of each of the project's figures the document shows, by path,
+    # so a merge can tell which have changed since; older exports have none
+    figures: dict[str, str] = field(default_factory=dict)
 
 
 def normalize(text: str) -> str:
@@ -273,6 +279,10 @@ class Document:
             m = ET.SubElement(root, _tag(CALKIT_NS, "media"))
             m.set("name", name)
             m.set("sha1", digest)
+        for path, md5 in original.figures.items():
+            fig = ET.SubElement(root, _tag(CALKIT_NS, "figure"))
+            fig.set("path", path)
+            fig.set("md5", md5)
         for name, tex in original.equations.items():
             eq = ET.SubElement(root, _tag(CALKIT_NS, "eq"))
             eq.set("id", name)
@@ -332,6 +342,10 @@ class Document:
             },
             inline=inline,
             kept_inline=root.get("inline") == "kept",
+            figures={
+                f.get("path", ""): f.get("md5", "")
+                for f in root.iter(_tag(CALKIT_NS, "figure"))
+            },
         )
 
     @property
@@ -488,6 +502,7 @@ class Document:
         whole: dict[str, str] = {}
         offsets: dict[str, int] = {}
         paragraph_ns: dict[str, int] = {}
+        bookmarks: list[str | None] = []
         current = None
         for n, p in enumerate(self.doc.iter(_tag(W, "p"))):
             own = next(
@@ -498,6 +513,7 @@ class Document:
                 ),
                 None,
             )
+            bookmarks.append(own)
             current = own or current
             open_ids: set[str] = set()
             para_text: list[str] = []
@@ -562,6 +578,12 @@ class Document:
                     paragraph_n=paragraph_ns.get(cid),
                     paragraph_offset=offsets.get(cid, 0),
                     assignee=assignees.get(para_id),
+                    next_bookmark=next(
+                        (b for b in bookmarks[paragraph_ns[cid] :] if b), None
+                    )
+                    if cid in paragraph_ns
+                    and bookmarks[paragraph_ns[cid]] is None
+                    else None,
                 )
             )
         # Resolved is recorded on the root; replies inherit it, while one

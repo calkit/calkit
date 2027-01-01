@@ -157,6 +157,13 @@ and comments can be written to the source or dismissed.
 Rejected edits and dismissed comments are remembered, so they aren't
 offered again, and anything left undecided stays open for a later pass.
 
+If a figure has changed since the document was exported,
+e.g., the pipeline redrew it while it was out for review,
+edits and comments on its caption, the figure itself, or a paragraph citing
+it are marked **Figure changed since export**,
+so you can check they still apply before merging.
+`merge-docx` warns about the same ones.
+
 It's the same merge as `calkit latex merge-docx`,
 and the hub's record of what was rejected or dismissed is committed under
 `.calkit/latex/docx-merges/`, which `merge-docx` reads too,

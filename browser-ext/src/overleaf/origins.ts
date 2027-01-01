@@ -1156,17 +1156,22 @@ const EDITABLE_SCRIPT_RE = /\.(py|r|jl|m|sh)$/i;
  * extension's own page, since Overleaf's content security policy governs
  * any frame a content script injects. Saving runs the pipeline here, which
  * syncs, and closing otherwise leaves the edits unsaved, to come back to.
+ * A notebook's code is only read there, so closing changes nothing.
  */
 export function openScriptEditor(
   link: OverleafLinkPublic,
   opened: {
     stage: string;
     source: string;
-    /** The figure, or the results file a value's in. */
+    /** The figure, or the results file a value's in, if there's one yet. */
     path: string;
     key?: string;
     /** Run it at once, e.g., a new script, whose figure isn't made yet. */
     run?: boolean;
+    /** The source is a notebook, whose cells are shown to read. */
+    notebook?: boolean;
+    /** A notebook's cell to mark, by ID, when what it makes isn't saved. */
+    cell?: string;
   },
 ): void {
   const refresh = () => {
@@ -1176,7 +1181,7 @@ export function openScriptEditor(
   const overlay = mountOverlay({
     id: "calkit-script-editor",
     title: opened.source,
-    onClose: refresh,
+    onClose: opened.notebook ? undefined : refresh,
   });
   const query = new URLSearchParams({
     parent: window.location.origin,
@@ -1189,6 +1194,12 @@ export function openScriptEditor(
   }
   if (opened.run) {
     query.set("run", "1");
+  }
+  if (opened.notebook) {
+    query.set("notebook", "1");
+  }
+  if (opened.cell) {
+    query.set("cell", opened.cell);
   }
   const frame = el("iframe", { class: "frame" });
   frame.src = `${chrome.runtime.getURL("script-editor.html")}?${query}`;
@@ -1239,6 +1250,23 @@ export function getEditKind(
     return "app";
   }
   return EDITABLE_SCRIPT_RE.test(provenance.source) ? "script" : null;
+}
+
+/**
+ * Whether the code that makes something the document shows can be read
+ * beside it, over Overleaf, i.e., a notebook's on this machine, which
+ * anyone who can see the project may.
+ */
+export function canViewCode(
+  link: OverleafLinkPublic,
+  provenance: Provenance,
+): boolean {
+  return Boolean(
+    link.local_path &&
+      provenance.stage &&
+      provenance.stage_kind === "jupyter-notebook" &&
+      /\.ipynb$/i.test(provenance.source ?? ""),
+  );
 }
 
 /** A file's contents, base64-encoded, as the hub takes an upload. */
@@ -1498,11 +1526,35 @@ export function renderProvenance(
     !provenance.value_error &&
     provenance.value !== undefined
   ) {
+    const shown = getShownValue(provenance.value, citation.options);
+    container.append(
+      el(
+        "div",
+        {
+          style: { fontWeight: "600", margin: "4px 0" },
+          title: valueText(provenance.value),
+          text: shown,
+        },
+        [
+          // What it read as typed in, before it was linked, if it's changed
+          citation.was && citation.was !== shown.replace(/\u2212/g, "-")
+            ? el("span", {
+                class: "dim small",
+                style: { fontWeight: "400", marginLeft: "8px" },
+                title: "Typed before linking",
+                text: `Was ${citation.was}`,
+              })
+            : null,
+        ],
+      ),
+    );
+  } else if (citation.kind === "value" && citation.was) {
+    // Not saved yet, e.g., a notebook's variable before its stage runs
     container.append(
       el("div", {
-        style: { fontWeight: "600", margin: "4px 0" },
-        title: valueText(provenance.value),
-        text: getShownValue(provenance.value, citation.options),
+        class: "dim small",
+        title: "Typed before linking",
+        text: `Was ${citation.was}`,
       }),
     );
   }
@@ -1669,14 +1721,18 @@ export function renderProvenance(
         ),
         ...editRows,
       );
-      // Edited beside what it makes, without leaving the paper
-      if (editKind === "script") {
+      // Edited, or a notebook's code read, beside what it makes, without
+      // leaving the paper
+      const viewing = canViewCode(link, provenance);
+      if (editKind === "script" || viewing) {
         container.append(
           el("div", { class: "actions", style: { marginTop: "4px" } }, [
             el("button", {
               class: "action secondary",
-              text: "Edit here",
-              title: `Edit ${provenance.source} beside what it makes`,
+              text: viewing ? "View code" : "Edit here",
+              title: `${viewing ? "Read" : "Edit"} ${
+                provenance.source
+              } beside what it makes`,
               style: { padding: "4px 8px" },
               onClick: () =>
                 openScriptEditor(link, {
@@ -1690,6 +1746,7 @@ export function renderProvenance(
                     citation.kind === "value"
                       ? citation.key ?? undefined
                       : undefined,
+                  notebook: viewing,
                 }),
             }),
           ]),

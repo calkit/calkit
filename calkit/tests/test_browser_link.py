@@ -2199,6 +2199,184 @@ def test_get_printed_numbers(tmp_path):
     ]
 
 
+def test_get_notebook_code(tmp_path, monkeypatch):
+    import calkit.browser_link
+    from calkit.browser_link import get_notebook_code
+
+    cells = [
+        {"cell_type": "markdown", "id": "a", "source": ["# Fit\n", "Rates."]},
+        {
+            "cell_type": "code",
+            "id": "b",
+            "source": ["fit = {'slope': 2.5}\n", "rate = 0.31"],
+            "outputs": [{"output_type": "stream", "text": "x" * 100}],
+        },
+        {"cell_type": "raw", "id": "c", "source": "---"},
+        {"cell_type": "code", "id": "d", "source": "fig.savefig('x.png')"},
+        # Older notebooks' cells have no IDs
+        {"cell_type": "code", "source": "print(rate)"},
+    ]
+    (tmp_path / "nbs").mkdir()
+    (tmp_path / "nbs" / "fit.ipynb").write_text(
+        json.dumps(
+            {
+                "cells": cells,
+                "metadata": {"kernelspec": {"language": "Julia"}},
+            }
+        )
+    )
+    (tmp_path / "r.ipynb").write_text(
+        json.dumps(
+            {"cells": [], "metadata": {"language_info": {"name": "cobol"}}}
+        )
+    )
+    (tmp_path / "bad.ipynb").write_text("[1, 2")
+    (tmp_path / "big.ipynb").write_text(
+        json.dumps({"cells": [{"cell_type": "code", "source": "x" * 600_000}]})
+    )
+    (tmp_path / "calkit.yaml").write_text(
+        "pipeline:\n"
+        "  stages:\n"
+        "    fit:\n"
+        "      kind: jupyter-notebook\n"
+        "      wdir: nbs\n"
+        "      notebook_path: fit.ipynb\n"
+        "      environment: py\n"
+        "      cell_outputs:\n"
+        "        - {kind: value, cell_id: b, variable_name: fit}\n"
+        "        - {kind: value, cell_id: b, variable_name: rate}\n"
+        "        - {kind: figure, cell_id: d, output_path: figs/x.png}\n"
+        "        - {kind: value, cell_id: gone, variable_name: old}\n"
+        "    matlab:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: r.ipynb\n"
+        "      language: matlab\n"
+        "      environment: m\n"
+        "    unknown:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: r.ipynb\n"
+        "      environment: py\n"
+        "    bad:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: bad.ipynb\n"
+        "      environment: py\n"
+        "    big:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: big.ipynb\n"
+        "      environment: py\n"
+        "    missing:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: missing.ipynb\n"
+        "      environment: py\n"
+        "    outside:\n"
+        "      kind: jupyter-notebook\n"
+        "      notebook_path: ../outside.ipynb\n"
+        "      environment: py\n"
+        "    plot:\n"
+        "      kind: python-script\n"
+        "      script_path: plot.py\n"
+        "      environment: py\n"
+    )
+    wdir = str(tmp_path)
+    # Every cell, in order, without its outputs, and what's saved after it
+    code = get_notebook_code(wdir, "fit")
+    assert code == {
+        "notebook_path": "nbs/fit.ipynb",
+        "language": "julia",
+        "cells": [
+            {"kind": "markdown", "source": "# Fit\nRates.", "saves": []},
+            {
+                "kind": "code",
+                "source": "fit = {'slope': 2.5}\nrate = 0.31",
+                "saves": ["fit", "rate"],
+            },
+            {"kind": "raw", "source": "---", "saves": []},
+            {
+                "kind": "code",
+                "source": "fig.savefig('x.png')",
+                "saves": ["nbs/figs/x.png"],
+            },
+            {"kind": "code", "source": "print(rate)", "saves": []},
+        ],
+        "cell_index": None,
+    }
+    # The cell saving a value, by its variable, however it's cited, or a
+    # figure, by its path in the project
+    values_path = ".calkit/notebooks/outputs/fit.ipynb/values.json"
+    for key, path, cell_index in [
+        ("rate", None, 1),
+        ("fit.slope", "./nbs/fit.ipynb", 1),
+        ("rate", f"nbs/{values_path}", 1),
+        (None, "nbs/figs/x.png", 3),
+        # Not ones no cell is declared to save
+        ("slope", None, None),
+        ("old", None, None),
+        ("rate", "nbs/results.json", None),
+        (None, "figs/x.png", None),
+        ("rate", "nbs/figs/x.png", None),
+    ]:
+        found = get_notebook_code(wdir, "fit", key, path)
+        assert found["cell_index"] == cell_index, (key, path)
+        assert found["cells"] == code["cells"]
+    # Or a cell by its ID, whatever it saves, e.g., one only printing so far
+    for cell_id, key, cell_index in [
+        ("d", None, 3),
+        ("d", "rate", 3),
+        ("a", None, 0),
+        ("gone", None, None),
+        ("", "rate", 1),
+        (4, "rate", 1),
+    ]:
+        found = get_notebook_code(wdir, "fit", key, cell_id=cell_id)
+        assert found["cell_index"] == cell_index, (cell_id, key)
+    assert get_notebook_code(wdir, "matlab")["language"] == "octave"
+    assert get_notebook_code(wdir, "unknown") == {
+        "notebook_path": "r.ipynb",
+        "language": None,
+        "cells": [],
+        "cell_index": None,
+    }
+    for stage, error in [
+        ("plot", "doesn't run a notebook"),
+        ("nope", "doesn't run a notebook"),
+        (None, "must be a string"),
+        ("bad", "can't be read as a notebook"),
+        ("big", "too much code"),
+        ("missing", "isn't on this machine"),
+        ("outside", "isn't in the project"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            get_notebook_code(wdir, stage)
+    # Through the host, for a project here
+    monkeypatch.setattr(
+        calkit.browser_link,
+        "get_checkout_paths",
+        lambda owner, name: [wdir] if name == "proj" else [],
+    )
+    reply = get_reply(
+        {
+            "type": "project.notebookCode",
+            "project": "me/proj",
+            "stage": "fit",
+            "key": "rate",
+        }
+    )
+    assert reply["result"]["cell_index"] == 1
+    reply = get_reply(
+        {
+            "type": "project.notebookCode",
+            "project": "me/proj",
+            "stage": "fit",
+            "cell_id": "d",
+        }
+    )
+    assert reply["result"]["cell_index"] == 3
+    reply = get_reply(
+        {"type": "project.notebookCode", "project": "me/gone", "stage": "fit"}
+    )
+    assert reply["error"] == "me/gone isn't on this machine"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Policies in registry")
 def test_get_policy_blocks(tmp_path, monkeypatch):
     import getpass

@@ -103,6 +103,17 @@ project in a plain folder.
 - Preview Plotly JSON files in a dedicated **Plotly Preview** editor.
 - Open a notebook's executed HTML output.
 
+<!-- TODO: needs human review -->
+
+- Preview PowerPoint files (`.pptx`), which refresh when the pipeline rebuilds
+  them. A deck stored in Git, rather than DVC, can be compared with its last
+  commit from the Source Control view.
+- **Open in Default App**: Open a file in the app your machine opens its kind
+  with, e.g., Office files, PDFs, and images, from the file explorer or the
+  sidebar. Office files also have a button for it in the editor title.
+  One that DVC links into its cache is replaced with a copy first, as
+  `dvc unprotect` does, so saving it can't change the cache.
+
 ## Getting started
 
 1. Open a project folder. If it isn't a Calkit project yet, the sidebar offers

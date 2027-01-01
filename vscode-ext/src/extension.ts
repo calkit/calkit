@@ -110,6 +110,9 @@ import {
   type PipelineLatexDiff,
 } from "./latex/core";
 import { PDF_REVIEW_VIEW_TYPE, PdfReviewProvider } from "./latex/review";
+import { APP_FILE_EXTENSIONS } from "./app-files/core";
+import { openInApp } from "./app-files/view";
+import { PPTX_PREVIEW_VIEW_TYPE, PptxPreviewProvider } from "./pptx/view";
 import { SourceComments } from "./comments/editor";
 import {
   FigureSourceCodeLensProvider,
@@ -180,6 +183,7 @@ const COMMAND_SHOW_IN_PDF_TO_SIDE = "calkit-vscode.showInPdfToSide";
 const COMMAND_PDF_GO_TO_SOURCE = "calkit-vscode.pdfGoToSource";
 const COMMAND_PDF_GO_TO_SOURCE_TO_SIDE = "calkit-vscode.pdfGoToSourceToSide";
 const COMMAND_TOGGLE_PDF_SOURCE = "calkit-vscode.togglePdfSource";
+const COMMAND_OPEN_IN_APP = "calkit-vscode.openInApp";
 const COMMAND_SAVE = "calkit-vscode.save";
 const COMMAND_VIEW_STAGE = "calkit-vscode.viewStage";
 const COMMAND_VIEW_ENVIRONMENT = "calkit-vscode.viewEnvironment";
@@ -564,6 +568,14 @@ export function activate(context: vscode.ExtensionContext): {
       PDF_REVIEW_VIEW_TYPE,
       pdfReview,
       { webviewOptions: { retainContextWhenHidden: true } },
+    ),
+    vscode.window.registerCustomEditorProvider(
+      PPTX_PREVIEW_VIEW_TYPE,
+      new PptxPreviewProvider(context.extensionUri, getNonce),
+      {
+        supportsMultipleEditorsPerDocument: true,
+        webviewOptions: { retainContextWhenHidden: true },
+      },
     ),
   );
 
@@ -1103,7 +1115,7 @@ export function activate(context: vscode.ExtensionContext): {
           if (isLatexWorkshopInstalled()) {
             await openPdfInLatexWorkshop(context, pdfUri);
           } else {
-            await vscode.env.openExternal(pdfUri);
+            await openInApp(pdfUri);
           }
         };
         let texFile = path
@@ -1407,16 +1419,26 @@ export function activate(context: vscode.ExtensionContext): {
   );
 
   // Open a file in the app this machine opens its kind with, e.g., slides
-  // in PowerPoint, as an export stage's source is edited there
+  // in PowerPoint, from a menu, the sidebar, or the active editor
+  void vscode.commands.executeCommand(
+    "setContext",
+    "calkit-vscode.appFileExtensions",
+    APP_FILE_EXTENSIONS.flatMap((ext) => [ext, ext.toUpperCase()]),
+  );
   context.subscriptions.push(
     vscode.commands.registerCommand(
-      "calkit-vscode.openInApp",
-      async (uri: vscode.Uri) => {
-        if (!(await vscode.env.openExternal(uri))) {
-          void vscode.window.showErrorMessage(
-            `Couldn't open ${path.basename(uri.fsPath)}`,
-          );
+      COMMAND_OPEN_IN_APP,
+      async (from?: vscode.Uri | import("./sidebar").SidebarItem) => {
+        // A file in the sidebar opens in an editor when clicked
+        const uri =
+          from && "nodeKind" in from
+            ? (from.command?.arguments?.[0] as vscode.Uri | undefined)
+            : activeTabUri(from);
+        if (!uri) {
+          void vscode.window.showErrorMessage("No file selected");
+          return;
         }
+        await openInApp(uri);
       },
     ),
   );

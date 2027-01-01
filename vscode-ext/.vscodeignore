@@ -17,3 +17,16 @@ node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs
 node_modules/pdfjs-dist/legacy/build/pdf.sandbox*
 node_modules/pdfjs-dist/legacy/**/*.d.mts
 node_modules/pdfjs-dist/wasm/quickjs*
+# The PowerPoint preview loads its libraries' browser builds, which have
+# their dependencies in them
+node_modules/pptx-preview/*
+node_modules/pptx-preview/dist/**
+!node_modules/pptx-preview/package.json
+!node_modules/pptx-preview/dist/pptx-preview.umd.js
+node_modules/jszip/**
+!node_modules/jszip/LICENSE.markdown
+!node_modules/jszip/package.json
+!node_modules/jszip/dist/jszip.min.js
+node_modules/{core-util-is,echarts,immediate,inherits,isarray,lie,lodash}/**
+node_modules/{pako,process-nextick-args,readable-stream,safe-buffer}/**
+node_modules/{setimmediate,string_decoder,tslib,util-deprecate,uuid,zrender}/**

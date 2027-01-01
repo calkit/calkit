@@ -372,8 +372,8 @@ stages:
       size: 102342
     - path: calkit/docx_merge.py
       hash: md5
-      md5: 0a568d0200ffbc6c0ab7a987ca2c6a39
-      size: 33624
+      md5: d33306e3ac60f55fabd08f044006bda0
+      size: 33840
     - path: calkit/latex.py
       hash: md5
       md5: 7f9f812add3851e0d0d012d7e39c4b6a

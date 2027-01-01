@@ -306,3 +306,24 @@ test("the page says what of a deck it can't show", async () => {
   assert.equal(await page.send(open), "Only 2 of 3 slides could be shown");
   assert.ok(Date.now() - start < 5000);
 });
+
+test("the page draws only the latest file it's sent", async () => {
+  const page = openPage();
+  const { init } = page.window.pptxPreview;
+  let nDrawn = 0;
+  page.window.pptxPreview.init = (...args: unknown[]) => {
+    nDrawn++;
+    return init(...args);
+  };
+  const older = await makeDeck();
+  const deck = await makeDeck((zip, change) =>
+    change(zip, "ppt/presentation.xml", (xml) =>
+      xml.replace(/<p:sldId [^>]*>/, ""),
+    ),
+  );
+  page.post(older);
+  assert.equal(await page.send(deck), "");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.deepEqual(page.getTexts(), ["Slide 2", "Slide 3"]);
+  assert.equal(nDrawn, 1);
+});

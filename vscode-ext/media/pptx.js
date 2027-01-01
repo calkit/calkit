@@ -251,9 +251,20 @@
     let message = "";
     try {
       const { data, images, nSlides } = await prepare(bytes);
+      if (id !== nLoads) {
+        return;
+      }
       viewport.append(stage);
+      // Starting to draw clears the charts already showing, so they're put
+      // back as they look
+      const charts = [...viewport.querySelectorAll(".chart-node")].map(
+        (chart) => [chart, chart.innerHTML],
+      );
       const previewer = pptxPreview.init(stage, { width: SLIDE_WIDTH });
       const drawing = previewer.preview(data);
+      charts.forEach(([chart, html]) => {
+        chart.innerHTML = html;
+      });
       // It looks pictures up here as it reads each slide
       Object.assign(previewer.pptx.medias, images);
       await drawing;

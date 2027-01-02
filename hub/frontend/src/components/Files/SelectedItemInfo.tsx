@@ -12,7 +12,6 @@ import {
   Link,
   Spinner,
   Text,
-  Tooltip,
   useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -36,6 +35,7 @@ import { apiUrl } from "../../lib/core"
 import { getCalkitStageName, getUsedInLinks } from "../../lib/provenance"
 import type { ArtifactKind } from "../Common/ArtifactCompareModal"
 import InputsRow from "../Common/InputsRow"
+import Tooltip from "../Common/Tooltip"
 import EditFileInfo from "./EditFileInfo"
 import UploadFile from "./UploadFile"
 
@@ -498,19 +498,20 @@ function SelectedItemInfo({
             Download
           </Button>
           {isPublic ? (
-            <IconButton
-              aria-label="Copy download link"
-              title="Copy download link"
-              icon={<FaLink />}
-              size="sm"
-              onClick={() => {
-                // In full, in case the API is at a path on this site
-                navigator.clipboard.writeText(
-                  new URL(downloadLink, window.location.href).toString(),
-                )
-                showToast("Link copied", "", "success")
-              }}
-            />
+            <Tooltip label="Copy download link">
+              <IconButton
+                aria-label="Copy download link"
+                icon={<FaLink />}
+                size="sm"
+                onClick={() => {
+                  // In full, in case the API is at a path on this site
+                  navigator.clipboard.writeText(
+                    new URL(downloadLink, window.location.href).toString(),
+                  )
+                  showToast("Link copied", "", "success")
+                }}
+              />
+            </Tooltip>
           ) : null}
           {isPublic && commitSha ? (
             <Tooltip

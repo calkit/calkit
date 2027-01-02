@@ -545,6 +545,25 @@ releases:
     date: "2026-10-21"
     internal: true
     stored_path: .calkit/releases/one-pager-2026-v1/calkit-main-one-pager-2026-v1.pdf
+  workshops/caltech-2026/v1:
+    kind:
+    path:
+      - training/caltech-2026/starter-paper.zip
+      - training/caltech-2026/starter-analysis.zip
+    title:
+    git_rev: 837de3ae1
+    calkit_version: 0.57.4.dev118+g837de3ae1
+    date: '2027-01-02'
+    publisher: github
+    record_id:
+    doi:
+    url: https://github.com/calkit/calkit/releases/tag/workshops/caltech-2026/v1
+    description: 'Starter paper and analysis for the Caltech workshop on connecting
+      an Overleaf paper to its analysis with Calkit. Pre-release: the starters may
+      change before the workshop, in a new version.'
+    internal: false
+    stored_path:
+    includes_pipeline: false
 presentations:
   - path: training/caltech-2026/slides.pdf
     title: 2027-01 Caltech Calkit Overleaf

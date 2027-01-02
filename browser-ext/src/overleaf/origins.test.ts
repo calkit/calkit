@@ -18,6 +18,8 @@ vi.hoisted(() =>
 );
 vi.mock("./index", () => ({
   hubWebUrl: "https://calkit.io",
+  getProjectUrl: (link: { project_owner_name: string; project_name: string }) =>
+    `https://calkit.io/${link.project_owner_name}/${link.project_name}`,
   renderOpenLocally: () => document.createElement("span"),
   watching: new AbortController(),
 }));

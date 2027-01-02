@@ -36,13 +36,13 @@
     }
   },
   "caltech-2026-starter": {
-    "start_time": "2027-01-01T16:21:36.443000",
-    "end_time": "2027-01-01T16:22:07.576000",
-    "git_rev": "e04fb50102fb5c2cc72b5bde8e4870362cb16069",
+    "start_time": "2027-01-01T23:55:56.368000",
+    "end_time": "2027-01-01T23:56:16.320000",
+    "git_rev": "8e60f884a7694c1137f6bf48328194f3ef36c308",
     "git_dirty": true,
-    "dvc_lock_hash": "sha256:81a30f89d36e3b5cef709ba387eb75249189fb4c6dcf31b4641e62d6f45dbdca",
-    "calkit_version": "0.57.4.dev108+ge04fb5010.d20270101",
-    "calkit_git_rev": "e04fb50102fb5c2cc72b5bde8e4870362cb16069",
+    "dvc_lock_hash": "sha256:8f854ab8d7d3917daaad2e0560d143e05174a113443a372dacbff35eb0d84463",
+    "calkit_version": "0.57.4.dev114+g8e60f884a.d20270101",
+    "calkit_git_rev": "8e60f884a7694c1137f6bf48328194f3ef36c308",
     "system": {
       "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
       "os": "Darwin",

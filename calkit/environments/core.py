@@ -4150,6 +4150,8 @@ def env_has_superset_dependencies(
     required_deps_lower = {dep.lower() for dep in required_deps}
     transitive = {
         "jupyter": {"ipykernel"},
+        "jupyterlab": {"ipykernel"},
+        "notebook": {"ipykernel"},
         "pandas": {"numpy"},
     }
     for base, provides in transitive.items():
@@ -4288,6 +4290,13 @@ def detect_env_for_stage(
             detected_dependencies = detect_dependencies_from_notebook(
                 stage["notebook_path"], language=notebook_lang
             )
+            # Its kernel too, or an environment made for a script is reused
+            # and the notebook can't run in it
+            if (
+                notebook_lang in ("python", None)
+                and "ipykernel" not in detected_dependencies
+            ):
+                detected_dependencies.append("ipykernel")
         elif stage_kind == "matlab-script":
             # MATLAB detection if needed
             detected_dependencies = []

@@ -429,8 +429,8 @@ stages:
       size: 5
     - path: training/caltech-2026/make-starter.py
       hash: md5
-      md5: 39f7198ce6633f47f06e180632de406a
-      size: 17046
+      md5: 3f4d47a51aaccfc622d8bf4304834b3d
+      size: 17801
     - path: training/caltech-2026/make-starter.py.lock
       hash: md5
       md5: b29c39a333e740b36119390db2709618
@@ -438,12 +438,12 @@ stages:
     outs:
     - path: training/caltech-2026/starter-analysis.zip
       hash: md5
-      md5: f1c5ebb597c0684a8d54bb2956db216e
-      size: 249929
+      md5: 6a49a71d05dbce801e6bc0061f8b2814
+      size: 253392
     - path: training/caltech-2026/starter-paper.zip
       hash: md5
-      md5: 7dc1cdd2d4d0651a94200ef80ea4a0be
-      size: 187924
+      md5: 84e8be77be40031cf095ccc9a7da5209
+      size: 186936
   github-engagement:
     cmd: uv run --locked --script scripts/github-engagement.py 
       --repo=calkit/calkit --internal-account=petebachant

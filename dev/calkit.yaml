@@ -1,10 +1,10 @@
-name: decisions
-title: Decisions
+name: dev
+title: Development
 description: >-
-  Evidence behind decisions made in developing Calkit, so a claim made to
-  justify one can be checked and rerun. Its stages are frozen once run,
-  since each records a decision at the time it was made, so the parent
-  project's pipeline skips them.
+  Evidence behind findings and decisions made in developing Calkit, so a
+  claim about one can be checked and rerun. Its stages are frozen once run,
+  since each records what was true at the time, so the parent project's
+  pipeline skips them.
 
 questions:
   - question: >-

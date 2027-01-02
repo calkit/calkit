@@ -69,6 +69,7 @@ def test_latex_comments(
     branch = repo.active_branch.name
     first_rev = repo.head.commit.hexsha
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id=uuid.uuid4(),
         address="p",
@@ -360,6 +361,7 @@ def test_get_latex_comments_detached(
     # Comments are read from the remote's branch
     repo.git.push("origin", repo.active_branch.name)
     project = SimpleNamespace(
+        former_locations=[],
         path=None,
         id=uuid.uuid4(),
         address="p",

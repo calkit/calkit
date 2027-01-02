@@ -84,6 +84,7 @@ from calkit.cli.office import office_app
 from calkit.cli.open_ import open_app
 from calkit.cli.overleaf import overleaf_app
 from calkit.cli.quarto import quarto_app
+from calkit.cli.rename import rename_app
 from calkit.cli.scheduler import scheduler_app
 from calkit.cli.show import show_app
 from calkit.cli.sync import sync_app
@@ -102,6 +103,14 @@ app = typer.Typer(
 app.add_typer(config_app, name="config", help="Configure Calkit.")
 app.add_typer(new_app, name="new|create", help="Create a new Calkit object.")
 app.add_typer(delete_app, name="delete|rm", help="Delete a Calkit object.")
+app.add_typer(
+    rename_app,
+    name="rename|mv",
+    help=(
+        "Rename or move something, updating what refers to it, e.g., "
+        "'calkit mv old.csv new.csv'."
+    ),
+)
 app.add_typer(
     notebooks_app,
     name="notebooks|nb",
@@ -2490,7 +2499,9 @@ def commit(
     if output:
         typer.echo(output)
     if push_commit:
-        push()
+        if verbose and not any_dvc:
+            typer.echo("Not pushing to DVC since no DVC files were committed")
+        push(no_dvc=not any_dvc)
     # Callers use this to know whether the data needs to be pushed as well
     return any_dvc
 
@@ -3592,22 +3603,32 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
             body["remote"] = "origin"
     except Exception:
         body.setdefault("remote", "origin")
-    try:
-        calkit.hub.post(
-            f"/projects/{project}/events/push",
-            json=body,
-            # The push has already succeeded, so this is worth doing but not
-            # worth waiting on: no backoff, and no stopping to ask someone
-            # who isn't logged in to log in.
-            max_retries=0,
-            allow_login=False,
-            timeout=5,
-        )
-    except Exception:
-        # Not connected to a hub, not logged in, offline, or a hub that
-        # doesn't know this project: none of them are the user's problem
-        # right now.
-        pass
+    # A subproject just renamed isn't on the hub by its new name until the
+    # hub reads its top-level project's repo
+    for name in dict.fromkeys([project, project.split("~")[0]]):
+        if name != project:
+            # Any data pushed is that project's own, so there's only its
+            # commit to look at
+            body["targets"] = ["git"]
+        try:
+            calkit.hub.post(
+                f"/projects/{name}/events/push",
+                json=body,
+                # The push has already succeeded, so this is worth doing but
+                # not worth waiting on: no backoff, and no stopping to ask
+                # someone who isn't logged in to log in.
+                max_retries=0,
+                allow_login=False,
+                timeout=5,
+            )
+        except Exception as e:
+            # Not connected to a hub, not logged in, offline, or a hub that
+            # doesn't know this project: none of them are the user's problem
+            # right now.
+            response = getattr(e, "response", None)
+            if getattr(response, "status_code", None) == 404:
+                continue
+        return
 
 
 @app.command(name="ignore")

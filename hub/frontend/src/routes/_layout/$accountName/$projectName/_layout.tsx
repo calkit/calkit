@@ -471,7 +471,8 @@ function ProjectLayout() {
   ) {
     throw notFound()
   }
-  // Redirect to canonical casing if URL doesn't match the stored names
+  // Redirect if the URL doesn't match the stored names, e.g., in casing, or
+  // since the project was renamed
   useEffect(() => {
     if (!project) return
     const canonicalOwner = project.owner_account_name
@@ -480,6 +481,7 @@ function ProjectLayout() {
       navigate({
         params: { accountName: canonicalOwner, projectName: canonicalProject },
         search: (s: any) => s,
+        hash: true,
         replace: true,
       })
     }

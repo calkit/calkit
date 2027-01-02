@@ -45,6 +45,37 @@ unless it configures one itself.
 
 <!-- TODO: needs human review -->
 
+## Renaming a subproject
+
+To rename or move a subproject, move its folder:
+
+```sh
+calkit rename subproject studies/pilot studies/first
+```
+
+`calkit mv studies/pilot studies/first` does the same.
+
+This updates the `subprojects` entry
+and paths to its files in this project and its other subprojects,
+e.g., a stage's inputs,
+along with the subproject's own paths to files outside it.
+Its name changes too if it was the folder's,
+unless it sets its own `hub` or `owner`,
+but its title and description are yours to change.
+Its own stages don't run again,
+unless they read files outside it and it's now at a different depth.
+
+Its page on the hub is renamed too when the change is pushed to the default
+branch, keeping its comments,
+and links to its old address still work until another subproject has it.
+The same goes for a folder moved some other way, e.g., with `git mv`,
+unless the hub can't tell which subproject it was,
+e.g., since its name and most of its files changed at once,
+or it's under a different superproject now.
+Then the hub adds a new page, and the old one stays until you delete it.
+
+<!-- TODO: needs human review -->
+
 ## Projects that share a repo
 
 A project can also sit in a folder of a repo without being a subproject,
@@ -95,5 +126,7 @@ which says which repo it's in.
 It's added when the repo is pushed,
 as long as its `calkit.yaml` names the hub, e.g.,
 `hub: https://calkit.io`.
+It keeps that page if its folder is moved,
+as long as its `name` stays the same.
 A project that doesn't name a hub stays off it,
 so, e.g., a test fixture or a copied example isn't added by accident.

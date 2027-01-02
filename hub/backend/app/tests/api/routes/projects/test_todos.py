@@ -27,7 +27,7 @@ from app.models import (
     UserCreate,
     UserProjectAccess,
 )
-from app.models.core import ROLE_IDS
+from app.models.core import ROLE_IDS, ProjectFormerLocation
 from app.tests import authentication_token_from_email, create_random_user
 
 
@@ -1012,7 +1012,8 @@ def test_monorepo_todos(
         # Issues 14 and 15 are from the neighbor's comments, but the root
         # imported them first, and 15 has a to-do under it there; 16 is from a
         # comment on the neighbor's release; 17's folder has no project; and
-        # 18's folder is the neighbor's, which has no to-do for it yet
+        # 18's folder is the neighbor's, and 20's was before it was moved,
+        # which has no to-do for them yet
         github_issues[:] = [i for i in github_issues if i["number"] != 13]
         for number, body in (
             (14, "Fix ticks"),
@@ -1020,6 +1021,7 @@ def test_monorepo_todos(
             (16, "Clarify methods"),
             (17, 'Old\n\n<!-- calkit-todo {"path": "gone"} -->'),
             (18, 'New\n\n<!-- calkit-todo {"path": "examples/quarto"} -->'),
+            (20, 'New\n\n<!-- calkit-todo {"path": "examples/old"} -->'),
         ):
             github_issues.append(
                 {
@@ -1039,7 +1041,10 @@ def test_monorepo_todos(
         release = Release(
             project_id=neighbor.id, created_by_user_id=owner.id, name="v1"
         )
-        db.add_all([taken, kept, release])
+        moved = ProjectFormerLocation(
+            project_id=neighbor.id, path="examples/old"
+        )
+        db.add_all([taken, kept, release, moved])
         db.flush()
         db.add(TodoReply(todo_id=taken.id, user_id=owner.id, body="On it"))
         db.add(
@@ -1075,7 +1080,7 @@ def test_monorepo_todos(
             resp = client.get(neighbor_url, headers=headers)
             by_issue = {t["issue_number"]: t for t in resp.json()}
         assert root_issues == {10, 15, 17, None}
-        assert set(by_issue) == {11, 12, 14, 16, 18}
+        assert set(by_issue) == {11, 12, 14, 16, 18, 20}
         assert by_issue[14]["target_path"] == "fig14.png"
         db.refresh(taken)
         assert taken.project_id == neighbor.id
@@ -1247,7 +1252,7 @@ def test_monorepo_todos(
     ]
     assert sorted(remaining_issues) == sorted(
         [(root.id, n) for n in (10, 15, 17)]
-        + [(neighbor.id, n) for n in (11, 12, 14, 16, 18, 19)]
+        + [(neighbor.id, n) for n in (11, 12, 14, 16, 18, 19, 20)]
     )
     # The one made on the hub is kept, with the reply to its copy
     hub_kept = db.get(Todo, hub_sub_issue_id)

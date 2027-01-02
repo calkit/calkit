@@ -38,6 +38,7 @@
 | [`config`](#command-group-config)                | Configure Calkit.                                                                                            |
 | [`new\|create`](#command-group-new-create)       | Create a new Calkit object.                                                                                  |
 | [`delete\|rm`](#command-group-delete-rm)         | Delete a Calkit object.                                                                                      |
+| [`rename\|mv`](#command-group-rename-mv)         | Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.                     |
 | [`notebooks\|nb`](#command-group-notebooks-nb)   | Work with computational notebooks.                                                                           |
 | [`list\|ls`](#command-group-list-ls)             | List Calkit objects.                                                                                         |
 | [`show`](#command-group-show)                    | Show Calkit objects.                                                                                         |
@@ -2398,6 +2399,136 @@ Options:
 | -------------- | ---- | -------- | ------- | ------------------------------------------------------------------- |
 | `--id`         | str  | no       |         | ID of the thread, which finds it in any of the project's documents. |
 | `--line`, `-l` | int  | no       |         | Number of any line in the thread.                                   |
+
+<a id="command-group-rename-mv"></a>
+
+### `calkit rename|mv`
+
+Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.
+
+| Command                                                     | Description                                                           |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`path`](#subcommand-rename-mv-path)                        | Move or rename a file or folder, updating what refers to it.          |
+| [`subproject`](#subcommand-rename-mv-subproject)            | Rename a subproject by moving its folder, updating what refers to it. |
+| [`stage`](#subcommand-rename-mv-stage)                      | Rename a pipeline stage, updating what refers to it.                  |
+| [`environment\|env`](#subcommand-rename-mv-environment-env) | Rename an environment, updating what refers to it.                    |
+
+<a id="subcommand-rename-mv-path"></a>
+
+#### `calkit rename|mv path`
+
+Move or rename a file or folder, updating what refers to it.
+
+It's moved with Git or DVC if either tracks it, and its paths are updated in calkit.yaml, e.g., stages' scripts, inputs, and outputs, figures, publications, and the showcase, and in the LaTeX documents stages build, e.g., in `\ckfigure` and `\includegraphics`. Moving a document's source also moves the PDF it's built into.
+
+`path` can be left out, e.g., `calkit mv old.csv new.csv`. A subproject is renamed by moving its folder, which also changes its name if it's named after the folder. What a project and its subprojects refer to is updated in all of them.
+
+A stage's code writes its outputs, so moving one takes `--force`, and changing the code to write it where it's moved.
+
+Usage:
+
+```text
+calkit rename|mv path [OPTIONS] SRC DST
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                       |
+| -------- | ---- | -------- | ------- | --------------------------------- |
+| `src`    | str  | yes      |         | File or folder to move.           |
+| `dst`    | str  | yes      |         | New path, or folder to move into. |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                                       |
+| -------------------- | ------- | -------- | ------- | ----------------------------------------------------------------- |
+| `--force`, `-f`      | boolean | no       | False   | Move even if a stage writes it; its code must be changed by hand. |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything.                 |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                                            |
+
+<a id="subcommand-rename-mv-subproject"></a>
+
+#### `calkit rename|mv subproject`
+
+Rename a subproject by moving its folder, updating what refers to it.
+
+This is the same as `calkit rename path`, after checking that it's a subproject.
+
+Usage:
+
+```text
+calkit rename|mv subproject [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `old`    | str  | yes      |         | Folder of the subproject. |
+| `new`    | str  | yes      |         | New folder.               |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-stage"></a>
+
+#### `calkit rename|mv stage`
+
+Rename a pipeline stage, updating what refers to it.
+
+Its runs are renamed in dvc.lock and .calkit/stage-runs.json too, along with the files Calkit keeps for it, e.g., its scheduler logs, so it isn't rerun.
+
+Usage:
+
+```text
+calkit rename|mv stage [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `old`    | str  | yes      |         | Name of the stage. |
+| `new`    | str  | yes      |         | New name.          |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-environment-env"></a>
+
+#### `calkit rename|mv environment|env`
+
+Rename an environment, updating what refers to it.
+
+Stages using it are updated, including as part of another, e.g., 'cluster:main', as are other environments and notebooks. Its lock file is moved, and its stages' runs updated in dvc.lock and .calkit/stage-runs.json, so they aren't rerun, unless it's an option of a switch or they use its name for something else.
+
+Usage:
+
+```text
+calkit rename|mv environment|env [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `old`    | str  | yes      |         | Name of the environment. |
+| `new`    | str  | yes      |         | New name.                |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
 
 <a id="command-group-notebooks-nb"></a>
 

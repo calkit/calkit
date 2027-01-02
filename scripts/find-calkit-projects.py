@@ -357,6 +357,15 @@ for name in sorted(set(projects) | set(hub_projects)):
         url = item["git_repo_url"] or ""
         owner, repo_name = item["owner_account_name"], item["name"]
         description = item["description"] or ""
+    is_pete_project = is_pete(name.lower())
+    is_example_or_test = bool(
+        owner.lower() == "calkit"
+        or name in TEST_PROJECTS
+        or example_re.search(f"{repo_name} {title or ''} {description}")
+    )
+    # Only others' projects are in the wild
+    if is_pete_project or is_example_or_test:
+        continue
     rows.append(
         {
             "url": url,
@@ -370,14 +379,8 @@ for name in sorted(set(projects) | set(hub_projects)):
             "is_fork": bool(repo and repo["fork"]),
             "created": item.get("created_at", item.get("created"))[:10],
             "last_pushed": item.get("pushed_at", item.get("updated"))[:10],
-            "is_pete": is_pete(name.lower()),
-            "is_example_or_test": bool(
-                owner.lower() == "calkit"
-                or name in TEST_PROJECTS
-                or example_re.search(
-                    f"{repo_name} {title or ''} {description}"
-                )
-            ),
+            "is_pete": is_pete_project,
+            "is_example_or_test": is_example_or_test,
         }
     )
 os.makedirs("data/calkit-projects", exist_ok=True)

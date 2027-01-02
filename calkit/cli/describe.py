@@ -24,7 +24,7 @@ def _describe_env(env: dict, env_name: str) -> dict:
     they are always present, even if their value is null.
     """
     # Here rather than at the top, since every command imports this module;
-    # what that saves is a question in decisions/calkit.yaml
+    # what that saves is a question in dev/calkit.yaml
     from calkit.environments import get_env_lock_fpath
 
     return {

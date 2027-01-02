@@ -716,7 +716,15 @@ def import_issues(session: Session, project: Project, user: User) -> None:
     }
     repo_projects = get_repo_projects(session, project)
     repo_ids = [p.id for p in repo_projects]
-    repo_paths = {p.path for p in repo_projects}
+    # Which project each folder is, or was before it was moved
+    path_owners: dict[str | None, uuid.UUID] = {
+        x.path: x.project_id
+        for x in sorted(
+            (x for p in repo_projects for x in p.former_locations),
+            key=lambda x: x.created,
+        )
+    }
+    path_owners.update({p.path: p.id for p in repo_projects})
     owns_unlinked = get_unlinked_owner(repo_projects).id == project.id
     # Read after GitHub's response, so any made meanwhile are known
     known: dict[int | None, Todo] = {}
@@ -843,8 +851,8 @@ def import_issues(session: Session, project: Project, user: User) -> None:
                 continue
             # One whose folder has no project now is like any other
             issue_path = details.get("path")
-            if isinstance(issue_path, str) and issue_path in repo_paths:
-                if issue_path != project.path:
+            if isinstance(issue_path, str) and issue_path in path_owners:
+                if path_owners[issue_path] != project.id:
                     continue
             elif not owns_unlinked:
                 continue

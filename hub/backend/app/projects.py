@@ -21,7 +21,7 @@ import requests
 import sqlalchemy
 import yaml
 from fastapi import HTTPException
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlmodel import Session, and_, col, or_, select
 
 import app.github
@@ -61,8 +61,11 @@ from app.git import (
     RepoTree,
     get_ck_info_from_repo,
     get_dvc_pipeline_from_repo,
+    get_path_at_ref,
     get_project_dir,
     get_repo_tree_for_ref,
+    have_same_files,
+    list_blobs,
 )
 from app.models import (
     Account,
@@ -75,6 +78,7 @@ from app.models import (
     Project,
     ProjectAccessLink,
     ProjectDvcPush,
+    ProjectFormerLocation,
     ProjectGoogleFile,
     ProjectGoogleFileGrant,
     Publication,
@@ -401,10 +405,14 @@ def _resolve_github_collaborator_access(
 
 
 def find_project(
-    session: Session, owner_name: str, address: str
+    session: Session, owner_name: str, address: str, former: bool = True
 ) -> Project | None:
     """Return the project at *address* of the account *owner_name*, without
     checking anyone's access.
+
+    Unless *former* is false, that can be an address it had before it was
+    renamed in its repo, if nothing else has it now, and it's still in the
+    same superproject, whose access and storage that address is taken to be.
 
     A subproject's address joins the names down its chain, e.g.,
     'paper~figs', so the top-level project is found by its name and each
@@ -419,11 +427,29 @@ def find_project(
     for sub_name in sub_names:
         if project is None:
             return None
+        parent_id = project.id
         project = session.exec(
             select(Project)
-            .where(Project.superproject_id == project.id)
+            .where(Project.superproject_id == parent_id)
             .where(sqlalchemy.func.lower(Project.subproject_name) == sub_name)
         ).first()
+        if project is None and former:
+            project = session.exec(
+                select(Project)
+                .join(
+                    ProjectFormerLocation,
+                    col(ProjectFormerLocation.project_id) == Project.id,
+                )
+                .where(Project.superproject_id == parent_id)
+                .where(ProjectFormerLocation.superproject_id == parent_id)
+                .where(
+                    sqlalchemy.func.lower(
+                        ProjectFormerLocation.subproject_name
+                    )
+                    == sub_name
+                )
+                .order_by(col(ProjectFormerLocation.created).desc())
+            ).first()
     return project
 
 
@@ -766,7 +792,8 @@ def dvc_outputs_from_tree(project: Project, tree: RepoTree) -> dict[str, dict]:
         try:
             names = tree.listdir(dirname or None)
         except HTTPException:
-            # A symlink out of the project, which the tree won't list
+            # A symlink out of the project, which the tree won't list, or a
+            # project whose folder isn't on the default branch yet
             return found
         for name in names:
             path = os.path.join(dirname, name) if dirname else name
@@ -921,7 +948,9 @@ def read_app_file(
     if checked_dir is None or checked_rel is None or not checked_rel:
         return None
     dir_path, rel_path = checked_dir, checked_rel
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     full_path = posixpath.join(dir_path, rel_path) if dir_path else rel_path
     if tree.is_file(full_path):
         # A symlink pointing out of the tree reads whatever it targets on
@@ -998,7 +1027,9 @@ def get_contents_from_repo(
 ) -> ContentsItem:
     return get_contents_from_tree(
         project=project,
-        tree=get_repo_tree_for_ref(repo, ref, path=project.path),
+        tree=get_repo_tree_for_ref(
+            repo, ref, path=get_path_at_ref(project, repo, ref)
+        ),
         path=path,
         current_user=current_user,
     )
@@ -1337,7 +1368,8 @@ def _commit_new_project(
     session: Session, project: Project, skipped: list[str], folder: str
 ) -> bool:
     """Commit a project a push adds, recording why it wasn't added if
-    another request added one with its name or folder first.
+    another request added one with its name or folder first, or its path
+    is too long.
     """
     try:
         session.commit()
@@ -1345,8 +1377,415 @@ def _commit_new_project(
         session.rollback()
         skipped.append(f"{folder}: added by another request meanwhile")
         return False
+    except DataError:
+        session.rollback()
+        skipped.append(f"{folder}: path is too long")
+        return False
     session.refresh(project)
     return True
+
+
+def find_folder_removals(repo: git.Repo, sha: str, folder: str) -> list[str]:
+    """Return the commits up to *sha* that last took the project in *folder*
+    away, the likeliest first.
+
+    That's one on the default branch, i.e., the first parents, where a merge
+    is one step however many its branch took, unless a merge has them the
+    other way around, so its own commits are elsewhere.
+    """
+    found = []
+    for options in (
+        ["--first-parent", "-m"],
+        ["--full-history", "--no-merges"],
+    ):
+        found.append(
+            str(
+                repo.git.log(
+                    "-1",
+                    *options,
+                    "--no-renames",
+                    "--diff-filter=D",
+                    "--format=%H",
+                    sha,
+                    "--",
+                    f":(literal){folder}/calkit.yaml",
+                )
+            )
+        )
+    on_default, elsewhere = found
+    if (
+        on_default
+        and elsewhere
+        and not repo.is_ancestor(
+            repo.commit(elsewhere), repo.commit(on_default)
+        )
+    ):
+        return [elsewhere, on_default]
+    return [x for x in (on_default or elsewhere,) if x]
+
+
+def find_folder_addition(repo: git.Repo, sha: str, folder: str) -> str | None:
+    """Return the commit on the default branch that last added the project in
+    *folder*, which *sha* has.
+    """
+    return (
+        str(
+            repo.git.log(
+                "-1",
+                "--first-parent",
+                "-m",
+                "--no-renames",
+                "--diff-filter=A",
+                "--format=%H",
+                sha,
+                "--",
+                f":(literal){folder}/calkit.yaml",
+            )
+        )
+        or None
+    )
+
+
+def trace_moved_folder(
+    repo: git.Repo,
+    sha: str,
+    old: str,
+    listings: dict[str, dict[str, str]],
+) -> tuple[str | None, str | None]:
+    """Find where the project that was in the folder *old* is at the commit
+    *sha*, which doesn't have it, and the commit that took it away.
+
+    Each commit that takes its folder away is searched for the one folder it
+    added with most of its files, until that's one *sha* has. The folder is
+    None if there's no such one, or more than one, and the commit is None if
+    *sha*'s history never had *old*, e.g., after a force push. *listings* are
+    each commit's files, kept between calls.
+    """
+
+    def list_files(rev: str) -> dict[str, str]:
+        if rev not in listings:
+            listings[rev] = list_blobs(repo, rev)
+        return listings[rev]
+
+    def find_next(folder: str, removed_in: str) -> str | None:
+        before = list_files(f"{removed_in}^")
+        after = list_files(removed_in)
+        same = [
+            posixpath.dirname(path)
+            for path in after
+            if path.endswith("/calkit.yaml")
+            and path not in before
+            and have_same_files(
+                repo, before, folder, after, posixpath.dirname(path)
+            )
+        ]
+        return same[0] if len(same) == 1 else None
+
+    folder = old
+    seen = {old}
+    first: str | None = None
+    try:
+        while f"{folder}/calkit.yaml" not in list_files(sha):
+            removals = find_folder_removals(repo, sha, folder)
+            if not removals:
+                return None, first
+            steps = [(find_next(folder, x), x) for x in removals]
+            next_folder, removed_in = next(
+                (step for step in steps if step[0] is not None), steps[0]
+            )
+            first = first or removed_in
+            if next_folder is None or next_folder in seen:
+                return None, first
+            folder = next_folder
+            seen.add(folder)
+    except git.GitCommandError as e:
+        logger.warning(f"Can't tell where {old} was moved: {e}")
+        return None, first
+    return folder, first
+
+
+def update_move_commits(
+    session: Session, repo_projects: list[Project], repo: git.Repo, sha: str
+) -> None:
+    """Find the commits that moved projects again if *sha*'s history doesn't
+    have them, i.e., it was rewritten by a force push.
+    """
+    for project in repo_projects:
+        path = project.path
+        for x in sorted(
+            project.former_locations, key=lambda x: x.created, reverse=True
+        ):
+            if x.commit_sha is None:
+                continue
+            try:
+                known = repo.is_ancestor(
+                    repo.commit(x.commit_sha), repo.commit(sha)
+                )
+            except (git.exc.ODBError, ValueError):
+                known = False
+            if not known:
+                # None if it's back where it was
+                x.commit_sha = (
+                    find_folder_addition(repo, sha, path)
+                    if path is not None and path != x.path
+                    else None
+                )
+                session.add(x)
+            path = x.path
+    session.commit()
+
+
+def follow_moved_projects(
+    session: Session,
+    lead: Project,
+    repo_projects: list[Project],
+    repo: git.Repo,
+    sha: str,
+    folders: set[str],
+    ck_infos: dict[str | None, dict[str, Any]],
+    hub_names: dict[str, str],
+    submodule_urls: dict[str, str],
+) -> tuple[list[Project], list[str]]:
+    """Move the hub's projects to the folders they were moved to in the repo,
+    so each keeps its row, with its comments and links to it.
+
+    Only one whose folder is gone is moved, i.e., has no calkit.yaml anymore,
+    so isn't in *folders*, whether or not it can be read, i.e., is in
+    *ck_infos*.
+
+    A project of its own is known by its name, in *hub_names* by folder,
+    which is in its URL, so it keeps it. A subproject is known by being
+    listed: one whose folder is gone is the newly listed one its files were
+    moved to, or else the one with its name. It's then called what the CLI
+    calls it, as is one whose folder stays, if its calkit.yaml names it.
+
+    Returns the projects moved or renamed, and why others weren't.
+    """
+    # By ID, since rows compare equal once a commit expires them
+    moved: dict[uuid.UUID, Project] = {}
+    skipped: list[str] = []
+    # Before any moves, since a subproject can be moved with its superproject
+    # and then within it
+    old_paths = {p.id: p.path for p in repo_projects}
+    listings: dict[str, dict[str, str]] = {}
+
+    def is_gone(project: Project) -> bool:
+        return project.path is not None and project.path not in folders
+
+    def is_free(folder: str) -> bool:
+        return all(p.path != folder for p in repo_projects)
+
+    def trace(project: Project) -> tuple[str | None, str | None]:
+        return trace_moved_folder(
+            repo, sha, str(old_paths[project.id]), listings
+        )
+
+    def change(
+        project: Project, path: str, name: str | None, commit_sha: str | None
+    ) -> bool:
+        changes = [(project, path, name)]
+        old_path = str(project.path)
+        # Those in its folder go with it. A subproject does even if it isn't
+        # there, so it's not in the way of another project moved to the old
+        # folder, but other projects known by name are where that's declared.
+        ids = {project.id}
+        for other in sorted(
+            repo_projects, key=lambda p: (p.path or "").count("/")
+        ):
+            if (
+                path == old_path
+                or other.id == project.id
+                or not str(other.path).startswith(old_path + "/")
+                or not is_gone(other)
+            ):
+                continue
+            new_path = path + str(other.path)[len(old_path) :]
+            if other.superproject_id not in ids and (
+                new_path not in ck_infos
+                or str(other.name).lower() in hub_names.values()
+            ):
+                continue
+            if is_free(new_path):
+                changes.append((other, new_path, other.subproject_name))
+                ids.add(other.id)
+        address = project.address
+        for other, new_path, new_name in changes:
+            # Where it was before this push, not on the way
+            if other.id not in moved:
+                session.add(
+                    ProjectFormerLocation(
+                        project_id=other.id,
+                        superproject_id=other.superproject_id,
+                        subproject_name=other.subproject_name,
+                        path=str(other.path),
+                        commit_sha=(
+                            commit_sha if new_path != other.path else None
+                        ),
+                    )
+                )
+            other.path = new_path
+            other.subproject_name = new_name
+            session.add(other)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            skipped.append(f"{path}: added by another request meanwhile")
+            return False
+        except DataError:
+            session.rollback()
+            skipped.append(f"{path}: path is too long")
+            return False
+        moved.update({p.id: p for p, _, _ in changes})
+        logger.info(f"{address} is now {project.address}, in {path}")
+        return True
+
+    def get_cli_name(folder: str) -> str:
+        declared = ck_infos[folder].get("name")
+        if isinstance(declared, str) and declared.strip():
+            return declared.strip().lower()
+        return posixpath.basename(folder).lower()
+
+    # Projects of their own
+    for project in repo_projects:
+        if (
+            project.superproject_id is not None
+            or project.owner_account_id != lead.owner_account_id
+            or not is_gone(project)
+        ):
+            continue
+        named = [
+            folder
+            for folder, name in hub_names.items()
+            if name == str(project.name).lower() and is_free(folder)
+        ]
+        if len(named) == 1:
+            removals = find_folder_removals(repo, sha, str(project.path))
+            change(
+                project,
+                named[0],
+                None,
+                removals[0]
+                if removals
+                else find_folder_addition(repo, sha, named[0]),
+            )
+    # Subprojects, after what they're nested in, since they move with it
+    repo_ids = {p.id for p in repo_projects}
+    queue = [p for p in repo_projects if p.superproject_id not in repo_ids]
+    while queue:
+        parent = queue.pop(0)
+        nested = [
+            p
+            for p in repo_projects
+            if p.superproject_id == parent.id and p.path is not None
+        ]
+        queue += nested
+        if parent.path not in ck_infos:
+            continue
+        listed = list(
+            dict.fromkeys(
+                full
+                for full, _ in get_subproject_entries(
+                    parent.path, ck_infos[parent.path]
+                )
+                if full in ck_infos and full not in submodule_urls
+            )
+        )
+        gone = [p for p in nested if is_gone(p)]
+        arrived = [folder for folder in listed if is_free(folder)]
+        # Where each one gone was moved, and the commit that did it
+        new_paths: dict[uuid.UUID, str] = {}
+        commit_shas: dict[uuid.UUID, str | None] = {}
+        if gone and arrived:
+            traced: dict[uuid.UUID, str] = {}
+            elsewhere: set[uuid.UUID] = set()
+            for project in gone:
+                folder, commit_shas[project.id] = trace(project)
+                if commit_shas[project.id] is None:
+                    # Its move was undone by a force push
+                    back = {x.path for x in project.former_locations}
+                    back &= set(arrived)
+                    folder = back.pop() if len(back) == 1 else None
+                if folder in arrived:
+                    traced[project.id] = str(folder)
+                elif folder is not None:
+                    elsewhere.add(project.id)
+            new_paths = {
+                project_id: folder
+                for project_id, folder in traced.items()
+                if list(traced.values()).count(folder) == 1
+            }
+            # The rest can only be the one with the same name, which couldn't
+            # be added while this has it, unless it's known to be somewhere
+            # that isn't listed
+            for project in gone:
+                if project.id in new_paths or project.id in elsewhere:
+                    continue
+                named = [
+                    folder
+                    for folder in arrived
+                    if folder not in new_paths.values()
+                    and get_cli_name(folder)
+                    == str(project.subproject_name).lower()
+                ]
+                if len(named) == 1:
+                    new_paths[project.id] = named[0]
+                    if commit_shas[project.id] is None:
+                        commit_shas[project.id] = find_folder_addition(
+                            repo, sha, named[0]
+                        )
+            lost = [p.address for p in gone if p.id not in new_paths]
+            for folder in arrived:
+                if lost and folder not in new_paths.values():
+                    skipped.append(
+                        f"{folder}: can't tell if it's one whose folder is "
+                        f"gone, i.e., {', '.join(lost)}"
+                    )
+        # Until none can change, since one may be taking another's old name
+        problems: list[str] = []
+        changed = True
+        while changed:
+            changed = False
+            problems = []
+            for project in nested:
+                path = new_paths.get(project.id, str(project.path))
+                if path not in listed:
+                    continue
+                own_name = str(project.subproject_name)
+                name = get_cli_name(path)
+                if (
+                    path == project.path
+                    and project.id not in moved
+                    and not ck_infos[path].get("name")
+                ):
+                    name = own_name.lower()
+                if name == own_name.lower():
+                    name = own_name
+                else:
+                    taken = session.exec(
+                        select(Project)
+                        .where(Project.superproject_id == parent.id)
+                        .where(
+                            sqlalchemy.func.lower(Project.subproject_name)
+                            == name
+                        )
+                    ).first()
+                    problem = None
+                    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{2,254}", name):
+                        problem = f"'{name}' isn't a valid name"
+                    elif taken is not None:
+                        problem = f"'{name}' is already in '{parent.address}'"
+                    if problem is not None:
+                        problems.append(
+                            f"{path}: {problem}, so it stays '{own_name}'"
+                        )
+                        name = own_name
+                if (path, name) != (project.path, own_name):
+                    changed |= change(
+                        project, path, name, commit_shas.get(project.id)
+                    )
+        skipped += problems
+    return list(moved.values()), skipped
 
 
 class RepoSync(NamedTuple):
@@ -1361,6 +1800,9 @@ class RepoSync(NamedTuple):
     # isn't the one synced, so its warm can be queued
     lead_name: str | None
     lead_owner: str | None = None
+    # Owners and addresses of the projects moved or renamed, which need to be
+    # read again where they are now
+    moved: list[tuple[str, str]] = []
 
 
 def sync_repo_projects(
@@ -1374,18 +1816,20 @@ def sync_repo_projects(
     project on the repo gets its title and description from its calkit.yaml
     (#1540) and its subprojects linked. Its name is not changed, since a
     name is in its URL, and links to it, e.g., from a paper's PDF, have to
-    keep working; a different name in calkit.yaml is reported instead.
+    keep working; a different name in calkit.yaml is reported instead. A
+    subproject's is, since its old address still leads to it.
 
     Only the repo's lead project, the one at the root or else the
-    shallowest folder, adds projects, so two warms of the same push can't
-    both add one. It adds one for each folder whose calkit.yaml has a
-    ``name`` and sets ``hub`` to this hub, owned and shown like the lead,
-    unless another project lists the folder as a subproject. Each folder a
-    project on the hub lists is added nested under it instead, with a name
-    of its own within it, or nested there if it's a project of its own
-    already. So is each listed Git submodule whose repo isn't a project of
-    its own, read from that repo. One no longer listed becomes a project of its own if its
-    folder would be added as one. A name already used is skipped. What
+    shallowest folder, adds projects, or moves those whose folder was moved,
+    so two warms of the same push can't both add one. It adds one for each
+    folder whose calkit.yaml has a ``name`` and sets ``hub`` to this hub,
+    owned and shown like the lead, unless another project lists the folder as
+    a subproject. Each folder a project on the hub lists is added nested
+    under it instead, with a name of its own within it, or nested there if
+    it's a project of its own already. So is each listed Git submodule whose
+    repo isn't a project of its own, read from that repo. One no longer
+    listed becomes a project of its own if its folder would be added as one.
+    A name already used is skipped. What
     isn't done is logged and returned.
     """
     import calkit.config
@@ -1414,11 +1858,13 @@ def sync_repo_projects(
     sha = repo.head.commit.hexsha
     tree = get_repo_tree_for_ref(repo, sha)
     ck_infos: dict[str | None, dict] = {}
+    folders: set[str] = set()
     # NUL-separated, so a path Git would otherwise quote, e.g., one with
     # non-ASCII characters, is read as it is
     for fpath in repo.git.ls_tree("-r", "-z", "--name-only", sha).split("\0"):
         if posixpath.basename(fpath) != "calkit.yaml":
             continue
+        folders.add(posixpath.dirname(fpath))
         try:
             ck_info = _yaml_load(tree.read_text(fpath))
         except Exception as e:
@@ -1446,6 +1892,35 @@ def sync_repo_projects(
         else get_repo_projects(session, project.git_repo_url)
     )
     skipped: list[str] = []
+    lead = min(
+        repo_projects,
+        key=lambda p: (
+            p.path is not None,
+            (p.path or "").count("/"),
+            p.path or "",
+            str(p.id),
+        ),
+    )
+    moved: list[Project] = []
+    if lead.id == project.id and not is_nested_submodule:
+        hub_names = {
+            folder: name
+            for folder, ck_info in ck_infos.items()
+            if folder is not None
+            and (name := get_hub_name(ck_info)) is not None
+        }
+        moved, skipped = follow_moved_projects(
+            session,
+            lead,
+            repo_projects,
+            repo,
+            sha,
+            folders,
+            ck_infos,
+            hub_names,
+            submodule_urls,
+        )
+        update_move_commits(session, repo_projects, repo, sha)
     # Titles and descriptions
     for other in repo_projects:
         ck_info = ck_infos.get(other.path) or {}
@@ -1485,15 +1960,6 @@ def sync_repo_projects(
                 session.add(other)
     session.commit()
     # New projects in folders
-    lead = min(
-        repo_projects,
-        key=lambda p: (
-            p.path is not None,
-            (p.path or "").count("/"),
-            p.path or "",
-            str(p.id),
-        ),
-    )
     added: list[str] = []
     if lead.id == project.id:
         occupied = {p.path for p in repo_projects}
@@ -1756,6 +2222,7 @@ def sync_repo_projects(
     return RepoSync(
         added=added,
         skipped=skipped,
+        moved=[(p.owner_account_name, p.address) for p in moved],
         lead_name=None if lead.id == project.id else lead.address,
         lead_owner=(
             None if lead.id == project.id else lead.owner_account_name

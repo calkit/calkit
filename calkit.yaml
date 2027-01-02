@@ -471,7 +471,8 @@ datasets:
     stage: find-calkit-projects
     description: >-
       Projects with a calkit.yaml found on GitHub, the Calkit hub, and
-      DataCite, i.e., Zenodo, CaltechDATA, and figshare.
+      DataCite, i.e., Zenodo, CaltechDATA, and figshare, apart from
+      Calkit's own, the lead maintainer's, and examples and tests.
   - path: data/calkit-projects/papers.csv
     title: Papers built with Calkit projects
     stage: find-calkit-papers
@@ -508,9 +509,10 @@ references:
   - path: references.bib
 
 subprojects:
-  - path: decisions
+  - path: dev
     description: >-
-      Evidence behind decisions made in developing Calkit, frozen once run.
+      Evidence behind findings and decisions made in developing Calkit,
+      frozen once run.
 releases:
   one-pager-2026-v1:
     kind: publication

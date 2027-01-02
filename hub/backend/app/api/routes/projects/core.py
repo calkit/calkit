@@ -136,6 +136,7 @@ from app.git import (
     get_default_branch,
     get_file_history,
     get_overleaf_repo,
+    get_path_at_ref,
     get_project_dir,
     get_repo,
     get_repo_tree_for_ref,
@@ -1742,6 +1743,9 @@ class ProjectOptionalExtended(ProjectPublic):
     repo_project: str | None = None
     # Has access for more than it being public
     current_user_is_member: bool = False
+    # Folders of the repo it was in before, so a checkout from before it was
+    # moved is known to be it
+    former_paths: list[str] = []
 
 
 @router.get("/projects/{owner_name}/{project_name}")
@@ -1763,6 +1767,9 @@ def get_project(
     resp = ProjectOptionalExtended.model_validate(project)
     resp.current_user_is_member = app.projects.user_is_member(
         session=session, project=project, user=current_user
+    )
+    resp.former_paths = sorted(
+        {x.path for x in project.former_locations if x.path != project.path}
     )
     # Get some more information about the project, e.g., its status, what
     # attributes are defined in calkit.yaml, its README content, questions,
@@ -2165,7 +2172,11 @@ def delete_project(
     """Delete a project, and optionally its DVC objects in the hub's own
     storage. Connected storage, e.g., an HF bucket, is left alone.
     """
-    project = app.projects.find_project(session, owner_name, project_name)
+    # Not by an address it used to have, since whoever asks may mean a project
+    # left there
+    project = app.projects.find_project(
+        session, owner_name, project_name, former=False
+    )
     if project is None:
         raise HTTPException(404)
     # Whoever owns a subproject's top-level project owns it, even a submodule
@@ -2770,7 +2781,9 @@ def get_project_dvc_outputs(
         ttl=ttl,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     zip_path_map = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
@@ -2846,7 +2859,7 @@ def get_project_dvc_output_text_diff(
             data = app.projects.read_project_file(
                 project,
                 app.projects.get_repo_tree_for_ref(
-                    repo, ref, path=project.path
+                    repo, ref, path=get_path_at_ref(project, repo, ref)
                 ),
                 path,
                 pdftext.MAX_PDF_BYTES,
@@ -2905,7 +2918,9 @@ def get_project_content_paths(
         ref=ref,
         read_only=True,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project=project, tree=tree
     ).dvc_lock_outs
@@ -3653,7 +3668,9 @@ def _build_questions_public(
         stage_statuses: dict[str, PipelineStageStatus] = {}
         frozen_stages: set[str] = set()
         try:
-            tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
+            tree = get_repo_tree_for_ref(
+                repo, ev_ref, path=get_path_at_ref(project, repo, ev_ref)
+            )
             if tree.is_file("dvc.lock"):
                 dvc_lock = load_yaml_fast(tree.read_bytes("dvc.lock")) or {}
             if tree.is_file("dvc.yaml"):
@@ -3715,7 +3732,9 @@ def _build_questions_public(
         }
         if cited_paths:
             try:
-                tree = get_repo_tree_for_ref(repo, ev_ref, path=project.path)
+                tree = get_repo_tree_for_ref(
+                    repo, ev_ref, path=get_path_at_ref(project, repo, ev_ref)
+                )
                 present_paths = _get_present_paths(
                     cited_paths,
                     tree,
@@ -4247,7 +4266,9 @@ def _discover_figures(
     declared_paths = {fig["path"] for fig in figures}
     # Pre-compute calkit.yaml / dvc.lock metadata once for the tree so we
     # don't re-read and re-expand on every iteration.
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     (
         ck_info_full,
         dvc_lock_outs,
@@ -4270,7 +4291,9 @@ def _discover_figures(
             figures.append({"path": path, "title": title_from_path(path)})
             declared_paths.add(path)
 
-    for path in _tree_figure_paths(repo, ref, project.path):
+    for path in _tree_figure_paths(
+        repo, ref, get_path_at_ref(project, repo, ref)
+    ):
         _maybe_add_figure(path)
     # And images calkit.yaml says the origin of, wherever they are
     for path in calkit.pipeline.get_figure_paths_with_origins(ck_info_full):
@@ -4413,7 +4436,9 @@ def _resolve_figures(
             )
         ):
             return None
-        return cache.make_key("figthumb", str(project.id), sha, path)
+        # Its folder can be one it's not in anymore until the hub follows it
+        path_in_repo = posixpath.join(tree.folder or "", path)
+        return cache.make_key("figthumb", str(project.id), sha, path_in_repo)
 
     def _resolve(fig: dict[str, Any]) -> dict[str, Any]:
         key = _thumb_key(fig["path"]) if thumbnails else None
@@ -4629,12 +4654,16 @@ def _build_results(
 
     # Auto-detect results from the project's folder in the repo
     try:
-        for path, _ in iter_blobs(repo, ref, project.path):
+        for path, _ in iter_blobs(
+            repo, ref, get_path_at_ref(project, repo, ref)
+        ):
             _maybe_add_result(path)
     except Exception as e:
         logger.warning(f"Failed to auto-detect results from the tree: {e}")
     # Also from DVC lock outs (files stored with DVC)
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_lock_outs = app.projects.get_ck_info_and_dvc_outs_from_tree(
         project, tree
     ).dvc_lock_outs
@@ -4784,7 +4813,9 @@ def _build_tables(
 
     # Auto-detect from the repo tree
     try:
-        for blob_path, blob in iter_blobs(repo, ref, project.path):
+        for blob_path, blob in iter_blobs(
+            repo, ref, get_path_at_ref(project, repo, ref)
+        ):
             tex_text = None
             if (
                 blob_path.lower().endswith(".tex")
@@ -4799,7 +4830,9 @@ def _build_tables(
             _maybe_add_table(blob_path, tex_text=tex_text)
     except Exception as e:
         logger.warning(f"Failed to auto-detect tables from the tree: {e}")
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     (
         ck_info_full,
         dvc_lock_outs,
@@ -4985,7 +5018,7 @@ def get_project_results(
         storage_locations=app.projects.get_storage_locations_for_project(
             project
         ),
-        project_path=project.path,
+        project_path=get_path_at_ref(project, repo, ref),
     )
     for result in results:
         result.stage = result.stage or find_stage_for_path(
@@ -5396,6 +5429,7 @@ def post_project_comment(
                 git_rev,
                 page=page if isinstance(page, int) else None,
                 comment_id=str(comment.id),
+                repo=repo,
             ),
         ]
         issue_url = _try_create_github_issue(
@@ -5766,6 +5800,7 @@ def make_comment_issue_footer(
     line: int | None = None,
     page: int | None = None,
     comment_id: str | None = None,
+    repo: git.Repo | None = None,
 ) -> str:
     """The end of an issue made from a comment, saying where the comment is,
     as a link to the file at the commit it was made on and as fields in an
@@ -5777,10 +5812,12 @@ def make_comment_issue_footer(
     from urllib.parse import urlsplit
 
     target = source_path or path
-    # Paths are the project's, which may be in a folder of its repo
-    repo_target = (
-        posixpath.join(project.path, target) if project.path else target
+    # Paths are the project's, which may be in a folder of its repo, and may
+    # have been in another at that commit
+    folder = (
+        project.path if repo is None else get_path_at_ref(project, repo, rev)
     )
+    repo_target = posixpath.join(folder, target) if folder else target
     lines = []
     if project.github_repo and rev:
         url = f"https://github.com/{project.github_repo}/blob/{rev}/{repo_target}"
@@ -6890,7 +6927,7 @@ def get_project_publications(
         project=project, repo=repo, ref=ref
     )
     pipeline = app.projects.get_dvc_pipeline_for_ref(
-        repo, ref, path=project.path
+        repo, ref, path=get_path_at_ref(project, repo, ref)
     )
     publications = ck_info.get("publications", [])
     overleaf_info = calkit.overleaf.get_sync_info(
@@ -6912,7 +6949,9 @@ def get_project_publications(
             latex_stages[stage_name] = CkLatexStage.model_validate(stage_def)
         except ValidationError as e:
             logger.warning(f"Invalid LaTeX stage '{stage_name}': {e}")
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     (
         ck_info_full,
         dvc_lock_outs,
@@ -7193,7 +7232,9 @@ def get_project_publication_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     ck_info = app.projects.get_ck_info_for_ref(
         project=project,
         repo=repo,
@@ -7260,7 +7301,7 @@ def get_project_publication_components(
         for out in ck_stage.dvc_out_paths:
             produced_by.setdefault(normalize_artifact_path(out), name)
     dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
-        repo, ref, path=project.path
+        repo, ref, path=get_path_at_ref(project, repo, ref)
     )
     for name, dvc_stage in (dvc_pipeline.get("stages") or {}).items():
         for out in (dvc_stage or {}).get("outs") or []:
@@ -7487,7 +7528,9 @@ def post_project_latex_components(
         ttl=DEFAULT_REPO_TTL,
         ref=ref,
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -7610,9 +7653,9 @@ def _get_provenance_records(
         url: str | None = calkit.git.get_web_file_url(
             project.git_repo_url,
             sha,
-            posixpath.join(project.path.strip("/"), path)
-            if project.path
-            else path,
+            posixpath.join(
+                (get_path_at_ref(project, repo, sha) or "").strip("/"), path
+            ),
         )
         return url
 
@@ -7710,7 +7753,9 @@ def post_project_quarto_components(
         ref=ref,
         read_only=True,
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -7860,7 +7905,9 @@ def post_project_typst_components(
         ref=ref,
         read_only=True,
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -8029,7 +8076,9 @@ def post_project_myst_components(
         ref=ref,
         read_only=True,
     )
-    tree = get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     dvc_outs = app.projects.dvc_outputs_from_tree(project=project, tree=tree)
     sources = {posixpath.normpath(p): t for p, t in req.sources.items()}
 
@@ -8232,7 +8281,9 @@ def _fetch_import(
             "path": src_path,
             "git_repo_url": src_project.git_repo_url,
         }
-        tree = get_repo_tree_for_ref(src_repo, rev, path=src_project.path)
+        tree = get_repo_tree_for_ref(
+            src_repo, rev, path=get_path_at_ref(src_project, src_repo, rev)
+        )
         # From Git or DVC storage, including a DVC file that project
         # imported in turn, whose bytes are in its source's storage
         try:
@@ -8537,7 +8588,8 @@ def get_project_documents(
     if not isinstance(documents, list):
         documents = []
     # Documents in a folder, tracked in Git, from the project's folder
-    prefix = f"{project.path.strip('/')}/" if project.path else ""
+    project_path = get_path_at_ref(project, repo, ref)
+    prefix = f"{project_path.strip('/')}/" if project_path else ""
 
     def list_folder_documents(folder: str) -> list[str]:
         folder = folder.strip("/")
@@ -9147,7 +9199,7 @@ def get_project_presentations(
         project=project, repo=repo, ref=ref
     )
     pipeline = app.projects.get_dvc_pipeline_for_ref(
-        repo, ref, path=project.path
+        repo, ref, path=get_path_at_ref(project, repo, ref)
     )
     presentations = ck_info.get("presentations", [])
     # Paths explicitly declared under ``presentations`` in calkit.yaml. These
@@ -9179,7 +9231,9 @@ def get_project_presentations(
 
     # Auto-detect presentations from the repo tree
     try:
-        for blob_path, blob in iter_blobs(repo, ref, project.path):
+        for blob_path, blob in iter_blobs(
+            repo, ref, get_path_at_ref(project, repo, ref)
+        ):
             _maybe_add_presentation(blob_path)
             # Also detect presentations stored via standalone .dvc pointer
             # files (tracked with `dvc add`, not via a DVC pipeline stage).
@@ -9209,7 +9263,9 @@ def get_project_presentations(
                         _maybe_add_presentation(actual_path)
     except Exception:
         pass
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     (
         ck_info_full,
         dvc_lock_outs,
@@ -11121,7 +11177,9 @@ def get_project_pipeline(
     # Read files at the requested ref rather than the live checkout, which
     # always reflects the default branch (get_repo only fetches a ref, it
     # does not check it out).
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     # See if we can read a Calkit pipeline
     calkit_content = None
     ck_info = app.projects.get_ck_info_for_ref(
@@ -11191,10 +11249,14 @@ def get_project_pipeline(
     # through DVC, which is over a second on a pipeline of any size.
     commit_sha = resolve_commit_sha(repo, ref)
     # Versioned, so diagrams drawn before arrows were labeled, or with
-    # unescaped labels, go
+    # unescaped labels, go. The folder says which project's it is, since one
+    # can take another's old name.
     mermaid_key = (
         cache.make_key(
-            "mermaid-v3", f"{owner_name}/{project_name}".lower(), commit_sha
+            "mermaid-v3",
+            f"{owner_name}/{project_name}".lower(),
+            commit_sha,
+            *([tree.folder] if tree.folder else []),
         )
         if commit_sha
         else None
@@ -12515,7 +12577,9 @@ def get_project_references(
     }
     # Auto-detect undeclared .bib files in the repo tree
     try:
-        for path, _ in iter_blobs(repo, ref, project.path):
+        for path, _ in iter_blobs(
+            repo, ref, get_path_at_ref(project, repo, ref)
+        ):
             parts = path.split("/")
             if any(p.startswith(".") for p in parts):
                 continue
@@ -12547,7 +12611,7 @@ def get_project_references(
 
     try:
         dvc_pipeline = app.projects.get_dvc_pipeline_for_ref(
-            repo, ref, path=project.path
+            repo, ref, path=get_path_at_ref(project, repo, ref)
         )
         _register_deps(
             (ck_info.get("pipeline") or {}).get("stages") or {}, "inputs"
@@ -14361,7 +14425,9 @@ def get_project_notebooks(
         repo=repo,
         ref=ref,
     )
-    tree = app.projects.get_repo_tree_for_ref(repo, ref, path=project.path)
+    tree = app.projects.get_repo_tree_for_ref(
+        repo, ref, path=get_path_at_ref(project, repo, ref)
+    )
     notebooks = app.projects.notebooks_from_ck_info(ck_info)
     declared_paths = {nb["path"] for nb in notebooks}
     # Also detect undeclared .ipynb files not under hidden directories
@@ -14854,7 +14920,7 @@ def get_project_showcase(
     showcase_dvc_lock: dict = {}
     try:
         showcase_tree = app.projects.get_repo_tree_for_ref(
-            repo, ref, path=project.path
+            repo, ref, path=get_path_at_ref(project, repo, ref)
         )
         if showcase_tree.is_file("dvc.lock"):
             showcase_dvc_lock = (

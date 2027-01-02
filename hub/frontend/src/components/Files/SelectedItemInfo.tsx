@@ -12,15 +12,18 @@ import {
   Link,
   Spinner,
   Text,
+  Tooltip,
   useDisclosure,
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link as RouterLink } from "@tanstack/react-router"
+import { useState } from "react"
 import {
   FaCodeBranch,
   FaDownload,
   FaLink,
   FaLock,
+  FaLockOpen,
   FaTimesCircle,
   FaUpload,
 } from "react-icons/fa"
@@ -235,15 +238,17 @@ function SelectedItemInfo({
 }: SelectedItemProps) {
   const fileInfoModal = useDisclosure()
   const showToast = useCustomToast()
-  // The file as it is at the commit shown, so a link copied now gives the
-  // same file later. A private project's link would need a sign-in the
-  // browser doesn't send, so its file comes from where it's already read.
-  const downloadRef = selectedItem.commit_sha ?? gitRef
+  // A link follows the branch or tag being viewed, so it gives the file as
+  // it is whenever it's opened, unless it's locked to the commit shown. A
+  // private project's link would need a sign-in the browser doesn't send,
+  // so its file comes from where it's already read.
+  const [linkLocked, setLinkLocked] = useState(false)
+  const commitSha = selectedItem.commit_sha
   const downloadLink = getDownloadUrl(
     ownerName,
     projectName,
     selectedItem.path,
-    downloadRef,
+    linkLocked && commitSha ? commitSha : gitRef,
   )
   // One tracked by DVC but never pushed has nothing to download
   const downloadUrl =
@@ -506,6 +511,24 @@ function SelectedItemInfo({
                 showToast("Link copied", "", "success")
               }}
             />
+          ) : null}
+          {isPublic && commitSha ? (
+            <Tooltip
+              label={
+                linkLocked
+                  ? `Link locked to revision ${commitSha.slice(0, 7)}`
+                  : `Lock link to revision ${commitSha.slice(0, 7)}`
+              }
+            >
+              <IconButton
+                aria-label="Lock link to revision"
+                aria-pressed={linkLocked}
+                icon={linkLocked ? <FaLock /> : <FaLockOpen />}
+                variant={linkLocked ? "solid" : "ghost"}
+                size="sm"
+                onClick={() => setLinkLocked(!linkLocked)}
+              />
+            </Tooltip>
           ) : null}
         </HStack>
       ) : null}

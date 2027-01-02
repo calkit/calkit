@@ -10,7 +10,7 @@ vi.mock("../Common/PdfDocumentViewer", () => ({ default: () => null }))
 import type { ContentsItem } from "../../client"
 import { encodeBase64Utf8 } from "../../lib/strings"
 
-import FileContent from "./FileContent"
+import FileContent, { isBinary, listZipEntries } from "./FileContent"
 
 const readme: ContentsItem = {
   name: "README.md",
@@ -34,7 +34,76 @@ const numbersJson: ContentsItem = {
   content: encodeBase64Utf8('{\n  "answer": 42\n}'),
 }
 
+/** A ZIP archive of files stored as they are, which is all listing reads. */
+function makeZip(files: Record<string, string>): Uint8Array {
+  const encoder = new TextEncoder()
+  const parts: number[] = []
+  const directory: number[] = []
+  const u16 = (n: number) => [n & 0xff, n >> 8]
+  const u32 = (n: number) => [...u16(n & 0xffff), ...u16(n >>> 16)]
+  for (const [path, text] of Object.entries(files)) {
+    const name = [...encoder.encode(path)]
+    const data = [...encoder.encode(text)]
+    const sizes = [...u32(0), ...u32(data.length), ...u32(data.length)]
+    const offset = parts.length
+    parts.push(...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0))
+    parts.push(...u32(0), ...sizes, ...u16(name.length), ...u16(0))
+    parts.push(...name, ...data)
+    directory.push(...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0))
+    directory.push(...u16(0), ...u32(0), ...sizes, ...u16(name.length))
+    directory.push(...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0))
+    directory.push(...u32(offset), ...name)
+  }
+  const n = Object.keys(files).length
+  return Uint8Array.from([
+    ...parts,
+    ...directory,
+    ...u32(0x06054b50),
+    ...u16(0),
+    ...u16(0),
+    ...u16(n),
+    ...u16(n),
+    ...u32(directory.length),
+    ...u32(parts.length),
+    ...u16(0),
+  ])
+}
+
 describe("FileContent", () => {
+  it("lists what's in a ZIP archive, and shows no bytes as text", () => {
+    const zip = makeZip({
+      "starter/": "",
+      "starter/data/run é.csv": "t,a\n0,1\n",
+      "starter/fit.py": "print(1)\n",
+    })
+    expect(listZipEntries(zip)).toEqual([
+      { path: "starter/data/run é.csv", size: 8 },
+      { path: "starter/fit.py", size: 9 },
+    ])
+    // Cut short, it has no directory to read
+    expect(listZipEntries(zip.subarray(0, zip.length - 30))).toBeNull()
+    expect(listZipEntries(new Uint8Array(4))).toBeNull()
+    const content = btoa(String.fromCharCode(...zip))
+    const render = (item: ContentsItem) =>
+      renderToStaticMarkup(
+        <QueryClientProvider client={new QueryClient()}>
+          <ChakraProvider>
+            <FileContent item={item} />
+          </ChakraProvider>
+        </QueryClientProvider>,
+      )
+    const archive = { ...numbersJson, name: "starter.zip", content }
+    const html = render(archive)
+    expect(html).toContain("2 files")
+    expect(html).toContain("starter/fit.py")
+    expect(html).not.toContain("PK")
+    // Any other binary file has no preview, while text is still shown
+    expect(isBinary(content)).toBe(true)
+    expect(isBinary(String(numbersJson.content))).toBe(false)
+    expect(render({ ...archive, name: "model.bin" })).toContain("No preview")
+    expect(render(numbersJson)).not.toContain("No preview")
+  })
+
   it("loads README images declared by a repo path from the project", () => {
     const client = new QueryClient()
     client.setQueryData(

@@ -42,12 +42,14 @@ import sqlalchemy
 import yaml
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
     Header,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
@@ -103,6 +105,7 @@ from app.api.deps import (
     CurrentUserOptional,
     SessionDep,
 )
+from app.api.routes.analytics import record_download
 from app.api.routes.orgs import OrgPost, post_org
 from app.api.routes.projects.access import revoke_link
 from app.config import settings
@@ -2734,6 +2737,77 @@ def get_project_contents(
     # With no ref, contents come from the live checkout, which is HEAD
     item.commit_sha = resolve_commit_sha(repo, ref)
     return item
+
+
+# Left out of the schema, since it's opened as a link, not called
+@router.get(
+    "/projects/{owner_name}/{project_name}/download/{path:path}",
+    include_in_schema=False,
+)
+def get_project_file_download(
+    owner_name: str,
+    project_name: str,
+    path: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: SessionDep,
+    current_user: CurrentUserOptional,
+    ttl: int | None = DEFAULT_REPO_TTL,
+    ref: str | None = None,
+) -> Response:
+    """Download a file as it is at a ref, through a link that can be shared
+    and, with a commit as its ref, always gives the same file.
+
+    A file in storage is downloaded from there, through a redirect, so only
+    a small file kept in Git passes through the hub.
+    """
+    project = app.projects.get_project(
+        owner_name=owner_name,
+        project_name=project_name,
+        session=session,
+        current_user=current_user,
+        min_access_level="read",
+    )
+    repo = get_repo(
+        project=project,
+        user=current_user,
+        session=session,
+        ttl=ttl,
+        ref=ref,
+        read_only=True,
+    )
+    item = ContentsItem.model_validate(
+        app.projects.get_contents_from_repo(
+            project=project,
+            repo=repo,
+            path=path,
+            ref=ref,
+            current_user=current_user,
+        )
+    )
+    if item.type != "file" or (item.url is None and item.content is None):
+        raise HTTPException(404, "No file to download at this path")
+    record_download(
+        request,
+        background_tasks,
+        user=current_user,
+        project=project,
+        path=item.path,
+        commit_sha=resolve_commit_sha(repo, ref),
+        storage=item.storage,
+    )
+    if item.url is not None:
+        return RedirectResponse(item.url)
+    return Response(
+        content=base64.b64decode(item.content or ""),
+        # Never shown as a page, whatever the file is
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''"
+            + quote(item.name),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 class DvcOutput(BaseModel):

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { inferKindFromPath } from "./SelectedItemInfo"
+import { apiUrl } from "../../lib/core"
+import { getDownloadUrl, inferKindFromPath } from "./SelectedItemInfo"
 
 describe("inferKindFromPath", () => {
   it("detects results as the Results page does", () => {
@@ -21,5 +22,18 @@ describe("inferKindFromPath", () => {
     expect(inferKindFromPath("figures/plot.json")).toBe("figure")
     expect(inferKindFromPath("paper/main.pdf")).toBe("publication")
     expect(inferKindFromPath("notebooks/a.ipynb")).toBe("notebook")
+  })
+})
+
+describe("getDownloadUrl", () => {
+  it("links to a file's download at a commit", () => {
+    const base = `${apiUrl}/projects/ada/dye/download`
+    expect(getDownloadUrl("ada", "dye", "data/run 1+2.csv", "1a2b3c")).toBe(
+      `${base}/data/run%201%2B2.csv?ref=1a2b3c`,
+    )
+    // With no ref, it's the latest
+    expect(getDownloadUrl("ada", "dye", "starter.zip")).toBe(
+      `${base}/starter.zip`,
+    )
   })
 })

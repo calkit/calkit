@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from app import cache, mixpanel
 from app.config import settings
 from app.core import logger, utcnow
+from app.models import Project, User
 
 router = APIRouter()
 
@@ -138,6 +139,44 @@ def _rate_limited(ip: str, bucket: str = "pageviews") -> bool:
         return count > RATE_LIMIT_REQUESTS
     except Exception:
         return False
+
+
+def record_download(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    user: User | None,
+    project: Project,
+    path: str,
+    commit_sha: str | None,
+    storage: str | None,
+) -> None:
+    """Count a file downloaded through a project's download link, after the
+    response is sent.
+
+    It's under the account of someone who allows usage information, and
+    otherwise anonymous, as a page view is. Past the rate limit a download
+    still goes through, uncounted.
+    """
+    if not settings.MIXPANEL_TOKEN:
+        return
+    if _rate_limited(_client_ip(request), bucket="downloads"):
+        return
+    consented = user is not None and user.analytics_consent is True
+    # Read here, since the task runs once the database session is closed
+    background_tasks.add_task(
+        mixpanel.track_download,
+        distinct_id=str(user.id)
+        if user is not None and consented
+        else _visitor_id(request),
+        anonymous=not consented,
+        owner_name=project.owner_account_name,
+        project_name=project.name,
+        # A private project's file names stay out of analytics
+        path=path if project.is_public else None,
+        commit_sha=commit_sha,
+        storage=storage,
+        bot=bool(_BOT_UA_RE.search(request.headers.get("user-agent", ""))),
+    )
 
 
 def _record(

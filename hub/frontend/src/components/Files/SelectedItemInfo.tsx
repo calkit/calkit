@@ -16,11 +16,20 @@ import {
 } from "@chakra-ui/react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link as RouterLink } from "@tanstack/react-router"
-import { FaCodeBranch, FaLock, FaTimesCircle, FaUpload } from "react-icons/fa"
+import {
+  FaCodeBranch,
+  FaDownload,
+  FaLink,
+  FaLock,
+  FaTimesCircle,
+  FaUpload,
+} from "react-icons/fa"
 import { MdEdit } from "react-icons/md"
 import type { ContentsItem } from "../../client"
 import { ProjectsService } from "../../client"
 import useAuth from "../../hooks/useAuth"
+import useCustomToast from "../../hooks/useCustomToast"
+import { apiUrl } from "../../lib/core"
 import { getCalkitStageName, getUsedInLinks } from "../../lib/provenance"
 import type { ArtifactKind } from "../Common/ArtifactCompareModal"
 import InputsRow from "../Common/InputsRow"
@@ -191,11 +200,27 @@ interface SelectedItemProps {
   userHasWriteAccess: boolean
   onOpenCompare?: () => void
   gitRef?: string
+  // Whether anyone can read the project, so a link to download the file
+  // works for whoever it's sent to
+  isPublic?: boolean
   // Provided (by the parent) only when this file can be edited in the app.
   // The parent decides which editor opens: a .tex source (or a LaTeX
   // publication) gets the LaTeX editor, anything else textual gets the plain
   // one. Either way it's one button, since it's one thing the user wants.
   onEditFile?: () => void
+}
+
+/** A link that downloads a project's file as it is at a ref, for anyone
+ * who can read the project. */
+export function getDownloadUrl(
+  ownerName: string,
+  projectName: string,
+  path: string,
+  ref?: string | null,
+): string {
+  const encoded = path.split("/").map(encodeURIComponent).join("/")
+  const url = `${apiUrl}/projects/${ownerName}/${projectName}/download/${encoded}`
+  return ref ? `${url}?ref=${encodeURIComponent(ref)}` : url
 }
 
 function SelectedItemInfo({
@@ -205,9 +230,30 @@ function SelectedItemInfo({
   userHasWriteAccess,
   onOpenCompare,
   gitRef,
+  isPublic = false,
   onEditFile,
 }: SelectedItemProps) {
   const fileInfoModal = useDisclosure()
+  const showToast = useCustomToast()
+  // The file as it is at the commit shown, so a link copied now gives the
+  // same file later. A private project's link would need a sign-in the
+  // browser doesn't send, so its file comes from where it's already read.
+  const downloadRef = selectedItem.commit_sha ?? gitRef
+  const downloadLink = getDownloadUrl(
+    ownerName,
+    projectName,
+    selectedItem.path,
+    downloadRef,
+  )
+  const downloadUrl =
+    selectedItem.type !== "file"
+      ? null
+      : isPublic
+        ? downloadLink
+        : selectedItem.url ??
+          (selectedItem.content
+            ? `data:application/octet-stream;base64,${selectedItem.content}`
+            : null)
   const uploadNewVersionModal = useDisclosure()
 
   const declaredKind = selectedItem.calkit_object?.kind as string | undefined
@@ -433,6 +479,34 @@ function SelectedItemInfo({
           <Icon as={FaCodeBranch} mr={1} />
           Browse history
         </Button>
+      ) : null}
+      {downloadUrl ? (
+        <HStack mt={2} gap={1}>
+          <Button
+            as="a"
+            href={downloadUrl}
+            download={selectedItem.name}
+            size="sm"
+          >
+            <Icon as={FaDownload} mr={1} />
+            Download
+          </Button>
+          {isPublic ? (
+            <IconButton
+              aria-label="Copy download link"
+              title="Copy download link"
+              icon={<FaLink />}
+              size="sm"
+              onClick={() => {
+                // In full, in case the API is at a path on this site
+                navigator.clipboard.writeText(
+                  new URL(downloadLink, window.location.href).toString(),
+                )
+                showToast("Link copied", "", "success")
+              }}
+            />
+          ) : null}
+        </HStack>
       ) : null}
       <HStack alignContent={"center"} mt={4} mb={1} gap={1}>
         <Heading size={"sm"}>Artifact info</Heading>

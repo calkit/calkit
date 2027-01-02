@@ -22,8 +22,8 @@ from sqlmodel import Session, delete, select
 
 import app.index
 import app.storage
+from app import mixpanel, users, zotero
 from app import projects as projects_module
-from app import users, zotero
 from app.api.routes.projects.core import (
     _normalize_artifact_file_path,
     get_project_comments,
@@ -9159,3 +9159,110 @@ def test_delete_subproject_storage(client: TestClient, db: Session) -> None:
     nested_id = add_nested("solver", None).id
     response = client.delete(f"/projects/{nested_id}", headers=headers)
     assert response.status_code == 200, response.text
+
+
+def test_get_project_file_download(
+    client: TestClient, db: Session, tmp_path: Path
+) -> None:
+    project, headers = _make_owner_with_project(db, client)
+    base = f"/projects/{project.owner_account_name}/{project.name}"
+    repo_dir = tmp_path / uuid.uuid4().hex[:8]
+    repo_dir.mkdir()
+    repo = git.Repo.init(path=repo_dir)
+    _set_identity(repo)
+    (repo_dir / "calkit.yaml").write_text("name: p\n")
+    (repo_dir / "data").mkdir()
+    (repo_dir / "data" / "run 1.csv").write_bytes(b"first\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Add run"])
+    first_sha = repo.head.commit.hexsha
+    (repo_dir / "data" / "run 1.csv").write_bytes(b"second\n")
+    repo.git.add(["-A"])
+    repo.git.commit(["-m", "Change run"])
+    url = f"{base}/download/data/run 1.csv"
+    with (
+        patch("app.api.routes.projects.core.get_repo", return_value=repo),
+        patch.object(settings, "MIXPANEL_TOKEN", "token"),
+        patch.object(mixpanel.mp, "track") as mp_track,
+    ):
+        # A private project's file takes access to it
+        resp = client.get(url)
+        assert resp.status_code in (401, 403, 404), resp.text
+        assert not mp_track.called
+        # A file kept in Git comes as an attachment, whatever it is
+        resp = client.get(url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.content == b"second\n"
+        assert resp.headers["content-type"] == "application/octet-stream"
+        assert (
+            resp.headers["content-disposition"]
+            == "attachment; filename*=UTF-8''run%201.csv"
+        )
+        # A commit as its ref always gives that commit's file
+        resp = client.get(url, params={"ref": first_sha}, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.content == b"first\n"
+        # Counted without the account of someone who hasn't allowed usage
+        # information, and without a private project's file name
+        assert mp_track.call_count == 2
+        props = mp_track.call_args.kwargs["properties"]
+        assert mp_track.call_args.kwargs["event_name"] == "Downloaded file"
+        assert props["anonymous"] is True
+        assert props["$ip"] == "0"
+        assert "path" not in props
+        assert props["project_name"] == project.name
+        assert props["commit_sha"] == first_sha
+        assert props["storage"] == "git"
+        # Neither a folder nor a missing file is downloaded, or counted
+        for missing in ["data", "data/none.csv"]:
+            resp = client.get(f"{base}/download/{missing}", headers=headers)
+            assert resp.status_code == 404, resp.text
+        assert mp_track.call_count == 2
+        # Anyone can download a public project's file, which is named
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        resp = client.get(
+            url, params={"ref": first_sha}, headers={"user-agent": "curl/8"}
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.content == b"first\n"
+        props = mp_track.call_args.kwargs["properties"]
+        assert props["path"] == "data/run 1.csv"
+        assert props["anonymous"] is True
+        assert props["bot"] is True
+        # Someone who allows usage information is counted under their account
+        owner = project.owner_account.user
+        owner.analytics_consent = True
+        db.add(owner)
+        db.commit()
+        resp = client.get(url, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert mp_track.call_args.args[0] == str(owner.id)
+        props = mp_track.call_args.kwargs["properties"]
+        assert "anonymous" not in props
+        assert props["bot"] is False
+        # A file in storage is downloaded from there
+        stored = ContentsItem(
+            name="starter.zip",
+            path="starter.zip",
+            type="file",
+            size=3,
+            in_repo=False,
+            url="https://signed/starter.zip",
+            storage="dvc",
+        )
+        with patch.object(
+            projects_module, "get_contents_from_repo", return_value=stored
+        ):
+            resp = client.get(
+                f"{base}/download/starter.zip", follow_redirects=False
+            )
+        assert resp.status_code == 307, resp.text
+        assert resp.headers["location"] == "https://signed/starter.zip"
+        assert mp_track.call_args.kwargs["properties"]["storage"] == "dvc"
+        # With analytics off, downloads still work
+        n_tracked = mp_track.call_count
+        with patch.object(settings, "MIXPANEL_TOKEN", ""):
+            assert client.get(url).status_code == 200
+        assert mp_track.call_count == n_tracked

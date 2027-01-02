@@ -2895,6 +2895,8 @@ def update_hub(
         create_repo = True
     if hub is not None:
         ck_info["hub"] = hub
+        # The project doesn't name it until calkit.yaml is written below
+        os.environ["CALKIT_HUB"] = hub
     hub_url = calkit.hub.get_hub_url()
     typer.echo(f"Connecting '{name}' to {hub_url}")
     # Logging in is asked about here, not started by the lookup itself, so

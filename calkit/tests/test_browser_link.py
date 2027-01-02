@@ -601,6 +601,7 @@ def test_get_overleaf_links(tmp_path, monkeypatch):
         "project_title": "A paper",
         "current_user_access": "write",
         "github_repo_url": "https://github.com/me/paper-proj",
+        "hub_web_url": None,
         "local_path": os.path.realpath(project),
     }
     # Searched for the first time, then found in the index
@@ -639,6 +640,21 @@ def test_get_overleaf_links(tmp_path, monkeypatch):
     assert (
         found["project_title"] == "other" and found["github_repo_url"] is None
     )
+    # The hub a checkout names is where its links go, including for one
+    # indexed before that was kept
+    with open(other / "calkit.yaml", "a") as f:
+        f.write("hub: localhost:5173\n")
+    os.utime(other / "calkit.yaml", (time.time() + 5, time.time() + 5))
+    [found] = get_overleaf_links("new789")
+    assert found["hub_web_url"] == "http://localhost:5173"
+    index_path = calkit.browser_link.get_overleaf_index_path()
+    with open(index_path) as f:
+        index = json.load(f)
+    for entry in index["checkouts"].values():
+        del entry["hub_web_url"]
+    calkit.write_json(index_path, index)
+    [found] = get_overleaf_links("new789")
+    assert found["hub_web_url"] == "http://localhost:5173"
 
 
 def test_get_overleaf_sync_statuses(tmp_path, monkeypatch):
@@ -882,6 +898,37 @@ def test_start_job(tmp_path, monkeypatch):
     (analysis / "calkit.yaml").write_text("owner: me\nname: other\n")
     with pytest.raises(ValueError, match="already a Git repo"):
         start_job(create)
+    # Unless it's connected as it is, keeping what isn't saved in it out
+    # of what's pushed
+    connect = calkit_cmd + ["update", "hub", "http://localhost:5173"]
+    connect += ["--create-repo", "--public"]
+    as_is = start_job(create | {"project": "me/other", "isRepo": True})
+    assert as_is["then"] == [creating["then"][1], calkit_cmd + ["push"]]
+    assert as_is["steps"] == ["Signing in", "Importing paper", "Saving"]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
+    # One that isn't a project on a hub yet is made one first, e.g., one
+    # initialized in an editor
+    (analysis / "calkit.yaml").write_text("name: other\n")
+    as_is = start_job(create | {"project": "me/other", "isRepo": True})
+    assert as_is["then"] == [
+        calkit_cmd + ["init"],
+        connect,
+        creating["then"][1],
+        calkit_cmd + ["push"],
+    ]
+    assert as_is["steps"] == [
+        "Signing in",
+        "Setting up project",
+        "Connecting project",
+        "Importing paper",
+        "Saving",
+    ]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
+    (analysis / ".dvc").mkdir()
+    (analysis / ".dvc" / "config").write_text("")
+    as_is = start_job(create | {"isRepo": True, "isPublic": False})
+    assert as_is["then"][0] == connect[:-1]
+    os.remove(calkit.browser_link.get_job_path(as_is["id"]))
     (analysis / "calkit.yaml").write_text("owner: me\nname: dye\n")
     for bad, error in [
         ({"location": str(project)}, "already a Git repo"),
@@ -1436,8 +1483,8 @@ def test_get_provenance(tmp_path, monkeypatch):
         assert not reply["ok"]
 
 
-def test_get_figures(tmp_path):
-    from calkit.browser_link import get_figures
+def test_get_figures(tmp_path, monkeypatch):
+    from calkit.browser_link import get_artifacts, get_figures
 
     project = tmp_path / "project"
     (project / "figures").mkdir(parents=True)
@@ -1456,6 +1503,33 @@ def test_get_figures(tmp_path):
         ],
         "total": 3,
     }
+    # Results and tables are listed from the checkout too, so a project
+    # that isn't on the hub still has them
+    (project / "results").mkdir()
+    (project / "results" / "fit.json").write_text('{"rate": 0.031}')
+    (project / "tables").mkdir()
+    (project / "tables" / "rates.csv").write_text("t,k\n25,0.031\n")
+    with open(project / "calkit.yaml", "a") as f:
+        f.write("results:\n  - path: summary.json\n    title: Summary\n")
+    results = [
+        {"path": "summary.json", "title": "Summary"},
+        {"path": "results/fit.json", "title": "fit"},
+    ]
+    tables = [{"path": "tables/rates.csv", "title": "rates"}]
+    assert get_artifacts(str(project), "results") == results
+    assert get_artifacts(str(project), "tables") == tables
+    monkeypatch.setattr(
+        calkit.browser_link, "get_checkout_paths", lambda *a: [str(project)]
+    )
+    reply = get_reply({"type": "project.results", "project": "me/here"})
+    assert reply["result"] == results
+    reply = get_reply({"type": "project.tables", "project": "me/here"})
+    assert reply["result"] == tables
+    monkeypatch.setattr(
+        calkit.browser_link, "get_checkout_paths", lambda *a: []
+    )
+    reply = get_reply({"type": "project.tables", "project": "me/far"})
+    assert reply["error"] == "me/far isn't on this machine"
 
 
 def test_add_stage_from_script(tmp_path, monkeypatch):
@@ -1864,11 +1938,24 @@ def test_choose_folder(tmp_path, monkeypatch):
         return choose_folder("Select a folder for proj")
 
     # The prompt goes in the environment, so nothing in it is run
-    assert run(f"{analysis}/\n") == {"path": str(analysis), "empty": False}
+    chosen = {"path": str(analysis), "empty": False, "project": None}
+    assert run(f"{analysis}/\n") == chosen
     assert calls[-1][1] == "Select a folder for proj"
-    assert run(f"{empty}\n") == {"path": str(empty), "empty": True}
+    assert run(f"{empty}\n") == chosen | {"path": str(empty), "empty": True}
     # Cancelled
-    assert run("", returncode=1) == {"path": None, "empty": True}
+    assert run("", returncode=1) == chosen | {"path": None, "empty": True}
+    # A repo says which project it is, or would be made, with its owner
+    # where its calkit.yaml or remote names one
+    git = ["git", "-C", str(analysis)]
+    subprocess.check_call([*git, "init", "-q"])
+    assert run(f"{analysis}\n") == chosen | {"project": "analysis"}
+    (analysis / "calkit.yaml").write_text("name: dye\n")
+    assert run(f"{analysis}\n") == chosen | {"project": "dye"}
+    url = "https://github.com/someone/dye-fading.git"
+    subprocess.check_call([*git, "remote", "add", "origin", url])
+    assert run(f"{analysis}\n") == chosen | {"project": "someone/dye"}
+    (analysis / "calkit.yaml").write_text("owner: lab\nname: dye\n")
+    assert run(f"{analysis}\n") == chosen | {"project": "lab/dye"}
 
     def missing(cmd, **kwargs):
         raise FileNotFoundError(cmd[0])

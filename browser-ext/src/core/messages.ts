@@ -340,6 +340,11 @@ export type Request =
       path: string;
       kind: string;
       hubUrl: string;
+      /**
+       * The folder is a Git repo already, connected as it is, keeping its
+       * name, history, and remote.
+       */
+      isRepo?: boolean;
     }
   | {
       /** What creating a project on this machine is doing. */
@@ -474,7 +479,15 @@ export interface ResponseMap {
   "local.shells": { id: string; name: string; created: string | null }[];
   "local.publicationSource": { path: string; text: string };
   "local.publicationSynctex": string | null;
-  "local.chooseFolder": { path: string | null; empty: boolean };
+  "local.chooseFolder": {
+    path: string | null;
+    empty: boolean;
+    /**
+     * The project a Git repo is or would be made, as "owner/name" where
+     * its owner is known, else its name; absent from an older Calkit.
+     */
+    project?: string | null;
+  };
   "local.save": null;
   "project.moveExternalData": { path: string; script_path: string };
   "project.originSuggestions": {

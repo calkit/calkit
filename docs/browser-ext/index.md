@@ -123,8 +123,11 @@ Overleaf URL back to your project.
 To make a new Calkit project for the paper,
 open the Calkit extension panel on Overleaf and click
 **Make this paper reproducible**.
-**Select analysis folder** makes the project from a folder of your code and
+**Select analysis folder**, also in the Calkit tab of Overleaf's sidebar,
+makes the project from a folder of your code and
 data on this machine, with the paper in it.
+A folder that's already a Git repo or a Calkit project is connected as it is,
+keeping its name and history, and what isn't saved in it stays unsaved.
 If you already have a GitHub repo for your code, data, figures, etc.,
 check **This project already has a GitHub repo**,
 then start typing your GitHub repo name.

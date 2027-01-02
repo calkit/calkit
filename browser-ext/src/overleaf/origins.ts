@@ -4,7 +4,6 @@
  */
 import { type ImportSource, getImportSource } from "../core/detect";
 import { renderPathPicker } from "../core/pickers";
-import { projectUrl } from "../core/hub-url";
 import {
   type Citation,
   canBeCreatedByPerson,
@@ -27,7 +26,7 @@ import {
 } from "../core/ui";
 import type { FromScriptEditor } from "./script-editor/script-editor";
 import {
-  hubWebUrl,
+  getProjectUrl,
   syncOwed,
   provenanceCache,
   provenanceFor,
@@ -1295,11 +1294,7 @@ export function renderProvenance(
   named = true,
   editing = false,
 ): void {
-  const base = projectUrl(
-    hubWebUrl,
-    link.project_owner_name,
-    link.project_name,
-  );
+  const base = getProjectUrl(link);
   const fileUrl = (path: string) =>
     `${base}/files?path=${encodeURIComponent(path)}`;
   // A file opens in the editor on this machine when the project's here, or

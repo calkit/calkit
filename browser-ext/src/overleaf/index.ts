@@ -91,6 +91,7 @@ import {
   railPipeline,
   watchRail,
   getMissingOrigins,
+  getStaleStages,
   getLinkableTyped,
   ItemAt,
   setRail,
@@ -107,6 +108,18 @@ const OVERLEAF_TOKEN_RE = /\bolp_[A-Za-z0-9]{20,}\b/;
 let panel: Panel | null = null;
 export let currentProjectId: string | null = null;
 export let hubWebUrl = "https://calkit.io";
+
+/**
+ * A project's page on its hub: the one its checkout on this machine
+ * names, or else the extension's.
+ */
+export function getProjectUrl(link: OverleafLinkPublic): string {
+  return projectUrl(
+    link.hub_web_url ?? hubWebUrl,
+    link.project_owner_name,
+    link.project_name,
+  );
+}
 // The last status found for this page, so opening the panel shows it at
 // once instead of waiting for the hub to check Overleaf all over again
 export let lastCheck: {
@@ -1918,11 +1931,7 @@ function renderStatus(
           ? el("div", { text: project })
           : el("a", {
               text: project,
-              href: projectUrl(
-                hubWebUrl,
-                link.project_owner_name,
-                link.project_name,
-              ),
+              href: getProjectUrl(link),
             }),
         el("div", {
           class: "dim small",
@@ -2153,6 +2162,13 @@ async function renderPicker(
       }),
     ]);
   const attachContainer = el("div");
+  const openAttach = (folder?: ChosenFolder) => {
+    start.remove();
+    existing.remove();
+    const form = el("div");
+    clear(attachContainer).append(form, back("Use a project I already have"));
+    void renderAttachForm(form, overleafProjectId, reload, folder);
+  };
   /** A row for a home: Open for a project on this hub, else a link. */
   const homeRow = (home: OverleafHome) => {
     const project = getHubProject(home, hubWebUrl);
@@ -2194,16 +2210,7 @@ async function renderPicker(
         text: homes.length
           ? "Create another project"
           : "Make this paper reproducible",
-        onClick: () => {
-          start.remove();
-          existing.remove();
-          const form = el("div");
-          clear(attachContainer).append(
-            form,
-            back("Use a project I already have"),
-          );
-          void renderAttachForm(form, overleafProjectId, reload);
-        },
+        onClick: () => openAttach(),
       }),
     ]),
   ]);
@@ -2315,7 +2322,31 @@ async function renderPicker(
     searchTimer = setTimeout(() => void runSearch(), 300);
   });
   body.append(start, attachContainer, existing, chosen);
+  // One selected before the panel opened, e.g., from the sidebar
+  if (selectedFolder) {
+    openAttach(selectedFolder);
+    selectedFolder = null;
+  }
   await runSearch();
+}
+
+/**
+ * A folder selected on this machine, and the project it is or would be
+ * made if it's a Git repo already, as "owner/name" where its owner is
+ * known.
+ */
+export type ChosenFolder = { path: string; project?: string | null };
+
+// A folder selected for a paper with no project, for the panel to start from
+let selectedFolder: ChosenFolder | null = null;
+
+/** Open the panel on making a project from a folder selected already. */
+export function openPanelWithFolder(
+  overleafProjectId: string,
+  folder: ChosenFolder,
+): void {
+  selectedFolder = folder;
+  openPanel(overleafProjectId);
 }
 
 /** What it takes to name a project to someone, and ask the hub for it. */
@@ -2360,13 +2391,26 @@ async function renderAttachForm(
   container: HTMLElement,
   overleafProjectId: string,
   reload: () => void,
+  // A folder already selected, e.g., from the sidebar
+  folder?: ChosenFolder,
 ): Promise<void> {
   // Where the hub connects GitHub and installs its app, whose name differs
   // between hubs, and which sends a user with no installation to GitHub
   const accountsUrl = `${hubWebUrl}/settings?tab=connected-accounts`;
   const openAccounts = () => window.open(accountsUrl, "_blank", "noopener");
+  // A folder on this machine with the analysis in it, which becomes the
+  // project, as 'calkit new project' makes one, rather than a new repo
+  let analysisFolder: string | null = null;
+  // The project that folder is or would be made, if it's a Git repo
+  // already, as "owner/name" where its owner is known
+  let repoProject: string | null = null;
   const retry = () =>
-    void renderAttachForm(container, overleafProjectId, reload);
+    void renderAttachForm(
+      container,
+      overleafProjectId,
+      reload,
+      analysisFolder ? { path: analysisFolder, project: repoProject } : folder,
+    );
   const blocked = (text: string, action: string) =>
     clear(container).append(
       el("div", { class: "small", text }),
@@ -2480,11 +2524,20 @@ async function renderAttachForm(
   const message = el("div", { class: "small" });
   let repos: GithubRepo[] | null = null;
   let chosenRepo: GithubRepo | null = null;
-  // A folder on this machine with the analysis in it, which becomes the
-  // project, as 'calkit new project' makes one, rather than a new repo
-  let analysisFolder: string | null = null;
+  // Who a repo's project belongs to, which the hub settles if unknown
+  const repoOwner = () =>
+    repoProject?.includes("/") ? repoProject.split("/")[0] : githubName;
+  const repoName = () => (repoProject ?? "").split("/").pop() ?? "";
   const describe = () => {
     const folder = doc.folder();
+    if (analysisFolder && repoProject) {
+      where.textContent =
+        `Calkit will connect ${analysisFolder}, a Git repo, as ` +
+        `${repoOwner()}/${repoName()}, with this document's files in ` +
+        `${folder}/, kept in sync with Overleaf. Unsaved changes stay ` +
+        `unsaved.`;
+      return;
+    }
     if (analysisFolder) {
       where.textContent =
         `Calkit will make ${analysisFolder} a project and save everything ` +
@@ -2583,7 +2636,9 @@ async function renderAttachForm(
   attach.addEventListener("click", async () => {
     attach.disabled = true;
     try {
-      const name = nameInput.value.trim();
+      // A repo keeps its own name
+      const name = repoProject ? repoName() : nameInput.value.trim();
+      const owner = repoProject ? repoOwner() : githubName;
       if (!name) {
         throw new Error("A project name is required");
       }
@@ -2602,7 +2657,7 @@ async function renderAttachForm(
         const showStep = async () => {
           const step = await send({
             type: "local.createProgress",
-            owner: githubName,
+            owner,
             name,
           }).catch(() => null);
           if (step && attach.disabled) {
@@ -2620,10 +2675,11 @@ async function renderAttachForm(
         try {
           made = await send({
             type: "local.createProject",
-            owner: githubName,
+            owner,
             name,
             title: titleInput.value.trim() || name,
             isPublic: isPublic.checked,
+            isRepo: Boolean(repoProject),
             folder: analysisFolder,
             overleafProjectUrl: `https://www.overleaf.com/project/${overleafProjectId}`,
             path: doc.folder(),
@@ -2726,6 +2782,29 @@ async function renderAttachForm(
     class: "action secondary",
     text: "Select analysis folder",
   });
+  const nameFields = el("div", {}, [
+    el("label", { text: "Project title" }),
+    titleInput,
+    el("label", { text: "Project name" }),
+    nameInput,
+  ]);
+  const useFolder = (chosen: ChosenFolder) => {
+    analysisFolder = chosen.path;
+    repoProject = chosen.project ?? null;
+    folderName.textContent = chosen.path;
+    // Its own repo is made from it, or is the one it has
+    existsOnGithub.checked = false;
+    syncGithubFields();
+    existsField.style.display = "none";
+    // A repo keeps its name and title, and one with a known owner has a
+    // remote, whose visibility the hub matches
+    nameFields.style.display = repoProject ? "none" : "";
+    if (repoProject?.includes("/")) {
+      publicField.style.display = "none";
+    }
+    attach.textContent = repoProject ? "Connect project" : "Create project";
+    describe();
+  };
   selectFolder.addEventListener("click", async () => {
     clear(message);
     try {
@@ -2736,13 +2815,7 @@ async function renderAttachForm(
       if (!chosen.path) {
         return;
       }
-      analysisFolder = chosen.path;
-      folderName.textContent = chosen.path;
-      // Its own repo is made from it
-      existsOnGithub.checked = false;
-      syncGithubFields();
-      existsField.style.display = "none";
-      describe();
+      useFolder({ path: chosen.path, project: chosen.project });
     } catch (e) {
       clear(message).append(
         errorMessage(e instanceof Error ? e.message : String(e)),
@@ -2750,10 +2823,7 @@ async function renderAttachForm(
     }
   });
   container.append(
-    el("label", { text: "Project title" }),
-    titleInput,
-    el("label", { text: "Project name" }),
-    nameInput,
+    nameFields,
     el("div", { class: "row" }, [folderName, selectFolder]),
     existsField,
     repoFields,
@@ -2763,6 +2833,9 @@ async function renderAttachForm(
     el("div", { class: "actions" }, [attach]),
     message,
   );
+  if (folder) {
+    useFolder(folder);
+  }
 }
 
 /**
@@ -2945,6 +3018,7 @@ async function load(overleafProjectId: string): Promise<void> {
       await renderPicker(chooser, overleafProjectId, reload);
       return;
     }
+    selectedFolder = null;
     // A folder in more than one project is rare, so the first link is the
     // one shown, with the rest offered as alternatives underneath
     const link = links[0];
@@ -3089,7 +3163,8 @@ type LauncherTone =
   | "unlinked"
   | "running"
   | "syncing"
-  | "origins";
+  | "origins"
+  | "stale";
 
 function mountLauncher(
   onClick: () => void,
@@ -3140,6 +3215,7 @@ function mountLauncher(
       running: "Calkit: running",
       syncing: "Calkit: syncing",
       origins: `Calkit: ${missing} missing origin`,
+      stale: "Calkit: out of date",
     }[tone],
     class:
       tone === "origins"
@@ -3175,6 +3251,11 @@ function launcherTone(): LauncherTone {
   }
   if (getMissingOrigins().length) {
     return "origins";
+  }
+  // What a run here would remake, which a sync alone wouldn't bring up to
+  // date
+  if (getStaleStages().length) {
+    return "stale";
   }
   return lastSyncNeeded ? "attention" : "idle";
 }
@@ -3563,6 +3644,10 @@ function watchFocus(): void {
       }
       provenanceCache.clear();
       void checkCitations();
+      // Its stages show out of date too, where they're listed
+      if (railOpen) {
+        void refreshRailPipeline(currentLink);
+      }
     },
     { signal: watching.signal },
   );

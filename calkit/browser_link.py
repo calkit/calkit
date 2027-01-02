@@ -104,6 +104,8 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.pdf",
     "publication.synctex",
     "publication.source",
+    "project.results",
+    "project.tables",
     "project.originSuggestions",
     "project.printedNumbers",
     "project.notebookCode",
@@ -559,6 +561,12 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_figures(paths[0])
+    elif kind in ("project.results", "project.tables"):
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_artifacts(paths[0], kind.split(".")[1])
     elif kind == "project.contentPaths":
         owner, name = split_project(msg.get("project"))
         paths = get_checkout_paths(owner, name)
@@ -865,10 +873,24 @@ def check_clone_location(location: str) -> None:
         )
 
 
+def get_repo_project_name(path: str) -> str | None:
+    """The name of the project a folder is, or would be made by connecting
+    it to a hub, if it's a Git repo, as ``owner/name`` where its
+    ``calkit.yaml`` or remote says who owns it.
+    """
+    if not os.path.exists(os.path.join(path, ".git")):
+        return None
+    try:
+        return calkit.detect_project_name(wdir=path)
+    except Exception:
+        return calkit.detect_project_name(wdir=path, prepend_owner=False)
+
+
 def choose_folder(prompt: str) -> dict:
     """Ask for a folder in this machine's own dialog, starting in the home
-    folder, giving its ``path``, or None if none was chosen, and whether
-    it's ``empty``.
+    folder, giving its ``path``, or None if none was chosen, whether it's
+    ``empty``, and, if it's a Git repo, its ``project`` name, with its
+    owner if known.
     """
     import subprocess
     import sys
@@ -912,9 +934,13 @@ def choose_folder(prompt: str) -> dict:
         raise ValueError("This machine has no folder dialog; type the path")
     path = res.stdout.strip() if res.returncode == 0 else ""
     if not path:
-        return {"path": None, "empty": True}
+        return {"path": None, "empty": True, "project": None}
     path = os.path.normpath(path)
-    return {"path": path, "empty": not os.listdir(path)}
+    return {
+        "path": path,
+        "empty": not os.listdir(path),
+        "project": get_repo_project_name(path),
+    }
 
 
 class OverleafAuthMissing(Exception):
@@ -1529,6 +1555,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
     import time
     from copy import deepcopy
 
+    import calkit.config
     import calkit.git
     import calkit.overleaf
 
@@ -1553,6 +1580,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
                 wdir=path, ck_info=deepcopy(info)
             )
             remote_url = repo.remote().url if repo.remotes else ""
+            hub = calkit.config._get_project_hub(path)
         except Exception:
             # E.g., a calkit.yaml left with merge conflict markers, or one
             # that names no owner
@@ -1566,6 +1594,10 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
             "project": project,
             "title": info.get("title") or project.split("/", 1)[-1],
             "github_repo_url": github_repo_url,
+            # The hub its calkit.yaml names, which its links go to
+            "hub_web_url": calkit.config.normalize_hub_url(hub)
+            if hub
+            else None,
             "folders": {
                 folder: s.get("project_id")
                 for folder, s in sync_info.items()
@@ -1593,6 +1625,7 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
                         # they would from a terminal
                         "current_user_access": "write",
                         "github_repo_url": entry["github_repo_url"],
+                        "hub_web_url": entry["hub_web_url"],
                         "local_path": path,
                     }
                 )
@@ -1629,7 +1662,12 @@ def get_overleaf_links(overleaf_project_id: str) -> list[dict]:
             if not os.path.isdir(path):
                 del index["checkouts"][path]
                 changed = True
-            elif entry is None or entry["mtimes"] != get_mtimes(path):
+            elif (
+                entry is None
+                # Read before a checkout's hub was kept
+                or "hub_web_url" not in entry
+                or entry["mtimes"] != get_mtimes(path)
+            ):
                 index["checkouts"][path] = read_checkout(path)
                 changed = True
         links = get_links(index)
@@ -2549,18 +2587,23 @@ def start_job(msg: dict) -> dict:
         # one that stopped before Overleaf was connected, picks up where it
         # stopped
         prior_info = {}
-        if os.path.exists(os.path.join(location, ".git")):
+        is_repo = os.path.exists(os.path.join(location, ".git"))
+        if is_repo:
             try:
                 prior_info = calkit.load_calkit_info(
                     wdir=location, read_only=True
                 )
             except Exception:
                 prior_info = {}
-            if (
-                prior_info.get("name") != name
-                or prior_info.get("owner") != owner
-            ):
-                raise ValueError(f"{location} is already a Git repo")
+        is_project = (
+            prior_info.get("name") == name and prior_info.get("owner") == owner
+        )
+        # Any other repo is connected as it is only when asked to be, since
+        # it keeps its own name, history, and remote, which isn't what
+        # making a project from a folder says it does
+        as_is = is_repo and bool(msg.get("isRepo"))
+        if is_repo and not is_project and not as_is:
+            raise ValueError(f"{location} is already a Git repo")
         hub = msg.get("hub")
         title = msg.get("title")
         overleaf_url = msg.get("overleafProjectUrl")
@@ -2589,12 +2632,23 @@ def start_job(msg: dict) -> dict:
         then = []
         # What each command is doing, for the extension to show
         steps = ["Signing in"]
-        if not prior_info:
+        public = ["--public"] if msg.get("isPublic") else []
+        if is_repo and not is_project:
+            if not all(
+                os.path.isfile(os.path.join(location, p))
+                for p in ("calkit.yaml", os.path.join(".dvc", "config"))
+            ):
+                then.append(calkit_cmd + ["init"])
+                steps.append("Setting up project")
+            then.append(
+                calkit_cmd + ["update", "hub", hub, "--create-repo", *public]
+            )
+            steps.append("Connecting project")
+        elif not is_project:
             then.append(
                 calkit_cmd
                 + ["new", "project", ".", "--hub", hub, "--name", name]
-                + ["--title", title.strip()]
-                + (["--public"] if msg.get("isPublic") else [])
+                + ["--title", title.strip(), *public]
             )
             steps.append("Creating project")
         # Import records the folder before its first sync, which may be
@@ -2612,8 +2666,13 @@ def start_job(msg: dict) -> dict:
                 + ["--allow-stale", "--any-branch"]
             )
         steps.append("Importing paper")
+        # What isn't saved yet in a repo connected as it is stays its
+        # owner's to save
         then.append(
-            calkit_cmd + ["save", "-a", "-m", "Add files from this machine"]
+            calkit_cmd + ["push"]
+            if as_is
+            else calkit_cmd
+            + ["save", "-a", "-m", "Add files from this machine"]
         )
         steps.append("Saving")
     elif kind == "clone":
@@ -2940,22 +2999,29 @@ def run_job(job_id: str) -> None:
                 )
 
 
-def get_figures(wdir: str) -> dict:
-    """A checkout's figures as the hub lists them, paths and titles only:
-    those declared, detected, and made by a stage or with a recorded
-    origin, as ``calkit list figures`` finds them.
+def get_artifacts(wdir: str, kind: str) -> list[dict]:
+    """A checkout's figures, results, or tables as the hub lists them,
+    paths and titles only: those declared and detected, as ``calkit list``
+    finds them, including ones not pushed yet.
     """
     import calkit.pipeline
 
-    items = [
+    return [
         {
-            "path": figure["path"],
-            "title": figure.get("title")
-            or os.path.splitext(os.path.basename(figure["path"]))[0],
+            "path": artifact["path"],
+            "title": artifact.get("title")
+            or os.path.splitext(os.path.basename(artifact["path"]))[0],
         }
-        for figure in calkit.pipeline.list_artifacts("figures", wdir=wdir)
-        if isinstance(figure.get("path"), str)
+        for artifact in calkit.pipeline.list_artifacts(kind, wdir=wdir)
+        if isinstance(artifact.get("path"), str)
     ]
+
+
+def get_figures(wdir: str) -> dict:
+    """A checkout's figures as the hub pages them: those declared,
+    detected, and made by a stage or with a recorded origin.
+    """
+    items = get_artifacts(wdir, "figures")
     return {"items": items, "total": len(items)}
 
 

@@ -350,6 +350,9 @@ Only a release of the whole project, i.e., with `.` as the path,
 is marked as the repo's latest release.
 `--github-latest` marks any other, and `--no-github-latest` leaves a
 project release unmarked.
+`--github-prerelease` marks a release as a pre-release,
+e.g., one whose files may change in a later version,
+which is never the repo's latest.
 A release of several paths is recorded with no kind,
 as is any release of a file Calkit can't tell the kind of,
 unless `--kind` gives one.

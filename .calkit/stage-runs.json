@@ -35,6 +35,47 @@
       "memory_gb": 64.0
     }
   },
+  "caltech-2026-starter": {
+    "start_time": "2027-01-01T23:55:56.368000",
+    "end_time": "2027-01-01T23:56:16.320000",
+    "git_rev": "8e60f884a7694c1137f6bf48328194f3ef36c308",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:8f854ab8d7d3917daaad2e0560d143e05174a113443a372dacbff35eb0d84463",
+    "calkit_version": "0.57.4.dev114+g8e60f884a.d20270101",
+    "calkit_git_rev": "8e60f884a7694c1137f6bf48328194f3ef36c308",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    },
+    "requirements": {
+      "apps": {
+        "libreoffice": "26.8.4.1"
+      }
+    }
+  },
+  "export-caltech-2026-slides": {
+    "start_time": "2027-01-01T22:07:15.444000",
+    "end_time": "2027-01-01T22:07:22.596000",
+    "git_rev": "1f06b8c85a415e9e9cd4764829006343aa62338c",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:15b74066fce9c0f9e4a6a18020fb3a04e358e0c98b8f06d45b9ea77a760cd0bb",
+    "calkit_version": "0.57.4.dev113+g1f06b8c85.d20270101",
+    "calkit_git_rev": "1f06b8c85a415e9e9cd4764829006343aa62338c",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.3.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
+    }
+  },
   "find-calkit-papers": {
     "start_time": "2026-12-28T06:55:10.793000",
     "end_time": "2026-12-28T06:56:29.982000",
@@ -224,6 +265,24 @@
       "processor": "",
       "cpu_count": 4,
       "memory_gb": 15.6
+    }
+  },
+  "overleaf-paper-tutorial/overleaf-connection-diagram": {
+    "start_time": "2026-12-04T15:49:10.768000",
+    "end_time": "2026-12-04T15:49:45.747000",
+    "git_rev": "e1dbe79419823b62efd0276ca8e047531120b4f6",
+    "git_dirty": true,
+    "dvc_lock_hash": "sha256:823b2905410808c6e2932958eeff7889b70ef43b17dc9680a05fbe1183e5b37c",
+    "calkit_version": "0.55.1.dev1+g21e3c29c7",
+    "calkit_git_rev": "21e3c29c7d2be7b9a0db5d3f1a8ee4fe56db9b05",
+    "system": {
+      "machine_id": "33C4DDA7-7423-5B6A-B86F-EA6859EB058E",
+      "os": "Darwin",
+      "os_version": "27.2.0",
+      "machine": "arm64",
+      "processor": "arm",
+      "cpu_count": 10,
+      "memory_gb": 64.0
     }
   },
   "pypi-downloads": {

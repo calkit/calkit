@@ -1013,6 +1013,33 @@ def test_detect_env_for_stage(tmp_dir):
     assert res.spec_path == "pyproject.toml"
     assert res.spec_content is not None
     assert "ipykernel" in res.spec_content
+    # An environment made for a script has what the notebook imports, but no
+    # kernel to run it with, so it's not reused, while one with a kernel is
+    with open("pyproject.toml", "w") as f:
+        f.write('[project]\nname = "a"\ndependencies = ["pandas"]\n')
+    os.makedirs(".calkit/envs/py")
+    with open(".calkit/envs/py/pyproject.toml", "w") as f:
+        f.write(
+            '[project]\nname = "a-py"\n'
+            'dependencies = ["ipykernel", "pandas", "scipy"]\n'
+        )
+    ck_info = {
+        "environments": {"main": {"kind": "uv", "path": "pyproject.toml"}}
+    }
+    res = calkit.environments.detect_env_for_stage(
+        stage_nb, environment=None, ck_info=ck_info
+    )
+    assert res.created_from_dependencies
+    assert res.spec_path == ".calkit/envs/py/pyproject.toml"
+    ck_info["environments"]["py"] = {
+        "kind": "uv",
+        "path": ".calkit/envs/py/pyproject.toml",
+    }
+    res = calkit.environments.detect_env_for_stage(
+        stage_nb, environment=None, ck_info=ck_info
+    )
+    assert (res.name, res.exists) == ("py", True)
+    os.remove("pyproject.toml")
     notebook_r = {
         "cells": [
             {

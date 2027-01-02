@@ -780,9 +780,17 @@
       const rect = viewport.getBoundingClientRect();
       const x = event.clientX - rect.left,
         y = event.clientY - rect.top;
+      // In proportion to how far it scrolled, since a trackpad sends many
+      // small events where a mouse wheel sends a few large ones; a pinch
+      // comes as a scroll with Ctrl held, in smaller steps still
+      const lines = event.deltaMode === 1;
+      const pixels = event.deltaY * (lines ? 16 : event.deltaMode ? 400 : 1);
       const next = Math.min(
         3,
-        Math.max(0.15, scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1)),
+        Math.max(
+          0.15,
+          scale * Math.pow(2, -pixels * (event.ctrlKey ? 0.01 : 0.002)),
+        ),
       );
       tx = x - (x - tx) * (next / scale);
       ty = y - (y - ty) * (next / scale);

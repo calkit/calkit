@@ -77,6 +77,7 @@ def create_release(
     asset_paths: dict[str, str] | None = None,
     make_latest: bool | None = None,
     title: str | None = None,
+    prerelease: bool = False,
 ) -> dict:
     """Create a release for a tag already pushed to ``repo_name``, i.e.,
     ``owner/repo``, with each file in ``asset_paths``, keyed by the name
@@ -86,13 +87,14 @@ def create_release(
     It's a draft until every file is uploaded, and deleted if one fails or
     the upload is interrupted, so a release is never published with files
     missing. Unless ``make_latest`` is given, GitHub decides whether it's
-    the repo's latest.
+    the repo's latest, which one marked as a ``prerelease`` can't be.
     """
     release = post(
         f"/repos/{repo_name}/releases",
         json=dict(
             tag_name=tag_name, name=title or tag_name, body=body, draft=True
-        ),
+        )
+        | ({"prerelease": True} if prerelease else {}),
     )
     release_path = f"/repos/{repo_name}/releases/{release['id']}"
     try:

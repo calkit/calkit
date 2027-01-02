@@ -821,6 +821,77 @@ def test_start_job(tmp_path, monkeypatch):
     run_only = start_job({"kind": "run", "project": "me/proj", "sync": False})
     assert run_only["cmd"] == calkit_cmd + ["run"]
     os.remove(calkit.browser_link.get_job_path(run_only["id"]))
+    # A run that restores a value first puts back what it was made from,
+    # and says so in what it saves
+    (project / "results.json").write_text('{"rate": 0.031, "n": 4}')
+    git("add", "-A", cwd=project)
+    git("commit", "-q", "-m", "Fit", cwd=project)
+    then = calkit.git.get_repo(project).head.commit.hexsha
+    (project / "results.json").write_text('{"rate": 0.031, "n": 5}')
+    git("commit", "-q", "-am", "Add a run", cwd=project)
+    (project / "results.json").write_text('{"rate": 0.04, "n": 5}')
+    git("commit", "-q", "-am", "Refit", cwd=project)
+    reply = get_reply(
+        {
+            "type": "project.versions",
+            "project": "me/proj",
+            "path": "results.json",
+            "key": "rate",
+        }
+    )
+    assert [(v["message"], v["value"]) for v in reply["result"]] == [
+        ("Refit", 0.04),
+        ("Fit", 0.031),
+    ]
+    reply = get_reply(
+        {"type": "project.versions", "project": "me/proj", "path": "a.json"}
+    )
+    assert reply["result"] == []
+    # A notebook's value is read from the values saved beside it
+    values_dir = project / ".calkit" / "notebooks" / "outputs" / "fit.ipynb"
+    values_dir.mkdir(parents=True)
+    (values_dir / "values.json").write_text('{"rates": {"25": 0.03}}')
+    git("add", "-A", cwd=project)
+    git("commit", "-q", "-m", "Run notebook", cwd=project)
+    reply = get_reply(
+        {
+            "type": "project.versions",
+            "project": "me/proj",
+            "path": "fit.ipynb",
+            "key": "rates.25",
+        }
+    )
+    assert [(v["message"], v["value"]) for v in reply["result"]] == [
+        ("Run notebook", 0.03)
+    ]
+    request = {"project": "me/proj", "path": "results.json", "rev": then}
+    reply = get_reply({"type": "project.version", **request})
+    assert reply["result"]["paths"] == ["results.json"]
+    reply = get_reply({"type": "project.versionChunk", **request, "offset": 0})
+    assert "Can't show" in reply["error"]
+    reply = get_reply(
+        {"type": "project.version", **request, "rev": "--output=x"}
+    )
+    assert reply["error"] == "A commit is needed"
+    restoring = start_job(
+        {"kind": "run", "project": "me/proj", "restore": request}
+    )
+    repo = calkit.git.get_repo(project)
+    date = repo.commit(then).authored_datetime.date().isoformat()
+    short_sha = repo.git.rev_parse("--short", then)
+    assert restoring["cmd"] == calkit_cmd + [
+        *["run", "--save", "--overleaf"],
+        *["-m", f"Restore results.json from {short_sha} ({date})"],
+    ]
+    assert json.loads((project / "results.json").read_text())["n"] == 4
+    os.remove(calkit.browser_link.get_job_path(restoring["id"]))
+    # Asked for again, it doesn't overwrite what's put back and unsaved,
+    # and once that's saved, there's nothing to put back
+    with pytest.raises(ValueError, match="Unsaved changes"):
+        start_job({"kind": "run", "project": "me/proj", "restore": request})
+    git("commit", "-q", "-am", "Restore", cwd=project)
+    with pytest.raises(ValueError, match="Nothing it was made from"):
+        start_job({"kind": "run", "project": "me/proj", "restore": request})
     # A project made from a folder here, signing in first, then importing
     # the paper and saving everything
     analysis = home / "calkit" / "analysis"

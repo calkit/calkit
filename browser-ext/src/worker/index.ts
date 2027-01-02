@@ -554,7 +554,7 @@ async function handle(
     case "project.startPipelineRun": {
       const project = `${message.owner}/${message.project}`;
       const checkout = await getLocalCheckout(project);
-      if (message.location === "local" && !checkout.path) {
+      if ((message.location === "local" || message.restore) && !checkout.path) {
         throw new Error(
           checkout.connected
             ? "Not on this machine; clone it from the Calkit panel first"
@@ -563,6 +563,7 @@ async function handle(
       }
       if (
         message.location === "local" ||
+        message.restore ||
         (!message.location && checkout.path)
       ) {
         return toPipelineRun(
@@ -571,6 +572,11 @@ async function handle(
             kind: "run",
             project,
             sync: message.sync ?? true,
+            restore: message.restore && {
+              path: message.restore.path,
+              key: message.restore.key ?? null,
+              rev: message.restore.git_rev,
+            },
           }),
         );
       }

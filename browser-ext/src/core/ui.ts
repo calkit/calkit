@@ -235,7 +235,7 @@ button.secondary {
 button.secondary:hover:not(:disabled) {
   background: rgba(0, 150, 136, 0.12);
 }
-a { color: var(--ck-main); }
+a { color: var(--ck-main); cursor: pointer; }
 button.link {
   background: none;
   border: 0;

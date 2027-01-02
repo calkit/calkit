@@ -1,0 +1,71 @@
+/* On top of the script editor's, whose layout and colors this page shares */
+#main {
+  grid-template-columns: minmax(200px, 300px) 1fr;
+}
+#versions {
+  min-width: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+#versions .dim {
+  padding: 12px;
+  color: var(--dim);
+}
+#versions button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  font-weight: 400;
+  text-align: left;
+}
+#versions button.selected {
+  background: var(--subtle);
+  box-shadow: inset 3px 0 0 var(--main);
+}
+#versions .head {
+  display: flex;
+  gap: 8px;
+  font-weight: 600;
+}
+#versions .when {
+  flex: 1;
+  white-space: nowrap;
+}
+#versions .value {
+  font-variant-numeric: tabular-nums;
+}
+#versions .value,
+#versions .what,
+#versions .who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#versions .what,
+#versions .who {
+  color: var(--dim);
+}
+#plan {
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+#plan:empty {
+  display: none;
+}
+#plan .dim {
+  color: var(--dim);
+}
+#plan .error {
+  color: var(--danger);
+}
+#plan code {
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}

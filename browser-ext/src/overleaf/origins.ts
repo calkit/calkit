@@ -25,6 +25,7 @@ import {
   mountOverlay,
   textInput,
 } from "../core/ui";
+import type { FromHistory, ToHistory } from "./history/history";
 import type { FromScriptEditor } from "./script-editor/script-editor";
 import {
   hubWebUrl,
@@ -35,6 +36,7 @@ import {
   citationProvenance,
   linkKey,
   startRun,
+  starting,
   renderRuns,
   renderOpenLocally,
   showInPanel,
@@ -1302,6 +1304,67 @@ export function renderProvenance(
   );
   const fileUrl = (path: string) =>
     `${base}/files?path=${encodeURIComponent(path)}`;
+  // Its versions, over the paper, any of which can be restored by putting
+  // back what it was made from, then running and syncing
+  const openHistory = (shownPath: string, key?: string) => {
+    const controller = new AbortController();
+    const overlay = mountOverlay({
+      id: "calkit-history",
+      title: key ? `${shownPath}: ${key}` : shownPath,
+      onClose: () => controller.abort(),
+    });
+    const query = new URLSearchParams({
+      parent: window.location.origin,
+      project: `${link.project_owner_name}/${link.project_name}`,
+      path: shownPath,
+    });
+    if (key) {
+      query.set("key", key);
+    }
+    if (link.current_user_access === "read") {
+      query.set("readonly", "1");
+    }
+    const frame = el("iframe", { class: "frame" });
+    frame.src = `${chrome.runtime.getURL("history.html")}?${query}`;
+    overlay.viewport.append(frame);
+    const extensionOrigin = new URL(chrome.runtime.getURL("")).origin;
+    watching.signal.addEventListener("abort", () => controller.abort());
+    window.addEventListener(
+      "message",
+      async (event: MessageEvent<FromHistory>) => {
+        if (
+          event.source !== frame.contentWindow ||
+          event.origin !== extensionOrigin ||
+          event.data?.calkit !== "history" ||
+          event.data.type !== "restore"
+        ) {
+          return;
+        }
+        await startRun(link, "local", {
+          path: shownPath,
+          key,
+          git_rev: event.data.git_rev,
+        });
+        // Left open on what went wrong, e.g., a run already going
+        if (starting?.error) {
+          frame.contentWindow?.postMessage(
+            {
+              calkit: "history",
+              type: "failed",
+              error: starting.error,
+            } satisfies ToHistory,
+            extensionOrigin,
+          );
+          return;
+        }
+        controller.abort();
+        overlay.remove();
+        provenanceCache.clear();
+        void checkCitations();
+      },
+      { signal: controller.signal },
+    );
+  };
   // A file opens in the editor on this machine when the project's here, or
   // on the hub otherwise, or with a modifier key, e.g., for a new tab
   const fileLink = (
@@ -1778,6 +1841,22 @@ export function renderProvenance(
   }
   container.append(
     el("div", { class: "small", style: { marginTop: "6px" } }, [
+      link.local_path
+        ? el("a", {
+            text: "History",
+            href: "#",
+            title: "See its versions, and restore one",
+            style: { marginRight: "10px" },
+            onClick: (event) => {
+              event.preventDefault();
+              if (citation.kind === "value") {
+                openHistory(citation.path, citation.key ?? undefined);
+              } else {
+                openHistory(provenance.copied_from ?? path);
+              }
+            },
+          })
+        : null,
       el("a", {
         text: "Open in Calkit",
         href:

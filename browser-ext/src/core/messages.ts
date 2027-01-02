@@ -178,6 +178,11 @@ export type Request =
       sync?: boolean;
       /** Where, or else here when it's checked out here. */
       location?: "local" | "github-actions";
+      /**
+       * A figure, table, or value to make as it was at a commit, by putting
+       * what it was made from back first, on this machine only.
+       */
+      restore?: { path: string; key?: string; git_rev: string };
     }
   | {
       type: "project.updateImport";

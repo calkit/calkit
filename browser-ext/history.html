@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Calkit history</title>
+  </head>
+  <body>
+    <div id="main">
+      <div id="versions"></div>
+      <div id="result">
+        <div id="shown"></div>
+        <div id="plan"></div>
+      </div>
+    </div>
+    <div id="footer">
+      <span id="status"></span>
+      <span class="spacer"></span>
+      <button
+        id="restore"
+        class="primary"
+        title="Put back what it was made from, run pipeline, save, and sync"
+        disabled
+      >
+        Restore, run, and sync
+      </button>
+    </div>
+    <script type="module" src="./src/overleaf/history/history.ts"></script>
+  </body>
+</html>

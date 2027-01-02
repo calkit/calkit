@@ -11,12 +11,12 @@ that produced them, for fast iteration and full transparency.**
 
 - **<!-- ckvalue results/traction.json hub_project_owners -->39<!-- /ckvalue -->**
   researchers and groups with projects on [calkit.io](https://calkit.io)
-- **<!-- ckvalue results/traction.json papers_shipped -->5<!-- /ckvalue -->**
+- **<!-- ckvalue results/traction.json papers_shipped -->4<!-- /ckvalue -->**
   reproducible publications shipped
-- **<!-- ckvalue results/traction.json releases_per_week_last_90_days -->8.5<!-- /ckvalue -->**
+- **<!-- ckvalue results/traction.json releases_per_week_last_90_days -->8.4<!-- /ckvalue -->**
   releases per week
 
-as of <!-- ckvalue results/traction.json date -->2026-12-28<!-- /ckvalue -->
+as of <!-- ckvalue results/traction.json date -->2027-01-02<!-- /ckvalue -->
 
 ## The problem
 

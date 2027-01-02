@@ -133,6 +133,9 @@ export type ToEditor =
       endOfLine?: boolean;
       /** Other typed numbers reading the same, to replace along with it. */
       others?: number[];
+      /** Added to the end of the item's line with the swap, e.g., to say
+       * what a number was before it was linked. */
+      comment?: string;
     };
 
 // CodeMirror comes from Overleaf's bundle at runtime, so it's untyped here
@@ -882,6 +885,9 @@ function replaceItem(message: ToEditor & { type: "replaceItem" }): void {
       return fail(changed);
     }
     changes.push({ from: other.from, to: other.to, insert: message.text });
+  }
+  if (message.comment && !message.endOfLine) {
+    changes.push({ from: end, to: end, insert: message.comment });
   }
   const text = doc.toString();
   const body = text.search(/^[^%\n]*\\begin\s*\{document\}/m);

@@ -2,6 +2,8 @@
  * The script behind a figure or value, edited beside it over Overleaf:
  * each pause in typing runs a draft on this machine and shows what it
  * makes, and saving runs the pipeline and syncs, so the paper catches up.
+ * A notebook's cells are shown beside it to read instead, with the one
+ * saving it marked, or on their own, at a cell, before anything's saved.
  */
 import "./script-editor.css";
 import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
@@ -11,10 +13,10 @@ import { julia } from "@codemirror/legacy-modes/mode/julia";
 import { octave } from "@codemirror/legacy-modes/mode/octave";
 import { r } from "@codemirror/legacy-modes/mode/r";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { Compartment, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { keymap } from "@codemirror/view";
-import { EditorView, basicSetup } from "codemirror";
+import { EditorView, basicSetup, minimalSetup } from "codemirror";
 import { type FileChunk, readFileParts, showFile } from "../../core/file-view";
 import { askLocal } from "../../core/local";
 import { type Provenance } from "../../core/types";
@@ -28,6 +30,21 @@ interface Draft {
   resumed: boolean;
 }
 
+/** A notebook's cells, as Calkit on this machine reads them. */
+interface NotebookCode {
+  notebook_path: string;
+  /** What to highlight it as, if that's known. */
+  language: string | null;
+  cells: {
+    kind: string;
+    source: string;
+    /** Values, by variable, and files the stage saves after it. */
+    saves: string[];
+  }[];
+  /** The cell saving what's shown, if one's declared to. */
+  cell_index: number | null;
+}
+
 /** What the page is opened on, from the content script that opens it. */
 export interface ScriptEditorParams {
   /** As "owner/name". */
@@ -37,6 +54,10 @@ export interface ScriptEditorParams {
   path: string;
   /** The value, in its results file. */
   key?: string;
+  /** Set to read the notebook the stage runs, rather than edit a script. */
+  notebook?: "1";
+  /** The notebook's cell to mark, by ID, when it saves nothing yet. */
+  cell?: string;
 }
 
 /** What the page tells the content script that opened it. */
@@ -60,6 +81,8 @@ const path = params.get("path") ?? "";
 const key = params.get("key");
 // New, so what it makes isn't there until it runs
 const runAtOnce = params.get("run") === "1";
+const notebook = params.get("notebook") === "1";
+const cell = params.get("cell");
 const shown = document.getElementById("shown") as HTMLElement;
 const log = document.getElementById("log") as HTMLElement;
 const status = document.getElementById("status") as HTMLElement;
@@ -228,65 +251,145 @@ async function discardDraft(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+  // A notebook's code cells, each highlighted, and its Markdown cells as
+  // plain text, with the cell saving what's shown marked and scrolled to
+  const showCells = (code: NotebookCode): void => {
+    document.title = code.notebook_path;
+    const cells = document.getElementById("editor") as HTMLElement;
+    cells.classList.add("cells");
+    const views: EditorView[] = [];
+    let marked: HTMLElement | null = null;
+    for (const [i, cell] of code.cells.entries()) {
+      // A raw cell is neither, and an empty one has nothing to read
+      if (!["code", "markdown"].includes(cell.kind) || !cell.source.trim()) {
+        continue;
+      }
+      const box = document.createElement("div");
+      box.className = `cell ${cell.kind}`;
+      cells.append(box);
+      if (cell.kind === "markdown") {
+        box.textContent = cell.source;
+        continue;
+      }
+      box.append(
+        Object.assign(document.createElement("div"), {
+          className: "cell-name",
+          textContent:
+            `Cell ${i + 1}` +
+            (cell.saves.length ? `, saves ${cell.saves.join(", ")}` : ""),
+        }),
+      );
+      if (i === code.cell_index) {
+        box.classList.add("marked");
+        marked = box;
+      }
+      views.push(
+        new EditorView({
+          doc: cell.source,
+          parent: box,
+          extensions: [
+            minimalSetup,
+            theme.of(dark.matches ? oneDark : []),
+            languages[code.language ?? ""]?.() ?? [],
+            EditorState.readOnly.of(true),
+            EditorView.editable.of(false),
+          ],
+        }),
+      );
+    }
+    dark.addEventListener("change", () => {
+      for (const cellView of views) {
+        cellView.dispatch({
+          effects: theme.reconfigure(dark.matches ? oneDark : []),
+        });
+      }
+    });
+    // Once the cells above it have been measured, so it stays in view
+    requestAnimationFrame(() => marked?.scrollIntoView({ block: "center" }));
+    setStatus("Read-only");
+  };
   setStatus("Opening");
-  let draft: Draft;
-  try {
-    draft = await askLocal<Draft>({ type: "draft.open", project, stage });
-  } catch (e) {
-    setStatus(e instanceof Error ? e.message : String(e), true);
-    return;
-  }
-  document.title = draft.script_path;
-  sentText = runAtOnce ? null : draft.text;
-  view = new EditorView({
-    doc: draft.text,
-    parent: document.getElementById("editor") as HTMLElement,
-    extensions: [
-      basicSetup,
-      theme.of(dark.matches ? oneDark : []),
-      languages[draft.language]?.() ?? [],
-      keymap.of([
-        {
-          key: "Mod-s",
-          preventDefault: true,
-          run: () => {
-            void saveDraft();
-            return true;
+  if (notebook) {
+    try {
+      showCells(
+        await askLocal<NotebookCode>({
+          type: "project.notebookCode",
+          project,
+          stage,
+          ...(path ? { path } : {}),
+          ...(key === null ? {} : { key }),
+          ...(cell === null ? {} : { cell_id: cell }),
+        }),
+      );
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e), true);
+      return;
+    }
+    // Nothing's made from it yet, so the code has the page to itself
+    if (!path) {
+      document.getElementById("main")?.classList.add("code-only");
+      return;
+    }
+  } else {
+    let draft: Draft;
+    try {
+      draft = await askLocal<Draft>({ type: "draft.open", project, stage });
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e), true);
+      return;
+    }
+    document.title = draft.script_path;
+    sentText = runAtOnce ? null : draft.text;
+    view = new EditorView({
+      doc: draft.text,
+      parent: document.getElementById("editor") as HTMLElement,
+      extensions: [
+        basicSetup,
+        theme.of(dark.matches ? oneDark : []),
+        languages[draft.language]?.() ?? [],
+        keymap.of([
+          {
+            key: "Mod-s",
+            preventDefault: true,
+            run: () => {
+              void saveDraft();
+              return true;
+            },
           },
-        },
-        {
-          key: "Mod-Enter",
-          run: () => {
+          {
+            key: "Mod-Enter",
+            run: () => {
+              clearTimeout(pause);
+              void runDraft();
+              return true;
+            },
+          },
+        ]),
+        EditorView.updateListener.of((update) => {
+          undoButton.disabled = closing || !undoDepth(update.state);
+          redoButton.disabled = closing || !redoDepth(update.state);
+          if (update.docChanged) {
             clearTimeout(pause);
-            void runDraft();
-            return true;
-          },
-        },
-      ]),
-      EditorView.updateListener.of((update) => {
-        undoButton.disabled = closing || !undoDepth(update.state);
-        redoButton.disabled = closing || !redoDepth(update.state);
-        if (update.docChanged) {
-          clearTimeout(pause);
-          pause = setTimeout(() => void runDraft(), PAUSE_MS);
-        }
-      }),
-    ],
-  });
-  dark.addEventListener(
-    "change",
-    () =>
-      view?.dispatch({
-        effects: theme.reconfigure(dark.matches ? oneDark : []),
-      }),
-  );
-  view.focus();
-  save.disabled = false;
-  discard.disabled = !draft.resumed;
-  setStatus(draft.resumed ? "Unsaved changes" : "");
-  if (runAtOnce) {
-    await runDraft();
-    return;
+            pause = setTimeout(() => void runDraft(), PAUSE_MS);
+          }
+        }),
+      ],
+    });
+    dark.addEventListener(
+      "change",
+      () =>
+        view?.dispatch({
+          effects: theme.reconfigure(dark.matches ? oneDark : []),
+        }),
+    );
+    view.focus();
+    save.disabled = false;
+    discard.disabled = !draft.resumed;
+    setStatus(draft.resumed ? "Unsaved changes" : "");
+    if (runAtOnce) {
+      await runDraft();
+      return;
+    }
   }
   try {
     await showResult();
@@ -302,6 +405,10 @@ async function start(): Promise<void> {
 
 save.disabled = true;
 discard.disabled = true;
+// A notebook's only read, so there's nothing to undo, save, or discard
+for (const button of [undoButton, redoButton, discard, save]) {
+  button.hidden = notebook;
+}
 save.addEventListener("click", () => void saveDraft());
 discard.addEventListener("click", () => void discardDraft());
 stop.addEventListener("click", () => void stopDraft());

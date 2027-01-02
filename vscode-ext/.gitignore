@@ -3,3 +3,6 @@ out/
 *.vsix
 # Generated at package time from the release tags; see scripts/gen-changelog.js
 CHANGELOG.md
+# Generated at package time from the installed packages; see
+# scripts/gen-notices.js
+THIRD-PARTY-NOTICES.txt

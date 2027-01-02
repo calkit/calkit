@@ -178,3 +178,11 @@ def test_get_project_activity(
         # A private project's activity isn't for strangers
         r = client.get(url)
         assert r.status_code in (401, 403)
+        # And who joined a public one is only for its members
+        project.is_public = True
+        db.add(project)
+        db.commit()
+        for by, n in [(headers, 1), ({}, 0)]:
+            r = client.get(url, headers=by)
+            assert r.status_code == 200, r.text
+            assert [i["kind"] for i in r.json()].count("collaborator") == n

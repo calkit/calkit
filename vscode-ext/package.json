@@ -100,6 +100,16 @@
           }
         ],
         "priority": "option"
+      },
+      {
+        "viewType": "calkit.pptxPreview",
+        "displayName": "Calkit PowerPoint Preview",
+        "selector": [
+          {
+            "filenamePattern": "*.pptx"
+          }
+        ],
+        "priority": "default"
       }
     ],
     "commands": [
@@ -482,6 +492,12 @@
         "icon": "$(history)"
       },
       {
+        "command": "calkit-vscode.openInApp",
+        "title": "Open in Default App",
+        "category": "Calkit",
+        "icon": "$(link-external)"
+      },
+      {
         "command": "calkit-vscode.initProject",
         "title": "Initialize Calkit Project",
         "category": "Calkit",
@@ -751,17 +767,17 @@
         },
         {
           "command": "calkit-vscode.defineArtifactStage",
-          "when": "view == calkit-sidebar && (viewItem == figure-no-provenance || viewItem == dataset-no-provenance)",
+          "when": "view == calkit-sidebar && viewItem =~ /^(figure|dataset)-no-provenance/",
           "group": "inline@1"
         },
         {
           "command": "calkit-vscode.defineArtifactImport",
-          "when": "view == calkit-sidebar && (viewItem == figure-no-provenance || viewItem == dataset-no-provenance)",
+          "when": "view == calkit-sidebar && viewItem =~ /^(figure|dataset)-no-provenance/",
           "group": "inline@2"
         },
         {
           "command": "calkit-vscode.defineArtifactCreated",
-          "when": "view == calkit-sidebar && (viewItem == figure-no-provenance || viewItem == dataset-no-provenance)",
+          "when": "view == calkit-sidebar && viewItem =~ /^(figure|dataset)-no-provenance/",
           "group": "inline@3"
         },
         {
@@ -781,7 +797,7 @@
         },
         {
           "command": "calkit-vscode.runArtifactStage",
-          "when": "view == calkit-sidebar && (viewItem == figure-stale || viewItem == dataset-stale)",
+          "when": "view == calkit-sidebar && viewItem =~ /^(figure|dataset)-stale/",
           "group": "inline"
         },
         {
@@ -791,16 +807,26 @@
         },
         {
           "command": "calkit-vscode.openFiguresCarousel",
-          "when": "view == calkit-sidebar && (viewItem == figure || viewItem == figure-no-provenance || viewItem == figure-stale)",
+          "when": "view == calkit-sidebar && viewItem =~ /^figure/",
           "group": "inline@0"
         },
         {
           "command": "calkit-vscode.openFileHistory",
-          "when": "view == calkit-sidebar && (viewItem == figure || viewItem == figure-no-provenance || viewItem == figure-stale || viewItem == dataset || viewItem == dataset-no-provenance || viewItem == dataset-stale || viewItem == notebook || viewItem == notebook-no-env)",
+          "when": "view == calkit-sidebar && (viewItem =~ /^(figure|dataset)/ || viewItem == notebook || viewItem == notebook-no-env)",
           "group": "inline@99"
+        },
+        {
+          "command": "calkit-vscode.openInApp",
+          "when": "view == calkit-sidebar && viewItem =~ /-app-file$/ && !remoteName && !isWeb",
+          "group": "navigation"
         }
       ],
       "explorer/context": [
+        {
+          "command": "calkit-vscode.openInApp",
+          "when": "!explorerResourceIsFolder && resourceScheme == file && resourceExtname in calkit-vscode.appFileExtensions && !remoteName && !isWeb",
+          "group": "navigation@25"
+        },
         {
           "command": "calkit-vscode.showProvenance",
           "when": "!explorerResourceIsFolder",
@@ -833,6 +859,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "calkit-vscode.openInApp",
+          "when": "resourceScheme == file && resourceExtname =~ /^\\.(doc|xls|ppt)[xm]?$/i && !remoteName && !isWeb",
+          "group": "navigation"
+        },
         {
           "command": "calkit-vscode.previewLatex",
           "when": "resourceExtname == .tex && calkit.activeFileHasStage",
@@ -971,6 +1002,10 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "calkit-vscode.openInApp",
+          "when": "resourceScheme == file && resourceExtname in calkit-vscode.appFileExtensions && !remoteName && !isWeb"
+        },
         {
           "command": "calkit-vscode.comments.create",
           "when": "false"
@@ -1268,19 +1303,23 @@
     "prepare:dev": "node ./scripts/set-proposed-api.js on",
     "prepare:publish": "node ./scripts/set-proposed-api.js off",
     "changelog": "node ./scripts/gen-changelog.js",
+    "notices": "node ./scripts/gen-notices.js",
     "compile": "tsc -p ./",
     "dev:compile": "npm run prepare:dev && npm run compile",
     "test": "npm run compile && node --test out/test/*.test.js",
     "watch": "npm run prepare:dev && tsc -watch -p ./",
-    "vscode:prepublish": "npm run prepare:publish && npm run compile"
+    "vscode:prepublish": "npm run prepare:publish && npm run notices && npm run compile"
   },
   "devDependencies": {
     "@types/node": "^20.19.39",
     "@types/vscode": "^1.95.0",
+    "jsdom": "29.1.1",
     "typescript": "^5.6.2"
   },
   "dependencies": {
+    "jszip": "3.10.2",
     "pdfjs-dist": "6.3.289",
+    "pptx-preview": "1.0.7",
     "yaml": "^2.5.1"
   },
   "enabledApiProposals": [

@@ -38,6 +38,7 @@
 | [`config`](#command-group-config)                | Configure Calkit.                                                                                            |
 | [`new\|create`](#command-group-new-create)       | Create a new Calkit object.                                                                                  |
 | [`delete\|rm`](#command-group-delete-rm)         | Delete a Calkit object.                                                                                      |
+| [`rename\|mv`](#command-group-rename-mv)         | Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.                     |
 | [`notebooks\|nb`](#command-group-notebooks-nb)   | Work with computational notebooks.                                                                           |
 | [`list\|ls`](#command-group-list-ls)             | List Calkit objects.                                                                                         |
 | [`show`](#command-group-show)                    | Show Calkit objects.                                                                                         |
@@ -2399,6 +2400,136 @@ Options:
 | `--id`         | str  | no       |         | ID of the thread, which finds it in any of the project's documents. |
 | `--line`, `-l` | int  | no       |         | Number of any line in the thread.                                   |
 
+<a id="command-group-rename-mv"></a>
+
+### `calkit rename|mv`
+
+Rename or move something, updating what refers to it, e.g., 'calkit mv old.csv new.csv'.
+
+| Command                                                     | Description                                                           |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`path`](#subcommand-rename-mv-path)                        | Move or rename a file or folder, updating what refers to it.          |
+| [`subproject`](#subcommand-rename-mv-subproject)            | Rename a subproject by moving its folder, updating what refers to it. |
+| [`stage`](#subcommand-rename-mv-stage)                      | Rename a pipeline stage, updating what refers to it.                  |
+| [`environment\|env`](#subcommand-rename-mv-environment-env) | Rename an environment, updating what refers to it.                    |
+
+<a id="subcommand-rename-mv-path"></a>
+
+#### `calkit rename|mv path`
+
+Move or rename a file or folder, updating what refers to it.
+
+It's moved with Git or DVC if either tracks it, and its paths are updated in calkit.yaml, e.g., stages' scripts, inputs, and outputs, figures, publications, and the showcase, and in the LaTeX documents stages build, e.g., in `\ckfigure` and `\includegraphics`. Moving a document's source also moves the PDF it's built into.
+
+`path` can be left out, e.g., `calkit mv old.csv new.csv`. A subproject is renamed by moving its folder, which also changes its name if it's named after the folder. What a project and its subprojects refer to is updated in all of them.
+
+A stage's code writes its outputs, so moving one takes `--force`, and changing the code to write it where it's moved.
+
+Usage:
+
+```text
+calkit rename|mv path [OPTIONS] SRC DST
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                       |
+| -------- | ---- | -------- | ------- | --------------------------------- |
+| `src`    | str  | yes      |         | File or folder to move.           |
+| `dst`    | str  | yes      |         | New path, or folder to move into. |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                                       |
+| -------------------- | ------- | -------- | ------- | ----------------------------------------------------------------- |
+| `--force`, `-f`      | boolean | no       | False   | Move even if a stage writes it; its code must be changed by hand. |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything.                 |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                                            |
+
+<a id="subcommand-rename-mv-subproject"></a>
+
+#### `calkit rename|mv subproject`
+
+Rename a subproject by moving its folder, updating what refers to it.
+
+This is the same as `calkit rename path`, after checking that it's a subproject.
+
+Usage:
+
+```text
+calkit rename|mv subproject [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description               |
+| -------- | ---- | -------- | ------- | ------------------------- |
+| `old`    | str  | yes      |         | Folder of the subproject. |
+| `new`    | str  | yes      |         | New folder.               |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-stage"></a>
+
+#### `calkit rename|mv stage`
+
+Rename a pipeline stage, updating what refers to it.
+
+Its runs are renamed in dvc.lock and .calkit/stage-runs.json too, along with the files Calkit keeps for it, e.g., its scheduler logs, so it isn't rerun.
+
+Usage:
+
+```text
+calkit rename|mv stage [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description        |
+| -------- | ---- | -------- | ------- | ------------------ |
+| `old`    | str  | yes      |         | Name of the stage. |
+| `new`    | str  | yes      |         | New name.          |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
+<a id="subcommand-rename-mv-environment-env"></a>
+
+#### `calkit rename|mv environment|env`
+
+Rename an environment, updating what refers to it.
+
+Stages using it are updated, including as part of another, e.g., 'cluster:main', as are other environments and notebooks. Its lock file is moved, and its stages' runs updated in dvc.lock and .calkit/stage-runs.json, so they aren't rerun, unless it's an option of a switch or they use its name for something else.
+
+Usage:
+
+```text
+calkit rename|mv environment|env [OPTIONS] OLD NEW
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description              |
+| -------- | ---- | -------- | ------- | ------------------------ |
+| `old`    | str  | yes      |         | Name of the environment. |
+| `new`    | str  | yes      |         | New name.                |
+
+Options:
+
+| Option               | Type    | Required | Default | Description                                       |
+| -------------------- | ------- | -------- | ------- | ------------------------------------------------- |
+| `--dry-run`, `--dry` | boolean | no       | False   | Show what would change without changing anything. |
+| `--no-commit`        | boolean | no       | False   | Do not commit changes.                            |
+
 <a id="command-group-notebooks-nb"></a>
 
 ### `calkit notebooks|nb`
@@ -3754,11 +3885,12 @@ Options:
 
 Work with Microsoft Office.
 
-| Command                                                           | Description                                            |
-| ----------------------------------------------------------------- | ------------------------------------------------------ |
-| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.          |
-| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                        |
-| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file. |
+| Command                                                           | Description                                                                                                                                                          |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`excel-chart-to-image`](#subcommand-office-excel-chart-to-image) | Extract a chart from Excel and save to image.                                                                                                                        |
+| [`word-to-pdf`](#subcommand-office-word-to-pdf)                   | Convert a Word document to PDF.                                                                                                                                      |
+| [`update-pptx-figures`](#subcommand-office-update-pptx-figures)   | Put figures in place of pictures in a PowerPoint file.                                                                                                               |
+| [`update-pptx`](#subcommand-office-update-pptx)                   | Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'. |
 
 <a id="subcommand-office-excel-chart-to-image"></a>
 
@@ -3835,6 +3967,33 @@ Options:
 | `--figure`, `-f` | list[str] | yes      |         | Slide, picture name in the selection pane, and figure, e.g., '3:Plot=figures/plot.png', or '3=figures/plot.png' for the slide's only picture. |
 | `--output`, `-o` | str       | no       |         | File to write (default: update in place).                                                                                                     |
 | `--dpi`          | int       | no       | 300     | Resolution of a PDF figure.                                                                                                                   |
+
+<a id="subcommand-office-update-pptx"></a>
+
+#### `calkit office update-pptx`
+
+Put the figures, values, and tables a PowerPoint file's shapes are linked to in them, e.g., a picture whose alt text title is 'calkit:figures/plot.png?kind=figure'.
+
+Usage:
+
+```text
+calkit office update-pptx [OPTIONS] SOURCE
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                |
+| -------- | ---- | -------- | ------- | -------------------------- |
+| `source` | str  | yes      |         | PowerPoint file to update. |
+
+Options:
+
+| Option           | Type    | Required | Default | Description                                                                                                             |
+| ---------------- | ------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `--output`, `-o` | str     | no       |         | File to write (default: update in place).                                                                               |
+| `--project-dir`  | str     | no       |         | Project the linked files are in (default: current one, or, outside of one, the file's own, on this machine or its hub). |
+| `--dpi`          | int     | no       | 300     | Resolution of a PDF figure.                                                                                             |
+| `--relink`       | boolean | no       | False   | Link a file from another project to this one instead.                                                                   |
 
 <a id="command-group-open"></a>
 
@@ -3974,16 +4133,16 @@ Options:
 
 Export data and artifacts from various applications.
 
-| Command                                                 | Description                                                                                                                  |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                   |
-| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                 |
-| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                  |
-| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG.                                                                          |
-| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides. |
-| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                            |
-| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                               |
-| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                          |
+| Command                                                 | Description                                                                                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [`mermaid`](#subcommand-export-mermaid)                 | Draw a Mermaid diagram, e.g., as a PDF, in an npm or Bun environment with the Mermaid CLI.                                      |
+| [`inkscape`](#subcommand-export-inkscape)               | Export a figure from an SVG.                                                                                                    |
+| [`gimp`](#subcommand-export-gimp)                       | Export a flattened figure from an XCF file.                                                                                     |
+| [`pptx`](#subcommand-export-pptx)                       | Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first. |
+| [`google-slides`](#subcommand-export-google-slides)     | Export a Google Slides presentation, putting figures, values, and tables in it first, and exporting figures from its slides.    |
+| [`google-drawings`](#subcommand-export-google-drawings) | Export a Google Drawings drawing.                                                                                               |
+| [`google-docs`](#subcommand-export-google-docs)         | Export a Google Docs document.                                                                                                  |
+| [`google-sheets`](#subcommand-export-google-sheets)     | Export a Google Sheets spreadsheet.                                                                                             |
 
 <a id="subcommand-export-mermaid"></a>
 
@@ -4066,7 +4225,7 @@ Options:
 
 #### `calkit export pptx`
 
-Export slides from a PowerPoint file to PDF or PNG.
+Export slides from a PowerPoint file to PDF or PNG, with the figures, values, and tables its shapes are linked to put in first.
 
 Usage:
 
@@ -4086,8 +4245,9 @@ Options:
 | --------------------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `--output`, `-o`      | list[str] | yes      |         | File to export to, after the slides it shows, e.g., '3=figures/setup.png' or '2,4-6=talk.pdf'; a PDF without them shows every slide. |
 | `--dpi`               | int       | no       |         | Resolution of a PNG (default 300).                                                                                                   |
-| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several).                                                             |
+| `--trim`, `--no-trim` | boolean   | no       |         | Crop to what's drawn on each slide (default unless a PDF shows several or the whole deck).                                           |
 | `--env`, `-e`         | str       | no       |         | Environment whose app exports them (default the system).                                                                             |
+| `--project-dir`       | str       | no       | .       | Project the figures, values, and tables shown come from.                                                                             |
 
 <a id="subcommand-export-google-slides"></a>
 
@@ -4219,7 +4379,7 @@ Update objects.
 | [`slurm-env`](#subcommand-update-slurm-env)           | Update a SLURM environment.                                                          |
 | [`env`](#subcommand-update-env)                       | Update an environment.                                                               |
 | [`environment`](#subcommand-update-environment)       | Update an environment.                                                               |
-| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml.                                              |
+| [`stage`](#subcommand-update-stage)                   | Update a pipeline stage in calkit.yaml, or mark it up to date.                       |
 | [`figure`](#subcommand-update-figure)                 | Update a figure entry in calkit.yaml.                                                |
 | [`question`](#subcommand-update-question)             | Update a question in calkit.yaml, or verify or validate it.                          |
 | [`path-storage`](#subcommand-update-path-storage)     | Move paths between Git and DVC storage without rerunning anything.                   |
@@ -4604,32 +4764,35 @@ Options:
 
 #### `calkit update stage`
 
-Update a pipeline stage in calkit.yaml.
+Update a pipeline stage in calkit.yaml, or mark it up to date.
+
+Marking a stage up to date is recorded with your Git name and email, the time, and what was out of date, in .calkit/stage-runs.json, until the stage is next run. Use it for outputs made before the stage was added to the pipeline, or for a change that can't affect them.
 
 Usage:
 
 ```text
-calkit update stage [OPTIONS] NAME
+calkit update stage [OPTIONS] NAMES...
 ```
 
 Arguments:
 
-| Argument | Type | Required | Default | Description |
-| -------- | ---- | -------- | ------- | ----------- |
-| `name`   | str  | yes      |         | Stage name. |
+| Argument | Type      | Required | Default | Description                                                                                       |
+| -------- | --------- | -------- | ------- | ------------------------------------------------------------------------------------------------- |
+| `names`  | list[str] | yes      |         | Stage name. With --mark-repro, can be several, or items of an iterated stage, e.g., 'stage@item'. |
 
 Options:
 
-| Option                | Type      | Required | Default | Description                                         |
-| --------------------- | --------- | -------- | ------- | --------------------------------------------------- |
-| `--environment`, `-e` | str       | no       |         | Set environment.                                    |
-| `--add-input`         | list[str] | no       |         | Add an input path.                                  |
-| `--rm-input`          | list[str] | no       |         | Remove an input path.                               |
-| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                            |
-| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc). |
-| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                   |
-| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                      |
-| `--rm-output`         | list[str] | no       |         | Remove an output path.                              |
+| Option                | Type      | Required | Default | Description                                                                                                                                                 |
+| --------------------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--environment`, `-e` | str       | no       |         | Set environment.                                                                                                                                            |
+| `--add-input`         | list[str] | no       |         | Add an input path.                                                                                                                                          |
+| `--rm-input`          | list[str] | no       |         | Remove an input path.                                                                                                                                       |
+| `--set-inputs`        | list[str] | no       |         | Replace the inputs list.                                                                                                                                    |
+| `--set-outputs`       | list[str] | no       |         | Replace DVC outputs list (paths only, storage=dvc).                                                                                                         |
+| `--set-outputs-git`   | list[str] | no       |         | Replace Git-tracked outputs list.                                                                                                                           |
+| `--add-output`        | list[str] | no       |         | Add a DVC-tracked output path.                                                                                                                              |
+| `--rm-output`         | list[str] | no       |         | Remove an output path.                                                                                                                                      |
+| `--mark-repro`        | str       | no       |         | Vouch that running the stage now would reproduce the outputs that are here, so it's up to date without a run, and say why, e.g., 'Only renamed a variable.' |
 
 <a id="subcommand-update-figure"></a>
 
@@ -4842,6 +5005,7 @@ Check things.
 | [`questions`](#subcommand-check-questions)                  | Check that answered questions are backed by current evidence.                                                |
 | [`references\|refs`](#subcommand-check-references-refs)     | Check that the references a document cites are real.                                                         |
 | [`kit`](#subcommand-check-kit)                              | Unpack the kit embedded in a file, rerun its pipeline, and check the file comes out the same.                |
+| [`document\|doc`](#subcommand-check-document-doc)           | Check documents (every check if none given).                                                                 |
 
 <a id="subcommand-check-repro"></a>
 
@@ -5133,7 +5297,7 @@ Options:
 
 Check each stage in dvc.lock matches the recorded run that made it.
 
-A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline.
+A stage's entry in .calkit/stage-runs.json records a checksum of its dvc.lock entry after it ran, so one that disagrees got its dvc.lock entry some other way, e.g., 'dvc commit' after an output was edited, an edit or merge of dvc.lock, or running it outside Calkit. This catches mistakes and shortcuts, not forgery, since a matching entry can be written by anyone. Like DVC, it ignores the entries of stages no longer in the pipeline. Stages marked up to date with 'calkit update stage --mark-repro' are listed, with who vouched for them and why.
 
 Usage:
 
@@ -5314,6 +5478,58 @@ Options:
 | ------------- | ------- | -------- | ------- | -------------------------------------- |
 | `--yes`, `-y` | boolean | no       | False   | Run without asking first what it runs. |
 
+<a id="subcommand-check-document-doc"></a>
+
+#### `calkit check document|doc`
+
+Check documents (every check if none given).
+
+Usage:
+
+```text
+calkit check document|doc COMMAND [ARGS]...
+```
+
+| Command                                           | Description                                                |
+| ------------------------------------------------- | ---------------------------------------------------------- |
+| [`values`](#subcommand-check-document-doc-values) | Check that every value in a document has a defined origin. |
+
+<a id="subcommand-check-document-doc-values"></a>
+
+##### `calkit check document|doc values`
+
+Check that every value in a document has a defined origin.
+
+A value has one if the document reads it, with \ckvalue from a file, e.g., a pipeline output or a config file with a setting, or with \ckrefval from a reference. This finds the numbers typed into a LaTeX document, and the files it inputs, instead, and fails if there are any that aren't marked with a '% calkit: ignore' comment on their line.
+
+Each is matched to the values in the JSON, YAML, and TOML files the pipeline writes, including those notebook stages save from their cells, to say what it could be read from. One a pipeline value only nearly rounds to, e.g., 235 where the pipeline says 235.85, is a likely mismatch. One that only a notebook's printed output has is shown with its cell, whose variable can be saved.
+
+Comments, the preamble but for an abstract, citations, cross-references, options, years, days of a month, names, e.g., GPT-4, and numbers naming, e.g., a figure or section, are skipped.
+
+'calkit fix document values' is the same as using --fix.
+
+Usage:
+
+```text
+calkit check document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                               |
+| -------- | ---- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to check: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                                                                                                                                   |
+| ------------------------- | ------- | -------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.                                                                                                                    |
+| `--json`                  | boolean | no       | False   | Output the report as JSON.                                                                                                                    |
+| `--fix`                   | boolean | no       | False   | In a terminal, go through each typed value, choosing a \ckvalue to replace it with or marking it to ignore. Otherwise, replace clear matches. |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.                                                                                                                    |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode.                                                                                                             |
+
 <a id="command-group-fix"></a>
 
 ### `calkit fix`
@@ -5325,6 +5541,7 @@ Fix things.
 | [`merge-conflicts`](#subcommand-fix-merge-conflicts) | Resolve merge conflicts in dvc.lock and stage run records.         |
 | [`storage`](#subcommand-fix-storage)                 | Move paths to where they're declared to be stored (Git or DVC).    |
 | [`line-endings`](#subcommand-fix-line-endings)       | Check text files out with the same line endings on every platform. |
+| [`document\|doc`](#subcommand-fix-document-doc)      | Fix documents.                                                     |
 
 <a id="subcommand-fix-merge-conflicts"></a>
 
@@ -5378,6 +5595,50 @@ Usage:
 ```text
 calkit fix line-endings
 ```
+
+<a id="subcommand-fix-document-doc"></a>
+
+#### `calkit fix document|doc`
+
+Fix documents.
+
+Usage:
+
+```text
+calkit fix document|doc COMMAND [ARGS]...
+```
+
+| Command                                         | Description                                         |
+| ----------------------------------------------- | --------------------------------------------------- |
+| [`values`](#subcommand-fix-document-doc-values) | Give values typed into a document a defined origin. |
+
+<a id="subcommand-fix-document-doc-values"></a>
+
+##### `calkit fix document|doc values`
+
+Give values typed into a document a defined origin.
+
+Same as 'calkit check document values --fix'.
+
+Usage:
+
+```text
+calkit fix document|doc values [OPTIONS] [PATH]
+```
+
+Arguments:
+
+| Argument | Type | Required | Default | Description                                                                                                                                                             |
+| -------- | ---- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `path`   | str  | no       |         | Document to fix: its LaTeX source, or a PDF a pipeline stage builds from one. Defaults to every LaTeX document that's a publication or built by a stage in calkit.yaml. |
+
+Options:
+
+| Option                    | Type    | Required | Default | Description                       |
+| ------------------------- | ------- | -------- | ------- | --------------------------------- |
+| `--wdir`                  | str     | no       | .       | Project working directory.        |
+| `--ignore-small-integers` | boolean | no       | False   | Skip integers from 1 to 9.        |
+| `--ignore-math-integers`  | boolean | no       | False   | Skip integers in LaTeX math mode. |
 
 <a id="command-group-latex-tex"></a>
 

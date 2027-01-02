@@ -106,6 +106,7 @@ CONCURRENT_REQUEST_TYPES = (
     "publication.source",
     "project.originSuggestions",
     "project.printedNumbers",
+    "project.notebookCode",
     "project.fileChunk",
     "draft.run",
     "draft.cancel",
@@ -121,6 +122,20 @@ CONCURRENT_REQUEST_TYPES = (
     "shell.close",
     "shells.list",
 )
+# What's done from the browser without running a command, noted for those who
+# share usage, leaving out what its pages ask for on their own
+COUNTED_REQUESTS = {
+    "draft.open",
+    "draft.run",
+    "project.addCellOutput",
+    "project.addExportStage",
+    "project.moveExternalData",
+    "project.newScript",
+    "project.notebookCode",
+    "project.openInApp",
+    "project.recordOrigin",
+    "shell.open",
+}
 # How many of a project's finished jobs are kept
 MAX_JOBS_KEPT = 20
 # How much of a PDF goes in each message, which base64 makes a third
@@ -138,6 +153,15 @@ DRAFT_LANGUAGES = {
     ".jl": "julia",
     ".m": "octave",
     ".sh": "shell",
+}
+# The language a notebook's code is highlighted as, by what its stage or
+# kernel calls it
+NOTEBOOK_LANGUAGES = {
+    "python": "python",
+    "julia": "julia",
+    "r": "r",
+    "matlab": "octave",
+    "octave": "octave",
 }
 # How long a draft's run may take, and how much of what it prints is kept
 DRAFT_RUN_TIMEOUT_SECONDS = 600
@@ -363,6 +387,8 @@ def get_reply(msg: dict) -> dict:
       them.
     - ``project.originSuggestions``: what likely makes a file with no
       origin, e.g., a notebook that writes it, for someone to confirm.
+    - ``project.notebookCode``: the cells of the notebook a stage runs, and
+      which one saves a value or figure, to read the code behind it.
     - ``folder.choose``: a folder chosen in this machine's own dialog,
       e.g., one with an analysis to clone a project into, and whether it
       has anything in it.
@@ -621,6 +647,18 @@ def get_result(msg: dict) -> Any:
         if not paths:
             raise ValueError(f"{owner}/{name} isn't on this machine")
         result = get_printed_numbers(paths[0])
+    elif kind == "project.notebookCode":
+        owner, name = split_project(msg.get("project"))
+        paths = get_checkout_paths(owner, name)
+        if not paths:
+            raise ValueError(f"{owner}/{name} isn't on this machine")
+        result = get_notebook_code(
+            paths[0],
+            msg.get("stage"),
+            msg.get("key"),
+            msg.get("path"),
+            msg.get("cell_id"),
+        )
     elif kind == "project.connections":
         from calkit.connections import get_project_graph
 
@@ -3003,6 +3041,122 @@ def get_printed_numbers(wdir: str) -> list[dict]:
     return found
 
 
+def get_notebook_code(
+    wdir: str,
+    stage: Any,
+    key: Any = None,
+    path: Any = None,
+    cell_id: Any = None,
+) -> dict:
+    """The cells of the notebook a stage runs, in order, each with its
+    ``kind``, ``source``, and what the stage ``saves`` after it, i.e., its
+    values by variable and its figures and tables by path, to read the code
+    behind one of them without running anything.
+
+    ``cell_index`` is the cell saving the value named by ``key``, as a
+    document cites it, or, without a key, the figure or table at ``path``,
+    or None if no cell is declared to, e.g., for a file the notebook's own
+    code writes, or the cell with ``cell_id``, if given, e.g., one that
+    only prints a number so far. ``language`` is what to highlight it as,
+    if that's known.
+    """
+    import posixpath
+
+    import calkit.notebooks
+
+    if not isinstance(stage, str) or not stage:
+        raise ValueError("A stage must be a string")
+    ck_info = calkit.load_calkit_info(wdir=wdir, read_only=True)
+    ck_stage = ((ck_info.get("pipeline") or {}).get("stages") or {}).get(stage)
+    if (
+        not isinstance(ck_stage, dict)
+        or ck_stage.get("kind") != "jupyter-notebook"
+        or not isinstance(ck_stage.get("notebook_path"), str)
+    ):
+        raise ValueError(f"Stage '{stage}' doesn't run a notebook")
+    notebook = calkit.notebooks.get_stage_notebook_path(ck_stage)
+    full_path = get_full_path(wdir, notebook)
+    if not os.path.isfile(full_path):
+        raise ValueError(f"{notebook} isn't on this machine")
+    # Its saved outputs can make it far bigger than its code
+    if os.path.getsize(full_path) > MAX_VALUE_FILE_BYTES * 5:
+        raise ValueError(f"{notebook} is too big to show here")
+    try:
+        with open(full_path, encoding="utf-8") as f:
+            nb = json.load(f)
+    except ValueError:
+        nb = None
+    if not isinstance(nb, dict) or not isinstance(nb.get("cells"), list):
+        raise ValueError(f"{notebook} can't be read as a notebook")
+    # What's saved after each cell, by its ID, and which one is asked about;
+    # a value's key names its variable first, e.g., 'fit.slope' is in 'fit',
+    # and only counts in the file the stage saves its cells' values to
+    path = posixpath.normpath(path) if isinstance(path, str) else None
+    variable = None
+    if isinstance(key, str) and path in (
+        None,
+        notebook,
+        calkit.notebooks.get_stage_values_path(ck_stage, ck_info),
+    ):
+        variable = key.split(".")[0]
+    saves: dict[str, list[str]] = {}
+    wanted_id = None
+    for output in ck_stage.get("cell_outputs") or []:
+        if not isinstance(output, dict) or not output.get("cell_id"):
+            continue
+        if output.get("kind") == "value":
+            name = str(output.get("variable_name"))
+            wanted = variable is not None and name == variable
+        else:
+            name = posixpath.normpath(
+                posixpath.join(
+                    ck_stage.get("wdir") or "",
+                    calkit.notebooks.get_normalized_output_path(
+                        str(output.get("output_path"))
+                    ),
+                )
+            )
+            wanted = key is None and name == path
+        saves.setdefault(str(output["cell_id"]), []).append(name)
+        if wanted:
+            wanted_id = str(output["cell_id"])
+    if isinstance(cell_id, str) and cell_id:
+        wanted_id = cell_id
+    cells = []
+    cell_index = None
+    n_bytes = 0
+    for i, cell in enumerate(nb["cells"]):
+        cell = cell if isinstance(cell, dict) else {}
+        source = cell.get("source", "")
+        source = "".join(source) if isinstance(source, list) else str(source)
+        n_bytes += len(source.encode())
+        cell_id = str(cell.get("id") or "")
+        if wanted_id is not None and cell_id == wanted_id:
+            cell_index = i
+        cells.append(
+            {
+                "kind": cell.get("cell_type"),
+                "source": source,
+                "saves": saves.get(cell_id, []),
+            }
+        )
+    # With room for how JSON writes it, since a reply has a size limit
+    if n_bytes > SOURCE_MAX_BYTES // 2:
+        raise ValueError(f"{notebook} has too much code to show here")
+    language = ck_stage.get("language")
+    metadata = nb.get("metadata")
+    for field, name in [("language_info", "name"), ("kernelspec", "language")]:
+        described = metadata.get(field) if isinstance(metadata, dict) else None
+        if not language and isinstance(described, dict):
+            language = described.get(name)
+    return {
+        "notebook_path": notebook,
+        "language": NOTEBOOK_LANGUAGES.get(str(language or "python").lower()),
+        "cells": cells,
+        "cell_index": cell_index,
+    }
+
+
 def get_content_paths(wdir: str) -> list[str]:
     """Every file in a checkout someone might pick, as the hub lists a
     project's: what Git tracks, and what the pipeline makes with DVC, by its
@@ -3414,7 +3568,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     named; otherwise it's a manual step. Without ``save`` set false, it's
     added; with it, only shown. A file the stage needs that isn't in Git
     yet, e.g., a Photoshop file, is committed with it, or stored with DVC
-    if it's too big for Git.
+    if it's too big for Git or a kind DVC stores, e.g., a slide deck.
     """
     import subprocess
 
@@ -3422,6 +3576,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
     import calkit.git
     import calkit.pipeline
     import calkit.provenance
+    from calkit.core import DVC_EXTENSIONS
 
     source = get_project_path(wdir, msg.get("source"), "source")
     output = get_project_path(wdir, msg.get("output"), "output")
@@ -3478,6 +3633,9 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         stage["environment"] = env_name
         if env is not None:
             ck_info.setdefault("environments", {})[env_name] = env
+        exporter = calkit.export.get_slide_exporter(env_name, ck_info=ck_info)[
+            0
+        ]
     created = [path for path, by_me in files if by_me]
     if created:
         # Whoever commits here, as Git knows them
@@ -3504,24 +3662,26 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         if not repo.git.ls_files("--", path).strip()
         and not is_dvc_tracked(wdir, path)
     ]
-    too_big = [
+    # Stored as 'calkit add' would, e.g., an Office file with DVC
+    to_dvc = [
         path
         for path in untracked
         if os.path.getsize(os.path.join(wdir, path)) > FILE_GIT_MAX_BYTES
+        or os.path.splitext(path)[1].lower() in DVC_EXTENSIONS
     ]
     # Elsewhere, e.g., in CI, the stage couldn't read a file Git leaves out
     for path in untracked:
-        if path not in too_big and repo.ignored(path):
+        if path not in to_dvc and repo.ignored(path):
             raise ValueError(
                 f"'{path}' is ignored by Git, so the stage couldn't run "
                 "anywhere else; stop ignoring it first"
             )
 
     def write() -> list[str]:
-        # Too big for Git, so stored with DVC, as the hub stores an upload;
+        # Stored with DVC, as the hub stores an upload;
         # in its own process, since DVC prints, and this one's output is
         # the extension's
-        for path in too_big:
+        for path in to_dvc:
             res = subprocess.run(
                 calkit.get_calkit_cmd() + ["dvc", "add", path],
                 cwd=wdir,
@@ -3533,7 +3693,7 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
                     f"DVC couldn't store {path}: "
                     + (res.stderr or res.stdout).strip()
                 )
-        return [path + ".dvc" for path in too_big]
+        return [path + ".dvc" for path in to_dvc]
 
     commit_change(
         wdir,
@@ -3541,9 +3701,14 @@ def add_export_stage(wdir: str, msg: dict) -> dict:
         write,
         f"Export {output} from {source}"
         + (f" with {exporter.app}" if exporter else " manually"),
-        also_commit=[p for p in untracked if p not in too_big],
+        also_commit=[p for p in untracked if p not in to_dvc],
     )
-    return out | {"name": stage_name, "stage": stage, "saved": True}
+    return out | {
+        "name": stage_name,
+        "stage": stage,
+        "exported_by": exporter.app if exporter else None,
+        "saved": True,
+    }
 
 
 def get_pipeline(wdir: str) -> dict:
@@ -3871,11 +4036,20 @@ def serve(stdin: BinaryIO, stdout: BinaryIO) -> None:
         import calkit.pipeline  # noqa: F401
 
     def answer(msg: dict) -> None:
-        if msg.get("type") in CONCURRENT_REQUEST_TYPES:
+        kind = msg.get("type")
+        started = time.monotonic()
+        if kind in CONCURRENT_REQUEST_TYPES:
             reply = get_reply(msg)
         else:
             with turn_lock:
                 reply = get_reply(msg)
+        if kind in COUNTED_REQUESTS:
+            calkit.usage.record(
+                f"browser-link {kind}",
+                outcome="ok" if reply.get("ok") else "error",
+                seconds=time.monotonic() - started,
+                source="browser",
+            )
         with write_lock:
             try:
                 write_message(stdout, reply)
@@ -4347,6 +4521,9 @@ def main() -> None:
     browser, which names the extension connecting.
     """
     if sys.argv[1:2] == ["job"]:
+        # Not set while answering the browser, since an editor opened then
+        # would pass it on to its terminals
+        os.environ[calkit.usage.CLIENT_ENV_VAR] = "browser"
         run_job(sys.argv[2])
         return
     if sys.argv[1:2] == ["shell"]:

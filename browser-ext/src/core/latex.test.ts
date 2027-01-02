@@ -21,6 +21,8 @@ import {
   typedNumberCitation,
   typedNumberMatches,
   getTypedNumberProblem,
+  getClosePrintedMatches,
+  getWasComment,
   typedTableMatches,
   getTypedTableProblem,
   typedNumbersIn,
@@ -28,6 +30,8 @@ import {
   isIgnored,
 } from "./latex";
 import type { StageStatus } from "./types";
+// Cases the Python check's finder of typed numbers is tested against too
+import typedNumberCases from "../../../test/typed-numbers.json";
 
 describe("latexDiffPath", () => {
   test("mirrors the document's own path under the comparison", () => {
@@ -601,6 +605,20 @@ describe("typedNumbersInDocument", () => {
     ).toHaveLength(1);
   });
 
+  test("finds what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.numbers) {
+      const { numbers, tables } = typedNumbersInDocument(item.tex.split("\n"));
+      // A whole number only counts where a notebook sets a variable to it
+      const found = [
+        ...numbers.map(({ match }) => match.number),
+        ...tables.flatMap((table) => table.numbers),
+      ]
+        .filter((number) => !number.whole)
+        .map((number) => number.text);
+      expect(found, item.tex).toEqual(item.both ?? item.extension);
+    }
+  });
+
   test("keeps a table's numbers together", () => {
     const { numbers, tables } = typedNumbersInDocument([
       "\\begin{table}[h]",
@@ -753,6 +771,17 @@ describe("typedNumberMatches", () => {
   });
   const number = (line: string) => typedNumbersIn(line)[0].number;
 
+  test("matches what the Python check does, but for known differences", () => {
+    for (const item of typedNumberCases.matches) {
+      const { exact } = typedNumberMatches(number(`It was ${item.typed}.`), [
+        { path: "results.json", key: "value", value: item.value },
+      ]);
+      expect(exact.length > 0, `${item.typed} to ${item.value}`).toBe(
+        item.both ?? item.extension,
+      );
+    }
+  });
+
   test("reads every number in a results file by its dotted key", () => {
     expect(values.map((v) => v.key)).toEqual([
       "mean_deficit",
@@ -812,6 +841,81 @@ describe("typedNumberMatches", () => {
     expect(roundedLike(number("was 0.48"), 0.5030064751108918)).toBe("0.50");
     expect(roundedLike(number("of 1,234.5"), 12345.67)).toBe("12,345.7");
     expect(roundedLike(number("of 4.7e-1"), 0.4687)).toBe("4.7e-1");
+  });
+});
+
+describe("getWasComment", () => {
+  test("keeps what a number read before linking changed it", () => {
+    const number = (line: string) => typedNumbersIn(line, true)[0].number;
+    const value = (n: number, key = "E_a") => ({
+      path: "fit.ipynb",
+      key,
+      value: n,
+    });
+    // Only where the value reads differently, rounded as it was typed
+    for (const [typed, n, comment] of [
+      ["50~kJ/mol", 52.4, "% calkit: was 50 (E_a)"],
+      ["50.0", 52.4, "% calkit: was 50.0 (E_a)"],
+      ["1,250", 1246, "% calkit: was 1,250 (E_a)"],
+      ["1.2e-2", 0.0131, "% calkit: was 1.2e-2 (E_a)"],
+      ["-0.31", 0.3142, "% calkit: was -0.31 (E_a)"],
+      ["52~kJ/mol", 52.4, null],
+      ["52.4", 52.4, null],
+      ["52.40", 52.4, null],
+      ["1,246", 1246.2, null],
+      ["1.2e-2", 0.01234, null],
+    ] as const) {
+      expect(getWasComment(number(`It was ${typed}.`), value(n)), typed).toBe(
+        comment,
+      );
+    }
+    // Its line's card reads it back, by the value's key, and only for a
+    // value, the first if two say so, wherever in the comment it is
+    const linked = (comment: string) =>
+      citationsIn(
+        `It is \\ckvalue[.0f]{fit.ipynb}{E_a}~kJ/mol by ` +
+          `\\ckvalue{fit.ipynb}{fit.slope} in \\ckfigure{E_a}. ${comment}`,
+      ).map((match) => match.citation.was);
+    expect(linked("% calkit: was 50 (E_a)")).toEqual([
+      "50",
+      undefined,
+      undefined,
+    ]);
+    expect(
+      linked(
+        "% see notes % calkit: was -1.5 (fit.slope) % calkit:was 50 (E_a)",
+      ),
+    ).toEqual(["50", "-1.5", undefined]);
+    expect(
+      linked("% calkit: was 50 (E_a) % calkit: was 51 (E_a), then checked"),
+    ).toEqual(["50", undefined, undefined]);
+    // Not from text that isn't a comment, another value's, or one cut off
+    for (const comment of [
+      "calkit: was 50 (E_a)",
+      "\\% calkit: was 50 (E_a)",
+      "% calkit: was 50 (E_b)",
+      "% calkit: was 50 (E_a",
+      "% calkit: was (E_a)",
+      "% calkit: ignore",
+    ]) {
+      expect(linked(comment), comment).toEqual([
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    }
+    // What's written is what's read, and leaves the citation as it was
+    const comment = getWasComment(number("It was 50.0."), value(52.4, "a.b"));
+    const [{ citation }] = citationsIn(
+      `\\ckvalue[.1f]{fit.ipynb}{a.b} ${comment}`,
+    );
+    expect(citation.was).toBe("50.0");
+    expect(citationText(citation)).toBe("\\ckvalue[.1f]{fit.ipynb}{a.b}");
+    // A comment's number isn't typed into the document, nor is its line
+    // marked as holding no results
+    const line = `It fell 0.42 s. ${comment}`;
+    expect(typedNumbersIn(line).map((m) => m.number.text)).toEqual(["0.42"]);
+    expect(isIgnored(line)).toBe(false);
   });
 });
 
@@ -914,5 +1018,90 @@ describe("printedNumberMatches", () => {
     expect(
       getTypedNumberProblem(whole("at 620~nm"), values, set)?.message,
     ).toBe("Matches wavelength_nm in fit.ipynb");
+  });
+
+  test("offers the nearest printed numbers when none match", () => {
+    const cell = (
+      id: string,
+      numbers: string[],
+      more: Partial<PrintedNumbers> = {},
+    ): PrintedNumbers => ({
+      notebook: "arrhenius.ipynb",
+      stage: "arrhenius",
+      cell: id,
+      cell_index: Number(id),
+      numbers,
+      variables: ["Ea"],
+      ...more,
+    });
+    const cells = [
+      cell("1", ["8.314", "45", "nan"]),
+      cell("2", ["52.4", "62.6", "0.9987"]),
+      cell("3", ["5.24e1", "37.5", "62.7"], { notebook: "other.ipynb" }),
+      cell("4", ["50.3"], { assigned: true }),
+    ];
+    const getClose = (
+      line: string,
+      printed = cells,
+      saved: { path: string; key: string; value: number }[] = [],
+    ) =>
+      getClosePrintedMatches(
+        typedNumbersIn(line, true)[0].number,
+        printed,
+        saved,
+      ).map((m) => `${m.cell}: ${m.printed}`);
+    // An outdated copy is offered what's within a quarter of it, nearest
+    // first, a cell's numbers each on their own, and never more than three
+    // or one a variable is only set to
+    expect(getClose("It is 50.1~kJ/mol.")).toEqual([
+      "2: 52.4",
+      "3: 5.24e1",
+      "1: 45",
+    ]);
+    expect(
+      getClosePrintedMatches(typedNumbersIn("It is 50.1")[0].number, cells)[0],
+    ).toEqual({
+      notebook: "arrhenius.ipynb",
+      stage: "arrhenius",
+      cell: "2",
+      cell_index: 2,
+      printed: "52.4",
+      variables: ["Ea"],
+    });
+    // As near as a saved result has to be: a quarter of it, or four times
+    // what it's rounded to, whichever is more
+    expect(getClose("It is 50.0", [cell("1", ["62.5", "37.5"])])).toEqual([
+      "1: 62.5",
+      "1: 37.5",
+    ]);
+    expect(getClose("It is 50.0", [cell("1", ["62.6", "37.4"])])).toEqual([]);
+    expect(getClose("It is 0.1", [cell("1", ["0.3", "0.31"])])).toEqual([
+      "1: 0.3",
+    ]);
+    expect(getClose("It is 1.2e-2", [cell("1", ["0.014", "0.02"])])).toEqual([
+      "1: 0.014",
+    ]);
+    // Not when a cell printed what rounds to it, or set it, which is what
+    // it's a copy of, and never for a whole number
+    expect(getClose("It is 52.4")).toEqual([]);
+    expect(printedNumberMatches(number("It is 52.4"), cells)).toHaveLength(2);
+    expect(getClose("It is 50.3")).toEqual([]);
+    expect(getClose("It is 50~kJ/mol.")).toEqual([]);
+    expect(getClose("It is 50.1", [])).toEqual([]);
+    // Nor a number its notebook already saves, which is offered as that
+    const saved = [
+      { path: "arrhenius.ipynb", key: "Ea", value: 52.3871 },
+      { path: "results.json", key: "other", value: 45 },
+    ];
+    expect(getClose("It is 50.1", cells, saved)).toEqual([
+      "3: 5.24e1",
+      "1: 45",
+      "2: 62.6",
+    ]);
+    // Exact matches are as they were, close ones or not
+    expect(printedNumberMatches(number("It is 50.1"), cells)).toEqual([]);
+    expect(
+      getTypedNumberProblem(number("It is 50.1"), [], cells)?.message,
+    ).toBe("Typed; not linked to what makes it");
   });
 });

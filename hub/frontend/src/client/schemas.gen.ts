@@ -889,6 +889,11 @@ export const AnalyticsStatsSchema = {
       description:
         "Human visits as above that included a project page, leaving out projects owned by excluded accounts",
     },
+    active_cli_users: {
+      $ref: "#/components/schemas/ActiveCounts",
+      description:
+        "People who ran a CLI command in the window and share usage, so last_30_days is the CLI's MAU. Sharing is off unless turned on, so this is a lower bound. Told apart by a random ID for each install, not an account, so someone using two machines counts twice and none are excluded.",
+    },
     projects_viewed: {
       $ref: "#/components/schemas/ActiveCounts",
       description:
@@ -901,6 +906,7 @@ export const AnalyticsStatsSchema = {
     "active_visitors",
     "human_visits",
     "human_project_visits",
+    "active_cli_users",
     "projects_viewed",
   ],
   title: "AnalyticsStats",
@@ -1556,6 +1562,34 @@ export const BoxAuthStartRequestSchema = {
   title: "BoxAuthStartRequest",
 } as const
 
+export const CaltechDataAuthStartSchema = {
+  properties: {
+    authorize_url: {
+      type: "string",
+      title: "Authorize Url",
+    },
+    redirect_uri: {
+      type: "string",
+      title: "Redirect Uri",
+    },
+  },
+  type: "object",
+  required: ["authorize_url", "redirect_uri"],
+  title: "CaltechDataAuthStart",
+} as const
+
+export const CaltechDataAuthStartRequestSchema = {
+  properties: {
+    state: {
+      type: "string",
+      title: "State",
+    },
+  },
+  type: "object",
+  required: ["state"],
+  title: "CaltechDataAuthStartRequest",
+} as const
+
 export const CheckInSchema = {
   properties: {
     calkit_version: {
@@ -1783,10 +1817,51 @@ export const CollaboratorSchema = {
       type: "string",
       title: "Access Level",
     },
+    calkit_access: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["none", "read", "write", "admin", "owner"],
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Calkit Access",
+    },
+    github_access: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Github Access",
+    },
+    github_listed: {
+      type: "boolean",
+      title: "Github Listed",
+      default: false,
+    },
   },
   type: "object",
   required: ["access_level"],
   title: "Collaborator",
+} as const
+
+export const CollaboratorPatchSchema = {
+  properties: {
+    access: {
+      type: "string",
+      enum: ["read", "write", "admin"],
+      title: "Access",
+    },
+  },
+  type: "object",
+  required: ["access"],
+  title: "CollaboratorPatch",
 } as const
 
 export const CommentHighlightSchema = {
@@ -2008,6 +2083,11 @@ export const ConnectedAccountsSchema = {
     box: {
       type: "boolean",
       title: "Box",
+      default: false,
+    },
+    caltechdata: {
+      type: "boolean",
+      title: "Caltechdata",
       default: false,
     },
     account_names: {
@@ -5169,12 +5249,23 @@ export const GoogleComponentSchema = {
   properties: {
     kind: {
       type: "string",
-      enum: ["figure", "value", "table"],
+      enum: ["figure", "table", "value", "values", "result"],
       title: "Kind",
     },
     path: {
       type: "string",
       title: "Path",
+    },
+    name: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Name",
     },
     key: {
       anyOf: [
@@ -5197,6 +5288,17 @@ export const GoogleComponentSchema = {
         },
       ],
       title: "Format",
+    },
+    project: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Project",
     },
     slide_id: {
       type: "string",
@@ -5243,7 +5345,7 @@ export const GoogleComponentSchema = {
   required: ["kind", "path", "slide_id", "element_id", "tag"],
   title: "GoogleComponent",
   description:
-    "A project figure, value, or table a presentation shows, found by\nits alt text title.",
+    "A project component a presentation shows, found by its alt text\ntitle, with its name and project as the link gives them, since the hub\ndoesn't look them up.",
 } as const
 
 export const GoogleComponentsPutSchema = {
@@ -5375,6 +5477,65 @@ export const GoogleDocumentSchema = {
   description: "A Google Docs document's content, as the Docs API gives it.",
 } as const
 
+export const GoogleDocumentCommentSchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+    id: {
+      type: "string",
+      title: "Id",
+    },
+    resolved: {
+      type: "boolean",
+      title: "Resolved",
+    },
+    assignee: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Assignee",
+    },
+    quoted: {
+      anyOf: [
+        {
+          type: "string",
+        },
+        {
+          type: "null",
+        },
+      ],
+      title: "Quoted",
+    },
+    replies: {
+      items: {
+        $ref: "#/components/schemas/GoogleDocumentReply",
+      },
+      type: "array",
+      title: "Replies",
+      default: [],
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text", "id", "resolved"],
+  title: "GoogleDocumentComment",
+  description: "A comment thread on a Google Docs document.",
+} as const
+
 export const GoogleDocumentEditsPostSchema = {
   properties: {
     requests: {
@@ -5401,6 +5562,26 @@ export const GoogleDocumentEditsPostSchema = {
   type: "object",
   required: ["requests", "revision_id"],
   title: "GoogleDocumentEditsPost",
+} as const
+
+export const GoogleDocumentReplySchema = {
+  properties: {
+    author: {
+      type: "string",
+      title: "Author",
+    },
+    created: {
+      type: "string",
+      title: "Created",
+    },
+    text: {
+      type: "string",
+      title: "Text",
+    },
+  },
+  type: "object",
+  required: ["author", "created", "text"],
+  title: "GoogleDocumentReply",
 } as const
 
 export const GoogleFigurePutSchema = {
@@ -6057,6 +6238,22 @@ export const InfoResultSchema = {
   title: "InfoResult",
 } as const
 
+export const InvenioTokenResponseSchema = {
+  properties: {
+    access_token: {
+      type: "string",
+      title: "Access Token",
+    },
+    base_url: {
+      type: "string",
+      title: "Base Url",
+    },
+  },
+  type: "object",
+  required: ["access_token", "base_url"],
+  title: "InvenioTokenResponse",
+} as const
+
 export const IssueSchema = {
   properties: {
     id: {
@@ -6438,6 +6635,11 @@ export const LatexCommentThreadSchema = {
         },
       ],
       title: "Highlight",
+    },
+    detached: {
+      type: "boolean",
+      title: "Detached",
+      default: false,
     },
     position: {
       anyOf: [
@@ -9834,6 +10036,19 @@ export const ProjectOptionalExtendedSchema = {
         },
       ],
       title: "Repo Project",
+    },
+    current_user_is_member: {
+      type: "boolean",
+      title: "Current User Is Member",
+      default: false,
+    },
+    former_paths: {
+      items: {
+        type: "string",
+      },
+      type: "array",
+      title: "Former Paths",
+      default: [],
     },
   },
   type: "object",
@@ -13699,6 +13914,14 @@ export const ReproCheckSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    typed_document_values: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Typed Document Values",
     },
     n_refvals: {
       type: "integer",
@@ -19715,6 +19938,14 @@ export const ReproCheckWritableSchema = {
       },
       type: "array",
       title: "Unattributed Numbers",
+    },
+    typed_document_values: {
+      items: {
+        additionalProperties: true,
+        type: "object",
+      },
+      type: "array",
+      title: "Typed Document Values",
     },
     n_refvals: {
       type: "integer",

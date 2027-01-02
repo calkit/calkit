@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
 import requests
-from mixpanel import Mixpanel
+from mixpanel import BufferedConsumer, Mixpanel
 
 from app import cache
 from app.config import settings
@@ -28,6 +28,10 @@ class Usage(NamedTuple):
     # Anonymous visitors' human page views, as (UTC day, visitor ID, owner
     # name, project name, latest time), one per page owner and project
     visits: list[tuple[str, str, str, str, float]]
+    # CLI users who share usage, by their install's ID, since it isn't
+    # linked to an account: when the CLI was last used there, as a Unix
+    # time, going by the day used rather than when sent
+    cli_users: dict[str, float] = {}
 
 
 def get_usage(days: int = 30) -> Usage | None:
@@ -41,8 +45,10 @@ def get_usage(days: int = 30) -> Usage | None:
     event export, since the Query API can't count unique people across all
     events without a saved report. Anonymous page views are kept apart as
     visits, since their IDs change daily, and only those the hub judged
-    human count. Events from automated browsers are left out. None when
-    reading isn't configured or fails.
+    human count. Events from automated browsers are left out. What
+    Calkit's clients share, e.g., the CLI, isn't use of the hub, so the
+    CLI's is kept apart by install. None when reading isn't configured or
+    fails.
     """
     username = settings.MIXPANEL_SERVICE_ACCOUNT_USERNAME
     secret = settings.MIXPANEL_SERVICE_ACCOUNT_SECRET
@@ -57,6 +63,8 @@ def get_usage(days: int = 30) -> Usage | None:
                 k: (v[0], v[1], v[2]) for k, v in cached["people"].items()
             },
             visits=[(v[0], v[1], v[2], v[3], v[4]) for v in cached["visits"]],
+            # Not in one cached before these were counted
+            cli_users=cached.get("cli_users") or {},
         )
     since = time.time() - days * 86400
     # Export dates are UTC for projects created since 2023
@@ -67,6 +75,7 @@ def get_usage(days: int = 30) -> Usage | None:
     days_seen: dict[tuple[str, str], tuple[int, bool, float]] = {}
     device_accounts: dict[str, str] = {}
     visits: dict[tuple[str, str, str, str], float] = {}
+    cli_users: dict[str, float] = {}
     try:
         resp = requests.get(
             f"https://{settings.MIXPANEL_EXPORT_HOST}/api/2.0/export",
@@ -103,7 +112,24 @@ def get_usage(days: int = 30) -> Usage | None:
                     )
                     visits[visit] = max(t, visits.get(visit, 0.0))
                 continue
-            if props.get("bot") or props.get("webdriver"):
+            # Installs of Calkit's clients aren't people using the hub,
+            # and the CLI's are counted apart, by the day it was used,
+            # since what it shares can be sent days later
+            client = props.get("client")
+            if client == "cli":
+                used = t
+                try:
+                    used_day = datetime.fromisoformat(str(props.get("day")))
+                    used = min(
+                        t, used_day.replace(tzinfo=UTC).timestamp() + 86399
+                    )
+                except ValueError:
+                    pass
+                install_id = str(props.get("distinct_id") or "")
+                cli_users[install_id] = max(
+                    used, cli_users.get(install_id, 0.0)
+                )
+            if props.get("bot") or props.get("webdriver") or client:
                 continue
             user_id = props.get("$user_id")
             distinct_id = str(props.get("distinct_id") or "")
@@ -153,6 +179,7 @@ def get_usage(days: int = 30) -> Usage | None:
             for person, t in last_seen.items()
         },
         visits=[(*visit, t) for visit, t in visits.items()],
+        cli_users=cli_users,
     )
     cache.set_json(key, usage._asdict(), ttl=3600)
     return usage
@@ -215,6 +242,36 @@ def track_anonymous_pageview(
         event_name="$mp_web_page_view",
         properties=properties,
     )
+
+
+def track_usage(
+    install_id: str, client: str, version: str, platform: str, rows: list[dict]
+) -> None:
+    """How often an install of one of Calkit's clients, e.g., the CLI, used
+    each command in a day, from someone who turned on sharing usage there,
+    whose ID is random and isn't linked to an account.
+
+    Sent together, and raises if that fails, so the caller can have them
+    sent again.
+    """
+    # Its own, since one that holds events isn't safe to share, and with a
+    # timeout, since the caller waits on this
+    consumer = BufferedConsumer(request_timeout=10, retry_limit=1)
+    usage_mp = Mixpanel(settings.MIXPANEL_TOKEN, consumer=consumer)
+    for row in rows:
+        usage_mp.track(
+            f"{client}:{install_id}",
+            event_name="Used CLI" if client == "cli" else f"Used {client}",
+            properties=row
+            | {
+                "version": version,
+                "platform": platform,
+                "client": client,
+                # Tells Mixpanel not to geolocate or store the request's IP
+                "$ip": "0",
+            },
+        )
+    consumer.flush()
 
 
 def user_created_new_token(user: User, scope: str | None, expires_days: int):
@@ -331,6 +388,10 @@ def user_connected_huggingface(user: User, first: bool) -> None:
 
 def user_connected_box(user: User, first: bool) -> None:
     track(user, "Connected Box", add_event_info=dict(first=first))
+
+
+def user_connected_caltechdata(user: User, first: bool) -> None:
+    track(user, "Connected CaltechDATA", add_event_info=dict(first=first))
 
 
 def user_created_project_storage(

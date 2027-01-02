@@ -24,7 +24,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import dotenv
 import typer
@@ -84,10 +84,14 @@ from calkit.cli.office import office_app
 from calkit.cli.open_ import open_app
 from calkit.cli.overleaf import overleaf_app
 from calkit.cli.quarto import quarto_app
+from calkit.cli.rename import rename_app
 from calkit.cli.scheduler import scheduler_app
 from calkit.cli.show import show_app
 from calkit.cli.sync import sync_app
 from calkit.cli.update import update_app
+
+if TYPE_CHECKING:
+    import git
 
 app = typer.Typer(
     cls=AliasGroup,
@@ -99,6 +103,14 @@ app = typer.Typer(
 app.add_typer(config_app, name="config", help="Configure Calkit.")
 app.add_typer(new_app, name="new|create", help="Create a new Calkit object.")
 app.add_typer(delete_app, name="delete|rm", help="Delete a Calkit object.")
+app.add_typer(
+    rename_app,
+    name="rename|mv",
+    help=(
+        "Rename or move something, updating what refers to it, e.g., "
+        "'calkit mv old.csv new.csv'."
+    ),
+)
 app.add_typer(
     notebooks_app,
     name="notebooks|nb",
@@ -2487,7 +2499,9 @@ def commit(
     if output:
         typer.echo(output)
     if push_commit:
-        push()
+        if verbose and not any_dvc:
+            typer.echo("Not pushing to DVC since no DVC files were committed")
+        push(no_dvc=not any_dvc)
     # Callers use this to know whether the data needs to be pushed as well
     return any_dvc
 
@@ -3589,22 +3603,32 @@ def _tell_hub_we_pushed(targets: list[str], git_args: list[str]) -> None:
             body["remote"] = "origin"
     except Exception:
         body.setdefault("remote", "origin")
-    try:
-        calkit.hub.post(
-            f"/projects/{project}/events/push",
-            json=body,
-            # The push has already succeeded, so this is worth doing but not
-            # worth waiting on: no backoff, and no stopping to ask someone
-            # who isn't logged in to log in.
-            max_retries=0,
-            allow_login=False,
-            timeout=5,
-        )
-    except Exception:
-        # Not connected to a hub, not logged in, offline, or a hub that
-        # doesn't know this project: none of them are the user's problem
-        # right now.
-        pass
+    # A subproject just renamed isn't on the hub by its new name until the
+    # hub reads its top-level project's repo
+    for name in dict.fromkeys([project, project.split("~")[0]]):
+        if name != project:
+            # Any data pushed is that project's own, so there's only its
+            # commit to look at
+            body["targets"] = ["git"]
+        try:
+            calkit.hub.post(
+                f"/projects/{name}/events/push",
+                json=body,
+                # The push has already succeeded, so this is worth doing but
+                # not worth waiting on: no backoff, and no stopping to ask
+                # someone who isn't logged in to log in.
+                max_retries=0,
+                allow_login=False,
+                timeout=5,
+            )
+        except Exception as e:
+            # Not connected to a hub, not logged in, offline, or a hub that
+            # doesn't know this project: none of them are the user's problem
+            # right now.
+            response = getattr(e, "response", None)
+            if getattr(response, "status_code", None) == 404:
+                continue
+        return
 
 
 @app.command(name="ignore")
@@ -4270,6 +4294,91 @@ def _print_running_pipeline_status(running_status: dict) -> None:
             typer.echo(f"        running:   {text}")
     elif not finished:
         typer.echo("        starting up...")
+
+
+def _store_git_outputs(repo: git.Repo, stage_names: set[str]) -> None:
+    """Make sure Git has the outputs these stages store in it, staging them
+    when autostaging, and warning about any files it's kept from having.
+    """
+    # Whether to stage a subproject's is this project's setting
+    autostage = calkit.dvc.autostage_enabled()
+    root = Path(repo.working_dir).resolve()
+    dvc_repo = calkit.dvc.get_dvc_repo()
+    try:
+        git_out_paths = [
+            Path(p).relative_to(root).as_posix()
+            for p, n in calkit.dvc.get_git_output_paths(
+                dvc_repo=dvc_repo
+            ).items()
+            if n in stage_names and os.path.exists(p)
+        ]
+        # An iterated stage's outputs, e.g., can be ignored as a
+        # whole, since compiling only un-ignores literal paths
+        # Chunked to stay under command line length limits
+        ignored_out_paths = [
+            p
+            for i in range(0, len(git_out_paths), 100)
+            for p in calkit.git.get_ignored_by_rule(
+                repo, *git_out_paths[i : i + 100]
+            )
+        ]
+        for path in ignored_out_paths:
+            calkit.git.ensure_path_is_not_ignored(repo, path)
+        too_large = []
+        if autostage:
+            too_large = calkit.dvc.stage_git_outputs(repo, git_out_paths)
+        unstored = calkit.dvc.get_unstored_output_files(
+            dvc_repo=dvc_repo, stages=stage_names
+        )
+        # Left out of the outputs, e.g., by their 'ignore', but
+        # still in Git, which doesn't match what DVC hashed
+        excluded = calkit.dvc.get_unstored_output_files(
+            dvc_repo=dvc_repo, stages=stage_names, tracked=True
+        )
+    finally:
+        dvc_repo.close()
+    files = [f for u in unstored for f in u["files"]]
+    rules = list(dict.fromkeys(r for u in unstored for r in u["rules"]))
+    if files and autostage:
+        too_large += calkit.dvc.force_add_ignored_files(repo, files)
+        files = [f for f in files if f not in too_large]
+    n_files_txt = f"{len(files)} file{'s' if len(files) > 1 else ''}"
+    files_txt = calkit.dvc.get_unstored_files_text(files, rules)
+    if files and autostage:
+        warn(
+            f"Force-added {n_files_txt} Git ignores in outputs "
+            "stored in Git, which would otherwise be in neither "
+            f"Git nor DVC: {files_txt}; to leave them out of the "
+            "output instead, add them to its 'ignore' list"
+        )
+    elif files:
+        warn(
+            f"{n_files_txt} Git ignores in outputs stored in Git "
+            f"will be in neither Git nor DVC: {files_txt}; run "
+            "'calkit fix storage' to add them, or add them to the "
+            "output's 'ignore' list"
+        )
+    if too_large:
+        warn(calkit.dvc.get_too_large_text(too_large))
+    excluded_files = [f for u in excluded for f in u["files"]]
+    if excluded_files:
+        n_files_txt = (
+            f"{len(excluded_files)} file"
+            f"{'s' if len(excluded_files) > 1 else ''}"
+        )
+        files_txt = calkit.dvc.get_unstored_files_text(excluded_files, [])
+        if autostage:
+            calkit.dvc.untrack_files(repo, excluded_files)
+            warn(
+                f"Removed {n_files_txt} from Git that outputs stored "
+                f"in it leave out: {files_txt}"
+            )
+        else:
+            warn(
+                f"Git still tracks {n_files_txt} that outputs stored "
+                f"in it leave out: {files_txt}; run 'calkit fix "
+                "storage' to remove them from Git"
+            )
 
 
 def _concurrent_scheduler_prepass(
@@ -5120,6 +5229,7 @@ def run(
     ):
         merge_remote_changes(commit_first=True)
     ck_info = calkit.load_calkit_info()
+    calkit.usage.note_stage_kinds(ck_info)
     # Set env vars
     calkit.set_env_vars(ck_info=ck_info)
     # Stages that can't run here are skipped, keeping their outputs, and
@@ -6591,91 +6701,7 @@ def run(
     ran_names = {n.replace("\\", "/") for n in ran if n is not None}
     if ran_names and not dry:
         try:
-            # Whether to stage a subproject's is this project's setting
-            autostage = calkit.dvc.autostage_enabled()
-            root = Path(repo.working_dir).resolve()
-            run_dvc_repo = calkit.dvc.get_dvc_repo()
-            try:
-                git_out_paths = [
-                    Path(p).relative_to(root).as_posix()
-                    for p, n in calkit.dvc.get_git_output_paths(
-                        dvc_repo=run_dvc_repo
-                    ).items()
-                    if n in ran_names and os.path.exists(p)
-                ]
-                # An iterated stage's outputs, e.g., can be ignored as a
-                # whole, since compiling only un-ignores literal paths
-                # Chunked to stay under command line length limits
-                ignored_out_paths = [
-                    p
-                    for i in range(0, len(git_out_paths), 100)
-                    for p in calkit.git.get_ignored_by_rule(
-                        repo, *git_out_paths[i : i + 100]
-                    )
-                ]
-                for path in ignored_out_paths:
-                    calkit.git.ensure_path_is_not_ignored(repo, path)
-                too_large = []
-                if autostage:
-                    too_large = calkit.dvc.stage_git_outputs(
-                        repo, git_out_paths
-                    )
-                unstored = calkit.dvc.get_unstored_output_files(
-                    dvc_repo=run_dvc_repo, stages=ran_names
-                )
-                # Left out of the outputs, e.g., by their 'ignore', but
-                # still in Git, which doesn't match what DVC hashed
-                excluded = calkit.dvc.get_unstored_output_files(
-                    dvc_repo=run_dvc_repo, stages=ran_names, tracked=True
-                )
-            finally:
-                run_dvc_repo.close()
-            files = [f for u in unstored for f in u["files"]]
-            rules = list(
-                dict.fromkeys(r for u in unstored for r in u["rules"])
-            )
-            if files and autostage:
-                too_large += calkit.dvc.force_add_ignored_files(repo, files)
-                files = [f for f in files if f not in too_large]
-            n_files_txt = f"{len(files)} file{'s' if len(files) > 1 else ''}"
-            files_txt = calkit.dvc.get_unstored_files_text(files, rules)
-            if files and autostage:
-                warn(
-                    f"Force-added {n_files_txt} Git ignores in outputs "
-                    "stored in Git, which would otherwise be in neither "
-                    f"Git nor DVC: {files_txt}; to leave them out of the "
-                    "output instead, add them to its 'ignore' list"
-                )
-            elif files:
-                warn(
-                    f"{n_files_txt} Git ignores in outputs stored in Git "
-                    f"will be in neither Git nor DVC: {files_txt}; run "
-                    "'calkit fix storage' to add them, or add them to the "
-                    "output's 'ignore' list"
-                )
-            if too_large:
-                warn(calkit.dvc.get_too_large_text(too_large))
-            excluded_files = [f for u in excluded for f in u["files"]]
-            if excluded_files:
-                n_files_txt = (
-                    f"{len(excluded_files)} file"
-                    f"{'s' if len(excluded_files) > 1 else ''}"
-                )
-                files_txt = calkit.dvc.get_unstored_files_text(
-                    excluded_files, []
-                )
-                if autostage:
-                    calkit.dvc.untrack_files(repo, excluded_files)
-                    warn(
-                        f"Removed {n_files_txt} from Git that outputs stored "
-                        f"in it leave out: {files_txt}"
-                    )
-                else:
-                    warn(
-                        f"Git still tracks {n_files_txt} that outputs stored "
-                        f"in it leave out: {files_txt}; run 'calkit fix "
-                        "storage' to remove them from Git"
-                    )
+            _store_git_outputs(repo, ran_names)
             # What .dvcignore excludes decides the hashes dvc.lock records
             if ignore_files_before is not None:
                 for message in calkit.git.stage_gitignores(

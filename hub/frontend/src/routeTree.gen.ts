@@ -16,6 +16,7 @@ import { Route as TermsRouteImport } from './routes/terms'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as RecoverPasswordRouteImport } from './routes/recover-password'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as LoginIndexRouteImport } from './routes/login/index'
@@ -27,6 +28,7 @@ import { Route as AuthZoteroRouteImport } from './routes/auth/zotero'
 import { Route as AuthZenodoRouteImport } from './routes/auth/zenodo'
 import { Route as AuthHuggingfaceRouteImport } from './routes/auth/huggingface'
 import { Route as AuthGoogleRouteImport } from './routes/auth/google'
+import { Route as AuthCaltechdataRouteImport } from './routes/auth/caltechdata'
 import { Route as AuthBoxRouteImport } from './routes/auth/box'
 import { Route as LayoutWorkspacesRouteImport } from './routes/_layout/workspaces'
 import { Route as LayoutTodosRouteImport } from './routes/_layout/todos'
@@ -97,6 +99,11 @@ const RecoverPasswordRoute = RecoverPasswordRouteImport.update({
   path: '/recover-password',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CheckoutRoute = CheckoutRouteImport.update({
   id: '/checkout',
   path: '/checkout',
@@ -149,6 +156,11 @@ const AuthHuggingfaceRoute = AuthHuggingfaceRouteImport.update({
 const AuthGoogleRoute = AuthGoogleRouteImport.update({
   id: '/auth/google',
   path: '/auth/google',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthCaltechdataRoute = AuthCaltechdataRouteImport.update({
+  id: '/auth/caltechdata',
+  path: '/auth/caltechdata',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthBoxRoute = AuthBoxRouteImport.update({
@@ -388,6 +400,7 @@ const LayoutAccountNameProjectNameLayoutAppsAppNameRoute =
 
 export interface FileRoutesByFullPath {
   '/checkout': typeof CheckoutRoute
+  '/privacy': typeof PrivacyRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
@@ -403,6 +416,7 @@ export interface FileRoutesByFullPath {
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -445,6 +459,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/checkout': typeof CheckoutRoute
+  '/privacy': typeof PrivacyRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
@@ -460,6 +475,7 @@ export interface FileRoutesByTo {
   '/todos': typeof LayoutTodosRoute
   '/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -502,6 +518,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_layout': typeof LayoutRouteWithChildren
   '/checkout': typeof CheckoutRoute
+  '/privacy': typeof PrivacyRoute
   '/recover-password': typeof RecoverPasswordRoute
   '/reset-password': typeof ResetPasswordRoute
   '/signup': typeof SignupRoute
@@ -517,6 +534,7 @@ export interface FileRoutesById {
   '/_layout/todos': typeof LayoutTodosRoute
   '/_layout/workspaces': typeof LayoutWorkspacesRoute
   '/auth/box': typeof AuthBoxRoute
+  '/auth/caltechdata': typeof AuthCaltechdataRoute
   '/auth/google': typeof AuthGoogleRoute
   '/auth/huggingface': typeof AuthHuggingfaceRoute
   '/auth/zenodo': typeof AuthZenodoRoute
@@ -562,6 +580,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/checkout'
+    | '/privacy'
     | '/recover-password'
     | '/reset-password'
     | '/signup'
@@ -577,6 +596,7 @@ export interface FileRouteTypes {
     | '/todos'
     | '/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -619,6 +639,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/checkout'
+    | '/privacy'
     | '/recover-password'
     | '/reset-password'
     | '/signup'
@@ -634,6 +655,7 @@ export interface FileRouteTypes {
     | '/todos'
     | '/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -675,6 +697,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_layout'
     | '/checkout'
+    | '/privacy'
     | '/recover-password'
     | '/reset-password'
     | '/signup'
@@ -690,6 +713,7 @@ export interface FileRouteTypes {
     | '/_layout/todos'
     | '/_layout/workspaces'
     | '/auth/box'
+    | '/auth/caltechdata'
     | '/auth/google'
     | '/auth/huggingface'
     | '/auth/zenodo'
@@ -735,12 +759,14 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   LayoutRoute: typeof LayoutRouteWithChildren
   CheckoutRoute: typeof CheckoutRoute
+  PrivacyRoute: typeof PrivacyRoute
   RecoverPasswordRoute: typeof RecoverPasswordRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SignupRoute: typeof SignupRoute
   TermsRoute: typeof TermsRoute
   VerifyEmailRoute: typeof VerifyEmailRoute
   AuthBoxRoute: typeof AuthBoxRoute
+  AuthCaltechdataRoute: typeof AuthCaltechdataRoute
   AuthGoogleRoute: typeof AuthGoogleRoute
   AuthHuggingfaceRoute: typeof AuthHuggingfaceRoute
   AuthZenodoRoute: typeof AuthZenodoRoute
@@ -786,6 +812,13 @@ declare module '@tanstack/react-router' {
       path: '/recover-password'
       fullPath: '/recover-password'
       preLoaderRoute: typeof RecoverPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/checkout': {
@@ -863,6 +896,13 @@ declare module '@tanstack/react-router' {
       path: '/auth/google'
       fullPath: '/auth/google'
       preLoaderRoute: typeof AuthGoogleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/caltechdata': {
+      id: '/auth/caltechdata'
+      path: '/auth/caltechdata'
+      fullPath: '/auth/caltechdata'
+      preLoaderRoute: typeof AuthCaltechdataRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/box': {
@@ -1315,12 +1355,14 @@ const LayoutRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   LayoutRoute: LayoutRouteWithChildren,
   CheckoutRoute: CheckoutRoute,
+  PrivacyRoute: PrivacyRoute,
   RecoverPasswordRoute: RecoverPasswordRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SignupRoute: SignupRoute,
   TermsRoute: TermsRoute,
   VerifyEmailRoute: VerifyEmailRoute,
   AuthBoxRoute: AuthBoxRoute,
+  AuthCaltechdataRoute: AuthCaltechdataRoute,
   AuthGoogleRoute: AuthGoogleRoute,
   AuthHuggingfaceRoute: AuthHuggingfaceRoute,
   AuthZenodoRoute: AuthZenodoRoute,

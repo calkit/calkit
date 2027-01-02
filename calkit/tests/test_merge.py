@@ -112,6 +112,46 @@ def test_merge_runs():
         base, ours, {}, {"a": e2}, {"a": THEIRS}
     )
     assert "a" not in merged
+    # A run that made an entry is kept over someone's word for it, however
+    # much later that was, and of two of those, the later
+    attested = [
+        {
+            "attestation": {"date": f"2026-12-{day}"},
+            "dvc_lock_hash": _run(e1, "2")["dvc_lock_hash"],
+        }
+        for day in [16, 17]
+    ]
+    for ours_run, theirs_run, kept in [
+        (attested[1], _run(e1, "2"), _run(e1, "2")),
+        (_run(e1, "2"), attested[1], _run(e1, "2")),
+        (attested[0], attested[1], attested[1]),
+        (attested[1], attested[0], attested[1]),
+    ]:
+        merged, conflicts = calkit.merge.merge_runs(
+            base, {"a": ours_run}, {"a": theirs_run}
+        )
+        assert merged["a"] == kept and not conflicts
+    # Someone's word for the same entry on one side, e.g., that a newer app
+    # makes no difference, isn't lost to the run it was given for
+    for sides in [
+        (attested[0], _run(e1, "2")),
+        (_run(e1, "2"), attested[0]),
+    ]:
+        merged, conflicts = calkit.merge.merge_runs(
+            {"a": _run(e1, "2")},
+            {"a": sides[0]},
+            {"a": sides[1]},
+            lock={"a": e1},
+            lock_sides={"a": calkit.merge.BOTH},
+        )
+        assert merged["a"] == attested[0] and not conflicts
+    # as it is when both have that run, and one side's says so
+    marked = attested[0] | {"last_run": _run(e1, "2")}
+    for sides in [(marked, _run(e1, "2")), (_run(e1, "2"), marked)]:
+        merged, conflicts = calkit.merge.merge_runs(
+            {}, {"a": sides[0]}, {"a": sides[1]}
+        )
+        assert merged["a"] == marked and not conflicts
     # Without dvc.lock, one detecting inputs that ran on both sides reruns,
     # as its dvc.lock entry does, so its record agrees
     gen = ["s/detect-inputs", "s[x]"]

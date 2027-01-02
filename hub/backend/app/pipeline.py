@@ -538,8 +538,14 @@ def compute_stage_statuses(
         )
 
     start = time.perf_counter()
+    # A project can be moved, and another take its name, so its folder says
+    # which one's pipeline this is
     cache_key = _build_stage_status_cache_key(
-        owner_name, project_name, cache_token
+        owner_name,
+        project_name,
+        f"{cache_token}:{tree.folder}"
+        if cache_token and tree.folder
+        else cache_token,
     )
     hit = _stage_status_cache_get(cache_key) if cache_key else None
     if hit is not None and not hit[1]:

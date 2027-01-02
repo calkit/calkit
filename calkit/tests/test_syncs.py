@@ -1,9 +1,11 @@
 """Tests for syncing files with copies edited elsewhere."""
 
 import base64
+import copy
 import io
 import json
 import os
+import re
 import subprocess
 import zipfile
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from typer.testing import CliRunner
 
 import calkit
 import calkit.google
+import calkit.google_docs
 import calkit.overleaf
 import calkit.syncs
 from calkit.cli.main import app
@@ -37,6 +40,8 @@ class FakeHub:
         self.fail = {}
         # Run right before the next request for each route
         self.before = {}
+        # Every thread, or None for a hub that can't get them
+        self.comments = None
         # Google says it was edited this much later than it was
         self.delay = 0
 
@@ -79,6 +84,12 @@ class FakeHub:
                     if k in document
                 },
             }
+        if suffix == "/docs/comments":
+            if self.comments is None:
+                raise requests.HTTPError(
+                    "Not found", response=SimpleNamespace(status_code=404)
+                )
+            return copy.deepcopy(self.comments)
         assert (kind, suffix) == ("post", "/docs/edits")
         body = json.loads(json.dumps(kwargs["json"]))
         for request in body["requests"]:
@@ -290,6 +301,457 @@ def test_sync_google_docs_conflict(hub):
     run("sync")
     assert "One dos three." in hub.doc.to_markdown()
     assert "One dos three." in git("show", f"HEAD:{PATH}")
+
+
+@pytest.mark.parametrize("case", ["confirmed", "edited", "lost", "late"])
+def test_sync_google_docs_removed_comment(hub, case):
+    """A comment on text an edit here replaced is kept, saying so, however
+    much is known about what the document has once it's sent.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("Four five.", "Something else."))
+    to_markdown, update = hub.doc.to_markdown, hub.doc.update
+    outs = []
+    if case == "edited":
+
+        def edit():
+            hub.doc.blocks[1].chars += [(c, {}) for c in " After."]
+            hub.doc.revision += 1
+
+        hub.before["/docs/edits"] = lambda: hub.before.update(
+            {"/export": edit}
+        )
+    elif case == "lost":
+
+        def lose(*args):
+            update(*args)
+            hub.doc.update = update
+            raise requests.HTTPError(
+                "Lost", response=SimpleNamespace(status_code=502)
+            )
+
+        hub.doc.update = lose
+        outs.append(run("sync", exit_code=1))
+    elif case == "late":
+        old = to_markdown()
+        hub.doc.to_markdown = lambda: old
+    outs.append(run("sync"))
+    hub.doc.to_markdown = to_markdown
+    assert THREAD in read()
+    outs.append(run("sync"))
+    assert "Something else." in hub.doc.to_markdown()
+    assert THREAD in read()
+    out = " ".join(" ".join(outs).split())
+    assert "have something Google Docs doesn't" in out
+    if case != "late":
+        assert out.count("Google Docs no longer shows a comment") == 1
+        assert 'it\'s dealt with (Ian: "Why?")' in out
+
+
+@pytest.mark.parametrize("edited_here", [False, True])
+def test_sync_google_docs_detached_comment(hub, edited_here):
+    """A comment on text that's gone goes to the top of the file, whichever
+    side took it out, and still gets replies, until it's resolved.
+    """
+    message = {"author": "Ian", "created": "2026-12-22T10:00:30Z"}
+    comment = {"id": "x", **message, "text": "Why?", "resolved": False}
+    hub.comments = [{**comment, "replies": []}]
+    run("new", "google-docs-sync", URL, PATH)
+    # While it's on text it's only there
+    assert read().count("COMMENT") == 1
+    assert THREAD + "Four five." in read()
+    if edited_here:
+        write(read().replace("Four five.", "Something else."))
+        out = " ".join(run("sync").split())
+        assert "now at the top of docs/methods.md" in out
+        assert '(Ian: "Why?")' in out
+    else:
+        hub.doc.blocks[2].chars = [(c, {}) for c in "Something else."]
+        hub.doc.revision += 1
+        run("sync")
+    detached = THREAD.replace("id=c1", "id=c1 highlight={detached: true}")
+    assert read().startswith(detached + "# Methods\n")
+    assert read().count("COMMENT") == 1
+    assert "\nSomething else.\n" in read()
+    out = run("sync")
+    assert "already up to date" in out and "Warning" not in out
+    # A reply there comes in, though nothing else changed
+    reply = {"author": "Pete", "created": "2026-12-23T08:00:00Z"}
+    hub.comments[0]["replies"] = [{**reply, "text": "Because."}]
+    assert "brought in edits" in run("sync")
+    assert "  Pete (2026-12-23 08:00):\n    Because.\n-->\n# M" in read()
+    # It isn't lost if comments can't be read for a while
+    comments, hub.comments = hub.comments, None
+    before = read()
+    run("sync")
+    assert read() == before
+    hub.comments = comments
+    hub.comments[0]["resolved"] = True
+    out = " ".join(run("sync").split())
+    assert "was taken out of the file" in out and "Because." in out
+    assert "COMMENT" not in read()
+    assert "already up to date" in run("sync")
+
+
+def test_sync_google_docs_deleted_comment(hub, monkeypatch):
+    """One that's gone from the document isn't taken out without saying what
+    it was.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments", lambda markdown, docx: markdown
+    )
+    hub.doc.revision += 1
+    out = " ".join(run("sync").split())
+    assert 'was taken out of the file (Ian: "Why?")' in out
+    assert "COMMENT" not in read()
+
+
+def test_sync_google_docs_list_to_paragraphs(hub, monkeypatch):
+    """Someone made a list's items paragraphs in the document and commented
+    on one, and the next sync, with nothing changed here, joined them all
+    into one paragraph there, which deleted what the comment was on.
+    """
+
+    def add_comments(markdown, docx):
+        # Google leaves out a comment once all of what it's on is gone
+        for block in hub.doc.blocks:
+            text = "".join(c for c, s in block.chars if "comment" in s)
+            if text:
+                lines = markdown.split("\n")
+                n = next(i for i, ln in enumerate(lines) if text in ln)
+                lines.insert(n, THREAD.rstrip())
+                return "\n".join(lines)
+        return markdown
+
+    def get_doc():
+        return [
+            ("".join(c for c, _ in b.chars), b.bullet) for b in hub.doc.blocks
+        ]
+
+    monkeypatch.setattr("calkit.google.add_docx_comments", add_comments)
+    items = [
+        "**Speed:** It takes seconds.",
+        "**Use:** It has instructions.",
+        "**Models:** They have curved flow in them.",
+    ]
+    hub.doc = FakeDoc(["Intro:", *(f"- {i}" for i in items), "The end."])
+    run("new", "google-docs-sync", URL, PATH)
+    # As a formatter leaves it
+    write(re.sub(r" +$", "", read(), flags=re.M))
+    run("sync")
+    assert "\n".join(f"* {i}" for i in items) in read()
+    for block in hub.doc.blocks[1:4]:
+        block.bullet = None
+    chars = hub.doc.blocks[3].chars
+    at = "".join(c for c, _ in chars).index("curved flow")
+    for n in range(at, at + len("curved flow")):
+        chars[n] = (chars[n][0], {"comment": "c1"})
+    hub.doc.revision += 1
+    before = get_doc()
+    hub.calls.clear()
+    out = run("sync")
+    assert "brought in edits from Google Docs" in out
+    assert "sent edits" not in out
+    assert ("post", "/docs/edits") not in hub.calls
+    assert get_doc() == before
+    text = re.sub(r" +$", "", read(), flags=re.M)
+    assert "\n\n".join([*items[:2], THREAD + items[2]]) in text
+    # Nor does an edit made here to something else touch them
+    write(read().replace("The end.", "The very end."))
+    out = run("sync")
+    assert "sent edits" in out
+    assert "no longer" not in out
+    assert get_doc() == [*before[:-1], ("The very end.", None)]
+    assert THREAD in read()
+    assert THREAD.rstrip() in add_comments(hub.doc.to_markdown(), "")
+
+
+@pytest.mark.parametrize("edited_here", [False, True])
+def test_sync_google_docs_garbled(hub, monkeypatch, edited_here):
+    """Whatever's wrong with a merge, what's in the document that wasn't
+    changed here is never undone.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    if edited_here:
+        write(read().replace("One two", "One 2"))
+
+    def merge(base, local, remote, **kwargs):
+        return calkit.google_docs.Merged(remote.replace("\n\n", "\n"))
+
+    hub.doc.blocks[3].chars += [(c, {}) for c in " More."]
+    hub.doc.revision += 1
+    monkeypatch.setattr("calkit.google_docs.merge", merge)
+    before, there = read(), hub.doc.to_markdown()
+    hub.calls.clear()
+    out = " ".join(run("sync", exit_code=1).split())
+    assert "nothing was synced" in out
+    assert ("post", "/docs/edits") not in hub.calls
+    assert read() == before
+    assert hub.doc.to_markdown() == there
+
+
+@pytest.mark.parametrize("edited_here", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "first-row",
+        "new-row",
+        "no-header",
+        "new-header",
+        "numbers",
+        "heading",
+        "nested",
+        "nested-edit",
+        "nested-new",
+        "value",
+    ],
+)
+def test_sync_google_docs_keeps_blocks(hub, monkeypatch, case, edited_here):
+    """Edits someone made in the document that change what's beside them in
+    the file don't garble either.
+    """
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments", lambda markdown, docx: markdown
+    )
+    table = [["Name", "Mass"], ["A", "one"], ["B", "two"]]
+    blocks: list = {
+        "row": [table],
+        "header": [table],
+        "numbers": ["1. One.", "1. Two.", "1. Three."],
+        "heading": ["## Scope", "The scope is this."],
+        "nested": ["- Parent.", "  - Child.", "  - Other."],
+        "value": ["- It is 12.5 now.", "- Two."],
+    }[case.split("-")[-1 if "ow" in case or "header" in case else 0]]
+    hub.doc = FakeDoc(["Intro.", *blocks, "The end."])
+    run("new", "google-docs-sync", URL, PATH)
+    # As someone could write it
+    text = re.sub(r" +$", "", read(), flags=re.M)
+    for old, new in [
+        ("1. Two", "2. Two"),
+        ("1. Three", "3. Three"),
+        ("## Scope\n\n", "## Scope\n"),
+        ("  * ", "    * "),
+        ("12.5", "<!-- ckvalue r.json x -->12.5<!-- /ckvalue -->"),
+        ("| :---- | :---- |", "|---|---|"),
+    ]:
+        text = text.replace(old, new)
+    write(re.sub(r"^( *)\* ", r"\1- ", text, flags=re.M))
+    run("sync")
+    if edited_here:
+        write(read().replace("The end.", "The very end."))
+    block = hub.doc.blocks[1]
+    if case == "first-row":
+        del block.rows[1]
+    elif case == "no-header":
+        del block.rows[0]
+    elif case in ("new-row", "new-header"):
+        n = int(case == "new-row")
+        block.rows.insert(n, [[Para([(c, {})])] for c in "xy"])
+    elif case == "nested-edit":
+        hub.doc.blocks[2].chars += [(c, {}) for c in " More."]
+    elif case == "nested-new":
+        new = Para([(c, {}) for c in "New."], bullet=(1, False))
+        hub.doc.blocks.insert(2, new)
+    elif case == "heading":
+        block.named = "NORMAL_TEXT"
+    else:
+        block.bullet = None
+    hub.doc.revision += 1
+    expected = hub.doc.to_markdown()
+    hub.calls.clear()
+    run("sync")
+    if edited_here:
+        expected = expected.replace("The end.", "The very end.")
+    assert (("post", "/docs/edits") in hub.calls) == edited_here
+    assert hub.doc.to_markdown() == expected
+    assert calkit.google_docs.is_same_text(read(), expected)
+    # How the file is written stays
+    is_table = case.endswith(("row", "header"))
+    assert read().count("|---|---|") == is_table
+    if is_table:
+        # In one piece
+        assert "|\n\n|" not in read()
+    if case.startswith("nested-"):
+        assert "\n    - " in read() and "  * " not in read()
+    assert ("<!-- ckvalue" in read()) == (case == "value")
+
+
+def test_sync_google_docs_nested_in_number(hub, monkeypatch):
+    """A sub-bullet added under a numbered step comes in, though the file's
+    others, under bullets, aren't indented as far as it must be.
+    """
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments", lambda markdown, docx: markdown
+    )
+    blocks = [
+        "- Rotor.",
+        "  - Three blades.",
+        "Steps:",
+        "1. Build.",
+        "1. Test.",
+    ]
+    hub.doc = FakeDoc(["Intro.", *blocks, "The end."])
+    run("new", "google-docs-sync", URL, PATH)
+    new = Para([(c, {}) for c in "Order parts."], bullet=(1, False))
+    hub.doc.blocks.insert(5, new)
+    hub.doc.revision += 1
+    hub.calls.clear()
+    run("sync")
+    assert ("post", "/docs/edits") not in hub.calls
+    assert "1. Build.  \n   * Order parts.  \n1. Test." in read()
+
+
+@pytest.mark.parametrize("side", ["here", "Google Docs"])
+def test_sync_google_docs_resolved_beside(hub, monkeypatch, side):
+    """A conflict resolved as told, whichever way, doesn't join what was
+    kept with what's beside it, which would then be sent as an edit made here.
+    """
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments", lambda markdown, docx: markdown
+    )
+    hub.doc = FakeDoc(["Intro.", "- It matters.", "- It takes 5 s.", "End."])
+    run("new", "google-docs-sync", URL, PATH)
+    write(re.sub(r" +$", "", read(), flags=re.M))
+    run("sync")
+    write(read().replace("takes 5", "takes 7"))
+    hub.doc.blocks[2] = Para([(c, {}) for c in "It takes ages s."])
+    hub.doc.revision += 1
+    run("sync", exit_code=1)
+    m = re.search(
+        r"<{7} here\n(?P<here>.*?)={7}\n(?P<there>.*?)>{7} Google Docs\n",
+        read(),
+        flags=re.S,
+    )
+    assert m is not None
+    kept = m["here" if side == "here" else "there"]
+    write(read().replace(m[0], kept))
+    run("sync")
+    text = hub.doc.to_markdown()
+    assert "* It matters.  \n" in text
+    expected = "* It takes 7 s.  " if side == "here" else "It takes ages s."
+    assert f"\n{expected}\n\nEnd." in text
+
+
+def test_sync_google_docs_repeated_text(hub):
+    """Replacing one of two paragraphs that say the same isn't refused."""
+    hub.doc = FakeDoc(["Four.", "## Scope", "## Schedule", "TBD.", "End."])
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("TBD.", "It takes a year."))
+    hub.doc.blocks.insert(2, Para([(c, {}) for c in "TBD."]))
+    hub.doc.revision += 1
+    run("sync")
+    text = hub.doc.to_markdown()
+    assert "## Scope\n\nTBD.\n\n## Schedule\n\nIt takes a year." in text
+
+
+def test_sync_google_docs_resolved_comment(hub, monkeypatch):
+    """A comment resolved in the document after a sync that couldn't tell
+    what the document had is resolved in the file.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("The end.", "The very end."))
+
+    def edit():
+        hub.doc.blocks[1].chars += [(c, {}) for c in " After."]
+        hub.doc.revision += 1
+
+    hub.before["/docs/edits"] = lambda: hub.before.update({"/export": edit})
+    assert "sync again" in run("sync")
+    resolved = THREAD.replace("id=c1", "id=c1 resolved=true")
+    monkeypatch.setattr(
+        "calkit.google.add_docx_comments",
+        lambda markdown, docx: markdown.replace("Four", resolved + "Four", 1),
+    )
+    hub.doc.revision += 1
+    run("sync")
+    assert "resolved" in read().split("Ian")[0]
+    assert "Warning" not in run("sync")
+
+
+def test_sync_google_docs_status_after_resume(hub, monkeypatch):
+    """What someone edited after a sync that was cut short is still seen as
+    to be brought in, if finishing it is all that could be done.
+    """
+    run("new", "google-docs-sync", URL, PATH)
+    write(read().replace("The end.", "The very end."))
+    update = hub.doc.update
+
+    def lose(*args):
+        update(*args)
+        hub.doc.update = update
+        raise requests.HTTPError(
+            "Lost", response=SimpleNamespace(status_code=502)
+        )
+
+    hub.doc.update = lose
+    run("sync", exit_code=1)
+    hub.doc.blocks[1].chars += [(c, {}) for c in " After."]
+    hub.doc.revision += 1
+    merge = calkit.google_docs.merge
+
+    def garble(*args, **kwargs):
+        merged = merge(*args, **kwargs)
+        merged.garbled = "One"
+        return merged
+
+    monkeypatch.setattr("calkit.google_docs.merge", garble)
+    assert "nothing was synced" in " ".join(run("sync", exit_code=1).split())
+    monkeypatch.setattr("calkit.google_docs.merge", merge)
+    status = json.loads(run("status", "-c", "syncs", "--json"))["syncs"][0]
+    assert (status["edited_here"], status["edited_there"]) == (False, True)
+    run("sync")
+    assert "One two three. After." in read()
+
+
+@pytest.mark.parametrize("new", ["12", "", "2.5", "99.9"])
+def test_sync_google_docs_restored_value(hub, new):
+    """A value changed in the document is put back, whatever it was changed
+    to, with nothing changed here.
+    """
+    hub.doc = FakeDoc(["Four.", "The RMS was 12.5 m/s at the hub.", "End."])
+    run("new", "google-docs-sync", URL, PATH)
+    marked = "<!-- ckvalue r.json rms -->12.5<!-- /ckvalue -->"
+    write(read().replace("12.5", marked))
+    run("sync")
+    before = hub.doc.to_markdown()
+    chars = hub.doc.blocks[1].chars
+    chars[12:16] = [(c, {}) for c in new]
+    hub.doc.revision += 1
+    out = " ".join(run("sync").split())
+    assert "12.5, which the pipeline fills in, was changed" in out
+    assert hub.doc.to_markdown().replace("  ", " ") == before
+    assert f"was {marked} m/s" in read()
+
+
+@pytest.mark.parametrize("value", ["12.5", "12.5 m/s"])
+@pytest.mark.parametrize(
+    "new",
+    [
+        "The RMS was unexpectedly large, see Ben's note.",
+        "The RMS was unknown m/s at the hub.",
+        "The RMS was 3 times that at the tip.",
+        "The RMS was too high at the hub.",
+        "We cut this.",
+    ],
+)
+def test_sync_google_docs_rewritten_value(hub, new, value):
+    """A sentence rewritten without the value in it isn't undone or mixed
+    with what it was.
+    """
+    hub.doc = FakeDoc(["Four.", "The RMS was 12.5 m/s at the hub.", "End."])
+    run("new", "google-docs-sync", URL, PATH)
+    marked = f"<!-- ckvalue r.json rms -->{value}<!-- /ckvalue -->"
+    write(read().replace(value, marked))
+    run("sync")
+    hub.doc.blocks[1].chars = [(c, {}) for c in new]
+    hub.doc.revision += 1
+    before = hub.doc.to_markdown()
+    hub.calls.clear()
+    runner.invoke(app, ["sync"])
+    assert ("post", "/docs/edits") not in hub.calls
+    assert hub.doc.to_markdown() == before
+    assert new in read()
 
 
 def test_sync_google_docs_line_breaks(hub):

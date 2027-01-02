@@ -9,7 +9,7 @@ const CONSENT_KEY = "analytics_consent"
 // to ask visitors about.
 export const analyticsEnabled = Boolean(import.meta.env.VITE_MIXPANEL_TOKEN)
 
-export const privacyPolicyUrl = "https://docs.calkit.org/privacy/"
+export const privacyPolicyUrl = "/privacy"
 
 const PAGE_VIEW_EVENT = "$mp_web_page_view"
 

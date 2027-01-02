@@ -14,6 +14,7 @@ import type {
   SignOffEntry,
   StaleStageDetail,
 } from "./types";
+import { isAppFile } from "./app-files/core";
 import { getNotebookHtmlPath, getStageNotebookPath } from "./notebooks";
 import { pipelineLatexDiffs, getUnlistedLatexDocuments } from "./latex/core";
 import {
@@ -98,6 +99,11 @@ const APP_SOURCE_KINDS = new Set([
   "gimp-export",
   "word-to-pdf",
 ]);
+
+// What menus match a file's row by, marked when it can open in another app
+function getFileContextValue(base: string, filePath: string): string {
+  return isAppFile(filePath) ? `${base}-app-file` : base;
+}
 
 // Base codicon for each artifact kind (used when the artifact has provenance and
 // isn't stale; imported artifacts use a cloud icon instead).
@@ -747,6 +753,7 @@ export class CalkitSidebarProvider
           : "file-media",
       );
       if (this.workspaceRoot && ev.path) {
+        evItem.contextValue = getFileContextValue("evidence", ev.path);
         const uri = vscode.Uri.file(path.join(this.workspaceRoot, ev.path));
         // Opened at the cited lines, which are 1-based and inclusive
         evItem.command = {
@@ -1104,6 +1111,7 @@ export class CalkitSidebarProvider
         inputItem.description = input;
         inputItem.iconPath = new vscode.ThemeIcon("arrow-left");
         if (this.workspaceRoot) {
+          inputItem.contextValue = getFileContextValue("stage-prop", input);
           inputItem.command = {
             command: "vscode.open",
             title: "Open",
@@ -1124,6 +1132,7 @@ export class CalkitSidebarProvider
         outItem.description = output;
         outItem.iconPath = new vscode.ThemeIcon("arrow-right");
         if (this.workspaceRoot) {
+          outItem.contextValue = getFileContextValue("stage-prop", output);
           outItem.command = {
             command: "vscode.open",
             title: "Open",
@@ -1308,14 +1317,17 @@ export class CalkitSidebarProvider
         new vscode.ThemeColor("list.warningForeground"),
       );
       item.tooltip = `${entry.path} — no source defined`;
-      item.contextValue = `${nodeKind}-no-provenance`;
+      item.contextValue = getFileContextValue(
+        `${nodeKind}-no-provenance`,
+        entry.path,
+      );
     } else if (isStale) {
       item.iconPath = new vscode.ThemeIcon(
         "warning",
         new vscode.ThemeColor("list.warningForeground"),
       );
       item.tooltip = `${entry.path} — stage '${entry.stage}' is stale`;
-      item.contextValue = `${nodeKind}-stale`;
+      item.contextValue = getFileContextValue(`${nodeKind}-stale`, entry.path);
     } else {
       const isImported = !!entry.imported_from;
       item.iconPath = new vscode.ThemeIcon(
@@ -1323,7 +1335,7 @@ export class CalkitSidebarProvider
         new vscode.ThemeColor("testing.iconPassed"),
       );
       item.tooltip = `${entry.path} — ${origin}`;
-      item.contextValue = nodeKind;
+      item.contextValue = getFileContextValue(nodeKind, entry.path);
     }
     // Clicking opens the file in the regular viewer (the inline carousel icon
     // opens the special figures viewer). Plotly figures (.json) open in the
@@ -1410,6 +1422,10 @@ export class CalkitSidebarProvider
         artifactPath,
       );
       openItem.iconPath = new vscode.ThemeIcon("go-to-file");
+      openItem.contextValue = getFileContextValue(
+        "artifact-open",
+        artifactPath,
+      );
       openItem.command = {
         command: "vscode.open",
         title: "Open",
@@ -1637,6 +1653,7 @@ export class CalkitSidebarProvider
         : new vscode.ThemeIcon(icon);
       if (openPath && this.workspaceRoot) {
         const absPath = path.join(this.workspaceRoot, openPath);
+        item.contextValue = getFileContextValue("stage-prop", openPath);
         item.command = {
           command: inApp ? "calkit-vscode.openInApp" : "vscode.open",
           title: "Open",

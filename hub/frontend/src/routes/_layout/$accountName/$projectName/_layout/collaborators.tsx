@@ -8,13 +8,23 @@ import {
   Box,
   Button,
   Flex,
+  FormControl,
+  FormLabel,
   HStack,
   Heading,
   IconButton,
+  Link,
   Menu,
   MenuButton,
   MenuItem,
   MenuList,
+  Modal,
+  ModalBody,
+  ModalCloseButton,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  ModalOverlay,
   Select,
   SkeletonText,
   Table,
@@ -30,12 +40,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
 import type { AxiosError } from "axios"
+import { useState } from "react"
 import { BsThreeDotsVertical } from "react-icons/bs"
-import { FiCopy, FiTrash } from "react-icons/fi"
+import { FiCopy, FiEdit, FiTrash } from "react-icons/fi"
 import { z } from "zod"
 
 import {
   type AccessLinkPublic,
+  type Collaborator,
+  type CollaboratorPatch,
   type PartAccessPublic,
   ProjectsService,
 } from "../../../../../client"
@@ -45,12 +58,16 @@ import TodoModal from "../../../../../components/Projects/TodoModal"
 import useAuth from "../../../../../hooks/useAuth"
 import useCustomToast from "../../../../../hooks/useCustomToast"
 import useProject from "../../../../../hooks/useProject"
+import { httpStatus } from "../../../../../lib/api"
+import { appName } from "../../../../../lib/core"
 import { handleError } from "../../../../../lib/errors"
 
 const searchSchema = z.object({
   add_collaborator: z.boolean().optional(),
   // Opens the invitation form
   create_invite: z.boolean().optional(),
+  // Whose access is being edited, by user ID, or username if they've none
+  edit_access: z.string().optional(),
 })
 
 export const Route = createFileRoute(
@@ -335,21 +352,131 @@ function Links() {
   )
 }
 
+const getUsername = (collaborator: Collaborator) =>
+  collaborator.github_username || collaborator.account_name || ""
+
+const getKey = (collaborator: Collaborator) =>
+  collaborator.user_id ?? collaborator.github_username ?? ""
+
+// Who's on GitHub is edited and removed there, by their username there, and
+// the rest, including everyone if GitHub is unavailable, by their Calkit
+// user ID
+const getGithubUsername = (collaborator: Collaborator) =>
+  !collaborator.github_listed || collaborator.github_access === "none"
+    ? null
+    : collaborator.github_username
+
+interface EditAccessProps {
+  collaborator: Collaborator
+  onClose: () => void
+}
+
+function EditAccess({ collaborator, onClose }: EditAccessProps) {
+  const { accountName, projectName } = Route.useParams()
+  const queryClient = useQueryClient()
+  const showToast = useCustomToast()
+  const githubUsername = getGithubUsername(collaborator)
+  // What GitHub gives, for those it's also changed for, so saving as is
+  // changes nothing there
+  const current = githubUsername
+    ? collaborator.github_access
+    : collaborator.calkit_access
+  const [access, setAccess] = useState<CollaboratorPatch["access"]>(
+    current === "admin"
+      ? "admin"
+      : current === "write" || current === "maintain"
+        ? "write"
+        : "read",
+  )
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const project = { owner_name: accountName, project_name: projectName }
+      if (githubUsername) {
+        await ProjectsService.patchProjectCollaborator({
+          ...project,
+          github_username: githubUsername,
+          collaboratorPatch: { access },
+        })
+      } else if (collaborator.user_id) {
+        await ProjectsService.patchProjectNativeCollaborator({
+          ...project,
+          user_id: collaborator.user_id,
+          collaboratorPatch: { access },
+        })
+      }
+    },
+    onSuccess: () => {
+      showToast("Success", "Access changed", "success")
+      onClose()
+    },
+    onError: (err: AxiosError) => handleError(err, showToast),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["projects", accountName, projectName, "collaborators"],
+      }),
+  })
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      size={{ base: "sm", md: "md" }}
+      isCentered
+      motionPreset="none"
+    >
+      <ModalOverlay />
+      <ModalContent>
+        <ModalHeader>Edit access for {getUsername(collaborator)}</ModalHeader>
+        <ModalCloseButton />
+        <ModalBody>
+          <FormControl>
+            <FormLabel htmlFor="access">Access</FormLabel>
+            <Select
+              id="access"
+              value={access}
+              onChange={(e) =>
+                setAccess(e.target.value as CollaboratorPatch["access"])
+              }
+            >
+              <option value="read">Read</option>
+              <option value="write">Write</option>
+              <option value="admin">Admin</option>
+            </Select>
+          </FormControl>
+          <Text color="ui.dim" fontSize="sm" mt={2}>
+            {githubUsername
+              ? `Also changes access on GitHub, now ${collaborator.github_access}`
+              : collaborator.github_listed
+                ? "Not a collaborator on GitHub"
+                : "GitHub unavailable, so only changes access on Calkit"}
+          </Text>
+        </ModalBody>
+        <ModalFooter gap={3}>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            isLoading={mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            Save
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  )
+}
+
 interface ActionsMenuProps {
-  ownerName: string
-  projectName: string
-  githubUsername?: string | null
-  userId?: string | null
+  collaborator: Collaborator
+  onEditAccess: () => void
   disabled?: boolean
 }
 
 const ActionsMenu = ({
-  ownerName,
-  projectName,
-  githubUsername,
-  userId,
+  collaborator,
+  onEditAccess,
   disabled,
 }: ActionsMenuProps) => {
+  const { accountName, projectName } = Route.useParams()
   const deleteModal = useDisclosure()
   return (
     <>
@@ -357,23 +484,37 @@ const ActionsMenu = ({
         <MenuButton
           isDisabled={disabled}
           as={Button}
+          aria-label="Actions"
           rightIcon={<BsThreeDotsVertical />}
           variant="unstyled"
         />
         <MenuList>
           <MenuItem
+            onClick={onEditAccess}
+            icon={<FiEdit fontSize="16px" />}
+            isDisabled={collaborator.calkit_access === "owner"}
+          >
+            Edit access
+          </MenuItem>
+          <MenuItem
             onClick={deleteModal.onOpen}
             icon={<FiTrash fontSize="16px" />}
             color="ui.danger"
+            // They'd still have it as the owner or an org admin
+            isDisabled={
+              collaborator.calkit_access === "owner" &&
+              !getGithubUsername(collaborator)
+            }
           >
             Remove collaborator
           </MenuItem>
         </MenuList>
         <Delete
           type={"Collaborator"}
-          id={githubUsername ?? ""}
-          userId={userId}
-          projectOwner={ownerName}
+          id={getGithubUsername(collaborator) ?? ""}
+          name={getUsername(collaborator)}
+          userId={collaborator.user_id}
+          projectOwner={accountName}
           projectName={projectName}
           isOpen={deleteModal.isOpen}
           onClose={deleteModal.onClose}
@@ -385,7 +526,7 @@ const ActionsMenu = ({
 
 function Collaborators() {
   const { accountName, projectName } = Route.useParams()
-  const { add_collaborator, create_invite } = Route.useSearch()
+  const { add_collaborator, create_invite, edit_access } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const { user: currentUser } = useAuth()
   // Managing collaborators/invites is admin-only (the API enforces this too).
@@ -393,16 +534,43 @@ function Collaborators() {
     accountName,
     projectName,
   )
-  const { isPending, data: collaborators } = useQuery({
+  const {
+    isPending,
+    error,
+    data: collaborators,
+  } = useQuery({
     queryKey: ["projects", accountName, projectName, "collaborators"],
     queryFn: () =>
       ProjectsService.getProjectCollaborators({
         owner_name: accountName,
         project_name: projectName,
       }).then((response) => response.data),
+    retry: (failureCount, err) => httpStatus(err) !== 403 && failureCount < 3,
   })
   const setSearch = (key: "add_collaborator" | "create_invite", on: boolean) =>
     navigate({ search: (prev) => ({ ...prev, [key]: on || undefined }) })
+  const setEditAccess = (username?: string) =>
+    navigate({ search: (prev) => ({ ...prev, edit_access: username }) })
+  const edited = collaborators?.find(
+    (c) =>
+      edit_access &&
+      getKey(c) === edit_access &&
+      c.calkit_access !== "owner" &&
+      c.user_id !== currentUser?.id,
+  )
+  const githubUnavailable = collaborators?.some((c) => !c.github_listed)
+  if (error) {
+    return (
+      <Box>
+        <Heading size={"md"}>Collaborators</Heading>
+        <Text color="ui.dim" mt={4}>
+          {httpStatus(error) === 403
+            ? "Only members can see collaborators"
+            : "Collaborators unavailable"}
+        </Text>
+      </Box>
+    )
+  }
   return (
     <Box>
       <Heading size={"md"}>Collaborators</Heading>
@@ -444,15 +612,16 @@ function Collaborators() {
             <Tr>
               <Th width="20%">Username</Th>
               <Th width="20%">Full name</Th>
-              <Th width="50%">Email</Th>
+              <Th width="40%">Email</Th>
               <Th width="10%">Access</Th>
+              <Th width="10%">GitHub access</Th>
               <Th width="10%">Actions</Th>
             </Tr>
           </Thead>
           {isPending ? (
             <Tbody>
               <Tr>
-                {new Array(4).fill(null).map((_, index) => (
+                {new Array(6).fill(null).map((_, index) => (
                   <Td key={index}>
                     <SkeletonText noOfLines={1} paddingBlock="16px" />
                   </Td>
@@ -464,7 +633,7 @@ function Collaborators() {
               {collaborators?.map((collaborator) => (
                 <Tr key={collaborator.user_id ?? collaborator.github_username}>
                   <Td isTruncated maxWidth="150px">
-                    {collaborator.github_username || collaborator.account_name}
+                    {getUsername(collaborator)}
                   </Td>
                   <Td
                     color={!collaborator.full_name ? "ui.dim" : "inherit"}
@@ -481,14 +650,18 @@ function Collaborators() {
                   <Td isTruncated maxWidth="150px">
                     {collaborator.email}
                   </Td>
-                  <Td>{collaborator.access_level}</Td>
+                  <Td color={collaborator.calkit_access ? "inherit" : "ui.dim"}>
+                    {collaborator.calkit_access ??
+                      (collaborator.user_id ? "Unknown" : "No account")}
+                  </Td>
+                  <Td color={collaborator.github_access ? "inherit" : "ui.dim"}>
+                    {collaborator.github_access ?? "Unknown"}
+                  </Td>
                   <Td>
                     {userHasAdminAccess && (
                       <ActionsMenu
-                        ownerName={accountName}
-                        projectName={projectName}
-                        githubUsername={collaborator.github_username}
-                        userId={collaborator.user_id}
+                        collaborator={collaborator}
+                        onEditAccess={() => setEditAccess(getKey(collaborator))}
                         disabled={currentUser?.id === collaborator.user_id}
                       />
                     )}
@@ -499,6 +672,31 @@ function Collaborators() {
           )}
         </Table>
       </TableContainer>
+      {githubUnavailable && (
+        <Text color="ui.dim" fontSize="sm" mt={2}>
+          GitHub access unavailable, so some collaborators may be missing
+          {userHasAdminAccess && (
+            <>
+              ; check{" "}
+              <Link
+                href={`https://github.com/apps/${appName}/installations/new`}
+                isExternal
+                variant="blue"
+              >
+                GitHub app
+              </Link>{" "}
+              is installed on repo
+            </>
+          )}
+        </Text>
+      )}
+      {userHasAdminAccess && edited && (
+        <EditAccess
+          key={edit_access}
+          collaborator={edited}
+          onClose={() => setEditAccess(undefined)}
+        />
+      )}
       <Links />
       <OpenToPublic />
     </Box>

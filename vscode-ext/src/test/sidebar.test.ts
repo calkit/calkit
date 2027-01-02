@@ -411,6 +411,48 @@ test("an artifact someone created has an origin, wherever it's recorded", () => 
   assert.equal(other.tooltip, "data/other.csv — no source defined");
 });
 
+test("rows of files with an app of their own are marked for its menu", () => {
+  const provider = new CalkitSidebarProvider();
+  provider.refresh(
+    "/workspace",
+    {
+      presentations: [
+        { path: "deck.pptx", title: "Deck", stage: "deck" },
+        { path: "talk.pptx", title: "Talk" },
+      ],
+      datasets: [{ path: "runs.parquet", title: "Runs", stage: "deck" }],
+      pipeline: {
+        stages: {
+          deck: {
+            kind: "quarto",
+            target_path: "deck.qmd",
+            outputs: ["deck.pptx", "deck.json"],
+          },
+        },
+      },
+    } as never,
+    undefined,
+    new Set(),
+  );
+  const p = provider as any;
+  const getContexts = (items: InstanceType<typeof SidebarItem>[]) =>
+    Object.fromEntries(items.map((i) => [i.description, i.contextValue]));
+  assert.deepEqual(getContexts(p.getArtifactItems("presentations")), {
+    "deck.pptx": "presentation-app-file",
+    "talk.pptx": "presentation-no-provenance-app-file",
+  });
+  assert.deepEqual(getContexts(p.getArtifactItems("datasets")), {
+    "runs.parquet": "dataset",
+  });
+  const rows = getContexts(
+    provider.getChildren(
+      new SidebarItem("deck", 1, "stage", "deck"),
+    ) as InstanceType<typeof SidebarItem>[],
+  );
+  assert.equal(rows["deck.pptx"], "stage-prop-app-file");
+  assert.equal(rows["deck.json"], "stage-prop");
+});
+
 test("an export stage shows its source, opening slides in their app", () => {
   const provider = new CalkitSidebarProvider();
   provider.refresh(

@@ -110,6 +110,9 @@ import {
   type PipelineLatexDiff,
 } from "./latex/core";
 import { PDF_REVIEW_VIEW_TYPE, PdfReviewProvider } from "./latex/review";
+import { APP_FILE_EXTENSIONS } from "./app-files/core";
+import { openInApp } from "./app-files/view";
+import { PPTX_PREVIEW_VIEW_TYPE, PptxPreviewProvider } from "./pptx/view";
 import { SourceComments } from "./comments/editor";
 import {
   FigureSourceCodeLensProvider,
@@ -180,6 +183,7 @@ const COMMAND_SHOW_IN_PDF_TO_SIDE = "calkit-vscode.showInPdfToSide";
 const COMMAND_PDF_GO_TO_SOURCE = "calkit-vscode.pdfGoToSource";
 const COMMAND_PDF_GO_TO_SOURCE_TO_SIDE = "calkit-vscode.pdfGoToSourceToSide";
 const COMMAND_TOGGLE_PDF_SOURCE = "calkit-vscode.togglePdfSource";
+const COMMAND_OPEN_IN_APP = "calkit-vscode.openInApp";
 const COMMAND_SAVE = "calkit-vscode.save";
 const COMMAND_VIEW_STAGE = "calkit-vscode.viewStage";
 const COMMAND_VIEW_ENVIRONMENT = "calkit-vscode.viewEnvironment";
@@ -328,6 +332,24 @@ export function activate(context: vscode.ExtensionContext): {
   extensionContextRef = context;
   outputChannel = vscode.window.createOutputChannel("Calkit");
   context.subscriptions.push(outputChannel);
+  // Tell Calkit what runs it, for those who share usage, which it does only
+  // if turned on there and not turned off here
+  process.env.CALKIT_CLIENT = "vscode";
+  // What it was set to outside VS Code, e.g., to turn sharing off, stays
+  const ownShareUsage = process.env.CALKIT_SHARE_USAGE;
+  const applyTelemetrySetting = () => {
+    if (!vscode.env.isTelemetryEnabled) {
+      process.env.CALKIT_SHARE_USAGE = "false";
+    } else if (ownShareUsage === undefined) {
+      delete process.env.CALKIT_SHARE_USAGE;
+    } else {
+      process.env.CALKIT_SHARE_USAGE = ownShareUsage;
+    }
+  };
+  applyTelemetrySetting();
+  context.subscriptions.push(
+    vscode.env.onDidChangeTelemetryEnabled(applyTelemetrySetting),
+  );
   // Before anything runs calkit, which VS Code may not have on PATH
   const addedDirs = missingInstallDirs(
     process.env,
@@ -546,6 +568,14 @@ export function activate(context: vscode.ExtensionContext): {
       PDF_REVIEW_VIEW_TYPE,
       pdfReview,
       { webviewOptions: { retainContextWhenHidden: true } },
+    ),
+    vscode.window.registerCustomEditorProvider(
+      PPTX_PREVIEW_VIEW_TYPE,
+      new PptxPreviewProvider(context.extensionUri, getNonce),
+      {
+        supportsMultipleEditorsPerDocument: true,
+        webviewOptions: { retainContextWhenHidden: true },
+      },
     ),
   );
 
@@ -1085,7 +1115,7 @@ export function activate(context: vscode.ExtensionContext): {
           if (isLatexWorkshopInstalled()) {
             await openPdfInLatexWorkshop(context, pdfUri);
           } else {
-            await vscode.env.openExternal(pdfUri);
+            await openInApp(pdfUri);
           }
         };
         let texFile = path
@@ -1389,16 +1419,26 @@ export function activate(context: vscode.ExtensionContext): {
   );
 
   // Open a file in the app this machine opens its kind with, e.g., slides
-  // in PowerPoint, as an export stage's source is edited there
+  // in PowerPoint, from a menu, the sidebar, or the active editor
+  void vscode.commands.executeCommand(
+    "setContext",
+    "calkit-vscode.appFileExtensions",
+    APP_FILE_EXTENSIONS.flatMap((ext) => [ext, ext.toUpperCase()]),
+  );
   context.subscriptions.push(
     vscode.commands.registerCommand(
-      "calkit-vscode.openInApp",
-      async (uri: vscode.Uri) => {
-        if (!(await vscode.env.openExternal(uri))) {
-          void vscode.window.showErrorMessage(
-            `Couldn't open ${path.basename(uri.fsPath)}`,
-          );
+      COMMAND_OPEN_IN_APP,
+      async (from?: vscode.Uri | import("./sidebar").SidebarItem) => {
+        // A file in the sidebar opens in an editor when clicked
+        const uri =
+          from && "nodeKind" in from
+            ? (from.command?.arguments?.[0] as vscode.Uri | undefined)
+            : activeTabUri(from);
+        if (!uri) {
+          void vscode.window.showErrorMessage("No file selected");
+          return;
         }
+        await openInApp(uri);
       },
     ),
   );
@@ -3038,6 +3078,7 @@ async function promptCalkitInstallOrUpgrade(options: {
   const terminal = selected.powershell
     ? vscode.window.createTerminal({
         name: "Calkit Setup",
+        env: getTerminalEnv(),
         shellPath: "powershell.exe",
         shellArgs: [
           "-NoExit",
@@ -3047,7 +3088,10 @@ async function promptCalkitInstallOrUpgrade(options: {
           WINDOWS_INSTALL_SCRIPT,
         ],
       })
-    : vscode.window.createTerminal("Calkit Setup");
+    : vscode.window.createTerminal({
+        name: "Calkit Setup",
+        env: getTerminalEnv(),
+      });
   terminal.show(true);
   if (!selected.powershell) {
     terminal.sendText(selected.command, true);
@@ -5253,7 +5297,20 @@ function getOrCreateTerminal(name: string, cwd: string): vscode.Terminal {
   if (existing) {
     return existing;
   }
-  return vscode.window.createTerminal({ name, cwd });
+  return vscode.window.createTerminal({ name, cwd, env: getTerminalEnv() });
+}
+
+/**
+ * What tells Calkit, in a terminal the extension runs it in, that VS Code
+ * ran it and whether telemetry is off here, since a terminal doesn't get the
+ * extension's own environment.
+ */
+function getTerminalEnv(): Record<string, string> {
+  const env: Record<string, string> = { CALKIT_CLIENT: "vscode" };
+  if (process.env.CALKIT_SHARE_USAGE !== undefined) {
+    env.CALKIT_SHARE_USAGE = process.env.CALKIT_SHARE_USAGE;
+  }
+  return env;
 }
 
 // Save a file if it's open with unsaved changes, so a stage runs on what's

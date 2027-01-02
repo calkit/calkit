@@ -233,6 +233,44 @@ def test_latex_source_helpers(project: Path) -> None:
         calkit.latex.apply_edit(labeled, sent_l, sent_l.replace("15N", "1X"))
         is None
     )
+    # What a Calkit command shows isn't looked for in its path or key, nor
+    # taken for the same text typed elsewhere, so only edits beside it apply
+    value = r"\ckvalue[d]{results/run-2.json}{n}"
+    quoted = r"\ckrefval[.1f]{liu2025}{k 2}"
+    for tex, shown, edited_text, expected in [
+        (value, "Used 2 meshes.", "Used 2 new meshes.", f"{value} new meshes"),
+        (value, "Used 2 meshes.", "Used 3 meshes.", None),
+        (quoted, "Used 2 meshes.", "Used 2 new meshes.", f"{quoted} new"),
+        (quoted, "Used 2 meshes.", "Used 3 meshes.", None),
+        (
+            value,
+            "Of 2 runs, used 2 meshes.",
+            "Of 2 runs, used 3 meshes.",
+            None,
+        ),
+        (value, "In 2019, used 1 meshes.", "In 2019, used 3 meshes.", None),
+        (
+            value,
+            "Of 2 runs, used 2 meshes.",
+            "Of 2 good runs, used 2 meshes.",
+            f"Of 2 good runs, used {value} meshes.",
+        ),
+        # Nor is one lost with the words around it
+        (value, "Used 2 meshes in all.", "Took ten in all.", None),
+    ]:
+        at = shown.rindex(" meshes") - 1
+        block = calkit.latex.Block(
+            [
+                calkit.latex.SourceLine(
+                    "x.tex", 1, shown[:at] + tex + shown[at + 1 :]
+                )
+            ]
+        )
+        result = calkit.latex.apply_edit(block, shown, edited_text)
+        if expected is None:
+            assert result is None, edited_text
+        else:
+            assert result is not None and expected in result[0], edited_text
     # Comment blocks parse and render back to the same lines
     src = Path("paper/methods.tex").read_text(encoding="utf-8").split("\n")
     comments = calkit.latex.parse_comments(src)
@@ -1625,6 +1663,21 @@ def test_latex_to_tables() -> None:
     # Without sizes, the document's own size is kept
     plain = calkit.docx.latex_to_tables([wide])[0]
     assert plain is not None and get_sizes(plain) == set()
+    # A cell's own lines, with or without spacing, as line breaks, and
+    # spacing never closed left as text
+    broken = calkit.docx.latex_to_tables(
+        [
+            r"\begin{tabular}{lll}" + "\n"
+            r"\makecell{Rate\\[2pt] (\%)} & \thead{A\\B} & "
+            r"\makecell{C\\[\\[\\[} \\" + "\n"
+            r"\end{tabular}"
+        ]
+    )[0]
+    assert broken is not None
+    assert get_cells(broken) == [["Rate(%)", "AB", "C[[["]]
+    assert [
+        len(list(tc.iter(f"{{{w}}}br"))) for tc in broken.iter(f"{{{w}}}tc")
+    ] == [1, 1, 3]
 
 
 def test_latex_to_omml(monkeypatch: pytest.MonkeyPatch) -> None:

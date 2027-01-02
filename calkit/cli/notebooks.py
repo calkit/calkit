@@ -349,7 +349,16 @@ def check_env_kernel(
         kernel_env = {"JULIA_LOAD_PATH": calkit.julia.load_path()} | (
             kernel_env_vars or {}
         )
+        # IJulia can be in the depot without having been built, e.g., while
+        # another process that installed it is still building it, and Pkg
+        # only builds what it installs itself, so loading it would fail
         julia_cmd = (
+            "import Pkg;"
+            'p=Base.find_package("IJulia");'
+            "if p !== nothing && "
+            '!isfile(joinpath(dirname(dirname(p)),"deps","deps.jl"));'
+            'redirect_stdout(()->Pkg.build("IJulia"),stderr);'
+            "end;"
             "import IJulia;"
             "kp=IJulia.installkernel("
             f'"{esc(kernel_name)}",'
@@ -966,26 +975,10 @@ def execute_notebook(
                 )
             except ValueError:
                 raise_error(f"Invalid output format: '{to_fmt}'")
-            folder = os.path.dirname(fpath_out)
-            os.makedirs(folder, exist_ok=True)
-            fname_out = os.path.basename(fpath_out)
-            # Now convert without executing or checking the environment
-            cmd = [
-                sys.executable,
-                "-m",
-                "jupyter",
-                "nbconvert",
-                fpath_out_exec,
-                "--to",
-                to_fmt,
-                "--output-dir",
-                Path(folder).as_posix(),
-                "--output",
-                fname_out,
-            ]
             typer.echo(f"Exporting {to_fmt}")
-            p = subprocess.run(cmd)
-            if p.returncode != 0:
+            if not calkit.notebooks.export_executed_notebook(
+                fpath_out_exec, fpath_out, to=to_fmt
+            ):
                 raise_error(f"nbconvert failed for format '{to_fmt}'")
 
 

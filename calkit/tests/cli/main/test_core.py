@@ -13,6 +13,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from pprint import pprint
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -4642,7 +4643,9 @@ def test_run_offers_git_install(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail() -> None:
         raise error
 
-    monkeypatch.setattr("calkit.cli._only_invoked", lambda app, args: fail)
+    monkeypatch.setattr(
+        "calkit.cli._only_invoked", lambda app, args, found: fail
+    )
     monkeypatch.setattr(sys, "argv", ["calkit", "config", "github-ssh"])
     # Where it can be installed, it's offered, then the command runs again,
     # unless Git still doesn't run, which would only offer it again
@@ -5807,7 +5810,7 @@ def test_project_dir_option(tmp_dir):
     assert "does not exist" in result.stderr
 
 
-def test_commit(tmp_dir):
+def test_commit(tmp_dir, tmp_path):
     # With nothing tracked, or the only file taken out of Git
     subprocess.check_call(["git", "init", "-q", "other"])
     Path("other/a.txt").touch()
@@ -5929,6 +5932,30 @@ def test_commit(tmp_dir):
     repo = calkit.git.get_repo()
     assert repo.head.commit.message.strip() == "Resolve conflict"
     assert not repo.is_dirty()
+    # 'commit --push' with a Git remote but no DVC files doesn't try DVC
+    git_remote = tmp_path / "git_remote"
+    git_remote.mkdir()
+    subprocess.check_call(["git", "init", "--bare", str(git_remote)])
+    repo.create_remote("origin", str(git_remote))
+    Path("notes.txt").write_text("notes\n")
+    subprocess.check_call(["git", "add", "notes.txt"])
+    res = subprocess.run(
+        ["calkit", "commit", "--push", "-m", "Add notes"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "DVC" not in res.stdout + res.stderr
+    # One that does include a DVC pointer still tries to push it
+    Path("data2.csv").write_text("data\n")
+    subprocess.check_call(["calkit", "add", "--to", "dvc", "data2.csv"])
+    res = subprocess.run(
+        ["calkit", "commit", "--push", "-m", "Add data2"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "DVC" in res.stdout + res.stderr
 
 
 def test_push_only_reports_to_a_connected_hub(monkeypatch, tmp_dir):
@@ -5997,6 +6024,33 @@ def test_push_reports_what_was_pushed(monkeypatch, tmp_dir):
     assert sent[-1]["targets"] == ["dvc"]
     cli_core._tell_hub_we_pushed(["dvc", "docker", "git"], [])
     assert sent[-1]["targets"] == ["dvc", "docker", "git"]
+    # A subproject the hub doesn't have, e.g., since it was just renamed, is
+    # reported to its top-level project, but not one it couldn't be asked
+    # about
+    for status_code, expected in [
+        (404, ["o/p~new~figs", "o/p"]),
+        (401, ["o/p~new~figs"]),
+        (None, ["o/p~new~figs"]),
+    ]:
+        asked: list[str] = []
+        targets: list[list[str]] = []
+
+        def post(path: str, **kw) -> None:
+            asked.append(path.split("/", 2)[2].removesuffix("/events/push"))
+            targets.append(list(kw["json"]["targets"]))
+            error = RuntimeError("failed")
+            if status_code is not None:
+                error.response = SimpleNamespace(status_code=status_code)
+            if "~" in path:
+                raise error
+
+        monkeypatch.setattr(calkit.hub, "post", post)
+        monkeypatch.setattr(
+            calkit.hub, "get_project_name", lambda: "o/p~new~figs"
+        )
+        cli_core._tell_hub_we_pushed(["dvc", "git"], [])
+        assert asked == expected
+        assert targets == [["dvc", "git"], ["git"]][: len(expected)]
 
 
 def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
@@ -6126,6 +6180,48 @@ def test_ensure_on_declared_hub(monkeypatch, tmp_dir):
     lookups[:] = [{"git_repo_url": "https://github.com/o/other"}]
     with pytest.raises(typer.Exit):
         cli_core._ensure_on_declared_hub()
+    # It's the same one in another folder if it was just moved, or this is a
+    # branch from before it was
+    folder: list[str | None] = ["examples/new"]
+    monkeypatch.setattr(
+        calkit.cli.update,
+        "get_repo_url_and_path",
+        lambda ck_info: ("https://github.com/o/p", folder[0]),
+    )
+    subprocess.check_call(["git", "init"])
+    subprocess.check_call(["git", "config", "user.name", "CI Test"])
+    subprocess.check_call(["git", "config", "user.email", "ci@example.com"])
+    os.makedirs("examples/old")
+    Path("examples/old/calkit.yaml").write_text("name: p\n")
+    subprocess.check_call(["git", "add", "examples"])
+    subprocess.check_call(["git", "commit", "-m", "Add example"])
+
+    def is_here(hub_path: str | None, *former_paths: str) -> bool:
+        lookups[:] = [
+            {
+                "git_repo_url": "https://github.com/o/p",
+                "path": hub_path,
+                "name": "p",
+                "former_paths": list(former_paths),
+            }
+        ]
+        try:
+            return cli_core._ensure_on_declared_hub()
+        except typer.Exit:
+            return False
+
+    # Both are here
+    assert not is_here("examples/old")
+    os.rename("examples/old", "examples/new")
+    assert is_here("examples/old")
+    # Never here, so it's one this branch doesn't have, unless the hub had it
+    # in this folder before
+    assert not is_here("examples/other")
+    assert is_here("examples/other", "examples/new")
+    # The hub doesn't follow one moved into or out of the repo's root
+    assert not is_here(None)
+    folder[0] = None
+    assert not is_here("examples/old")
     # As does failing to create it, e.g., since the name is taken
     monkeypatch.setattr(calkit.cli.update, "update_hub", fail_to_connect)
     monkeypatch.setattr(calkit.dvc, "get_remotes", lambda **kw: {})

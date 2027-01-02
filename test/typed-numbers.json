@@ -1,0 +1,248 @@
+{
+  "about": "Cases the two finders of numbers typed into LaTeX are both tested against: calkit.reproducibility, behind 'calkit check document values', and browser-ext/src/core/latex.ts, behind the marks on Overleaf. 'both' is what each finds in 'tex', or whether each matches 'typed' to 'value'. Where they differ, 'check' and 'extension' say what each does and 'why', with 'gap_in' naming the one that's wrong, if one is.",
+  "numbers": [
+    {
+      "tex": "The drag coefficient is 0.42.",
+      "both": ["0.42"]
+    },
+    {
+      "tex": "RMSE: 1,234.50 and -0.31.",
+      "both": ["1,234.50", "-0.31"]
+    },
+    {
+      "tex": "Efficiency rose 12.5\\% to 31\\%.",
+      "both": ["12.5", "31"]
+    },
+    {
+      "tex": "The mean was 0.56 $\\pm$ 0.05.",
+      "both": ["0.56", "0.05"]
+    },
+    {
+      "tex": "A tolerance of 1.2e-3 was used.",
+      "both": ["1.2e-3"]
+    },
+    {
+      "tex": "It reached $3.2 \\times 10^{15}$.",
+      "both": ["3.2"]
+    },
+    {
+      "tex": "It took 0.5 s and 2.5\\,kg.",
+      "both": ["0.5", "2.5"]
+    },
+    {
+      "tex": "a threshold under 0.05",
+      "both": ["0.05"]
+    },
+    {
+      "tex": "Python 3.13 ran it.",
+      "both": ["3.13"]
+    },
+    {
+      "tex": "% a comment with 0.42",
+      "both": []
+    },
+    {
+      "tex": "Cd is 0.42. % calkit: ignore, from a datasheet",
+      "both": []
+    },
+    {
+      "tex": "A 5.5\\% drop. \\% calkit: ignore",
+      "both": ["5.5"]
+    },
+    {
+      "tex": "It fell \\ckvalue[.1f]{fit.ipynb}{drop}\\% in 0.42 s. % calkit: was 5.5 (drop)",
+      "both": ["0.42"]
+    },
+    {
+      "tex": "\\includegraphics[width=0.75\\textwidth]{fig0.5.pdf}",
+      "both": []
+    },
+    {
+      "tex": "\\begin{subfigure}[t]{0.48\\textwidth}",
+      "both": []
+    },
+    {
+      "tex": "\\begin{minipage}{0.45\\linewidth}",
+      "both": []
+    },
+    {
+      "tex": "See \\cite{smith0.42}, \\ref{fig:3.2}, and \\label{eq:1.5}.",
+      "both": []
+    },
+    {
+      "tex": "Read \\ckvalue[.2f]{results/0.42.json}{Cd}.",
+      "both": []
+    },
+    {
+      "tex": "\\vspace{12pt} \\hspace{0.5em} \\setlength{\\parindent}{0.55in}",
+      "both": []
+    },
+    {
+      "tex": "\\url{https://doi.org/10.1017/x} \\href{https://x.org/0.42}{link}",
+      "both": []
+    },
+    {
+      "tex": "Calkit v1.2.3 ran it.",
+      "both": []
+    },
+    {
+      "tex": "\\begin{verbatim}\nx = 0.42\n\\end{verbatim}",
+      "both": []
+    },
+    {
+      "tex": "\\newcommand{\\note}[1]{Costs fell 4.5\\% for #1.}",
+      "both": ["4.5"]
+    },
+    {
+      "tex": "\\begin{tabular}{lr}\nA & 0.42 \\\\\n\\end{tabular}",
+      "both": ["0.42"]
+    },
+    {
+      "tex": "\\begin{tabular}{lr} % calkit: ignore\nA & 0.42 \\\\\n\\end{tabular}",
+      "both": []
+    },
+    {
+      "tex": "We ran 12 cases in 2019 over 3 days.",
+      "check": ["12", "3"],
+      "extension": [],
+      "why": "The extension marks a whole number only where a notebook sets a variable to it; the check lists every number but a year or a date."
+    },
+    {
+      "tex": "We ran 1500 cases at 620~nm.",
+      "check": ["1500", "620"],
+      "extension": [],
+      "why": "The extension marks a whole number only where a notebook sets a variable to it; the check lists every number but a year or a date."
+    },
+    {
+      "tex": "On 12 May 2021 it was 3.5.",
+      "both": ["3.5"]
+    },
+    {
+      "tex": "Smith~\\cite{smith} reports 0.52.",
+      "check": ["0.52"],
+      "extension": [],
+      "why": "The extension leaves a number alone where its sentence cites a reference, since it's likely quoted; the check lists it, marked as cited."
+    },
+    {
+      "tex": "The mean was 12 $\\pm$ 3.",
+      "check": ["12", "3"],
+      "extension": [],
+      "why": "The extension doesn't see a ± in math of its own, e.g., $\\pm$, so it takes these for whole numbers.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "Figure 2 and Section 3.1 show it.",
+      "check": [],
+      "extension": ["3.1"],
+      "why": "A section number isn't a value.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "GPT-4.1 ran at 1.5~m.",
+      "check": ["1.5"],
+      "extension": ["4.1", "1.5"],
+      "why": "A number in a name isn't a value.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "\\renewcommand{\\arraystretch}{1.3}",
+      "check": [],
+      "extension": ["1.3"],
+      "why": "A redefined command is most often layout.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "A value of .5 was used.",
+      "check": [".5"],
+      "extension": [],
+      "why": "The extension doesn't read a decimal with no leading zero.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "Between 0.2--0.4 it holds.",
+      "check": ["0.2", "0.4"],
+      "extension": ["0.2", "-0.4"],
+      "why": "The extension reads the end of a range as negative.",
+      "gap_in": "extension"
+    },
+    {
+      "tex": "It scales as $x^{0.83}$ with $a_{1.5}$.",
+      "check": [],
+      "extension": ["0.83", "1.5"],
+      "why": "Undecided: the check skips superscripts and subscripts, but an exponent may be a fitted result."
+    }
+  ],
+  "matches": [
+    {
+      "typed": "0.47",
+      "value": 0.4712,
+      "both": true
+    },
+    {
+      "typed": "0.48",
+      "value": 0.4712,
+      "both": false
+    },
+    {
+      "typed": "0.470",
+      "value": 0.47,
+      "both": true
+    },
+    {
+      "typed": "19.5",
+      "value": 19.46,
+      "both": true
+    },
+    {
+      "typed": "1,235",
+      "value": 1234.6,
+      "both": true
+    },
+    {
+      "typed": "1.2e-2",
+      "value": 0.01234,
+      "both": true
+    },
+    {
+      "typed": "-0.31",
+      "value": -0.3142,
+      "both": true
+    },
+    {
+      "typed": "-0.31",
+      "value": 0.3142,
+      "both": false
+    },
+    {
+      "typed": "12.5\\%",
+      "value": 12.51,
+      "both": true
+    },
+    {
+      "typed": "12.5\\%",
+      "value": 0.125,
+      "both": false
+    },
+    {
+      "typed": "0.5",
+      "value": 0.4712,
+      "check": false,
+      "extension": true,
+      "why": "The check doesn't match a number shown to one figure, which too many values round to."
+    },
+    {
+      "typed": "1,250",
+      "value": 1246,
+      "check": true,
+      "extension": false,
+      "why": "The check takes zeros ending a whole number as rounding."
+    },
+    {
+      "typed": "0.31",
+      "value": -0.3142,
+      "check": true,
+      "extension": false,
+      "why": "The check matches by size where a number is typed without a sign."
+    }
+  ]
+}

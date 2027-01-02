@@ -747,7 +747,7 @@ requires-dist = [
     { name = "fsspec", specifier = ">=2026.4.0" },
     { name = "gitpython" },
     { name = "hf-xet", marker = "platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'", specifier = ">=1.4.0,<2" },
-    { name = "json2latex", git = "https://github.com/rebeccamccabe/json2latex.git" },
+    { name = "json2latex", specifier = ">=0.1.0" },
     { name = "jupyterlab", specifier = ">=4.4.5" },
     { name = "keyring" },
     { name = "markdown-it-py", specifier = ">=3" },
@@ -2439,10 +2439,14 @@ wheels = [
 
 [[package]]
 name = "json2latex"
-version = "0.0.3"
-source = { git = "https://github.com/rebeccamccabe/json2latex.git#894a41d77028b75e6c7c20d72acf6e6ce583fd17" }
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "roman" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f8/ea/e1080d82b8942163f4873c07d5a893879c7185521be95c343d59b352d85e/json2latex-0.1.0.tar.gz", hash = "sha256:216c869d66fd4716f919bd5fda9a4fdd11699ff3acdc077b8243fc551a2130d2", size = 6280, upload-time = "2026-12-23T06:03:21.968Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/96/1a/66dbbb61fed1ffec9acaa4bfe0ffe2b7a3f16b130b98a0c99739889fc067/json2latex-0.1.0-py3-none-any.whl", hash = "sha256:caa3ffce60ed3d719411c3d97ce33bca71ca7a1ecf0811e5cb4744c4c7add540", size = 6763, upload-time = "2026-12-23T06:03:20.927Z" },
 ]
 
 [[package]]

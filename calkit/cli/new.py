@@ -5729,6 +5729,16 @@ def new_release(
             ),
         ),
     ] = None,
+    github_prerelease: Annotated[
+        bool,
+        typer.Option(
+            "--github-prerelease",
+            help=(
+                "With --to github, mark the release as a pre-release "
+                "(never the repo's latest)."
+            ),
+        ),
+    ] = False,
     license_ids: Annotated[
         list[str],
         typer.Option(
@@ -5778,6 +5788,10 @@ def new_release(
             raise_error("--pipeline and --kit take one path")
     if github_latest is not None and not to_github:
         raise_error("--github-latest only applies with --to github")
+    if github_prerelease and not to_github:
+        raise_error("--github-prerelease only applies with --to github")
+    if github_prerelease and github_latest:
+        raise_error("A pre-release can't be the repo's latest release")
     if to_github:
         if draft_only:
             raise_error("A GitHub release can't be a draft")
@@ -6173,7 +6187,9 @@ def new_release(
                 asset_paths[asset_name] = asset_path
             if dry_run:
                 typer.echo(
-                    f"Would have created GitHub release {name} with: "
+                    "Would have created GitHub "
+                    + ("pre-release" if github_prerelease else "release")
+                    + f" {name} with: "
                     + ", ".join(asset_paths)
                 )
             else:
@@ -6202,12 +6218,15 @@ def new_release(
                             name, paths or ["."], ck_info
                         ),
                         # A file's release isn't the project's latest
-                        # version, unless that's asked for
-                        make_latest=(
+                        # version, unless that's asked for, and a
+                        # pre-release never is
+                        make_latest=not github_prerelease
+                        and (
                             path == "."
                             if github_latest is None
                             else github_latest
                         ),
+                        prerelease=github_prerelease,
                     )["html_url"]
                 except BaseException as e:
                     repo.git.tag(["-d", name])

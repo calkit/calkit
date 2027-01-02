@@ -2637,6 +2637,14 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
             ["--internal", "-n", "v0", "--github-latest", "scripts/make.py"],
             "only applies with --to github",
         ),
+        (
+            ["--internal", "-n", "v0", "--github-prerelease", "figures"],
+            "only applies with --to github",
+        ),
+        (
+            ["-n", "v0", "--github-prerelease", "--github-latest", "figures"],
+            "can't be the repo's latest",
+        ),
         (["-n", "v0", "--kit", *two_figures], "take one path"),
         (["-n", "v0", "--pipeline", *two_figures], "take one path"),
     ):
@@ -2756,6 +2764,17 @@ def test_new_github_release(kit_project, monkeypatch, httpserver, tmp_path):
     res = release("-n", "v3.2", "--no-github-latest", "--kind", "dataset", ".")
     assert res.exit_code == 0, res.stdout
     assert get_requests("PATCH")[0].json["make_latest"] == "false"
+    assert "prerelease" not in get_requests("POST")[0].json
+    # A pre-release is marked as one from the start, and is never the
+    # repo's latest, even of the whole project
+    httpserver.clear_log()
+    res = release("-n", "v3.3-rc1", "--github-prerelease", ".")
+    assert res.exit_code == 0, res.stdout
+    assert get_requests("POST")[0].json["prerelease"] is True
+    assert get_requests("PATCH")[0].json == {
+        "draft": False,
+        "make_latest": "false",
+    }
     # Several paths can be given a kind, but which one is of that kind
     # can't be told, so none is declared as one, and neither is the project
     res = release(

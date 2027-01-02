@@ -45,9 +45,9 @@ tutorial's links at it:
 ```sh
 calkit run caltech-2026-starter
 calkit new release --name workshops/caltech-2026/v2 --to github \
+    --github-prerelease \
     training/caltech-2026/starter-paper.zip \
     training/caltech-2026/starter-analysis.zip
-gh release edit workshops/caltech-2026/v2 --prerelease
 ```
 
 `calkit new release` titles the release with its tag, leaves the CLI's

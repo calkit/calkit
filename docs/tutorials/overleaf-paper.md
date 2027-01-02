@@ -103,16 +103,13 @@ Then, in the browser extension's options, click **Connect** under
 
 ## Get the starter files
 
-<!-- TODO: create the workshop/caltech-2026 release with both ZIP files from
-training/caltech-2026; until then these links and Open in Overleaf fail -->
-
 The tutorial starts from a small paper and its analysis in two
 separate ZIP files:
 
-- [`starter-paper.zip`](https://github.com/calkit/calkit/releases/download/workshop/caltech-2026/starter-paper.zip),
+- [`starter-paper.zip`](https://github.com/calkit/calkit/releases/download/workshops/caltech-2026/v1/starter-paper.zip),
   the Overleaf project: a short paper about how fast a
   dye fades in solution at different temperatures.
-- [`starter-analysis.zip`](https://github.com/calkit/calkit/releases/download/workshop/caltech-2026/starter-analysis.zip),
+- [`starter-analysis.zip`](https://github.com/calkit/calkit/releases/download/workshops/caltech-2026/v1/starter-analysis.zip),
   the analysis as it might be on your laptop: a
   folder of notebooks and a script, with a `figures` folder they save into,
   and next to it, the folder the spectrophotometer exported the
@@ -120,7 +117,7 @@ separate ZIP files:
 
 <!-- TODO: needs human review -->
 
-[Open the starter paper in Overleaf](https://www.overleaf.com/docs?snip_uri=https%3A%2F%2Fgithub.com%2Fcalkit%2Fcalkit%2Freleases%2Fdownload%2Fworkshop%2Fcaltech-2026%2Fstarter-paper.zip&engine=pdflatex&main_document=main.tex),
+[Open the starter paper in Overleaf](https://www.overleaf.com/docs?snip_uri=https%3A%2F%2Fgithub.com%2Fcalkit%2Fcalkit%2Freleases%2Fdownload%2Fworkshops%2Fcaltech-2026%2Fv1%2Fstarter-paper.zip&engine=pdflatex&main_document=main.tex),
 which makes a new project from it, so click it once.
 Or, on Overleaf, click **New Project**, then **Upload Project**, and select
 `starter-paper.zip`.

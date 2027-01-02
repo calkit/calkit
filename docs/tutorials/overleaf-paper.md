@@ -72,7 +72,8 @@ To follow this tutorial you'll need:
 - PowerPoint, or [LibreOffice](https://www.libreoffice.org), which we'll
   use to edit a diagram in the paper.
 - Calkit, installed as below.
-- For the last part, an AI agent with Calkit's skills, e.g.,
+- Optionally, for adding something new, an AI agent with Calkit's skills,
+  e.g.,
   [Claude Code](https://claude.com/claude-code) with the
   [Calkit plugin](../ai-tools.md#step-2-install-calkit-skills-globally).
 
@@ -129,15 +130,15 @@ or OneDrive, such as `~/calkit`.
 The analysis folder has:
 
 - `fit_rates.ipynb`, which fits an exponential decay to the absorbance
-  measured at each temperature, saves `figures/decay.png`, and prints the
-  rate constants.
+  measured at each temperature, saves `figures/decay.png`, prints the
+  rate constants, and saves them to `results/rates.csv`.
 - `plot_spectra.py`, which plots the absorbance spectrum at the start of
   each run, saves `figures/spectra.png`, and saves the peak wavelength to
   `results/spectra.json`.
 - `arrhenius.ipynb`, which fits the rate constants against temperature to
-  get the activation energy. Its rate constants are typed into a cell,
-  copied from `fit_rates.ipynb`'s output, and it reads the temperature log
-  from the spectrophotometer's folder, outside `dye-fading`.
+  get the activation energy. It reads the rate constants `fit_rates.ipynb`
+  saves, so it has to run after it, and the temperature log from the
+  spectrophotometer's folder, outside `dye-fading`.
 - `figures`, with every figure as it was last saved, and the setup diagram,
   drawn in PowerPoint in `figures/setup-diagram.pptx`.
 
@@ -229,7 +230,7 @@ One number is left with no match: the activation energy in the results,
 50.1 kJ/mol.
 Nothing in the analysis calculates 50.1.
 Read the sentence it's in, then the abstract: both describe the same
-quantity, but the abstract says 52.4.
+quantity, but the abstract says 52.3.
 Someone updated the abstract after the analysis changed, and forgot the
 results.
 The card lists the nearest results, in case the number is an outdated copy,
@@ -295,15 +296,151 @@ the PowerPoint file has changed, the diagram in the paper is exported
 again, and the PowerPoint file is saved with the rest of the project, so
 it's backed up and every version of it is kept.
 
-## Change something and watch the paper react
+## Change a figure and watch the paper react
 
-Open `figures/setup-diagram.pptx` in
-PowerPoint, change the slide, and save it. Then, on Overleaf, click
-**Run locally and sync** in the Calkit sidebar. Calkit on your laptop exports
-the slide, saves the project, and syncs the paper, and the new diagram is in
-the PDF the next time Overleaf compiles it.
+<!-- TODO: needs human review -->
+
+Every component now knows what makes it, so the paper can tell when one
+has fallen behind.
+In the Calkit sidebar on Overleaf, click **Open in VS Code**, which opens
+the project on your laptop.
+Open `plot_spectra.py` and change how the plot looks, e.g., add a grid on
+the line after `ax.legend()`:
+
+```python
+ax.grid(alpha=0.3)
+```
+
+Save the file, but don't run it.
+Back on Overleaf, the spectra plot is marked out of date: the script that
+makes it has changed since it last ran, so the figure in the paper is no
+longer what the analysis makes.
+Click **Run locally and sync** in the Calkit sidebar.
+Calkit on your laptop runs the one stage that's out of date, saves the
+project, and syncs the paper, and the new plot is in the PDF the next time
+Overleaf compiles it.
+
+The diagram works the same way: change the slide in
+`figures/setup-diagram.pptx` in PowerPoint, save it, and the diagram is out
+of date on Overleaf until you run and sync.
+
+## Take another measurement and run everything once
+
+<!-- TODO: needs human review -->
+
+A paper started early keeps changing as the work does.
+Let's say the fit looked thin at the warm end, so you ran one more sample,
+at 55 °C.
+The spectrophotometer exported it to its folder, next to `dye-fading`, as
+`spectrophotometer/2026-03-19_run05_55C.csv`.
+Copy that file into `dye-fading/data`, in VS Code or your file manager.
+
+Back on Overleaf, more than one thing is out of date this time: the spectra
+plot, the decay plot, and the rate constant, since what makes each of them
+reads `data`.
+You don't need to remember that, or which notebook to run first.
+Click **Run locally and sync** once.
+Calkit runs the script and the fit, then the Arrhenius notebook, since it
+reads the rates the fit saves, and leaves alone what the new run doesn't
+reach, i.e., the diagram.
+In the PDF, both plots have a fifth run, the Arrhenius plot has a fifth
+point, and the activation energy has changed, in the abstract and the
+results at once.
+
+Whatever changes, i.e., data, code, or a slide, the paper shows what's
+behind, and one click brings all of it up to date.
+
+Two things didn't follow, since nothing connects them to the analysis.
+The abstract and the introduction still say four temperatures, and the
+table of rate constants still has four rows, typed by hand.
+We'll fix both next.
 
 ## Add something new
+
+<!-- TODO: needs human review -->
+
+So far we've connected what the paper already had.
+Now let's add to it, working on your laptop, where the paper is in the
+project's `paper` folder, next to the analysis: the table of rate constants,
+made from the analysis this time, and a new figure, of the dye's half-life
+at each temperature.
+
+### With a coding agent
+
+Open a terminal in VS Code, or with **New terminal** in the Calkit sidebar
+on Overleaf, and launch a coding agent, e.g., `claude`.
+Ask it for both, and to sync when it's done:
+
+> Replace the typed table of rate constants in the paper with one made from
+> `results/rates.csv`, and say five temperatures where it says four.
+> Add a figure of the dye's half-life against temperature to the results,
+> from a new script.
+> Then run the pipeline and sync with Overleaf.
+
+### By hand
+
+In VS Code, open `paper/main.tex` and change four temperatures to five in
+the abstract and the introduction.
+Then replace the typed table, from `\begin{tabular}` to `\end{tabular}`,
+with one read from the file the fit saves:
+
+```latex
+\cktable[
+    headers={Temperature ($^\circ$C), $k$ (min$^{-1}$)},
+    formats={d, .4f}
+]{results/rates.csv}
+```
+
+For the figure, make a new file, `plot_half_life.py`, next to the other
+script:
+
+```python
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+rates = pd.read_csv("results/rates.csv")
+fig, ax = plt.subplots(figsize=(4, 3))
+ax.semilogy(rates.temp_C, np.log(2) / rates.k_per_min, "o-")
+ax.set_xlabel("Temperature (°C)")
+ax.set_ylabel("Half-life (min)")
+fig.tight_layout()
+fig.savefig("figures/half-life.png", dpi=200)
+```
+
+Run it from a terminal in VS Code with `calkit xr`, which also adds it to
+the pipeline, with what it reads and what it saves:
+
+```sh
+calkit xr plot_half_life.py
+```
+
+Add the figure to the results in `paper/main.tex`:
+
+```latex
+\begin{figure}[h]
+    \centering
+    \ckfigure[width=0.5\textwidth]{figures/half-life.png}
+    \caption{Half-life of the dye at each temperature.}
+    \label{fig:half-life}
+\end{figure}
+```
+
+Then, in VS Code's Calkit sidebar, click
+**Run, Save, and Sync with Overleaf**.
+
+### Back on Overleaf
+
+The table has a row for every run, and the new figure is in the results.
+Neither is flagged as having no defined origin: they arrived already
+connected to what makes them, so there's nothing more to do on Overleaf.
+The next run you take will be in the table too.
+
+<!-- TODO: not in the workshop flow as of 2027-01-01, which adds something
+new on the laptop rather than on Overleaf; text kept. An add value button
+in the Calkit badge menu, as first written here, isn't built.
+
+## Add a value without leaving Overleaf
 
 Let's say we want to expand the analysis a little and
 calculate one more number to cite in the paper.
@@ -316,27 +453,17 @@ Open `results/spectra.json` and
 you'll see the new key we added to the result is already there to
 select, and when we click it the `\ckvalue` command is inserted
 in the Overleaf editor.
+-->
 
-<!-- TODO: an add value button in the Calkit badge menu, as first written
-here, isn't built -->
-
-## Do some work locally in VS Code
-
-From the Calkit sidebar, click **Open in VS Code**.
-This will open the project in VS Code.
-Let's go ahead and change the color of one of the plot lines
-in the notebook.
-We can run the notebook as much as we like, but we don't actually have
-to.
-From the Calkit sidebar in VS Code, click the button to run the pipeline
-and sync to Overleaf in one go.
+<!-- TODO: not in the workshop flow as of 2027-01-01; text kept.
 
 Let's also try editing the paper itself.
 Change some of the text and open the PDF preview in VS Code.
 Make a comment by highlighting some text in the PDF.
 Click the run+sync button again and head back to Overleaf.
-We can see the plot line has changed and if we show comments
-on the PDF, the ones we made locally are visible in both places.
+If we show comments on the PDF, the ones we made locally are visible in
+both places.
+-->
 
 ## Check the references
 
@@ -357,19 +484,6 @@ The other has an entry, but its DOI isn't registered anywhere, which is what
 a made-up reference looks like, e.g., one an AI model wrote.
 Neither supports its sentence, so delete both citations, and the made-up
 entry from `references.bib`.
-
-## Have a coding agent do some work
-
-Open a terminal in either VS Code or Overleaf and launch a coding agent,
-e.g., `claude`.
-Ask them to do some work and sync to Overleaf when done.
-
-<!-- TODO: an example prompt
-
-For example:
-
-> Create a table of TODO and run/sync Overleaf
--->
 
 <!-- TODO: put this section back once it's built: a new release button in
 the sidebar, connecting CaltechDATA and Figshare accounts through calkit.io,

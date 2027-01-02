@@ -16,7 +16,8 @@ paper tutorial.
 
 ``starter-analysis.zip`` has an analysis folder put together the usual way,
 with its measurements in it, and the spectrophotometer's folder next to it,
-with the temperature log only one notebook reads from there.
+with the temperature log only one notebook reads from there, and a fifth
+run, taken after the paper was started, that isn't in the analysis yet.
 ``starter-paper.zip`` is the Overleaf project, with figures uploaded by hand
 and numbers typed in. Mistakes are there on purpose for learners to find.
 The activation energy was updated in the abstract but is stale in the
@@ -70,10 +71,13 @@ k25 = 0.031
 # The bath runs cooler than its setpoint as it gets warmer, so which
 # temperature the Arrhenius fit uses changes the activation energy
 runs = [(1, 15, 15.2), (2, 25, 24.9), (3, 35, 34.5), (4, 45, 43.8)]
+# Taken a week later, to be copied into the analysis during the tutorial, so
+# it's last, which leaves the random numbers of the runs before it as they are
+new_run = (5, 55, 53.0)
 wavelengths = np.arange(400, 701, 5)
 times = np.arange(0, 61, 2)
 log_rows = ["run,setpoint_C,mean_temp_C,start_time"]
-for run, setpoint, measured in runs:
+for run, setpoint, measured in [*runs, new_run]:
     t_k = measured + 273.15
     k = k25 * np.exp(-ea / 8.314 * (1 / t_k - 1 / 298.15))
     peak = 0.92 * np.exp(-0.5 * ((wavelengths - 620) / 38) ** 2) + 0.03
@@ -81,14 +85,18 @@ for run, setpoint, measured in runs:
     for t in times:
         a = peak * np.exp(-k * t) + rng.normal(0, 0.004, wavelengths.size)
         rows.append([t, *a])
-    name = f"2026-03-12_run{run:02d}_{setpoint}C.csv"
-    with open(os.path.join(analysis, "data", name), "w") as f:
+    day = 19 if run == new_run[0] else 12
+    name = f"2026-03-{day}_run{run:02d}_{setpoint}C.csv"
+    run_dir = export if run == new_run[0] else os.path.join(analysis, "data")
+    with open(os.path.join(run_dir, name), "w") as f:
         f.write("time_min," + ",".join(f"A{w}" for w in wavelengths) + "\n")
         for r in rows:
             f.write(
                 f"{r[0]:.0f}," + ",".join(f"{x:.4f}" for x in r[1:]) + "\n"
             )
-    log_rows.append(f"{run},{setpoint},{measured},2026-03-12T{8 + run:02d}:00")
+    log_rows.append(
+        f"{run},{setpoint},{measured},2026-03-{day}T{8 + run % 5:02d}:00"
+    )
 with open(os.path.join(export, "temperature_log.csv"), "w") as f:
     f.write("\n".join(log_rows) + "\n")
 
@@ -122,13 +130,15 @@ def run_notebook(name, cells):
     return nb
 
 
-# The fits, which print the rate constants someone then copies
+# The fits, which print the rate constants someone then copies into the
+# paper, and save them for the Arrhenius fit
 fit = run_notebook(
     "fit_rates.ipynb",
     [
         md("# Fading rate at each temperature"),
         cell("""
 import glob
+import os
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -162,15 +172,22 @@ fig.savefig("figures/decay.png", dpi=200)
 for temp, k in rates.items():
     print(f"{temp} C: k = {k:.4f} 1/min")
 """),
+        cell("""
+os.makedirs("results", exist_ok=True)
+rates_df = pd.DataFrame(
+    sorted(rates.items()), columns=["temp_C", "k_per_min"]
+)
+rates_df.to_csv("results/rates.csv", index=False)
+"""),
     ],
 )
-printed = fit.cells[-1].outputs[0]["text"]
+printed = fit.cells[-2].outputs[0]["text"]
 rates = {
     int(t): float(k) for t, k in re.findall(r"(\d+) C: k = ([\d.]+)", printed)
 }
 
-# The Arrhenius fit, with those rate constants typed into a cell
-typed = ",\n".join(f"    {t}: {k:.4f}" for t, k in rates.items())
+# The Arrhenius fit, of the rate constants the other notebook saved, so it
+# has to run after it, which nothing in the folder says
 arr = run_notebook(
     "arrhenius.ipynb",
     [
@@ -181,7 +198,11 @@ import numpy as np
 import pandas as pd
 """),
         md("Rate constants from fit_rates.ipynb (1/min)"),
-        cell("rates = {\n" + typed + "\n}"),
+        cell("""
+rates_df = pd.read_csv("results/rates.csv")
+rates = dict(zip(rates_df.temp_C, rates_df.k_per_min))
+rates
+"""),
         cell("""
 log = pd.read_csv("../spectrophotometer/temperature_log.csv")
 temps = log.set_index("setpoint_C").loc[list(rates), "mean_temp_C"] + 273.15

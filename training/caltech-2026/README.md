@@ -30,9 +30,6 @@ tutorial's Setup is installed before people arrive.
 | 80–90   | Release, data availability statement, wrap up                    |
 | 90–120  | Lunch; own papers and questions                                  |
 
-The tutorial's "Add something new", VS Code, and agent sections are one part
-here.
-
 ## Starter files
 
 The `caltech-2026-starter` stage makes the starters the tutorial links to with

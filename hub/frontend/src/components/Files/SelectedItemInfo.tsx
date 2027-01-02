@@ -245,8 +245,9 @@ function SelectedItemInfo({
     selectedItem.path,
     downloadRef,
   )
+  // One tracked by DVC but never pushed has nothing to download
   const downloadUrl =
-    selectedItem.type !== "file"
+    selectedItem.type !== "file" || !(selectedItem.url || selectedItem.content)
       ? null
       : isPublic
         ? downloadLink

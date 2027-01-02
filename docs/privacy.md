@@ -110,6 +110,12 @@ briefly uses your IP address and browser's user agent to tell one day's
 visits apart, then discards them. These counts are used only to see how
 much each part of the site is used.
 
+<!-- TODO: needs human review -->
+
+A file downloaded through a project's download link is counted the same
+way, with which project it's from, and, for a public project only,
+which file.
+
 When you first visit, the hub also asks whether you allow fuller usage
 information to be recorded. If you accept, page views stop being anonymous
 and the hub records the pages you visit and the features you use, along with

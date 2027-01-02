@@ -295,7 +295,10 @@ function Files() {
     nb_run,
   } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
-  const { userHasWriteAccess } = useProject(accountName, projectName)
+  const { userHasWriteAccess, projectRequest } = useProject(
+    accountName,
+    projectName,
+  )
   const {
     isPending: filesPending,
     data: files,
@@ -724,6 +727,7 @@ function Files() {
                       userHasWriteAccess={userHasWriteAccess}
                       onOpenCompare={openCompare}
                       gitRef={ref}
+                      isPublic={projectRequest.data?.is_public}
                       onEditFile={
                         canEdit
                           ? latexTexPath || documentPath

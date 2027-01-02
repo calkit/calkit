@@ -244,6 +244,37 @@ def track_anonymous_pageview(
     )
 
 
+def track_download(
+    distinct_id: str,
+    anonymous: bool,
+    owner_name: str,
+    project_name: str,
+    path: str | None,
+    commit_sha: str | None,
+    storage: str | None,
+    bot: bool,
+) -> None:
+    """A file downloaded through a project's download link.
+
+    ``distinct_id`` is the account of someone who allows usage information,
+    or, with ``anonymous``, the same per-day hash a page view gets.
+    ``path`` is only given for a public project's file.
+    """
+    properties: dict[str, object] = {
+        "owner_name": owner_name,
+        "project_name": project_name,
+        "commit_sha": commit_sha,
+        "storage": storage,
+        "bot": bot,
+    }
+    if path is not None:
+        properties["path"] = path
+    if anonymous:
+        # Tells Mixpanel not to geolocate or store the request's IP
+        properties |= {"anonymous": True, "$ip": "0"}
+    mp.track(distinct_id, event_name="Downloaded file", properties=properties)
+
+
 def track_usage(
     install_id: str, client: str, version: str, platform: str, rows: list[dict]
 ) -> None:

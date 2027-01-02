@@ -1,5 +1,16 @@
-import { Box, Image } from "@chakra-ui/react"
-import { useEffect, useRef } from "react"
+import {
+  Box,
+  Image,
+  Table,
+  Tbody,
+  Td,
+  Text,
+  Th,
+  Thead,
+  Tr,
+} from "@chakra-ui/react"
+import { useQuery } from "@tanstack/react-query"
+import { useEffect, useMemo, useRef } from "react"
 import SyntaxHighlighter from "react-syntax-highlighter"
 import { atomOneDark } from "react-syntax-highlighter/dist/esm/styles/hljs"
 
@@ -38,7 +49,103 @@ export function qmdToMarkdown(src: string): string {
 /** Whether FileContent shows this file from its download URL when the
  * listing doesn't inline it, rather than as text. */
 export const isShownFromUrl = (name: string) =>
-  /\.(png|jpe?g|svg|pdf|pptx?)$/i.test(name)
+  /\.(png|jpe?g|svg|pdf|pptx?|zip)$/i.test(name)
+
+/** A file in a ZIP archive, with its size once extracted, in bytes. */
+export interface ZipEntry {
+  path: string
+  size: number
+}
+
+/** The files in a ZIP archive, read from the directory at its end, or null
+ * if it has none, e.g., if it's cut short. Folders' own entries are left
+ * out. */
+export function listZipEntries(bytes: Uint8Array): ZipEntry[] | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  // The end record is last, before a comment of at most 65,535 bytes
+  let end = bytes.length - 22
+  const lowest = Math.max(0, end - 0xffff)
+  while (end >= lowest && view.getUint32(end, true) !== 0x06054b50) end--
+  if (end < lowest) return null
+  const n = view.getUint16(end + 10, true)
+  let at = view.getUint32(end + 16, true)
+  const decoder = new TextDecoder("utf-8")
+  const entries: ZipEntry[] = []
+  for (let i = 0; i < n; i++) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) {
+      return null
+    }
+    const nameLength = view.getUint16(at + 28, true)
+    const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength))
+    if (!path.endsWith("/")) {
+      entries.push({ path, size: view.getUint32(at + 24, true) })
+    }
+    at +=
+      46 +
+      nameLength +
+      view.getUint16(at + 30, true) +
+      view.getUint16(at + 32, true)
+  }
+  return entries
+}
+
+// The largest archive fetched whole to list what's in it
+const MAX_LISTED_ARCHIVE_BYTES = 50_000_000
+
+/** What's in a ZIP archive, rather than its bytes as text. */
+function ArchiveListing({ item }: { item: ContentsItem }) {
+  const { content, url, size } = item
+  const fetched = useQuery({
+    queryKey: ["archive-bytes", url],
+    queryFn: async () =>
+      new Uint8Array(await (await fetch(String(url))).arrayBuffer()),
+    enabled: !content && !!url && (size ?? 0) <= MAX_LISTED_ARCHIVE_BYTES,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  })
+  const entries = useMemo(() => {
+    const bytes = content
+      ? Uint8Array.from(atob(content), (c) => c.charCodeAt(0))
+      : fetched.data
+    return bytes ? listZipEntries(bytes) : undefined
+  }, [content, fetched.data])
+  if (!entries) {
+    return (
+      <Text px={4} py={2}>
+        {entries === undefined && fetched.isFetching
+          ? "Loading"
+          : "No file list"}
+      </Text>
+    )
+  }
+  return (
+    <Box height="calc(100vh - 160px)" width="100%" overflowY="auto">
+      <Table size="sm">
+        <Thead>
+          <Tr>
+            <Th>
+              {entries.length} file{entries.length === 1 ? "" : "s"}
+            </Th>
+            <Th isNumeric>Size (bytes)</Th>
+          </Tr>
+        </Thead>
+        <Tbody>
+          {entries.map((entry) => (
+            <Tr key={entry.path}>
+              <Td fontFamily="mono">{entry.path}</Td>
+              <Td isNumeric>{entry.size.toLocaleString("en-US")}</Td>
+            </Tr>
+          ))}
+        </Tbody>
+      </Table>
+    </Box>
+  )
+}
+
+/** Whether a file's content is binary, i.e., has a null byte near its
+ * start, as Git tells. */
+export const isBinary = (content: string) =>
+  atob(content.slice(0, 10_000)).includes("\0")
 
 export function getLanguage(name: string): string {
   // Compare case-insensitively so all-caps names map to the right language.
@@ -143,6 +250,17 @@ function FileContent({
           }}
         />
       </Box>
+    )
+  }
+  if (lowerName.endsWith(".zip")) {
+    return <ArchiveListing item={item} />
+  }
+  // Bytes shown as text are noise
+  if (content && isBinary(content)) {
+    return (
+      <Text px={4} py={2}>
+        No preview
+      </Text>
     )
   }
   if (
